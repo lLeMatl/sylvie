@@ -67,3 +67,13 @@ These are small, potentially billable synthetic requests and do not establish
 quality or costs generally. None of the alternatives was installed as a replacement.
 The large outlier has not been fixed; replacing a slow successful request with a
 timeout/error or an unvalidated model would not demonstrate faster answers.
+
+On a subsequent repeat using a larger 1,024-token completion allowance, the
+lightweight model still failed the strict JSON task but passed the arithmetic
+and mock tool tasks ([run 51684080729](https://github.com/lLeMatl/sylvie/actions/runs/51684080729)).
+The pro model returned empty content with `finish_reason=stop` on the first two
+tasks and HTTP 503 on the mock tool task ([run 51684239705](https://github.com/lLeMatl/sylvie/actions/runs/51684239705)).
+This rules out the smaller output allowance as the sole cause of these particular
+failures, not as a general assessment of either model. The user has not provided
+a representative quality failure, and a reliable faster production replacement
+has not been demonstrated. Do not claim the performance or quality issues fixed.

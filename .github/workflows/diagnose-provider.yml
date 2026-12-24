@@ -1,4 +1,4 @@
-name: Compare configured provider models
+name: Inspect provider error categories
 
 on:
   workflow_dispatch:
@@ -12,12 +12,12 @@ concurrency:
 
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Compare fixed synthetic requests without exposing output
+      - name: Count provider error categories without journal contents
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -35,16 +35,18 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          python3 deploy/autodeploy/build_model_tasks_probe.py > "$scratch/remote.py"
-          if ! timeout 210 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/remote.py" > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Model comparison failed; details suppressed.'; exit 1
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_provider.py > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::Provider diagnostic failed; details suppressed.'; exit 1
           fi
           report=''
+          count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^bench_(json|math|tool)_(current|alternative)_status=(ok|not_stream|incomplete|error|other|400|401|403|404|429|500|502|503|504)$ || "$line" =~ ^bench_(json|math|tool)_(current|alternative)_result=(pass|fail)$ || "$line" =~ ^bench_(json|math|tool)_(current|alternative)_(ms|chunks)=[0-9]+$ || "$line" =~ ^bench_(json|math|tool)_(current|alternative)_finish=(missing|stop|length|tool_calls|content_filter|other)$ || "$line" =~ ^bench_(json|math|tool)_(current|alternative)_content_shape=(empty|fenced|other)$ || "$line" =~ ^bench_failed=yes$ ]]; then
+            if [[ "$line" =~ ^provider_(warmup_nonfatal|agent_turn_failed|auth|forbidden|rate_limit|server_error|not_found|timeout|connection|bad_request|provider_error_lines|other_provider_error)=[0-9]+$ ]]; then
               report+="${line},"
+              count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          printf '::notice title=Synthetic model comparison::%s\n' "$report"
+          [[ "$count" == 12 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          printf '::notice title=Provider diagnostics (up to 3000 lines)::%s\n' "$report"
