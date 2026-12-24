@@ -161,11 +161,12 @@ def run_trial(root, run_id, phase):
             cmd('systemctl', '--user', 'kill', '--kill-who=main', '--signal=SIGUSR1', watchdog + '.service')
             time.sleep(0.2)
             trace_path = directory / 'trace.log'
+            print('watchdog_trace=' + ('yes' if trace_path.exists() else 'no'), flush=True)
             if trace_path.exists():
                 allowed = {'transaction_lock', 'recover', 'stop_and_confirm', 'start_and_confirm', 'cmd',
                            '_read_file', '_replace', 'restore', '_write_marker', '_sync_dir', 'main'}
                 trace = trace_path.read_text(encoding='utf-8', errors='replace')
-                names = set(re.findall(r', in ([a-zA-Z_]+)\n', trace)) & allowed
+                names = set(re.findall(r' in ([a-zA-Z_]+)\n', trace)) & allowed
                 for name in sorted(names):
                     print('watchdog_stack=' + name.lower(), flush=True)
             # Only print fixed error categories emitted by our own fixture unit.
