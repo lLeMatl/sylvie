@@ -33,6 +33,10 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/deploy_key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
+          if ! bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$HOME/.ssh/known_hosts"; then
+            echo '::error::The independently supplied SSH host key or fingerprint could not be verified.'
+            exit 1
+          fi
           if ! timeout 90 ssh -T -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'bash -s' < deploy/autodeploy/inspect.sh > "$RUNNER_TEMP/vps-report" 2> "$RUNNER_TEMP/vps-error"; then
             if grep -Eqi 'host key verification failed|remote host identification has changed' "$RUNNER_TEMP/vps-error"; then
               echo '::error::VPS host key was not verified. Check the independently verified known_hosts entry.'

@@ -36,7 +36,7 @@ jobs:
           python -m pip install 'python-telegram-bot==22.8'
           PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests/relay -v
           PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests/deployment -v
-          bash -n deploy/autodeploy/deploy.sh deploy/autodeploy/inspect.sh deploy/ubuntu24/install.sh
+          bash -n deploy/autodeploy/deploy.sh deploy/autodeploy/inspect.sh deploy/autodeploy/prepare_known_hosts.sh deploy/ubuntu24/install.sh
 
   worker:
     if: github.ref == 'refs/heads/main'
@@ -131,4 +131,5 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/deploy_key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
+          bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$HOME/.ssh/known_hosts"
           ssh -T -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "bash -s -- $TARGET_SHA" < deploy/autodeploy/deploy.sh
