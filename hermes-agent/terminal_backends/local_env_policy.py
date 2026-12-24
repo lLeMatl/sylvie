@@ -760,7 +760,7 @@ _ALWAYS_STRIP_KEYS: frozenset[str] = frozenset({
     "GH_TOKEN", "GITHUB_TOKEN", "GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY_PATH",
     "GITHUB_APP_INSTALLATION_ID",
     # Gateway / messaging bot tokens and access control
-    "TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN",
+    "TELEGRAM_BOT_TOKEN", "HERMES_TELEGRAM_RELAY_SECRET", "DISCORD_BOT_TOKEN", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN",
     "SLACK_SIGNING_SECRET", "GATEWAY_ALLOWED_USERS", "GATEWAY_ALLOW_ALL_USERS",
     # Gateway relay auth triplet. _SECRET/_DELIVERY_KEY are also matched by
     # _is_hermes_internal_secret, but _ID has no secret suffix, so it must be

@@ -2760,7 +2760,9 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
     async def _build_ptb_requests(self) -> tuple:
         """Build the (general, getUpdates) HTTPXRequest pair: fallback-IP transport, explicit proxy, or
         direct DNS; the getUpdates request is instrumented for polling-progress tracking."""
-        disable_fallback = os.getenv("HERMES_TELEGRAM_DISABLE_FALLBACK_IPS", "").strip().lower() in {"1", "true", "yes", "on"}
+        from plugins.platforms.telegram.telegram_network import relay_settings
+        relay = relay_settings()
+        disable_fallback = bool(relay) or os.getenv("HERMES_TELEGRAM_DISABLE_FALLBACK_IPS", "").strip().lower() in {"1", "true", "yes", "on"}
         fallback_ips = [] if disable_fallback else self._fallback_ips()
         default_verify = platform_ssl_context()
         verify = telegram_verify(self.config.extra, default_verify)
@@ -2780,7 +2782,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             else:
                 logger.info("[%s] Auto-discovered Telegram fallback IPs: %s", self.name, ", ".join(fallback_ips))
         proxy_url = self._ptb_proxy_url = resolve_proxy_url(
-            "TELEGRAM_PROXY", target_hosts=proxy_target_hosts(self.config.extra.get("base_url"), fallback_ips),
+            "TELEGRAM_PROXY", target_hosts=proxy_target_hosts(relay[0] if relay else self.config.extra.get("base_url"), fallback_ips),
             configured=self.config.extra.get("proxy_url"))
 
         if fallback_ips and not proxy_url:
@@ -2949,6 +2951,9 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             self._set_fatal_error("missing_credentials", "No bot token configured", retryable=False)
             return False
         try:
+            from plugins.platforms.telegram.telegram_network import relay_settings
+            if relay_settings() and self.config.token != "0:relay":
+                raise ValueError("Telegram relay requires the placeholder token 0:relay")
             if not self._acquire_platform_lock('telegram-bot-token', self.config.token, 'Telegram bot token'):
                 return False
             mark_live_gate_baseline(self)

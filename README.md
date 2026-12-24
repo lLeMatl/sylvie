@@ -4,4 +4,4 @@ The `hermes-agent/` directory contains the source of [NousResearch/hermes-agent]
 
 See [hermes-agent/README.md](hermes-agent/README.md) for project documentation and setup instructions.
 
-For a native Ubuntu 24.04 VPS deployment with Telegram and encrypted Hugging Face backups, see [deploy/ubuntu24/README.md](deploy/ubuntu24/README.md).
+For a native Ubuntu 24.04 VPS deployment with Telegram and encrypted Hugging Face backups, see [deploy/ubuntu24/README.md](deploy/ubuntu24/README.md). For the Telegram Cloudflare relay and independent Worker/VPS CI deployment setup, prerequisites and recovery procedures, see [deploy/autodeploy/README.md](deploy/autodeploy/README.md).
