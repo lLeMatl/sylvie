@@ -45,8 +45,12 @@ class SyntheticService:
             raise RuntimeError('fixture inactive')
 
     def stop_and_confirm(self):
-        if active(self.unit) and cmd('systemctl', '--user', 'stop', self.unit):
-            raise RuntimeError('fixture stop failed')
+        (self.root / 'step').write_text('checking', encoding='ascii')
+        if active(self.unit):
+            (self.root / 'step').write_text('stopping', encoding='ascii')
+            if cmd('systemctl', '--user', 'stop', self.unit):
+                raise RuntimeError('fixture stop failed')
+        (self.root / 'step').write_text('stopped_check', encoding='ascii')
         if active(self.unit):
             raise RuntimeError('fixture still active')
         if self.pause_before:
@@ -158,6 +162,14 @@ def run_trial(root, run_id, phase):
                 except OSError:
                     print('watchdog_wait=unknown', flush=True)
             print('fixture_active=' + ('yes' if active(unit) else 'no'), flush=True)
+            for field in ('ActiveState', 'SubState', 'Result'):
+                prop = subprocess.run(['systemctl', '--user', 'show', unit, '-p', field, '--value'],
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout.strip()
+                if re.fullmatch(rb'[a-z0-9-]{1,40}', prop):
+                    print('fixture_' + field.lower() + '=' + prop.decode('ascii'), flush=True)
+            step = (directory / 'step').read_text(encoding='ascii')
+            if step in {'checking', 'stopping', 'stopped_check'}:
+                print('watchdog_step=' + step, flush=True)
             cmd('systemctl', '--user', 'kill', '--kill-who=main', '--signal=SIGUSR1', watchdog + '.service')
             time.sleep(0.2)
             trace_path = directory / 'trace.log'
