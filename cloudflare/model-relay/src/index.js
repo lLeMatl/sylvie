@@ -28,19 +28,34 @@ export function parseMasterEnv(text) {
   if (typeof text !== 'string' || new TextEncoder().encode(text).length > 65_536) throw new Error('Invalid master secret');
   const result = Object.create(null);
   const seen = new Set();
-  for (const line of text.split(/\r?\n/)) {
-    const match = line.match(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
-    if (!match || !PROVIDER_KEYS.has(match[1])) continue;
-    const name = match[1];
+  function add(name, raw) {
+    if (!PROVIDER_KEYS.has(name)) return;
     if (seen.has(name)) throw new Error('Duplicate provider key');
     seen.add(name);
-    let value = match[2];
-    if (!value) continue;
+    let value = raw.trim();
+    if (!value) return;
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
-    // Keys are literal tokens. Never interpolate variables, execute shell syntax,
-    // accept whitespace, or include comments from the supplied text.
     if (!value || value.length > 4096 || !/^[A-Za-z0-9_.\/:+=-]+$/.test(value)) throw new Error('Invalid provider key');
     result[name] = value;
+  }
+  // Some secret editors flatten newlines to spaces. Only enter this mode for
+  // multiple explicit NAME= assignments and read literal whitespace-delimited
+  // values. Do not execute shell syntax or infer delimiters inside values.
+  const flattened = !/[\r\n]/.test(text)
+    ? [...text.matchAll(/(?:^|\s)(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/g)] : [];
+  if (flattened.length > 1) {
+    for (let i = 0; i < flattened.length; i++) {
+      const match = flattened[i];
+      const end = i + 1 < flattened.length ? flattened[i + 1].index : text.length;
+      const raw = text.slice(match.index + match[0].length, end).trim();
+      // A missing value stays empty; trailing prose is not part of the token.
+      add(match[1], raw ? raw.split(/\s+/, 1)[0] : '');
+    }
+  } else {
+    for (const line of text.split(/\r?\n/)) {
+      const match = line.match(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+      if (match) add(match[1], match[2]);
+    }
   }
   return result;
 }
@@ -101,29 +116,6 @@ export async function handle(request, env, upstreamFetch = fetch) {
   if (url.pathname === '/health' && !url.search && request.method === 'GET') return json(200, { ok: true });
   if (!await authorized(request.headers.get('authorization'), env.MODEL_RELAY_SECRET)) return fail(401, 'Unauthorized');
   if (url.search) return fail(404, 'Not found');
-  // Authenticated, content-free diagnostics for the staged master binding.
-  if (url.pathname === '/v1/master-diagnostics' && request.method === 'GET') {
-    if (typeof env.MASTER_ENV?.get !== 'function') return json(200, { binding: 'missing' });
-    try {
-      const text = await env.MASTER_ENV.get();
-      if (typeof text !== 'string') return json(200, { binding: 'invalid' });
-      const lines = text.split(/\r?\n/);
-      const named = lines.filter(line => /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=/.test(line)).length;
-      const recognized = lines.filter(line => {
-        const match = line.match(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/);
-        return match && PROVIDER_KEYS.has(match[1]);
-      }).length;
-      const markers = [...PROVIDER_KEYS].filter(name => text.includes(name)).length;
-      const eqMarkers = [...PROVIDER_KEYS].filter(name => new RegExp(`\\b${name}\\s*=`).test(text)).length;
-      const colonMarkers = [...PROVIDER_KEYS].filter(name => new RegExp(`\\b${name}["']?\\s*:`).test(text)).length;
-      const spaceMarkers = [...PROVIDER_KEYS].filter(name => new RegExp(`(?:^|\\s)${name}\\s*=`).test(text)).length;
-      const semicolonMarkers = [...PROVIDER_KEYS].filter(name => new RegExp(`;\\s*${name}\\s*=`).test(text)).length;
-      return json(200, { binding: 'present', size: text.length === 0 ? 'empty' : text.length < 100 ? 'small' : 'large',
-        placeholder: text === '# Paste the master configuration into this secret.',
-        assignments: Math.min(named, 999), recognized: Math.min(recognized, 999), markers,
-        eqMarkers, colonMarkers, spaceMarkers, semicolonMarkers, escapedNewlines: text.includes('\\n'), newlines: text.includes('\n'), carriageReturns: text.includes('\r') });
-    } catch { return json(200, { binding: 'unavailable' }); }
-  }
   let keys;
   try { keys = await providerKeys(env); } catch { return fail(503, 'Provider secrets unavailable'); }
   if (url.pathname === '/v1/models' && request.method === 'GET') {

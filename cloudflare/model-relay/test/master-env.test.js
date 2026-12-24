@@ -76,15 +76,15 @@ test('individual secret overrides bundled value and store errors fail closed', a
   assert.ok(!(await failed.text()).includes('do not leak'));
 });
 
-test('master diagnostics are authenticated and never disclose secret text', async () => {
-  const value = 'GROQ_API_KEY=private-fake\n' + 'other '.repeat(20);
-  let reads = 0;
-  const env = { MODEL_RELAY_SECRET: secret, MASTER_ENV: { get: async () => { reads++; return value; } } };
-  const url = 'https://relay.example/v1/master-diagnostics';
-  assert.equal((await handle(new Request(url), env)).status, 401);
-  assert.equal(reads, 0);
-  const response = await handle(new Request(url, {headers: auth}), env);
-  const text = await response.text();
-  assert.deepEqual(JSON.parse(text), {binding: 'present', size: 'large', placeholder: false, assignments: 1, recognized: 1, markers: 1, eqMarkers: 1, colonMarkers: 0, spaceMarkers: 1, semicolonMarkers: 0, escapedNewlines: false, newlines: true, carriageReturns: false});
-  assert.ok(!text.includes('private-fake'));
+
+test('flattened env configuration is parsed without executing or exposing values', () => {
+  const flat = 'notes GROQ_API_KEY="groq-fake" EMPTY_VAR= CROWLLM_API_KEY=crow-fake # description export GEMINI_API_KEY=gemini-fake MISTRAL_API_KEY= OTHER_KEY=something';
+  const result = parseMasterEnv(flat);
+  assert.equal(result.GROQ_API_KEY, 'groq-fake');
+  assert.equal(result.CROWLLM_API_KEY, 'crow-fake');
+  assert.equal(result.GEMINI_API_KEY, 'gemini-fake');
+  assert.equal(result.MISTRAL_API_KEY, undefined);
+  assert.equal(result.OTHER_KEY, undefined);
+  assert.throws(() => parseMasterEnv('GROQ_API_KEY=one GROQ_API_KEY=two'));
+  assert.throws(() => parseMasterEnv('GROQ_API_KEY=$HOME OTHER=value'));
 });

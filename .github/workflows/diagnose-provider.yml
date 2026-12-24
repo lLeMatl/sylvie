@@ -46,12 +46,23 @@ jobs:
           runprobe probe_from_vps.py "$scratch/before" || { echo 'VPS preflight failed; no deployment.' >&2; exit 1; }
           grep -qx 'model_relay_authenticated=ok' "$scratch/before"
           npm run deploy > "$scratch/deploy" 2>&1 || { echo 'Deployment failed; details suppressed.' >&2; exit 1; }
-          runprobe probe_master_diagnostics.py "$scratch/diagnostic" || { echo 'Master diagnostic failed.' >&2; exit 1; }
-          output=$(cat "$scratch/diagnostic")
-          [[ "$output" =~ ^master_binding=(missing|invalid|unavailable)$ || "$output" =~ ^master_binding=present\ size=(empty|small|large)\ placeholder=(true|false)\ assignments=[0-9]+\ recognized=[0-9]+\ markers=[0-9]+\ eq=[0-9]+\ colon=[0-9]+\ space=[0-9]+\ semicolon=[0-9]+\ escaped=(true|false)\ newlines=(true|false)\ carriage=(true|false)$ ]]
-          echo "::notice::$output"
-          runprobe probe_from_vps.py "$scratch/after" || { echo 'Post-deploy relay verification failed.' >&2; exit 1; }
+          post_status=0
+          runprobe probe_from_vps.py "$scratch/after" || post_status=1
+          if [[ "$post_status" != 0 ]]; then
+            if grep -qx 'model_relay_http=503' "$scratch/after"; then echo '::notice::catalog_http=503'; fi
+            echo 'Post-deploy relay verification failed; no gateway change.' >&2; exit 1
+          fi
           grep -qx 'model_relay_authenticated=ok' "$scratch/after"
           count=$(sed -n 's/^model_relay_configured_models=\([0-9][0-9]*\)$/\1/p' "$scratch/after")
           [[ "$count" =~ ^[0-9]+$ ]]
           echo "::notice::catalog_count=$count"
+          timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < probe_providers.py > "$scratch/results" 2> "$scratch/ssh-error" || { echo 'Synthetic provider probe failed.' >&2; exit 1; }
+          summary=''
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^(catalog_count=[0-9]+|provider_probe=completed|provider_(crow|crow2|crow3|crow4|kitani|groq|infercom|ahura|gemini|mistral)=not_configured|provider_(crow|crow2|crow3|crow4|kitani|groq|infercom|ahura|gemini|mistral)_(stream|tool)=(pass|fail)(_c[0-9]+)?_ms[0-9]+|provider_(crow|crow2|crow3|crow4|kitani|groq|infercom|ahura|gemini|mistral)_(stream|tool)=(http(400|401|403|404|408|422|429|500|502|503|504|other)|error|not_json|not_stream))$ ]]; then
+              summary+="${line},"
+            else
+              echo 'Unexpected probe output suppressed.' >&2; exit 1
+            fi
+          done < "$scratch/results"
+          echo "::notice::$summary"
