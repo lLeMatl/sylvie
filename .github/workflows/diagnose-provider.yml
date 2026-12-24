@@ -1,4 +1,4 @@
-name: Inspect gateway performance categories
+name: Probe configured model streaming
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Measure sanitized performance indicators
+      - name: Send one short synthetic streaming model request
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -35,15 +35,15 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_performance.py > "$scratch/report" 2> "$scratch/error"; then
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/probe_model_stream.py > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Provider diagnostic failed; details suppressed.'; exit 1
           fi
           report=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^gateway_active=(yes|no)$ || "$line" =~ ^config_(model_puta|provider_custom)=(yes|no|unset)$ || "$line" =~ ^config_streaming=(enabled|disabled|unknown)$ || "$line" =~ ^config_reasoning=(none|minimal|low|medium|high|xhigh|default)$ || "$line" =~ ^config_streaming_section=(mapping|absent|other)$ || "$line" =~ ^config_(model_base_ahura|custom_provider_base_ahura)=(yes|no)$ || "$line" =~ ^config_(model_auth|custom_provider_auth)=(absent|reference|inline)$ || "$line" =~ ^config_custom_provider_section=(list|mapping|absent)$ || "$line" =~ ^env_(openai_api_key|custom_api_key|ahura_api_key)=(present|absent)$ || "$line" =~ ^(env_unavailable|config_unavailable|journal_unavailable|state_metrics_unavailable|performance_probe_failed)=yes$ || "$line" =~ ^(api_latency_samples|api_latency_last_seconds|api_latency_avg_seconds|recent_turn_failed|recent_rate_limit|recent_provider_timeout|recent_provider_auth|recent_provider_error|reply_interval_samples|reply_interval_max_seconds|reply_interval_avg_seconds|relay_health_ms)=[0-9]+$ || "$line" =~ ^host_load=(low|moderate|high)$ || "$line" =~ ^memory_available=(low|moderate|adequate)$ || "$line" =~ ^relay_health=(ok|other|unavailable)$ ]]; then
+            if [[ "$line" =~ ^model_http=(ok|other|400|401|403|404|429|500|502|503|504)$ || "$line" =~ ^stream_support=(yes|no)$ || "$line" =~ ^stream_(first_content_ms|total_ms)=[0-9]+$ || "$line" =~ ^simple_arithmetic=(pass|not_confirmed)$ || "$line" =~ ^model_stream_probe=failed$ ]]; then
               report+="${line},"
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          printf '::notice title=Gateway performance indicators::%s\n' "$report"
+          printf '::notice title=Model streaming probe::%s\n' "$report"
