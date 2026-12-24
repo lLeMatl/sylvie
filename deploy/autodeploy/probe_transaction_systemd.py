@@ -115,11 +115,16 @@ def run_trial(root, run_id, phase):
     directory, tx, target, unit, watchdog = prepare_fixture(root, run_id, phase)
     controller = None
     try:
+        log = (directory / 'controller.log').open('wb')
         controller = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'controller', str(directory),
-                                       str(tx), unit, watchdog, phase], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                       str(tx), unit, watchdog, phase], stdout=log, stderr=subprocess.DEVNULL)
+        log.close()
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline and not (directory / 'paused').exists():
             if controller.poll() is not None:
+                for line in (directory / 'controller.log').read_text(encoding='ascii').splitlines():
+                    if re.fullmatch(r'sandbox_error=[a-z_]+', line):
+                        print('controller_' + line, flush=True)
                 raise RuntimeError('controller failed')
             time.sleep(0.1)
         if not (directory / 'paused').exists():
@@ -187,6 +192,14 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        codes = {'invalid run', 'no user bus', 'real gateway inactive', 'real gateway inactive after probe',
+                 'fixture failed', 'fixture inactive', 'fixture stop failed', 'fixture still active',
+                 'fixture start failed', 'timer failed', 'timer inactive', 'controller failed',
+                 'controller did not pause', 'watchdog did not restore', 'unexpected fixture state',
+                 'invalid fixture path', 'invalid fixture unit', 'invalid mode', 'invalid arguments'}
+        detail = str(exc)
+        code = detail.replace(' ', '_') if detail in codes else 'other'
+        print('sandbox_error=' + code, flush=True)
         print('sandbox_transaction_probe=failed', flush=True)
         raise SystemExit(1) from None

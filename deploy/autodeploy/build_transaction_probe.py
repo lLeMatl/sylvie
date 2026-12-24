@@ -6,7 +6,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parent
 names = ('probe_transaction_systemd.py', 'transaction_files.py', 'transaction_control.py')
 payload = {name: base64.b64encode((root / name).read_bytes()).decode('ascii') for name in names}
-print('import base64, os, pathlib, subprocess, sys, tempfile')
+print('import base64, os, pathlib, re, subprocess, sys, tempfile')
 print('payload = ' + repr(payload))
 print('''
 os.umask(0o077)
@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix='hermes-relay-sandbox-') as name:
     allowed = {b'sandbox_before_start_recovery=success', b'sandbox_after_start_fenced=success',
                b'original_gateway_still_active=yes', b'sandbox_transaction_probe=failed'}
     lines = result.stdout.splitlines()
-    if any(line not in allowed for line in lines):
+    if any(line not in allowed and not re.fullmatch(rb'(?:controller_)?sandbox_error=[a-z_]+', line) for line in lines):
         print('sandbox_transaction_probe=failed')
         raise SystemExit(1)
     for line in lines:
