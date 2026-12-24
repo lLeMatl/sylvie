@@ -118,18 +118,28 @@ for scope in ('system', 'user'):
             print(f'unit_{scope}_{i}_fragment=' + (value if safe.fullmatch(value) else 'unavailable'))
             pid_result = systemctl(scope, 'show', name, '-p', 'MainPID', '--value')
             pid = pid_result.stdout.strip() if pid_result and pid_result.returncode == 0 else ''
-            candidates = []
+            candidates, args = [], []
+            executable = ''
             if pid.isdigit() and int(pid) > 0:
                 try:
-                    raw = (Path('/proc') / pid / 'cmdline').read_bytes()[:65536]
+                    proc = Path('/proc') / pid
+                    raw = (proc / 'cmdline').read_bytes()[:65536]
                     args = [x.decode('utf-8', 'replace') for x in raw.split(b'\0') if x]
-                    for arg in args:
-                        if (safe.fullmatch(arg) and arg.startswith(str(Path.home()) + '/')
-                                and Path(arg).name in ('hermes', 'hermes.py', 'run.py', 'run-in-hermes-env')
-                                and Path(arg).is_file()):
-                            candidates.append(arg)
+                    executable = os.readlink(proc / 'exe')
                 except OSError:
                     pass
+            print(f'unit_{scope}_{i}_main_exe=' + (executable if safe.fullmatch(executable) else 'unavailable'))
+            print(f'unit_{scope}_{i}_module_gateway=' + ('yes' if 'gateway.run' in args else 'no'))
+            start = systemctl(scope, 'show', name, '-p', 'ExecStart', '--value')
+            raw_start = start.stdout if start and start.returncode == 0 else ''
+            # Extract only paths of actual Hermes/gateway executables under the
+            # user's home; command lines and environment values are never printed.
+            possible = args + re.findall(r'(?<![A-Za-z0-9_./-])(/[A-Za-z0-9_./-]+)', raw_start)
+            for arg in possible:
+                if (safe.fullmatch(arg) and arg.startswith(str(Path.home()) + '/')
+                        and re.search(r'hermes|gateway', Path(arg).name, re.I)
+                        and Path(arg).is_file()):
+                    candidates.append(arg)
             candidates = list(dict.fromkeys(candidates))[:4]
             print(f'unit_{scope}_{i}_candidate_count={len(candidates)}')
             for j, path in enumerate(candidates):
