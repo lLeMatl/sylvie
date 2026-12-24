@@ -46,7 +46,9 @@ def main():
         raise ValueError('Cannot estimate data size')
     used = int(size.stdout.split()[0])
     free = shutil.disk_usage(home).free
-    if free < used + 4 * 1024**3:
+    # Allow room for both the ZIP and SQLite staging copies, plus a reserve;
+    # this is conservative but cannot prevent other processes consuming space.
+    if free < 2 * used + 4 * 1024**3:
         raise ValueError('Insufficient reserve')
     print('backup_space=sufficient', flush=True)
     os.umask(0o077)
