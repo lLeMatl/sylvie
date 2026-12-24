@@ -5,7 +5,8 @@ from pathlib import Path
 import re
 import subprocess
 
-CONTEXT = re.compile(r'provider|model|completion|openai|api', re.I)
+# Do not mistake an api.telegram.org timeout for a model-provider failure.
+CONTEXT = re.compile(r'\b(?:provider|model|completion|openai)\b', re.I)
 FAILURE = re.compile(r'error|failed|failure|unauthorized|timeout|timed out|exception', re.I)
 PATTERNS = {
     'warmup_nonfatal': r'model.context warm.up failed',
