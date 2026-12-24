@@ -71,8 +71,8 @@ def main():
     # The service will use a Hermes home distinct from the release's dependency
     # owner. Test both the owner's isolated home and a second disposable home;
     # neither is the production Hermes home.
-    borrowed = stage / 'borrowed-home'
-    borrowed.mkdir(mode=0o700, exist_ok=True)
+    borrowed = stage / ('borrowed-home-' + str(os.getpid()))
+    borrowed.mkdir(mode=0o700)
     if borrowed.is_symlink() or borrowed.resolve() != borrowed:
         raise ValueError('Unsafe borrowed home')
     allowed = {b'probe_phase=started', b'probe_phase=imports', b'probe_phase=transport', b'probe_phase=getme',
@@ -85,9 +85,9 @@ def main():
         try:
             result = subprocess.run([str(launcher), '--run-module', 'relay_candidate_probe'], cwd=source / 'hermes-agent',
                                     env={**env, 'HERMES_HOME': str(hermes_home)}, capture_output=True, timeout=120)
-            output, code = result.stdout, result.returncode
+            output, stderr, code = result.stdout, result.stderr, result.returncode
         except subprocess.TimeoutExpired as exc:
-            output, code = exc.stdout or b'', 124
+            output, stderr, code = exc.stdout or b'', exc.stderr or b'', 124
         lines = output.splitlines()
         for line in lines:
             if line in allowed or line in errors:
@@ -95,6 +95,16 @@ def main():
         if code == 124:
             print('probe_timed_out=yes')
         if code or b'candidate_real_adapter_getme=success' not in lines:
+            # No stderr is forwarded. Emit fixed categories only, including
+            # failures before the probe's own Python module is entered.
+            combined = (output + b'\n' + stderr).lower()
+            patterns = {'traceback': b'traceback (most recent call last)', 'sync': b'dependency sync',
+                        'permission': b'permissionerror', 'missing_module': b'no module named',
+                        'no_space': b'no space left on device', 'lock': b'update is still running',
+                        'runtime_error': b'runtimeerror', 'import_error': b'importerror'}
+            for name, pattern in patterns.items():
+                if pattern in combined:
+                    print('launcher_issue=' + name)
             if active():
                 print('original_gateway_still_active=yes')
             raise ValueError('Probe did not pass')
