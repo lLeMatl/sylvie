@@ -207,6 +207,36 @@ for scope in ('system', 'user'):
                         status = git('status', '--porcelain', '--untracked-files=all')
                         cleanliness = 'unknown' if status.returncode else ('yes' if not status.stdout else 'no')
                         print(f'unit_{scope}_{i}_repo_{j}_clean=' + cleanliness)
+                        # Only aggregated counts leave the VPS. Filenames may themselves
+                        # contain secrets; NUL-delimited output also handles newlines and
+                        # rename records without ever printing them. Ignored files are
+                        # intentionally not inspected, so clean does not imply disposable.
+                        details = git('status', '--porcelain=v1', '-z', '--untracked-files=all')
+                        counts = {'tracked': 0, 'untracked': 0, 'staged': 0, 'agent': 0}
+                        try:
+                            if details.returncode or (details.stdout and not details.stdout.endswith('\0')):
+                                raise ValueError('status unavailable')
+                            entries = iter(details.stdout.split('\0')[:-1])
+                            for entry in entries:
+                                if len(entry) < 4 or entry[2] != ' ':
+                                    raise ValueError('unexpected status')
+                                xy, filename = entry[:2], entry[3:]
+                                if xy == '??':
+                                    counts['untracked'] += 1
+                                elif '?' not in xy and '!' not in xy:
+                                    counts['tracked'] += 1
+                                    counts['staged'] += int(xy[0] != ' ')
+                                else:
+                                    raise ValueError('unexpected status')
+                                is_agent = filename.startswith('hermes-agent/')
+                                if 'R' in xy or 'C' in xy:
+                                    is_agent |= next(entries).startswith('hermes-agent/')
+                                counts['agent'] += int(is_agent)
+                            for kind, count in counts.items():
+                                print(f'unit_{scope}_{i}_repo_{j}_changes_{kind}={count}')
+                        except (ValueError, StopIteration):
+                            for kind in counts:
+                                print(f'unit_{scope}_{i}_repo_{j}_changes_{kind}=unknown')
                         try:
                             relative = Path(path).relative_to(root)
                             layout = str(relative) == 'hermes-agent/.hermes/bin/hermes'

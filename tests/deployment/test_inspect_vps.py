@@ -71,6 +71,52 @@ esac
             run = subprocess.run(['bash', str(SCRIPT)], env=env, capture_output=True, text=True, check=True)
             self.assertIn('default_home_telegram_token=placeholder', run.stdout)
 
+    def test_dirty_checkout_reports_counts_without_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'home'
+            repo = home / 'repo'
+            agent = repo / 'hermes-agent'
+            launcher = agent / '.hermes/bin/hermes'
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text('#!/bin/sh\n')
+            launcher.chmod(0o755)
+            (home / '.hermes').mkdir()
+            (repo / '.gitignore').write_text('hermes-agent/.hermes/\n')
+            (repo / 'before').write_text('data\n')
+            (agent / 'tracked').write_text('old\n')
+            def git(*args):
+                return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, check=True)
+            git('init', '-q')
+            git('add', '.')
+            git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'test')
+            git('remote', 'add', 'origin', 'https://github.com/lLeMatl/sylvie.git')
+            git('mv', 'before', 'hermes-agent/renamed')
+            (agent / 'tracked').write_text('modified\n')
+            secret_filename = 'credential_name_do_not_print'
+            (repo / secret_filename).write_text('private')
+            bin_dir = home / 'bin'
+            bin_dir.mkdir()
+            systemctl = bin_dir / 'systemctl'
+            systemctl.write_text('''#!/usr/bin/env bash
+scope=system
+if [[ $1 == --user ]]; then scope=user; shift; fi
+if [[ $1 == list-unit-files ]]; then echo 'hermes-gateway.service enabled'; exit; fi
+if [[ $1 == is-active ]]; then [[ $scope == user && $3 == hermes-gateway.service ]]; exit; fi
+if [[ $1 == show && $4 == WorkingDirectory ]]; then echo "$HOME/.hermes"; exit; fi
+if [[ $1 == show && $4 == ExecStart ]]; then echo "{ path=$TEST_LAUNCHER ; argv[]=$TEST_LAUNCHER gateway run ; }"; exit; fi
+if [[ $1 == show && $4 == MainPID ]]; then echo 0; exit; fi
+exit 1
+''')
+            systemctl.chmod(0o755)
+            env = {**os.environ, 'HOME': str(home), 'PATH': str(bin_dir) + ':' + os.environ['PATH'], 'TEST_LAUNCHER': str(launcher)}
+            result = subprocess.run(['bash', str(SCRIPT)], env=env, capture_output=True, text=True, check=True)
+            for field in ('clean=no', 'changes_tracked=2', 'changes_untracked=1', 'changes_staged=1', 'changes_agent=2'):
+                self.assertIn('unit_user_0_repo_0_' + field, result.stdout)
+            self.assertNotIn(secret_filename, result.stdout + result.stderr)
+            self.assertNotIn('renamed', result.stdout + result.stderr)
+            self.assertNotIn('tracked', result.stdout.replace('changes_tracked', '').replace('changes_untracked', ''))
+            self.assertTrue((repo / secret_filename).exists())
+
 
 if __name__ == '__main__':
     unittest.main()
