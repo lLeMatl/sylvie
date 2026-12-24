@@ -1,0 +1,76 @@
+name: Test isolated candidate synthetic configuration
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/autodeploy/probe_candidate.py'
+      - 'deploy/autodeploy/resume_candidate_probe.py'
+      - '.github/workflows/test-candidate-config.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'arena/492cd88a-sylvie'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Run adapter getMe without polling
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          TARGET: 'c790f6b0ebbef0a9f817875379c5ea94aed37b41'
+          RUN_ID: '51655736167'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^[a-f0-9]{40}$ && "$RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ && "$CLOUDFLARE_API_TOKEN" =~ ^[a-zA-Z0-9_-]{20,200}$ ]]
+          [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
+          [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/candidate-probe.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
+          unset VPS_SSH_KEY VPS_KNOWN_HOSTS
+          bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
+          endpoint="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain"
+          printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -q --silent --show-error --fail --max-time 20 --proto '=https' --config - --output "$scratch/subdomain.json" "$endpoint"
+          subdomain=$(python3 - "$scratch/subdomain.json" <<'PY'
+          import json, re, sys
+          body = json.load(open(sys.argv[1])); value = body['result']['subdomain']
+          if not body.get('success') or not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', value):
+              raise SystemExit('Invalid Worker subdomain')
+          print(value)
+          PY
+          )
+          unset CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
+          origin="https://hermes-telegram-relay.$subdomain.workers.dev"
+          script=$(base64 -w0 deploy/autodeploy/resume_candidate_probe.py)
+          status=0
+          timeout 800 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 -c 'import base64;exec(base64.b64decode(\"$script\"))' '$TARGET' '$RUN_ID' '$origin'" < deploy/autodeploy/probe_candidate.py > "$scratch/report" 2> "$scratch/error" || status=$?
+          report=''
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^launcher_exit=-?[0-9]{1,3}$ || "$line" =~ ^launcher_output=(yes|no)$ || "$line" =~ ^launcher_issue=(traceback|sync|permission|missing_module|no_space|lock|runtime_error|import_error|hermes|failed|error|killed|uv|python|refused)$ || "$line" =~ ^probe_home=(owner|borrowed)$ || "$line" =~ ^dependency_prepare=(started|success|failed|timeout)$ || "$line" =~ ^probe_missing=(telegram|ruamel|truststore|yaml|httpx|dotenv|pydantic|openai|other)$ || "$line" =~ ^probe_phase=(started|imports|config|transport|getme)$ || "$line" =~ ^probe_error=(ValueError|OSError|ImportError|ModuleNotFoundError|RuntimeError|NetworkError|TimedOut|InvalidToken|Forbidden|other)$ || "$line" =~ ^(candidate_synthetic_config|candidate_real_adapter_getme|borrowed_home_probe|original_gateway_still_active|probe_timed_out)=(success|yes)$ ]]; then
+              report+="${line},"
+            else
+              echo '::error::Unexpected output suppressed.'; exit 1
+            fi
+          done < "$scratch/report"
+          printf '::notice title=Isolated candidate adapter probe::%s\n' "$report"
+          [[ "$status" == 0 ]] || { echo '::error::Candidate probe failed; active service was not stopped.'; exit 1; }
+          grep -qx 'candidate_synthetic_config=success' "$scratch/report"
+          grep -qx 'candidate_real_adapter_getme=success' "$scratch/report"
+          grep -qx 'borrowed_home_probe=success' "$scratch/report"
+          grep -qx 'original_gateway_still_active=yes' "$scratch/report"

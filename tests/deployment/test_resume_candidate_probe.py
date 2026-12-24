@@ -39,7 +39,7 @@ class ResumeProbeTests(unittest.TestCase):
             def fake_run(args, **kwargs):
                 if args[0] == 'systemctl':
                     return subprocess.CompletedProcess(args, 0, b'', b'')
-                return subprocess.CompletedProcess(args, 0, b'private_secret\nprobe_phase=started\ncandidate_real_adapter_getme=success\n', b'')
+                return subprocess.CompletedProcess(args, 0, b'private_secret\nprobe_phase=started\ncandidate_synthetic_config=success\ncandidate_real_adapter_getme=success\n', b'')
             output = io.StringIO()
             fake_stdin = type('Input', (), {'buffer': io.BytesIO(b'new probe')})()
             argv = ['probe', target, runid, 'https://hermes-telegram-relay.example.workers.dev']
