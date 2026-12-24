@@ -137,6 +137,12 @@ def run_trial(root, run_id, phase):
             time.sleep(0.25)
         expected = b'restored\n' if phase == 'before' else b'manual_state_review\n'
         if not complete.exists() or complete.read_bytes() != expected or target.read_bytes() != b'old fixture\n':
+            # Only print fixed error categories emitted by our own fixture unit.
+            result = subprocess.run(['journalctl', '--user', '--no-pager', '-u', watchdog + '.service', '-o', 'cat'],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+            for line in result.stdout.splitlines():
+                if re.fullmatch(rb'sandbox_error=[a-z_]+', line):
+                    print('watchdog_' + line.decode('ascii'), flush=True)
             raise RuntimeError('watchdog did not restore')
         # Before replacement the old fixture is restarted; afterwards recovery
         # refuses to restart it against potentially migrated real-world state.
