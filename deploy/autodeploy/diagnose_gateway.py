@@ -8,6 +8,7 @@ arguments, file names, configuration and exception text never leave the VPS.
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -74,6 +75,13 @@ def main():
     changed = set(names.stdout.split('\0')) if names.returncode == 0 else None
     for key, path in known.items():
         print('modified_' + key + '=' + ('unknown' if changed is None else ('yes' if path in changed else 'no')))
+    try:
+        free = shutil.disk_usage(Path.home()).free
+        print('staging_disk_space=' + ('sufficient' if free >= 6 * 1024**3 else 'insufficient'))
+    except OSError:
+        print('staging_disk_space=unknown')
+    project_env = repo / 'hermes-agent/.env'
+    print('project_env_present=' + ('yes' if project_env.exists() else 'no'))
 
 
 if __name__ == '__main__':
