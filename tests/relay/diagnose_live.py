@@ -51,10 +51,16 @@ def main():
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(),
                                           urllib.request.HTTPSHandler(context=ssl.create_default_context()))
     bearer = {'Authorization': 'Bearer ' + secret}
+    curl_agent = {'User-Agent': 'curl/8.5.0', 'Accept': '*/*'}
+    ptb_agent = {'User-Agent': 'python-telegram-bot v22.8 (https://python-telegram-bot.org)', 'Accept': '*/*'}
     health_status, health = fetch(opener, origin + '/health')
+    health_curl, _ = fetch(opener, origin + '/health', curl_agent)
+    health_ptb, _ = fetch(opener, origin + '/health', ptb_agent)
     unauth_status, _ = fetch(opener, origin + '/ready')
     ready_status, ready = fetch(opener, origin + '/ready', bearer)
-    relay_status, relay = fetch(opener, origin + '/bot0%3Arelay/getMe', bearer)
+    ready_curl, _ = fetch(opener, origin + '/ready', {**bearer, **curl_agent})
+    ready_ptb, _ = fetch(opener, origin + '/ready', {**bearer, **ptb_agent})
+    relay_status, relay = fetch(opener, origin + '/bot0%3Arelay/getMe', {**bearer, **ptb_agent})
     direct_status, direct = fetch(opener, 'https://api.telegram.org/bot' + token + '/getMe')
     ready_description = (ready or {}).get('description')
     ready_reason = {'Telegram unavailable': 'upstream_rejected',
@@ -62,14 +68,17 @@ def main():
     relay_ok = bool(relay and relay.get('ok') is True)
     direct_ok = bool(direct and direct.get('ok') is True)
     health_ok = bool(health and health.get('ok') is True and health_status == 200)
-    for key, value in (
-        ('worker_health_http', health_status), ('unauthenticated_ready_http', unauth_status),
-        ('authenticated_ready_http', ready_status), ('authenticated_ready_reason', ready_reason),
-        ('relay_getme_http', relay_status), ('relay_getme_ok', 'yes' if relay_ok else 'no'),
+    results = (
+        ('worker_health_http', health_status), ('worker_health_curl_http', health_curl),
+        ('worker_health_ptb_http', health_ptb), ('unauthenticated_ready_http', unauth_status),
+        ('authenticated_ready_http', ready_status), ('authenticated_ready_curl_http', ready_curl),
+        ('authenticated_ready_ptb_http', ready_ptb), ('authenticated_ready_reason', ready_reason),
+        ('relay_getme_ptb_http', relay_status), ('relay_getme_ok', 'yes' if relay_ok else 'no'),
         ('direct_getme_http', direct_status), ('direct_getme_ok', 'yes' if direct_ok else 'no'),
-    ):
-        print(f'::notice title=Telegram diagnostic::{key}={value}')
-    if not (health_ok and unauth_status == 401 and ready_status == 200 and relay_ok and direct_ok):
+        ('proxy_environment', 'yes' if any(os.environ.get(k) for k in ('HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy')) else 'no'),
+    )
+    print('::notice title=Telegram diagnostic::' + ','.join(f'{key}={value}' for key, value in results))
+    if not (health_ok and health_ptb == 200 and unauth_status == 401 and ready_status == 200 and ready_ptb == 200 and relay_ok and direct_ok):
         raise SystemExit(1)
 
 
