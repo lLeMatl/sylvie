@@ -85,6 +85,6 @@ test('master diagnostics are authenticated and never disclose secret text', asyn
   assert.equal(reads, 0);
   const response = await handle(new Request(url, {headers: auth}), env);
   const text = await response.text();
-  assert.deepEqual(JSON.parse(text), {binding: 'present', size: 'large', placeholder: false, assignments: 1, recognized: 1, markers: 1, eqMarkers: 1, colonMarkers: 0, escapedNewlines: false, newlines: true, carriageReturns: false});
+  assert.deepEqual(JSON.parse(text), {binding: 'present', size: 'large', placeholder: false, assignments: 1, recognized: 1, markers: 1, eqMarkers: 1, colonMarkers: 0, spaceMarkers: 1, semicolonMarkers: 0, escapedNewlines: false, newlines: true, carriageReturns: false});
   assert.ok(!text.includes('private-fake'));
 });

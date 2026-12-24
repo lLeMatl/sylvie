@@ -48,7 +48,7 @@ jobs:
           npm run deploy > "$scratch/deploy" 2>&1 || { echo 'Deployment failed; details suppressed.' >&2; exit 1; }
           runprobe probe_master_diagnostics.py "$scratch/diagnostic" || { echo 'Master diagnostic failed.' >&2; exit 1; }
           output=$(cat "$scratch/diagnostic")
-          [[ "$output" =~ ^master_binding=(missing|invalid|unavailable)$ || "$output" =~ ^master_binding=present\ size=(empty|small|large)\ placeholder=(true|false)\ assignments=[0-9]+\ recognized=[0-9]+\ markers=[0-9]+\ eq=[0-9]+\ colon=[0-9]+\ escaped=(true|false)\ newlines=(true|false)\ carriage=(true|false)$ ]]
+          [[ "$output" =~ ^master_binding=(missing|invalid|unavailable)$ || "$output" =~ ^master_binding=present\ size=(empty|small|large)\ placeholder=(true|false)\ assignments=[0-9]+\ recognized=[0-9]+\ markers=[0-9]+\ eq=[0-9]+\ colon=[0-9]+\ space=[0-9]+\ semicolon=[0-9]+\ escaped=(true|false)\ newlines=(true|false)\ carriage=(true|false)$ ]]
           echo "::notice::$output"
           runprobe probe_from_vps.py "$scratch/after" || { echo 'Post-deploy relay verification failed.' >&2; exit 1; }
           grep -qx 'model_relay_authenticated=ok' "$scratch/after"
