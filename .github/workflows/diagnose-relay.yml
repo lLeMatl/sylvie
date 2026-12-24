@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   diagnose:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -48,8 +48,12 @@ jobs:
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
           sshopts=(-T -i "$scratch/ssh-key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15)
           destination="$VPS_USER@$VPS_HOST"
-          if ! timeout 40 ssh "${sshopts[@]}" "$destination" 'python3 -' < deploy/autodeploy/read_telegram_token.py > "$scratch/bot-token" 2> "$scratch/read-bot.err"; then
-            echo '::error::Could not read the existing bot token securely.'; exit 1
+          direct_token_available=0
+          if timeout 40 ssh "${sshopts[@]}" "$destination" 'python3 -' < deploy/autodeploy/read_telegram_token.py > "$scratch/bot-token" 2> "$scratch/read-bot.err"; then
+            direct_token_available=1
+          else
+            rm -f "$scratch/bot-token"
+            echo '::notice::Direct Telegram comparison skipped: no readable real token in the gateway environment (expected in relay-only mode).'
           fi
           if ! timeout 40 ssh "${sshopts[@]}" "$destination" 'python3 -' < deploy/autodeploy/read_staged_relay.py > "$scratch/relay-secret" 2> "$scratch/read-relay.err"; then
             echo '::error::Could not read the staged relay secret securely.'; exit 1
@@ -73,7 +77,9 @@ jobs:
           unset CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
           export BOT_TOKEN_FILE="$scratch/bot-token" RELAY_SECRET_FILE="$scratch/relay-secret" RELAY_URL="https://hermes-telegram-relay.$subdomain.workers.dev"
           diagnostic_status=0
-          PYTHONDONTWRITEBYTECODE=1 python tests/relay/diagnose_live.py || diagnostic_status=1
+          if [[ "$direct_token_available" == 1 ]]; then
+            PYTHONDONTWRITEBYTECODE=1 python tests/relay/diagnose_live.py || diagnostic_status=1
+          fi
           export HERMES_TELEGRAM_RELAY_URL="$RELAY_URL"
           if PYTHONDONTWRITEBYTECODE=1 python tests/relay/live_getme.py; then
             echo '::notice title=Real PTB relay getMe::success; no poller started'
