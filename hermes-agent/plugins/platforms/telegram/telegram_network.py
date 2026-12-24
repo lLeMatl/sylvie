@@ -114,6 +114,26 @@ def getupdates_keepalive_connections() -> int:
     return 0 if sys.platform == "win32" else 1
 
 
+def relay_settings() -> Optional[tuple[str, str]]:
+    """Opt-in relay origin and shared secret; never include the secret in an error or URL."""
+    from urllib.parse import urlsplit
+    origin = os.getenv("HERMES_TELEGRAM_RELAY_URL", "").strip().rstrip("/")
+    secret = os.getenv("HERMES_TELEGRAM_RELAY_SECRET", "").strip()
+    if not origin and not secret:
+        return None
+    try:
+        parts = urlsplit(origin)
+        port = parts.port
+    except ValueError:
+        raise ValueError("Invalid Telegram relay configuration") from None
+    if (parts.scheme != "https" or not parts.hostname or parts.username or parts.password
+            or parts.path or parts.query or parts.fragment or port not in (None, 443)
+            or not secret or len(secret) < 32 or not secret.isascii()
+            or any(c.isspace() for c in secret)):
+        raise ValueError("Invalid Telegram relay configuration")
+    return origin, secret
+
+
 def build_ptb_requests(request_cls, *, fallback_ips: list[str], proxy_url: Optional[str], verify=None) -> tuple:
     """The (general, getUpdates) ``request_cls`` (PTB ``HTTPXRequest``) pair the gateway adapter and
     the standalone sender both use. Each client is served by its own ``TelegramFallbackTransport``:
@@ -132,9 +152,12 @@ def build_ptb_requests(request_cls, *, fallback_ips: list[str], proxy_url: Optio
     there for the per-OS reason). httpx ignores client ``limits`` when a custom ``transport`` is
     supplied (#58790), so they go to the transport too."""
     from gateway.platforms._http_client_limits import platform_httpx_limits
+    relay = relay_settings()
     verify = platform_ssl_context() if verify is None else verify
+    if relay and verify is False:
+        raise ValueError("Telegram relay requires TLS verification")
     kwargs = ptb_request_kwargs()
-    ips = _cap_fallback_ips(fallback_ips) if not proxy_url else []
+    ips = _cap_fallback_ips(fallback_ips) if not proxy_url and not relay else []
     base = platform_httpx_limits()
     pool = updates = None
     if base is not None:
@@ -150,7 +173,7 @@ def build_ptb_requests(request_cls, *, fallback_ips: list[str], proxy_url: Optio
 
     def request(limits) -> object:
         limited = {"limits": limits} if limits is not None else {}
-        transport = TelegramFallbackTransport(ips, **transport_kwargs, **limited)
+        transport = TelegramFallbackTransport(ips, relay=relay, **transport_kwargs, **limited)
         # A proxied or direct client keeps PTB's own ``proxy=`` shape; the transport serves it as
         # the ``all://`` mount, which replaces the proxy mount httpx builds from that argument.
         # ``trust_env=False``: the proxy was already resolved above (env, NO_PROXY,
@@ -250,7 +273,8 @@ class TelegramFallbackTransport(httpx.AsyncBaseTransport):
     # See #63311.
     _POOL_LIMITS = httpx.Limits(max_connections=8, max_keepalive_connections=4)
 
-    def __init__(self, fallback_ips: Iterable[str], *, connect_budget: Optional[float] = None, **transport_kwargs):
+    def __init__(self, fallback_ips: Iterable[str], *, connect_budget: Optional[float] = None, relay=None, **transport_kwargs):
+        self._relay = relay
         # Seconds of CONNECT time one request's whole walk may spend; ``None`` leaves each path the
         # client's full per-request connect timeout.
         self._connect_budget = connect_budget
@@ -328,6 +352,15 @@ class TelegramFallbackTransport(httpx.AsyncBaseTransport):
         return remaining - remaining / paths_left if index == 0 and paths_left > 1 else remaining / paths_left
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if self._relay:
+            origin, secret = self._relay
+            expected = httpx.URL(origin)
+            if (request.url.scheme != "https" or request.url.host != expected.host
+                    or request.url.port != expected.port
+                    or not (request.url.path.startswith("/bot0:relay/")
+                            or request.url.path.startswith("/file/bot0:relay/"))):
+                raise httpx.RequestError("Telegram relay refused an unexpected destination")
+            request.headers["Authorization"] = f"Bearer {secret}"
         if request.url.host != _TELEGRAM_API_HOST or not self._fallback_ips:
             primary = await self._get_primary()
             try:
@@ -627,6 +660,9 @@ def bot_api_urls(extra: Optional[dict]) -> dict:
     (a reverse proxy's ``/telegram/``, ``…/bot``, PTB's ``{token}`` placeholder) is used as written.
     ``base_file_url`` defaults to ``base_url`` as before."""
     from urllib.parse import urlsplit
+
+    if relay := relay_settings():
+        return {"base_url": relay[0] + "/bot", "base_file_url": relay[0] + "/file/bot"}
 
     def norm(url, suffix):
         url = str(url).strip()

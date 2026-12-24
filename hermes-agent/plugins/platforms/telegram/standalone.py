@@ -129,8 +129,11 @@ def _telegram_bot(token, extra=None):
     from gateway.platforms.base import describe_proxy_error, resolve_proxy_url, safe_proxy_url_for_log
     proxy = None
     extra = extra or {}
-    from plugins.platforms.telegram.telegram_network import bot_api_urls
-    base_url = extra.get("base_url")
+    from plugins.platforms.telegram.telegram_network import bot_api_urls, relay_settings
+    relay = relay_settings()
+    if relay and token != "0:relay":
+        raise ValueError("Telegram relay requires the placeholder token 0:relay")
+    base_url = relay[0] if relay else extra.get("base_url")
     urls = bot_api_urls(extra)
     try:
         from telegram.request import HTTPXRequest
@@ -144,6 +147,8 @@ def _telegram_bot(token, extra=None):
                                                       verify=telegram_verify(extra, None))
         return Bot(token=token, request=request, get_updates_request=updates_request, **urls)
     except Exception as request_err:
+        if relay:
+            raise RuntimeError("Could not initialize authenticated Telegram relay") from None
         logger.warning("send_message: failed to build the Telegram request (%s), using PTB defaults",
                        describe_proxy_error(request_err, proxy) or _sanitize_error_text(request_err),
                        exc_info=describe_proxy_error(request_err, proxy) is None)
