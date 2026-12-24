@@ -32,10 +32,10 @@ jobs:
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known"
           opts=(-T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15)
           status=0
-          timeout 60 ssh "${opts[@]}" "$VPS_USER@$VPS_HOST" 'python3 -' < cloudflare/model-relay/probe_from_vps.py > "$scratch/output" 2> "$scratch/error" || status=1
+          timeout 180 ssh "${opts[@]}" "$VPS_USER@$VPS_HOST" 'python3 -' < cloudflare/model-relay/probe_providers.py > "$scratch/output" 2> "$scratch/error" || status=1
           while IFS= read -r line; do
-            if [[ "$line" =~ ^model_relay_(stage=(secret|health|auth)|health=ok|health_ms=[0-9]+|authenticated=ok|configured_models=[0-9]+|http=(400|401|403|404|429|500|502|503|504|other)|error=(URLError|TimeoutError|ValueError|FileNotFoundError|PermissionError|other)|probe=failed)$ ]]; then
-              echo "$line"
+            if [[ "$line" =~ ^(catalog_count=[0-9]+|catalog_http=(400|401|403|404|429|500|502|503|504|other)|provider_probe=(completed|failed|timeout)|provider_(crow|crow2|crow3|crow4|kitani|groq|infercom|ahura|gemini|mistral)=(not_configured)|provider_(crow|crow2|crow3|crow4|kitani|groq|infercom|ahura|gemini|mistral)_(stream|tool)=(pass|fail)(_c[0-9]+)?_ms[0-9]+|provider_(crow|crow2|crow3|crow4|kitani|groq|infercom|ahura|gemini|mistral)_(stream|tool)=(http(400|401|403|404|408|422|429|500|502|503|504|other)|error|not_json|not_stream))$ ]]; then
+              echo "::notice::$line"
             else
               echo 'Unexpected probe output suppressed.' >&2; exit 1
             fi
