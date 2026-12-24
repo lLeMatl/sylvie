@@ -266,6 +266,7 @@ def main():
                 ORDER BY coalesce(last_activity_at,started_at) DESC LIMIT 1''').fetchone()
             detail = None
             extra_sizes = {}
+            tool_categories = []
             if session:
                 columns = {row[1] for row in db.execute('PRAGMA table_info(messages)')}
                 for column in ('tool_calls', 'reasoning', 'reasoning_content', 'reasoning_details', 'api_content'):
@@ -274,6 +275,15 @@ def main():
                         result = db.execute('SELECT coalesce(sum(length(' + column + ')),0) FROM messages WHERE session_id=?',
                                             (session[0],)).fetchone()
                         extra_sizes[column] = max(0, int(result[0] or 0))
+                tool_categories = db.execute('''SELECT CASE
+                    WHEN lower(tool_name) IN ('terminal', 'execute_code', 'process') THEN 'execution'
+                    WHEN lower(tool_name) IN ('web_search', 'web_extract', 'browser_navigate', 'browser') THEN 'web'
+                    WHEN lower(tool_name) IN ('memory', 'session_search', 'sessions_list') THEN 'memory'
+                    WHEN lower(tool_name) IN ('read_file', 'write_file', 'patch', 'search_files') THEN 'files'
+                    WHEN lower(tool_name) IN ('delegate_task', 'delegate', 'subagent') THEN 'delegate'
+                    WHEN lower(tool_name) IN ('skill_view', 'skills_list') THEN 'skills'
+                    ELSE 'other' END AS category, count(*)
+                    FROM messages WHERE session_id=? AND role='tool' GROUP BY category''', (session[0],)).fetchall()
                 detail = db.execute('''SELECT count(*),
                     sum(CASE WHEN role='user' THEN 1 ELSE 0 END),
                     sum(CASE WHEN role='tool' THEN 1 ELSE 0 END),
@@ -289,6 +299,8 @@ def main():
             for key, value in zip(('session_rows','session_user_messages','session_tool_messages','session_user_chars',
                                    'session_assistant_chars','session_tool_chars'), detail):
                 print(key + '=' + str(max(0, int(value or 0))))
+        for category, count in tool_categories:
+            print('session_tool_' + category + '_count=' + str(count))
         print('turn_correlated_samples=' + str(len(matched)))
         if matched:
             print('turn_correlated_reply_avg_seconds=' + str(round(sum(item[0] for item in matched) / len(matched))))
