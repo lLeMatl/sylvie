@@ -16,7 +16,8 @@ class InspectTests(unittest.TestCase):
             for p in (home / '.hermes', bin_dir, workdir):
                 p.mkdir(parents=True)
             token = '123456:example_fake_token'
-            (home / '.hermes' / '.env').write_text('TELEGRAM_BOT_TOKEN=' + token + '\n')
+            chat_id = '314159265'
+            (home / '.hermes' / '.env').write_text('TELEGRAM_BOT_TOKEN=' + token + '\nTELEGRAM_HOME_CHANNEL=' + chat_id + '\nTELEGRAM_ALLOWED_USERS=' + chat_id + '\n')
             systemctl = bin_dir / 'systemctl'
             systemctl.write_text('''#!/usr/bin/env bash
 scope=system
@@ -63,7 +64,9 @@ esac
             self.assertIn('unit_user_0_candidate_0=' + str(executable), run.stdout)
             self.assertIn('gateway_process_0_cwd=' + str(workdir), run.stdout)
             self.assertIn('default_home_telegram_token=present', run.stdout)
+            self.assertIn('default_home_private_test_target=present', run.stdout)
             self.assertNotIn(token, run.stdout + run.stderr)
+            self.assertNotIn(chat_id, run.stdout + run.stderr)
             (home / '.hermes' / '.env').write_text('TELEGRAM_BOT_TOKEN=0:relay\n')
             run = subprocess.run(['bash', str(SCRIPT)], env=env, capture_output=True, text=True, check=True)
             self.assertIn('default_home_telegram_token=placeholder', run.stdout)
