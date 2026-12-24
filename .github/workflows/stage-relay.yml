@@ -1,0 +1,137 @@
+name: Stage Telegram relay without gateway cutover
+
+# A one-time, manual, fail-closed bootstrap. It never starts a poller or
+# modifies the live Hermes service or its .env file.
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type exactly stage-relay to configure the currently unconfigured Worker
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cloudflare/telegram-relay/package-lock.json
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Test local Worker and transport
+        run: |
+          set -euo pipefail
+          (cd cloudflare/telegram-relay && npm ci --ignore-scripts --no-audit --no-fund && npm test)
+          python -m pip install 'python-telegram-bot==22.8'
+          PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests/relay -v
+          PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests/deployment -v
+      - name: Stage secrets and verify real Telegram getMe
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CONFIRMATION" == stage-relay ]]
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ && "$CLOUDFLARE_API_TOKEN" =~ ^[a-zA-Z0-9_-]{20,200}$ ]]
+          [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
+          [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/relay-stage.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$scratch/ssh-key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
+          unset VPS_SSH_KEY VPS_KNOWN_HOSTS
+          bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
+          sshopts=(-T -i "$scratch/ssh-key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15)
+          destination="$VPS_USER@$VPS_HOST"
+
+          # Never overwrite existing Worker secrets: this staging procedure is
+          # safe only for the initially unconfigured Worker.
+          if ! (cd cloudflare/telegram-relay && npx wrangler secret list --format json) > "$scratch/worker-secrets.json" 2> "$scratch/wrangler-list.err"; then
+            echo '::error::Could not inspect Worker secret names; no secrets were changed.'; exit 1
+          fi
+          python3 - "$scratch/worker-secrets.json" <<'PY'
+          import json, sys
+          try:
+              data = json.load(open(sys.argv[1]))
+              if not isinstance(data, list) or any(item.get('name') in {'RELAY_SECRET', 'TELEGRAM_BOT_TOKEN'} for item in data):
+                  raise ValueError('already configured or invalid response')
+          except (OSError, TypeError, ValueError, AttributeError):
+              raise SystemExit('Worker is already configured or its secret list could not be verified; refusing to overwrite.')
+          PY
+          endpoint="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain"
+          if ! printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -q --silent --show-error --fail --max-time 20 --proto '=https' --config - --output "$scratch/subdomain.json" "$endpoint"; then
+            echo '::error::Could not determine the Worker origin.'; exit 1
+          fi
+          subdomain=$(python3 - "$scratch/subdomain.json" <<'PY'
+          import json, re, sys
+          try:
+              body = json.load(open(sys.argv[1]))
+              value = body['result']['subdomain']
+              if not body.get('success') or not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', value):
+                  raise ValueError('invalid')
+              print(value)
+          except (OSError, ValueError, KeyError, TypeError):
+              raise SystemExit('Worker origin could not be verified.')
+          PY
+          )
+          relay_url="https://hermes-telegram-relay.$subdomain.workers.dev"
+          curl -q --silent --show-error --fail --max-time 20 --proto '=https' "$relay_url/health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
+
+          # The existing token is streamed into a private runner file, never a
+          # command argument, environment variable, annotation or action log.
+          if ! timeout 40 ssh "${sshopts[@]}" "$destination" 'python3 -' < deploy/autodeploy/read_telegram_token.py > "$scratch/bot-token" 2> "$scratch/ssh-read.err"; then
+            echo '::error::Could not safely read the existing literal Telegram token; gateway unchanged.'; exit 1
+          fi
+          python3 - "$scratch/bot-token" <<'PY'
+          import re, sys
+          try:
+              value = open(sys.argv[1], 'rb').read(256)
+              if not re.fullmatch(rb'[0-9]+:[A-Za-z0-9_-]+', value) or value == b'0:relay':
+                  raise ValueError('invalid')
+          except (OSError, ValueError):
+              raise SystemExit('Existing Telegram token could not be validated; gateway unchanged.')
+          PY
+          python3 -c 'import secrets,sys; sys.stdout.write(secrets.token_urlsafe(48))' > "$scratch/relay-secret"
+          helper=$(base64 -w0 < deploy/autodeploy/save_staged_relay.py)
+          if ! timeout 40 ssh "${sshopts[@]}" "$destination" "python3 -c 'import base64;exec(base64.b64decode(\"$helper\"))'" < "$scratch/relay-secret" > "$scratch/ssh-save.out" 2> "$scratch/ssh-save.err"; then
+            echo '::error::Could not create a new private staged relay secret on the VPS; Worker unchanged.'; exit 1
+          fi
+          if ! (cd cloudflare/telegram-relay && npx wrangler secret put TELEGRAM_BOT_TOKEN < "$scratch/bot-token") > "$scratch/wrangler-token.out" 2>&1; then
+            echo '::error::Telegram token upload failed; staged VPS secret remains for manual recovery.'; exit 1
+          fi
+          if ! (cd cloudflare/telegram-relay && npx wrangler secret put RELAY_SECRET < "$scratch/relay-secret") > "$scratch/wrangler-relay.out" 2>&1; then
+            echo '::error::Relay secret upload failed; Worker may be partially configured. Do not blindly retry.'; exit 1
+          fi
+          unset CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+          unauthorized=$(curl -q --silent --show-error --max-time 20 --proto '=https' --output /dev/null --write-out '%{http_code}' "$relay_url/ready")
+          [[ "$unauthorized" == 401 ]] || { echo '::error::Unauthenticated relay request was not rejected.'; exit 1; }
+          # Feed the bearer header via stdin rather than an argument or log.
+          if ! { printf 'header = "Authorization: Bearer '; cat "$scratch/relay-secret"; printf '"\n'; } | curl -q --silent --show-error --fail --max-time 30 --proto '=https' --config - "$relay_url/ready" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'; then
+            echo '::error::Authenticated Worker-to-Telegram readiness failed; gateway unchanged.'; exit 1
+          fi
+          export HERMES_TELEGRAM_RELAY_URL="$relay_url" RELAY_SECRET_FILE="$scratch/relay-secret"
+          PYTHONDONTWRITEBYTECODE=1 python tests/relay/live_getme.py
+          echo '::notice title=Staged relay::Authenticated getMe and real PTB getMe succeeded. No polling, message delivery, gateway cutover or CI credential sync was performed.'
