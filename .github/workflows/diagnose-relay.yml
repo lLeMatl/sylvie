@@ -80,6 +80,17 @@ jobs:
           else
             echo '::error::Real PTB relay getMe failed.'; diagnostic_status=1
           fi
+          # getWebhookInfo is read-only: it neither starts a poller nor consumes updates.
+          if PYTHONDONTWRITEBYTECODE=1 python tests/relay/live_webhook_info.py > "$scratch/webhook-info" 2> "$scratch/webhook-error"; then
+            if [[ $(wc -l < "$scratch/webhook-info") == 2 ]] && grep -Eq '^webhook_configured=(yes|no)$' "$scratch/webhook-info" && grep -Eq '^pending_updates=(yes|no)$' "$scratch/webhook-info"; then
+              info=$(paste -sd, "$scratch/webhook-info")
+              printf '::notice title=Telegram delivery status::%s\n' "$info"
+            else
+              echo '::error::Unexpected delivery status was suppressed.'; diagnostic_status=1
+            fi
+          else
+            echo '::error::Telegram delivery status unavailable.'; diagnostic_status=1
+          fi
           if timeout 140 ssh "${sshopts[@]}" "$destination" "python3 - '$RELAY_URL'" < deploy/autodeploy/diagnose_vps_relay.py > "$scratch/vps-probe" 2> "$scratch/vps-probe.err"; then
             report=''
             count=0
