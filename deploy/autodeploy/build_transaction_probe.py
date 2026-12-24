@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix='hermes-relay-sandbox-', dir='/dev/shm')
     allowed = {b'sandbox_before_start_recovery=success', b'sandbox_after_start_fenced=success',
                b'original_gateway_still_active=yes', b'sandbox_transaction_probe=failed'}
     lines = result.stdout.splitlines()
-    if any(line not in allowed and not re.fullmatch(rb'(?:(?:controller|watchdog)_)?sandbox_error=[a-z_]+|(?:watchdog_(?:loadstate|activestate|result|execmainstatus|timer|wait)|fixture_active)=[a-z0-9-]{1,40}', line) for line in lines):
+    if any(line not in allowed and not re.fullmatch(rb'(?:(?:controller|watchdog)_)?sandbox_error=[a-z_]+|(?:watchdog_(?:loadstate|activestate|result|execmainstatus|timer|wait|command)|fixture_active)=[a-z0-9-]{1,40}', line) for line in lines):
         print('sandbox_transaction_probe=failed')
         raise SystemExit(1)
     for line in lines:

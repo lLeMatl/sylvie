@@ -148,8 +148,12 @@ def run_trial(root, run_id, phase):
             if pid.isdigit() and int(pid) > 0:
                 try:
                     wait = (Path('/proc') / pid.decode('ascii') / 'wchan').read_text().strip()
-                    kind = 'lock' if 'lock' in wait else 'poll' if 'poll' in wait else 'wait' if 'wait' in wait else 'other'
+                    kind = ('lock' if 'lock' in wait else 'poll' if 'poll' in wait else
+                            'sleep' if 'sleep' in wait else 'wait' if 'wait' in wait else 'running' if wait == '0' else 'other')
                     print('watchdog_wait=' + kind, flush=True)
+                    argv = (Path('/proc') / pid.decode('ascii') / 'cmdline').read_bytes().split(b'\0')
+                    kind = 'recovery' if b'recover' in argv else 'controller' if b'controller' in argv else 'other'
+                    print('watchdog_command=' + kind, flush=True)
                 except OSError:
                     print('watchdog_wait=unknown', flush=True)
             print('fixture_active=' + ('yes' if active(unit) else 'no'), flush=True)
