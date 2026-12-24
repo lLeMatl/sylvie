@@ -101,6 +101,24 @@ export async function handle(request, env, upstreamFetch = fetch) {
   if (url.pathname === '/health' && !url.search && request.method === 'GET') return json(200, { ok: true });
   if (!await authorized(request.headers.get('authorization'), env.MODEL_RELAY_SECRET)) return fail(401, 'Unauthorized');
   if (url.search) return fail(404, 'Not found');
+  // Authenticated, content-free diagnostics for the staged master binding.
+  if (url.pathname === '/v1/master-diagnostics' && request.method === 'GET') {
+    if (typeof env.MASTER_ENV?.get !== 'function') return json(200, { binding: 'missing' });
+    try {
+      const text = await env.MASTER_ENV.get();
+      if (typeof text !== 'string') return json(200, { binding: 'invalid' });
+      const lines = text.split(/\r?\n/);
+      const named = lines.filter(line => /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=/.test(line)).length;
+      const recognized = lines.filter(line => {
+        const match = line.match(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/);
+        return match && PROVIDER_KEYS.has(match[1]);
+      }).length;
+      const markers = [...PROVIDER_KEYS].filter(name => text.includes(name)).length;
+      return json(200, { binding: 'present', size: text.length === 0 ? 'empty' : text.length < 100 ? 'small' : 'large',
+        placeholder: text === '# Paste the master configuration into this secret.',
+        assignments: Math.min(named, 999), recognized: Math.min(recognized, 999), markers });
+    } catch { return json(200, { binding: 'unavailable' }); }
+  }
   let keys;
   try { keys = await providerKeys(env); } catch { return fail(503, 'Provider secrets unavailable'); }
   if (url.pathname === '/v1/models' && request.method === 'GET') {

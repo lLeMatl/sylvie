@@ -75,3 +75,16 @@ test('individual secret overrides bundled value and store errors fail closed', a
   assert.equal(failed.status, 503);
   assert.ok(!(await failed.text()).includes('do not leak'));
 });
+
+test('master diagnostics are authenticated and never disclose secret text', async () => {
+  const value = 'GROQ_API_KEY=private-fake\n' + 'other '.repeat(20);
+  let reads = 0;
+  const env = { MODEL_RELAY_SECRET: secret, MASTER_ENV: { get: async () => { reads++; return value; } } };
+  const url = 'https://relay.example/v1/master-diagnostics';
+  assert.equal((await handle(new Request(url), env)).status, 401);
+  assert.equal(reads, 0);
+  const response = await handle(new Request(url, {headers: auth}), env);
+  const text = await response.text();
+  assert.deepEqual(JSON.parse(text), {binding: 'present', size: 'large', placeholder: false, assignments: 1, recognized: 1, markers: 1});
+  assert.ok(!text.includes('private-fake'));
+});
