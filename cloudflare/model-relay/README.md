@@ -35,9 +35,12 @@ stored as `MODEL_RELAY_SECRET` on that Worker and in the private VPS file
 `~/.config/hermes-model-relay/client-secret`. No provider keys have been
 installed. [Run 51685533196](https://github.com/lLeMatl/sylvie/actions/runs/51685533196)
 confirmed health and authenticated `/v1/models` from the VPS; the configured
-model count was zero. The VPS diagnostic uses a specific user agent, so it does
-not prove the Hermes SDK's request behavior. The live gateway model route has
-not been changed. Do not reuse the client secret for the Telegram Worker.
+model count was zero. Master-secret support was deployed and the existing
+client secret and VPS connectivity rechecked in [run 51687885830](https://github.com/lLeMatl/sylvie/actions/runs/51687885830).
+No master secret was created or bound in that run. The VPS diagnostic uses a
+specific user agent, so it does not prove the Hermes SDK's request behavior. The
+live gateway model route has not been changed. Do not reuse the client secret
+for the Telegram Worker.
 
 ## Pasting a single master configuration
 
