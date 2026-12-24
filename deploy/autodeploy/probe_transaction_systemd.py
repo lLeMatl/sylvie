@@ -143,6 +143,16 @@ def run_trial(root, run_id, phase):
                 if re.fullmatch(rb'[a-z0-9-]{1,40}', prop):
                     print('watchdog_' + field.lower() + '=' + prop.decode('ascii'), flush=True)
             print('watchdog_timer=' + ('active' if active(watchdog + '.timer') else 'inactive'), flush=True)
+            pid = subprocess.run(['systemctl', '--user', 'show', watchdog + '.service', '-p', 'MainPID', '--value'],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout.strip()
+            if pid.isdigit() and int(pid) > 0:
+                try:
+                    wait = (Path('/proc') / pid.decode('ascii') / 'wchan').read_text().strip()
+                    kind = 'lock' if 'lock' in wait else 'poll' if 'poll' in wait else 'wait' if 'wait' in wait else 'other'
+                    print('watchdog_wait=' + kind, flush=True)
+                except OSError:
+                    print('watchdog_wait=unknown', flush=True)
+            print('fixture_active=' + ('yes' if active(unit) else 'no'), flush=True)
             # Only print fixed error categories emitted by our own fixture unit.
             result = subprocess.run(['journalctl', '--user', '--no-pager', '-u', watchdog + '.service', '-o', 'cat'],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
