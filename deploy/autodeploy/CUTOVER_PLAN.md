@@ -12,8 +12,10 @@ not been cut over. Do not run the legacy `deploy.sh` on this VPS.
 * The active user's systemd manager supports a no-op transient service and a
   scheduled/cancelled timer. No rollback has been exercised.
 * `pre-cutover-51664994530.zip` is a private, **unencrypted** full local backup
-  whose ZIP entries and required config/state entries were checked. A real
-  restore has not been tested. Later changes are not in this backup.
+  whose ZIP entries and required config/state entries were checked. Its archived
+  state database was extracted to a disposable directory and passed SQLite
+  `quick_check` ([run](https://github.com/lLeMatl/sylvie/actions/runs/51665573524)).
+  A real Hermes restore has not been tested. Later changes are not in this backup.
 * The main checkout on the VPS has a local tracked change. Its path and data
   are intentionally not disclosed here, and must be preserved. The production
   gateway is currently one user service; no second poller was started.
@@ -28,7 +30,10 @@ not been cut over. Do not run the legacy `deploy.sh` on this VPS.
    revive a gateway, so merely changing `HERMES_HOME` is **not** enough to prove
    isolation. Take and verify a fresh backup immediately before transition.
 3. Implement and test a durable, exclusive transaction with ownership and
-   symlink checks. Its independent watchdog must recover from SSH/runner loss;
+   symlink checks. `transaction_files.py` and `transaction_control.py` are
+   unit-tested prototypes only: the latter uses fake service/watchdog adapters,
+   with no real systemd integration or active deployment entrypoint. Its
+   eventual independent watchdog must recover from SSH/runner loss;
    a passing no-op timer test alone does not prove this. Keep private backups
    of every file to be changed and never overwrite unrelated local changes.
 4. Stop the existing gateway and prove its poller has exited before starting

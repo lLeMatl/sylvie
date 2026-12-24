@@ -1,10 +1,12 @@
 name: Check backed-up SQLite without restoring
 
 on:
-  pull_request:
-    paths:
-      - 'deploy/autodeploy/check_backup_sqlite.py'
-      - '.github/workflows/test-backup-sqlite.yml'
+  workflow_dispatch:
+    inputs:
+      backup_run:
+        description: Run ID that created the private backup
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -15,7 +17,7 @@ concurrency:
 
 jobs:
   backup:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'arena/492cd88a-sylvie'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 26
     steps:
@@ -26,7 +28,7 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-          RUN_ID: '51664994530'
+          RUN_ID: ${{ inputs.backup_run }}
         shell: bash
         run: |
           set -euo pipefail
