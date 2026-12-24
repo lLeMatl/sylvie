@@ -29,10 +29,21 @@ def secret_from_file():
 async def run():
     print('probe_phase=started', flush=True)
     root = Path(__file__).resolve().parent
-    os.environ['HERMES_TELEGRAM_RELAY_SECRET'] = secret_from_file()
-    # Exercise the gateway's real config validation with a synthetic isolated
-    # home; never read or alter the production .env or config.yaml.
-    os.environ['TELEGRAM_BOT_TOKEN'] = '0:relay'
+    expected_secret = secret_from_file()
+    copied = os.environ.get('PROBE_COPIED_CONFIG') == '1'
+    if copied:
+        # Inputs are private throwaway copies, not the live home. Explicitly
+        # disable external secret providers and never start an application.
+        from hermes_cli.env_loader import load_hermes_dotenv
+        load_hermes_dotenv(hermes_home=os.environ['HERMES_HOME'],
+                           project_env=os.environ['COPIED_PROJECT_ENV'], load_external_secrets=False)
+        if (os.environ.get('TELEGRAM_BOT_TOKEN') != '0:relay'
+                or os.environ.get('HERMES_TELEGRAM_RELAY_SECRET') != expected_secret
+                or os.environ.get('HERMES_TELEGRAM_RELAY_URL') != os.environ['PROBE_EXPECTED_ORIGIN']):
+            raise ValueError('Copied environment did not resolve as expected')
+    else:
+        os.environ['HERMES_TELEGRAM_RELAY_SECRET'] = expected_secret
+        os.environ['TELEGRAM_BOT_TOKEN'] = '0:relay'
     print('probe_phase=imports', flush=True)
     from gateway.config import Platform, load_gateway_config
     from plugins.platforms.telegram import adapter as adapter_module
@@ -47,7 +58,7 @@ async def run():
     telegram_config = config.platforms.get(Platform.TELEGRAM)
     if telegram_config is None or not telegram_config.enabled or telegram_config.token != '0:relay':
         raise ValueError('Synthetic Telegram configuration was not enabled')
-    print('candidate_synthetic_config=success', flush=True)
+    print('candidate_' + ('copied' if copied else 'synthetic') + '_config=success', flush=True)
     print('probe_phase=transport', flush=True)
     adapter = adapter_module.TelegramAdapter(telegram_config)
     general, updates = await adapter._build_ptb_requests()
