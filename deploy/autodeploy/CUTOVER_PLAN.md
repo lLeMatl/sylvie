@@ -10,12 +10,23 @@ not been cut over. Do not run the legacy `deploy.sh` on this VPS.
   starting polling. The probe deliberately omitted external secret providers
   and user plugins; it is not equivalent to production gateway startup.
 * The active user's systemd manager supports a no-op transient service and a
-  scheduled/cancelled timer. No rollback has been exercised.
+  scheduled/cancelled timer. A subsequent synthetic-service watchdog probe
+  restored a fake file before replacement in some runs, but recovery was not
+  reliable: systemctl calls remained pending during the probe. For example,
+  [run 51669515601](https://github.com/lLeMatl/sylvie/actions/runs/51669515601)
+  failed with its synthetic service inactive while the watchdog was waiting to
+  restart it. This does not establish a production rollback; do not cut over
+  on the strength of this probe. The real gateway was subsequently checked
+  [active](https://github.com/lLeMatl/sylvie/actions/runs/51669756693).
 * `pre-cutover-51664994530.zip` is a private, **unencrypted** full local backup
   whose ZIP entries and required config/state entries were checked. Its archived
   state database was extracted to a disposable directory and passed SQLite
   `quick_check` ([run](https://github.com/lLeMatl/sylvie/actions/runs/51665573524)).
-  A real Hermes restore has not been tested. Later changes are not in this backup.
+  A newer private unencrypted backup was created in
+  [run 51666741986](https://github.com/lLeMatl/sylvie/actions/runs/51666741986),
+  and its archived SQLite passed the same check in
+  [run 51666874238](https://github.com/lLeMatl/sylvie/actions/runs/51666874238).
+  A real Hermes restore has not been tested. Later changes are not in either backup.
 * The main checkout on the VPS has a local tracked change. Its path and data
   are intentionally not disclosed here, and must be preserved. The production
   gateway is currently one user service; no second poller was started.

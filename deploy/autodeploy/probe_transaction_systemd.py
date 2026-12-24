@@ -4,6 +4,8 @@
 Runs on the VPS as its current user. It cannot edit the real gateway or its
 state: only dynamically named, disposable test units and files are targeted.
 No Telegram or external network connection is made. This is not a deployment.
+Observed recovery has been intermittent on the target VPS; this probe and the
+underlying control prototype are not evidence of a reliable rollback.
 """
 import faulthandler
 import os
@@ -112,6 +114,7 @@ def prepare_fixture(root, run_id, phase):
            '--property=Type=simple', '--property=Restart=no', sys.executable, '-c', 'import time; time.sleep(300)'):
         raise RuntimeError('fixture failed')
     if not active(unit):
+        cmd('systemctl', '--user', 'stop', unit)
         raise RuntimeError('fixture inactive')
     return directory, tx, target, unit, watchdog
 
