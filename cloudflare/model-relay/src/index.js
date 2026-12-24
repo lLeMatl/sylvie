@@ -114,9 +114,12 @@ export async function handle(request, env, upstreamFetch = fetch) {
         return match && PROVIDER_KEYS.has(match[1]);
       }).length;
       const markers = [...PROVIDER_KEYS].filter(name => text.includes(name)).length;
+      const eqMarkers = [...PROVIDER_KEYS].filter(name => new RegExp(`\\b${name}\\s*=`).test(text)).length;
+      const colonMarkers = [...PROVIDER_KEYS].filter(name => new RegExp(`\\b${name}["']?\\s*:`).test(text)).length;
       return json(200, { binding: 'present', size: text.length === 0 ? 'empty' : text.length < 100 ? 'small' : 'large',
         placeholder: text === '# Paste the master configuration into this secret.',
-        assignments: Math.min(named, 999), recognized: Math.min(recognized, 999), markers });
+        assignments: Math.min(named, 999), recognized: Math.min(recognized, 999), markers,
+        eqMarkers, colonMarkers, escapedNewlines: text.includes('\\n'), newlines: text.includes('\n'), carriageReturns: text.includes('\r') });
     } catch { return json(200, { binding: 'unavailable' }); }
   }
   let keys;

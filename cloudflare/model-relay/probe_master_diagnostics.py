@@ -39,10 +39,16 @@ def main():
     size = data.get('size')
     placeholder = data.get('placeholder')
     assignments, recognized, markers = (data.get(x) for x in ('assignments', 'recognized', 'markers'))
-    if size not in ('empty', 'small', 'large') or not isinstance(placeholder, bool) or not all(type(x) is int and 0 <= x <= 999 for x in (assignments, recognized, markers)):
+    eq, colon = data.get('eqMarkers'), data.get('colonMarkers')
+    escaped, newlines, carriage = (data.get(x) for x in ('escapedNewlines', 'newlines', 'carriageReturns'))
+    if (size not in ('empty', 'small', 'large') or not isinstance(placeholder, bool)
+            or not all(type(x) is int and 0 <= x <= 999 for x in (assignments, recognized, markers, eq, colon))
+            or not all(type(x) is bool for x in (escaped, newlines, carriage))):
         raise ValueError('Invalid diagnostics')
     print('master_binding=present size=' + size + ' placeholder=' + str(placeholder).lower() +
-          ' assignments=' + str(assignments) + ' recognized=' + str(recognized) + ' markers=' + str(markers))
+          ' assignments=' + str(assignments) + ' recognized=' + str(recognized) + ' markers=' + str(markers) +
+          ' eq=' + str(eq) + ' colon=' + str(colon) + ' escaped=' + str(escaped).lower() +
+          ' newlines=' + str(newlines).lower() + ' carriage=' + str(carriage).lower())
 
 
 if __name__ == '__main__':
