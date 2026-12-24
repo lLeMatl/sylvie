@@ -74,3 +74,61 @@ try:
 except (OSError, UnicodeError):
     print('default_home_telegram_token=unknown')
 PY
+# Inspect only sanitized systemd unit names and process working directories;
+# never print process command lines, environment variables, or unit contents.
+/usr/bin/python3 - <<'PY'
+import os, re, subprocess
+from pathlib import Path
+
+safe = re.compile(r'^[A-Za-z0-9_./@-]{1,512}$')
+unit_pattern = re.compile(r'^[A-Za-z0-9_.@-]{1,150}\.service$')
+env = os.environ.copy()
+runtime = f'/run/user/{os.getuid()}'
+if os.path.exists(runtime + '/bus'):
+    env.setdefault('XDG_RUNTIME_DIR', runtime)
+    env.setdefault('DBUS_SESSION_BUS_ADDRESS', 'unix:path=' + runtime + '/bus')
+
+def systemctl(scope, *args):
+    command = ['systemctl'] + (['--user'] if scope == 'user' else []) + list(args)
+    try:
+        return subprocess.run(command, env=env, capture_output=True, text=True, timeout=12)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+for scope in ('system', 'user'):
+    listing = systemctl(scope, 'list-unit-files', '--type=service', '--no-legend', '--no-pager')
+    if listing is None or listing.returncode != 0:
+        print('unit_' + scope + '_count=unknown')
+        continue
+    names = sorted({line.split()[0] for line in listing.stdout.splitlines() if line.split()
+                    and unit_pattern.fullmatch(line.split()[0])
+                    and re.search(r'hermes|gateway', line.split()[0], re.I)})[:12]
+    print(f'unit_{scope}_count={len(names)}')
+    for i, name in enumerate(names):
+        print(f'unit_{scope}_{i}={name}')
+        active = systemctl(scope, 'is-active', '--quiet', name)
+        is_active = active is not None and active.returncode == 0
+        print(f'unit_{scope}_{i}_active=' + ('yes' if is_active else 'no'))
+        if is_active:
+            wd = systemctl(scope, 'show', name, '-p', 'WorkingDirectory', '--value')
+            value = wd.stdout.strip() if wd and wd.returncode == 0 else ''
+            print(f'unit_{scope}_{i}_workdir=' + (value if safe.fullmatch(value) else 'unavailable'))
+
+processes = []
+for proc in Path('/proc').iterdir():
+    if not proc.name.isdigit():
+        continue
+    try:
+        if proc.stat().st_uid != os.getuid():
+            continue
+        cmd = (proc / 'cmdline').read_bytes()[:65536].lower()
+        if b'hermes' not in cmd or b'gateway' not in cmd:
+            continue
+        cwd = os.readlink(proc / 'cwd')
+        processes.append(cwd if safe.fullmatch(cwd) else 'unavailable')
+    except (OSError, PermissionError):
+        continue
+print('gateway_process_count=' + str(len(processes)))
+for i, cwd in enumerate(processes[:12]):
+    print(f'gateway_process_{i}_cwd={cwd}')
+PY

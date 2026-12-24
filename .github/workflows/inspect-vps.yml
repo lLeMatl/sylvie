@@ -67,10 +67,50 @@ jobs:
           grep -Eq '^hermes_gateway_active=(yes|no)$' "$RUNNER_TEMP/vps-report"
           grep -Eq '^default_home_telegram_token=(unknown|absent|placeholder|present)$' "$RUNNER_TEMP/vps-report"
           while IFS= read -r line; do
-            if [[ "$line" =~ ^(hermes_vps|hermes_gateway)_(active|user|working_directory|repository|head|branch|expected_origin|checkout_clean|git_repository)=[a-zA-Z0-9_./-]+$ || "$line" =~ ^default_home_telegram_token=(unknown|absent|placeholder|present)$ ]]; then
+            if [[ "$line" =~ ^(hermes_vps|hermes_gateway)_(active|user|working_directory|repository|head|branch|expected_origin|checkout_clean|git_repository)=[a-zA-Z0-9_./-]+$ || "$line" =~ ^default_home_telegram_token=(unknown|absent|placeholder|present)$ || "$line" =~ ^unit_(system|user)_count=([0-9]+|unknown)$ || "$line" =~ ^unit_(system|user)_[0-9]+(_active|_workdir)?=[a-zA-Z0-9_./@-]+$ || "$line" =~ ^gateway_process_count=[0-9]+$ || "$line" =~ ^gateway_process_[0-9]+_cwd=[a-zA-Z0-9_./-]+$ ]]; then
               printf '::notice title=VPS inspection::%s\n' "$line"
             else
               echo '::error::Unexpected inspection output was suppressed.'
               exit 1
             fi
           done < "$RUNNER_TEMP/vps-report"
+
+  worker-health:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Discover and check the Worker origin
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ || ! "$CLOUDFLARE_API_TOKEN" =~ ^[A-Za-z0-9_-]{20,200}$ ]]; then
+            echo '::warning::Cloudflare credentials unavailable for Worker health check.'; exit 0
+          fi
+          endpoint="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain"
+          if ! printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -q --silent --show-error --fail --max-time 20 --proto '=https' --config - --output "$RUNNER_TEMP/subdomain.json" "$endpoint"; then
+            echo '::warning::Could not discover the Worker origin with the configured Cloudflare permissions.'; exit 0
+          fi
+          if ! subdomain=$(python3 - "$RUNNER_TEMP/subdomain.json" <<'PY'
+          import json, re, sys
+          try:
+              body = json.load(open(sys.argv[1]))
+              subdomain = body['result']['subdomain']
+              if not body.get('success') or not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', subdomain):
+                  raise ValueError('invalid subdomain')
+              print(subdomain)
+          except (OSError, ValueError, KeyError, TypeError):
+              raise SystemExit(1)
+          PY
+          ); then
+            echo '::warning::Cloudflare returned no usable workers.dev subdomain.'; exit 0
+          fi
+          url="https://hermes-telegram-relay.$subdomain.workers.dev"
+          printf '::notice title=Worker origin::%s\n' "$url"
+          if curl -q --silent --show-error --fail --max-time 20 --proto '=https' "$url/health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'; then
+            echo '::notice title=Worker health::OK; Telegram readiness was not checked.'
+          else
+            echo '::warning::Worker origin did not pass the health check.'
+          fi
