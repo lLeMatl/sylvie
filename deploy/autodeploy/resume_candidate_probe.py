@@ -97,11 +97,15 @@ def main():
         if code or b'candidate_real_adapter_getme=success' not in lines:
             # No stderr is forwarded. Emit fixed categories only, including
             # failures before the probe's own Python module is entered.
+            print('launcher_exit=' + str(code))
+            print('launcher_output=' + ('yes' if output or stderr else 'no'))
             combined = (output + b'\n' + stderr).lower()
             patterns = {'traceback': b'traceback (most recent call last)', 'sync': b'dependency sync',
                         'permission': b'permissionerror', 'missing_module': b'no module named',
                         'no_space': b'no space left on device', 'lock': b'update is still running',
-                        'runtime_error': b'runtimeerror', 'import_error': b'importerror'}
+                        'runtime_error': b'runtimeerror', 'import_error': b'importerror',
+                        'hermes': b'hermes:', 'failed': b'failed', 'error': b'error', 'killed': b'killed',
+                        'uv': b'uv ', 'python': b'python', 'refused': b'refus'}
             for name, pattern in patterns.items():
                 if pattern in combined:
                     print('launcher_issue=' + name)
