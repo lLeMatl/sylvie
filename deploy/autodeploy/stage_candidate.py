@@ -139,6 +139,12 @@ def main():
         launcher = candidate / 'hermes-agent/.hermes/bin/hermes'
         if not launcher.is_file() or not os.access(launcher, os.X_OK):
             raise ValueError('Candidate launcher missing')
+        # Messaging platforms are lazy extras and are not in the default
+        # Hermes [all] closure. Install the locked Telegram extra here, in
+        # the candidate's private dependency store, before importing adapter.
+        print('stage_step=telegram_dependency', flush=True)
+        execute([str(launcher), '--run-module', 'pm.cli', 'install', '--extra', 'telegram'],
+                env=runtime_env, cwd=candidate / 'hermes-agent', timeout=600, output=log)
         # The candidate's own isolated installation home already contains the
         # selected dependency generation. Production-home borrowing is a
         # separate compatibility check, not assumed by this preflight.
