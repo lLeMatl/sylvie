@@ -73,11 +73,35 @@ try:
         print('default_home_telegram_token=' + result)
 except (OSError, UnicodeError):
     print('default_home_telegram_token=unknown')
+
+# Report only whether there is an unambiguous positive private-chat target;
+# never print or transmit the chat ID in this discovery step.
+try:
+    if p.stat().st_size > 2_000_000:
+        raise ValueError('environment too large')
+    values = {}
+    for line in p.read_text(encoding='utf-8').splitlines():
+        match = __import__('re').match(r'^\s*(?:export\s+)?(TELEGRAM_HOME_CHANNEL|TELEGRAM_ALLOWED_USERS)\s*=\s*(.*?)\s*$', line)
+        if match:
+            value = match.group(2).strip().strip('\"\'')
+            values.setdefault(match.group(1), []).append(value)
+    home = values.get('TELEGRAM_HOME_CHANNEL', [])
+    allowed = values.get('TELEGRAM_ALLOWED_USERS', [])
+    ids = {x.strip() for x in allowed[0].split(',') if x.strip().isdigit() and int(x.strip()) > 0} if len(allowed) == 1 else set()
+    if len(home) == 1 and home[0].isdigit() and home[0] in ids:
+        target = 'present'
+    elif not home and len(ids) == 1:
+        target = 'present'
+    else:
+        target = 'absent'
+    print('default_home_private_test_target=' + target)
+except (OSError, UnicodeError, ValueError):
+    print('default_home_private_test_target=unknown')
 PY
 # Inspect only sanitized systemd unit names and process working directories;
 # never print process command lines, environment variables, or unit contents.
 /usr/bin/python3 - <<'PY'
-import os, re, subprocess
+import os, re, shlex, subprocess
 from pathlib import Path
 
 safe = re.compile(r'^[A-Za-z0-9_./@-]{1,512}$')
@@ -132,6 +156,15 @@ for scope in ('system', 'user'):
             print(f'unit_{scope}_{i}_module_gateway=' + ('yes' if 'gateway.run' in args else 'no'))
             start = systemctl(scope, 'show', name, '-p', 'ExecStart', '--value')
             raw_start = start.stdout if start and start.returncode == 0 else ''
+            match = re.search(r'argv\[\]=(.*?)\s*;', raw_start)
+            try:
+                start_args = shlex.split(match.group(1)) if match else []
+            except ValueError:
+                start_args = []
+            supported_start = (len(start_args) == 3 and start_args[1:] == ['gateway', 'run']
+                               and start_args[0].startswith(str(Path.home()) + '/')
+                               and Path(start_args[0]).is_file())
+            print(f'unit_{scope}_{i}_start_supported=' + ('yes' if supported_start else 'no'))
             # Extract only paths of actual Hermes/gateway executables under the
             # user's home; command lines and environment values are never printed.
             possible = args + re.findall(r'(?<![A-Za-z0-9_./-])(/[A-Za-z0-9_./-]+)', raw_start)
@@ -163,6 +196,25 @@ for scope in ('system', 'user'):
                     except (OSError, subprocess.TimeoutExpired):
                         valid = False
                     print(f'unit_{scope}_{i}_repo_{j}_expected_origin=' + ('yes' if valid else 'no'))
+                    try:
+                        def git(*args):
+                            return subprocess.run(['git', '-C', root, *args], env=env, capture_output=True, text=True, timeout=10)
+                        head = git('rev-parse', 'HEAD')
+                        value = head.stdout.strip() if head.returncode == 0 else ''
+                        print(f'unit_{scope}_{i}_repo_{j}_head=' + (value if re.fullmatch(r'[a-f0-9]{40}', value) else 'unavailable'))
+                        branch = git('symbolic-ref', '--quiet', '--short', 'HEAD')
+                        print(f'unit_{scope}_{i}_repo_{j}_main=' + ('yes' if branch.returncode == 0 and branch.stdout.strip() == 'main' else 'no'))
+                        status = git('status', '--porcelain', '--untracked-files=all')
+                        cleanliness = 'unknown' if status.returncode else ('yes' if not status.stdout else 'no')
+                        print(f'unit_{scope}_{i}_repo_{j}_clean=' + cleanliness)
+                        try:
+                            relative = Path(path).relative_to(root)
+                            layout = str(relative) == 'hermes-agent/.hermes/bin/hermes'
+                        except ValueError:
+                            layout = False
+                        print(f'unit_{scope}_{i}_repo_{j}_launcher_layout=' + ('yes' if layout else 'no'))
+                    except (OSError, subprocess.TimeoutExpired):
+                        print(f'unit_{scope}_{i}_repo_{j}_status=unknown')
 
 processes = []
 for proc in Path('/proc').iterdir():

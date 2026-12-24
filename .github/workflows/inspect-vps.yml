@@ -68,7 +68,7 @@ jobs:
           grep -Eq '^default_home_telegram_token=(unknown|absent|placeholder|present)$' "$RUNNER_TEMP/vps-report"
           report=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^(hermes_vps|hermes_gateway)_(active|user|working_directory|repository|head|branch|expected_origin|checkout_clean|git_repository)=[a-zA-Z0-9_./-]+$ || "$line" =~ ^default_home_telegram_token=(unknown|absent|placeholder|present)$ || "$line" =~ ^unit_(system|user)_count=([0-9]+|unknown)$ || "$line" =~ ^unit_(system|user)_[0-9]+(_active|_workdir|_fragment|_main_exe|_module_gateway|_candidate_count|_candidate_[0-9]+|_resolved_[0-9]+|_repo_[0-9]+(_expected_origin)?)?=[a-zA-Z0-9_./@-]+$ || "$line" =~ ^gateway_process_count=[0-9]+$ || "$line" =~ ^gateway_process_[0-9]+_cwd=[a-zA-Z0-9_./-]+$ ]]; then
+            if [[ "$line" =~ ^(hermes_vps|hermes_gateway)_(active|user|working_directory|repository|head|branch|expected_origin|checkout_clean|git_repository)=[a-zA-Z0-9_./-]+$ || "$line" =~ ^default_home_telegram_token=(unknown|absent|placeholder|present)$ || "$line" =~ ^default_home_private_test_target=(unknown|absent|present)$ || "$line" =~ ^unit_(system|user)_count=([0-9]+|unknown)$ || "$line" =~ ^unit_(system|user)_[0-9]+(_active|_workdir|_fragment|_main_exe|_module_gateway|_start_supported|_candidate_count|_candidate_[0-9]+|_resolved_[0-9]+|_repo_[0-9]+(_expected_origin|_head|_main|_clean|_launcher_layout|_status)?)?=[a-zA-Z0-9_./@-]+$ || "$line" =~ ^gateway_process_count=[0-9]+$ || "$line" =~ ^gateway_process_[0-9]+_cwd=[a-zA-Z0-9_./-]+$ ]]; then
               report+="${line},"
             else
               echo '::error::Unexpected inspection output was suppressed.'
