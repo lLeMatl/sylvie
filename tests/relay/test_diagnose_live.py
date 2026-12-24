@@ -21,8 +21,9 @@ class DiagnosticsTests(unittest.TestCase):
             (root / 'secret').write_text(secret)
             env = {'BOT_TOKEN_FILE': str(root / 'bot'), 'RELAY_SECRET_FILE': str(root / 'secret'),
                    'RELAY_URL': 'https://hermes-telegram-relay.example.workers.dev'}
-            results = [(200, {'ok': True}), (401, {'ok': False}),
+            results = [(200, {'ok': True}), (200, {'ok': True}), (200, {'ok': True}), (401, {'ok': False}),
                        (502, {'ok': False, 'description': 'Telegram upstream unavailable'}),
+                       (502, {'ok': False}), (502, {'ok': False}),
                        (502, {'ok': False}), (401, {'ok': False, 'description': token})]
             out = io.StringIO()
             with patch.dict(os.environ, env), patch.object(mod.urllib.request, 'build_opener'), \

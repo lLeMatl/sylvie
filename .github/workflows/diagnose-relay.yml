@@ -69,4 +69,27 @@ jobs:
           )
           unset CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
           export BOT_TOKEN_FILE="$scratch/bot-token" RELAY_SECRET_FILE="$scratch/relay-secret" RELAY_URL="https://hermes-telegram-relay.$subdomain.workers.dev"
-          PYTHONDONTWRITEBYTECODE=1 python tests/relay/diagnose_live.py
+          diagnostic_status=0
+          PYTHONDONTWRITEBYTECODE=1 python tests/relay/diagnose_live.py || diagnostic_status=1
+          if timeout 140 ssh "${sshopts[@]}" "$destination" "python3 - '$RELAY_URL'" < deploy/autodeploy/diagnose_vps_relay.py > "$scratch/vps-probe" 2> "$scratch/vps-probe.err"; then
+            report=''
+            count=0
+            while IFS= read -r line; do
+              if [[ "$line" =~ ^vps_(health_http|unauthenticated_ready_http|authenticated_ready_http|relay_getme_http|relay_getme_ok)=[0-9]+$ ]]; then
+                report+="${line},"
+                count=$((count + 1))
+              else
+                echo '::error::Unexpected VPS diagnostic output was suppressed.'; diagnostic_status=1; break
+              fi
+            done < "$scratch/vps-probe"
+            if [[ "$count" == 5 ]]; then
+              printf '::notice title=VPS relay diagnostic::%s\n' "$report"
+              grep -q '^vps_authenticated_ready_http=200$' "$scratch/vps-probe" || diagnostic_status=1
+              grep -q '^vps_relay_getme_ok=1$' "$scratch/vps-probe" || diagnostic_status=1
+            else
+              echo '::error::Incomplete VPS relay diagnostic.'; diagnostic_status=1
+            fi
+          else
+            echo '::error::Could not run the read-only VPS relay diagnostic.'; diagnostic_status=1
+          fi
+          exit "$diagnostic_status"
