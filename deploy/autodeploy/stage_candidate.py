@@ -139,9 +139,10 @@ def main():
         launcher = candidate / 'hermes-agent/.hermes/bin/hermes'
         if not launcher.is_file() or not os.access(launcher, os.X_OK):
             raise ValueError('Candidate launcher missing')
-        probe_home = stage / 'probe-home'
-        probe_home.mkdir(mode=0o700)
-        probe_env = {**runtime_env, 'HERMES_HOME': str(probe_home), 'HERMES_TELEGRAM_RELAY_URL': origin,
+        # The candidate's own isolated installation home already contains the
+        # selected dependency generation. Production-home borrowing is a
+        # separate compatibility check, not assumed by this preflight.
+        probe_env = {**runtime_env, 'HERMES_TELEGRAM_RELAY_URL': origin,
                      'RELAY_SECRET_FILE': str(home / '.config/hermes-telegram-relay/relay-secret')}
         print('stage_step=adapter_probe', flush=True)
         execute([str(launcher), '--run-module', 'relay_candidate_probe'], env=probe_env,
