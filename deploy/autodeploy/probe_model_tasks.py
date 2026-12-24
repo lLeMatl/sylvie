@@ -17,7 +17,7 @@ import urllib.request
 import yaml
 import probe_model_stream as common
 
-MODELS = {'current': 'puta', 'alternative': 'gemini-3.1-pro-preview'}
+MODELS = {'current': 'puta', 'alternative': 'gemini-3.1-flash-lite-preview'}
 TASKS = {
     'json': 'فقط یک شیء JSON بدون توضیح برگردان: مقدار n برابر حاصل ۱۱ ضربدر ۱۳ و متن t دقیقاً سلام باشد.',
     'math': 'فقط عدد حاصل را بنویس: ۲۷ ضربدر ۴ به‌علاوه ۵.',
@@ -47,7 +47,7 @@ def evaluate(task, text, calls):
 
 def attempt(task, model, token):
     payload = {'model': model, 'messages': [{'role': 'user', 'content': TASKS[task]}],
-               'max_tokens': 256, 'stream': True}
+               'max_tokens': 1024, 'stream': True}
     if task == 'tool':
         payload['tools'] = TOOLS
         payload['tool_choice'] = 'auto'
@@ -55,7 +55,7 @@ def attempt(task, model, token):
         data=json.dumps(payload, ensure_ascii=False).encode(), method='POST',
         headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'text/event-stream'})
     started = time.monotonic()
-    text, calls, chunks, events, completed = '', {}, 0, 0, False
+    text, calls, chunks, events, completed, finish = '', {}, 0, 0, False, 'missing'
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({}), common.NoRedirect()).open(request, timeout=45) as response:
             if 'text/event-stream' not in response.headers.get('content-type', '').lower():
@@ -73,6 +73,9 @@ def attempt(task, model, token):
                 obj = json.loads(raw)
                 choices = obj.get('choices') or []
                 delta = choices[0].get('delta', {}) if choices else {}
+                reason = choices[0].get('finish_reason') if choices else None
+                if reason:
+                    finish = reason if reason in ('stop', 'length', 'tool_calls', 'content_filter') else 'other'
                 part = delta.get('content')
                 if isinstance(part, str) and part:
                     chunks += 1
@@ -90,7 +93,8 @@ def attempt(task, model, token):
                         value[key] += part
         return {'status': 'ok' if completed else 'incomplete',
                 'result': 'pass' if completed and evaluate(task, text, list(calls.values())) else 'fail',
-                'ms': round((time.monotonic() - started) * 1000), 'chunks': chunks}
+                'ms': round((time.monotonic() - started) * 1000), 'chunks': chunks, 'finish': finish,
+                'content_shape': ('empty' if not text.strip() else 'fenced' if text.strip().startswith('```') else 'other')}
     except urllib.error.HTTPError as error:
         return {'status': str(error.code) if error.code in (400, 401, 403, 404, 429, 500, 502, 503, 504) else 'other'}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, urllib.error.URLError):
