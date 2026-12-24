@@ -20,7 +20,7 @@ UNIT_PREFIX = 'hermes-relay-sandbox-'
 
 
 def cmd(*args, timeout=30):
-    return subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+    return subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout).returncode
 
 
 def active(unit):
