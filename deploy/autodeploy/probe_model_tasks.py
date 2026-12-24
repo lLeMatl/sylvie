@@ -7,6 +7,7 @@ Only fixed categories and timings are printed.
 """
 import concurrent.futures
 import json
+import os
 from pathlib import Path
 import signal
 import time
@@ -16,7 +17,7 @@ import urllib.request
 import yaml
 import probe_model_stream as common
 
-MODELS = {'current': 'puta', 'alternative': 'gemini-3.1-flash-lite-preview'}
+MODELS = {'current': 'puta', 'alternative': 'gemini-3.1-pro-preview'}
 TASKS = {
     'json': 'فقط یک شیء JSON بدون توضیح برگردان: مقدار n برابر حاصل ۱۱ ضربدر ۱۳ و متن t دقیقاً سلام باشد.',
     'math': 'فقط عدد حاصل را بنویس: ۲۷ ضربدر ۴ به‌علاوه ۵.',
@@ -106,7 +107,9 @@ def main():
         raise ValueError('Unexpected route')
     token = common.resolve_secret(model['api_key'], home)
     def deadline(_signal, _frame):
-        raise TimeoutError('Overall deadline')
+        # Exit without waiting for a stuck executor thread to finish.
+        print('bench_failed=yes', flush=True)
+        os._exit(1)
     signal.signal(signal.SIGALRM, deadline)
     signal.alarm(170)
     try:

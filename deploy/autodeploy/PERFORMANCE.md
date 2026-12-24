@@ -39,3 +39,29 @@ This tiny synthetic comparison cannot establish either model's general quality
 or cost. No model or reasoning level was changed. Obtain a representative weak
 answer and the desired behavior before deciding how to improve quality; assess
 any model change for provider routing, cost and user data handling.
+
+## Follow-up diagnosis
+
+In [run 51675591303](https://github.com/lLeMatl/sylvie/actions/runs/51675591303),
+13 estimated Telegram user-to-final-message intervals averaged 56 seconds. Five
+turns without recorded tools averaged 17 seconds; eight with recorded tools
+averaged 80 seconds. The samples are small, not controlled, and affected by one
+long outlier. Matching timestamps to the shared agent log, the slowest recorded
+turn lasted approximately 357 seconds and two log entries within that interval
+accounted for approximately 326 seconds. The shared agent log may include
+other sessions; matching timestamps is suggestive, not a trace proving request
+identity. One logged model call took 324 seconds. The relay health request took
+275 ms and host load was low. This points to a major upstream model/API delay,
+but does not isolate the provider's internal cause or prove that tools cause it.
+
+Additional six-call synthetic comparisons used paired requests against the
+current alias and alternatives on three narrow tasks (strict Persian JSON, a
+small arithmetic answer and a mock weather-tool call). The current alias passed
+all three each time. `gemini-3-flash-preview` failed JSON and arithmetic;
+`gemini-3.1-flash-lite-preview` failed JSON and was slower on two tasks
+([run 51675771874](https://github.com/lLeMatl/sylvie/actions/runs/51675771874),
+[run 51676072720](https://github.com/lLeMatl/sylvie/actions/runs/51676072720)).
+These are small, potentially billable synthetic requests and do not establish
+quality or costs generally. Neither alternative was installed as a replacement.
+The large outlier has not been fixed; replacing a slow successful request with a
+timeout/error or an unvalidated model would not demonstrate faster answers.
