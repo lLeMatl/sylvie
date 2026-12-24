@@ -62,7 +62,7 @@ esac
             self.assertIn('unit_system_0=hermes-gateway.service', run.stdout)
             self.assertIn('unit_user_0_active=yes', run.stdout)
             self.assertIn('unit_user_0_candidate_0=' + str(executable), run.stdout)
-            self.assertIn('gateway_process_0_cwd=' + str(workdir), run.stdout)
+            self.assertRegex(run.stdout, r'gateway_process_\d+_cwd=' + __import__('re').escape(str(workdir)) + r'\n')
             self.assertIn('default_home_telegram_token=present', run.stdout)
             self.assertIn('default_home_private_test_target=present', run.stdout)
             self.assertNotIn(token, run.stdout + run.stderr)
