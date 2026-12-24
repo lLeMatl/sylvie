@@ -106,8 +106,9 @@ jobs:
           printf 'header = "Authorization: Bearer %s"\n' "$RELAY_SECRET" | curl -q --silent --show-error --fail --max-time 30 --proto '=https' --config - "$url/ready" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
 
   vps:
-    # Opt in only after verifying the actual server, service, host key and SSH access.
-    if: github.ref == 'refs/heads/main' && vars.HERMES_VPS_DEPLOY_ENABLED == 'true'
+    # Disabled until staged candidate health is verified without stopping the
+    # current user-service gateway. The legacy script does not yet meet that bar.
+    if: ${{ false }}
     needs: validate
     runs-on: ubuntu-latest
     steps:

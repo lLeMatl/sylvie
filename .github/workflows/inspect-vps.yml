@@ -67,13 +67,37 @@ jobs:
           grep -Eq '^hermes_gateway_active=(yes|no)$' "$RUNNER_TEMP/vps-report"
           grep -Eq '^default_home_telegram_token=(unknown|absent|placeholder|present)$' "$RUNNER_TEMP/vps-report"
           while IFS= read -r line; do
-            if [[ "$line" =~ ^(hermes_vps|hermes_gateway)_(active|user|working_directory|repository|head|branch|expected_origin|checkout_clean|git_repository)=[a-zA-Z0-9_./-]+$ || "$line" =~ ^default_home_telegram_token=(unknown|absent|placeholder|present)$ || "$line" =~ ^unit_(system|user)_count=([0-9]+|unknown)$ || "$line" =~ ^unit_(system|user)_[0-9]+(_active|_workdir)?=[a-zA-Z0-9_./@-]+$ || "$line" =~ ^gateway_process_count=[0-9]+$ || "$line" =~ ^gateway_process_[0-9]+_cwd=[a-zA-Z0-9_./-]+$ ]]; then
+            if [[ "$line" =~ ^(hermes_vps|hermes_gateway)_(active|user|working_directory|repository|head|branch|expected_origin|checkout_clean|git_repository)=[a-zA-Z0-9_./-]+$ || "$line" =~ ^default_home_telegram_token=(unknown|absent|placeholder|present)$ || "$line" =~ ^unit_(system|user)_count=([0-9]+|unknown)$ || "$line" =~ ^unit_(system|user)_[0-9]+(_active|_workdir|_fragment|_candidate_count|_candidate_[0-9]+|_resolved_[0-9]+|_repo_[0-9]+(_expected_origin)?)?=[a-zA-Z0-9_./@-]+$ || "$line" =~ ^gateway_process_count=[0-9]+$ || "$line" =~ ^gateway_process_[0-9]+_cwd=[a-zA-Z0-9_./-]+$ ]]; then
               printf '::notice title=VPS inspection::%s\n' "$line"
             else
               echo '::error::Unexpected inspection output was suppressed.'
               exit 1
             fi
           done < "$RUNNER_TEMP/vps-report"
+
+  secret-capability:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Check whether the runner can manage repository secrets
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$JOB_TOKEN" =~ ^[a-zA-Z0-9_]+$ ]] || { echo '::notice title=Secrets permission::unknown'; exit 0; }
+          if code=$(printf 'header = "Authorization: Bearer %s"\n' "$JOB_TOKEN" | curl -q --silent --show-error --max-time 20 --proto '=https' --config - --output /dev/null --write-out '%{http_code}' https://api.github.com/repos/lLeMatl/sylvie/actions/secrets/public-key); then
+            if [[ "$code" == 200 ]]; then
+              echo '::notice title=Secrets permission::available'
+            else
+              echo '::notice title=Secrets permission::unavailable'
+            fi
+          else
+            echo '::notice title=Secrets permission::unknown'
+          fi
 
   worker-health:
     if: github.ref == 'refs/heads/main'
