@@ -42,12 +42,16 @@ Set these repository or environment secrets in GitHub settings (never commit val
 | `CLOUDFLARE_API_TOKEN` | Scoped deployment token: edit only this Worker after initial creation; add only permissions/routes actually required |
 | `TELEGRAM_RELAY_URL` | Exact HTTPS Worker origin, no path/query/credentials and default HTTPS port |
 | `TELEGRAM_RELAY_SECRET` | Same URL-safe shared secret as Worker `RELAY_SECRET` and VPS `HERMES_TELEGRAM_RELAY_SECRET` |
-| `VPS_SSH_KEY` | Dedicated private SSH deployment key for existing `hermes` account |
-| `VPS_KNOWN_HOSTS` | Full verified OpenSSH known_hosts entry for `188.212.99.237` |
+| `VPS_HOST` | IPv4 address or DNS hostname of the VPS (IPv6 literals are not supported) |
+| `VPS_USER` | Existing SSH account running the gateway |
+| `VPS_SSH_KEY` | Dedicated private SSH deployment key for the existing account |
+| `VPS_KNOWN_HOSTS` | Full, independently verified OpenSSH known_hosts entry for `VPS_HOST` |
 
 For the manual runner bootstrap only, the real bot token is temporarily needed as the `TELEGRAM_BOT_TOKEN` GitHub secret; delete that GitHub secret after successful setup so the token remains only in Cloudflare. Verify the host key fingerprint through an independent trusted console before recording known_hosts; blindly trusting `ssh-keyscan` defeats host verification. Ensure the VPS can fetch `origin/main` noninteractively with separately configured read-only access if the repository is private. No SSH agent forwarding is used. Protect and rotate the deployment key. The deploy account can execute repository code and access local secrets; restrict Actions write/dispatch permissions accordingly.
 
 If the relay is unhealthy, the pre-deploy `/ready` gate blocks an automatic code update; investigate and recover it manually using Cloudflare version rollback or a carefully reviewed manual deployment before retrying. It also blocks the initial deployment until bootstrap completes.
+
+The manual **Inspect VPS safely** workflow uses these SSH secrets with strict host-key verification. It only reads selected systemd and Git metadata and whether a Telegram token is present in the default Hermes home; it does not print token values or start, stop, or modify a service. Other service names, user units, alternative Hermes homes, and external secret managers may not be detected.
 
 The VPS script discovers an **already running system** service named `hermes-vps.service` or `hermes-gateway.service`, owned by the SSH user, and obtains its `WorkingDirectory` from systemd. It requires this directory to be the `hermes-agent` subdirectory of a clean clone of this repository, on `main`; it refuses other layouts, dirty checkouts, unrecognized or multiple active services, divergence and unavailable sudo. It does not install or create a gateway. The account needs noninteractive `sudo -n systemctl stop/start` permission for the selected unit, configured and independently reviewed by the owner; avoid broad passwordless sudo. This is deliberately fail-closed and has **not** been verified with the actual VPS. Inspect the live unit (`systemctl cat` and `systemctl show`) and adapt only after understanding its service manager, account and layout. Do not run both services/pollers.
 

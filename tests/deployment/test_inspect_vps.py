@@ -1,0 +1,54 @@
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[2] / 'deploy/autodeploy/inspect.sh'
+
+
+class InspectTests(unittest.TestCase):
+    def test_read_only_metadata_redacts_bot_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, bin_dir, workdir = root / 'home', root / 'bin', root / 'repo' / 'hermes-agent'
+            for p in (home / '.hermes', bin_dir, workdir):
+                p.mkdir(parents=True)
+            token = '123456:example_fake_token'
+            (home / '.hermes' / '.env').write_text('TELEGRAM_BOT_TOKEN=' + token + '\n')
+            systemctl = bin_dir / 'systemctl'
+            systemctl.write_text('''#!/usr/bin/env bash
+if [[ $1 == is-active ]]; then [[ $3 == hermes-vps.service ]]; exit; fi
+if [[ $1 == show && $4 == User ]]; then echo hermes; exit; fi
+if [[ $1 == show && $4 == WorkingDirectory ]]; then echo "$TEST_WORKDIR"; exit; fi
+exit 1
+''')
+            git = bin_dir / 'git'
+            git.write_text('''#!/usr/bin/env bash
+shift 2
+case "$1 $2" in
+ 'rev-parse --show-toplevel') dirname "$TEST_WORKDIR" ;;
+ 'rev-parse HEAD') printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n' ;;
+ 'symbolic-ref --quiet') echo main ;;
+ 'remote get-url') echo https://github.com/lLeMatl/sylvie.git ;;
+ 'status --porcelain') : ;;
+ *) exit 1 ;;
+esac
+''')
+            for p in (systemctl, git):
+                p.chmod(0o755)
+            env = {**os.environ, 'HOME': str(home), 'PATH': str(bin_dir) + ':' + os.environ['PATH'], 'TEST_WORKDIR': str(workdir)}
+            run = subprocess.run(['bash', str(SCRIPT)], env=env, capture_output=True, text=True, check=True)
+            self.assertIn('hermes_vps_active=yes', run.stdout)
+            self.assertIn('hermes_gateway_active=no', run.stdout)
+            self.assertIn('hermes_vps_expected_origin=yes', run.stdout)
+            self.assertIn('hermes_vps_checkout_clean=yes', run.stdout)
+            self.assertIn('default_home_telegram_token=present', run.stdout)
+            self.assertNotIn(token, run.stdout + run.stderr)
+            (home / '.hermes' / '.env').write_text('TELEGRAM_BOT_TOKEN=0:relay\n')
+            run = subprocess.run(['bash', str(SCRIPT)], env=env, capture_output=True, text=True, check=True)
+            self.assertIn('default_home_telegram_token=placeholder', run.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()
