@@ -137,6 +137,12 @@ def run_trial(root, run_id, phase):
             time.sleep(0.25)
         expected = b'restored\n' if phase == 'before' else b'manual_state_review\n'
         if not complete.exists() or complete.read_bytes() != expected or target.read_bytes() != b'old fixture\n':
+            for field in ('LoadState', 'ActiveState', 'Result', 'ExecMainStatus'):
+                prop = subprocess.run(['systemctl', '--user', 'show', watchdog + '.service', '-p', field, '--value'],
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout.strip()
+                if re.fullmatch(rb'[a-z0-9-]{1,40}', prop):
+                    print('watchdog_' + field.lower() + '=' + prop.decode('ascii'), flush=True)
+            print('watchdog_timer=' + ('active' if active(watchdog + '.timer') else 'inactive'), flush=True)
             # Only print fixed error categories emitted by our own fixture unit.
             result = subprocess.run(['journalctl', '--user', '--no-pager', '-u', watchdog + '.service', '-o', 'cat'],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
