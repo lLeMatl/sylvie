@@ -41,3 +41,13 @@ jobs:
             fi
           done < "$scratch/output"
           exit "$status"
+      - name: Check master binding metadata (no values)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        working-directory: cloudflare/model-relay
+        run: |
+          set -euo pipefail
+          output=$(python3 probe_master_metadata.py) || { echo 'Metadata check failed' >&2; exit 1; }
+          [[ "$output" =~ ^metadata_binding=present\ metadata_status=(active|pending|other)\ metadata_scope=(workers|inherited|other)\ metadata_modified_since_creation=(yes|no|unknown)$ ]]
+          echo "::notice::$output"
