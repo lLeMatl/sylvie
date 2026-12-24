@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd cloudflare/telegram-relay && npm ci --ignore-scripts --no-audit --no-fund && npm test)
-          python -m pip install 'python-telegram-bot==22.8'
+          python -m pip install 'python-telegram-bot==22.8' 'python-dotenv==1.2.4'
           PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests/relay -v
           PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests/deployment -v
       - name: Stage secrets and verify real Telegram getMe

@@ -11,6 +11,17 @@ spec.loader.exec_module(module)
 
 
 class InspectCutoverTests(unittest.TestCase):
+    def test_config_categories_never_return_values(self):
+        config = {'telegram': {'enabled': False, 'proxy_url': 'private',
+                               'extra': {'base_url': 'sensitive', 'drop_pending_on_cold_boot': True}},
+                  'secrets': {'anything': 'private'}}
+        result = module.summarize_config(config)
+        self.assertTrue(all(value == 'yes' for value in result.values()))
+        self.assertNotIn('private', repr(result))
+        self.assertTrue(all(value == 'no' for value in module.summarize_config({}).values()))
+        with self.assertRaises(ValueError):
+            module.summarize_config([])
+
     def test_environment_counts_without_reporting_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = Path(tmp) / '.env'
