@@ -36,5 +36,13 @@ class PerformanceTests(unittest.TestCase):
                 ('a','user',200,4,0), ('a','assistant',230,5,0), ('b','user',300,3,0)]
         self.assertEqual(mod.message_intervals(rows), [12, 30])
 
+    def test_breakdown_groups_only_completed_turns_and_does_not_read_text(self):
+        rows = [('a','user',100,4,0), ('a','assistant',112,5,0),
+                ('a','user',200,4,0), ('a','assistant',203,0,1),
+                ('a','tool',210,20,0), ('a','assistant',230,5,0),
+                ('b','user',300,4,0), ('b','assistant',302,0,1),
+                ('c','user',400,4,0), ('c','assistant',4010,5,0)]
+        self.assertEqual(mod.turn_breakdown(rows), {'direct': [12], 'tools': [30]})
+
 
 if __name__ == '__main__': unittest.main()

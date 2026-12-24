@@ -116,6 +116,33 @@ def message_intervals(rows):
     return intervals
 
 
+def turn_breakdown(rows):
+    """Aggregate persisted complete turns by tool usage; timestamps are only estimates."""
+    groups = {'direct': [], 'tools': []}
+    session, turn = None, None
+
+    def finish():
+        if turn and turn['end'] is not None:
+            elapsed = turn['end'] - turn['start']
+            if 0 <= elapsed <= 3600:
+                groups['tools' if turn['tools'] else 'direct'].append(round(elapsed))
+
+    for current, role, timestamp, chars, has_calls in rows:
+        if current != session:
+            finish()
+            session, turn = current, None
+        if role == 'user':
+            finish()
+            turn = {'start': timestamp, 'end': None, 'tools': False}
+        elif turn:
+            if role == 'tool' or (role == 'assistant' and has_calls):
+                turn['tools'] = True
+            elif role == 'assistant' and chars:
+                turn['end'] = timestamp
+    finish()
+    return groups
+
+
 def main():
     home = Path.home()
     runtime = '/run/user/' + str(os.getuid())
@@ -162,6 +189,15 @@ def main():
             print('file_api_latency_last_seconds=' + str(round(values[-1])))
             print('file_api_latency_avg_seconds=' + str(round(sum(values) / len(values))))
             print('file_api_latency_max_seconds=' + str(round(max(values))))
+        first_calls, subsequent_calls = [], []
+        for line in recent.splitlines():
+            match = re.search(r'\bAPI call #(\d+):.*?\blatency=([0-9]+(?:\.[0-9]+)?)s\b', line, re.I)
+            if match and 0 <= float(match.group(2)) <= 3600:
+                (first_calls if int(match.group(1)) == 1 else subsequent_calls).append(float(match.group(2)))
+        for kind, samples in (('first', first_calls), ('subsequent', subsequent_calls)):
+            print('file_' + kind + '_calls=' + str(len(samples)))
+            if samples:
+                print('file_' + kind + '_avg_seconds=' + str(round(sum(samples) / len(samples))))
         tokens = []
         for line in recent.splitlines():
             match = re.search(r'\bAPI call #\d+:.*?\bin=(\d+)\s+out=(\d+)\s+total=', line, re.I)
@@ -180,15 +216,24 @@ def main():
             rows = db.execute('''SELECT m.session_id,m.role,m.timestamp,coalesce(length(m.content),0),
                 CASE WHEN m.tool_calls IS NULL OR trim(m.tool_calls) IN ('', '[]', 'null') THEN 0 ELSE 1 END
                 FROM messages m JOIN sessions s ON s.id=m.session_id
-                WHERE lower(s.source) LIKE '%telegram%' AND m.role IN ('user','assistant') AND m.timestamp > ?
+                WHERE lower(s.source) LIKE '%telegram%' AND m.role IN ('user','assistant','tool') AND m.timestamp > ?
                 ORDER BY m.session_id,m.timestamp,m.id LIMIT 2000''', (time.time() - 86400,)).fetchall()
             intervals = message_intervals(rows)
+            breakdown = turn_breakdown(rows)
             session = db.execute('''SELECT id,coalesce(message_count,0),coalesce(tool_call_count,0),
                 coalesce(api_call_count,0),coalesce(length(system_prompt),0)
                 FROM sessions WHERE lower(source) LIKE '%telegram%'
                 ORDER BY coalesce(last_activity_at,started_at) DESC LIMIT 1''').fetchone()
             detail = None
+            extra_sizes = {}
             if session:
+                columns = {row[1] for row in db.execute('PRAGMA table_info(messages)')}
+                for column in ('tool_calls', 'reasoning', 'reasoning_content', 'reasoning_details', 'api_content'):
+                    if column in columns:
+                        # Column names come only from the literal allowlist above.
+                        result = db.execute('SELECT coalesce(sum(length(' + column + ')),0) FROM messages WHERE session_id=?',
+                                            (session[0],)).fetchone()
+                        extra_sizes[column] = max(0, int(result[0] or 0))
                 detail = db.execute('''SELECT count(*),
                     sum(CASE WHEN role='user' THEN 1 ELSE 0 END),
                     sum(CASE WHEN role='tool' THEN 1 ELSE 0 END),
@@ -204,6 +249,13 @@ def main():
             for key, value in zip(('session_rows','session_user_messages','session_tool_messages','session_user_chars',
                                    'session_assistant_chars','session_tool_chars'), detail):
                 print(key + '=' + str(max(0, int(value or 0))))
+        for column, size in extra_sizes.items():
+            print('session_' + column + '_chars=' + str(size))
+        for kind, samples in breakdown.items():
+            print('turn_' + kind + '_samples=' + str(len(samples)))
+            if samples:
+                print('turn_' + kind + '_avg_seconds=' + str(round(sum(samples) / len(samples))))
+                print('turn_' + kind + '_max_seconds=' + str(max(samples)))
         print('reply_interval_samples=' + str(len(intervals)))
         if intervals:
             print('reply_interval_max_seconds=' + str(max(intervals)))
