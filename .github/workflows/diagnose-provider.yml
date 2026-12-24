@@ -1,52 +1,72 @@
-name: Inspect provider error categories
-
+name: Update staged model relay
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
   group: production-deploy
   cancel-in-progress: false
-
 jobs:
-  inspect:
-    if: github.ref == 'refs/heads/main'
+  update:
+    if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 7
+    env:
+      WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Count provider error categories without journal contents
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install and test isolated model relay
+        working-directory: cloudflare/model-relay
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+      - name: Deploy only to existing staged relay and verify from VPS
+        working-directory: cloudflare/model-relay
         env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-        shell: bash
         run: |
           set -euo pipefail
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ && "$CLOUDFLARE_API_TOKEN" =~ ^[A-Za-z0-9_-]{20,200}$ ]]
           [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
           [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/provider-probe.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/model-update.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
-          bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_provider.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Provider diagnostic failed; details suppressed.'; exit 1
-          fi
-          report=''
-          count=0
-          while IFS= read -r line; do
-            if [[ "$line" =~ ^provider_(warmup_nonfatal|agent_turn_failed|auth|forbidden|rate_limit|server_error|not_found|timeout|connection|bad_request|provider_error_lines|other_provider_error)=[0-9]+$ ]]; then
-              report+="${line},"
-              count=$((count + 1))
-            else
-              echo '::error::Unexpected output suppressed.'; exit 1
-            fi
-          done < "$scratch/report"
-          [[ "$count" == 12 ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Provider diagnostics (up to 3000 lines)::%s\n' "$report"
+          bash ../../deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known"
+          opts=(-T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15)
+          dest="$VPS_USER@$VPS_HOST"
+          run_probe() { timeout 50 ssh "${opts[@]}" "$dest" 'python3 -' < probe_from_vps.py > "$1" 2> "$scratch/ssh-error"; }
+          run_probe "$scratch/before" || { echo 'VPS preflight failed; no deployment.' >&2; exit 1; }
+          grep -qx 'model_relay_authenticated=ok' "$scratch/before"
+          grep -qx 'model_relay_configured_models=0' "$scratch/before" || { echo 'Existing providers detected; refusing deployment.' >&2; exit 1; }
+          endpoint="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/hermes-model-relay/settings"
+          printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -q --silent --show-error --fail --max-time 30 --proto '=https' --config - "$endpoint" > "$scratch/settings"
+          python3 - "$scratch/settings" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]))
+          assert data.get('success') is True
+          bindings=data['result']['bindings']
+          assert isinstance(bindings,list)
+          names={x['name'] for x in bindings if isinstance(x,dict) and 'name' in x}
+          assert names <= {'MODEL_RELAY_SECRET'}, 'Existing bindings require review'
+          assert 'MODEL_RELAY_SECRET' in names
+          PY
+          status=$(printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -q --silent --show-error --max-time 30 --proto '=https' --config - --output /dev/null --write-out '%{http_code}' "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/secrets_store/stores")
+          if [[ "$status" == 200 ]]; then echo '::notice::Secrets Store metadata is accessible to this token.'; else echo '::notice::Secrets Store metadata is not accessible to this token.'; fi
+          npm run deploy -- --keep-vars > "$scratch/deploy" 2>&1 || { echo 'Staged relay deployment failed; details suppressed.' >&2; exit 1; }
+          run_probe "$scratch/after" || { echo 'VPS verification failed after deployment; staged relay requires attention.' >&2; exit 1; }
+          grep -qx 'model_relay_authenticated=ok' "$scratch/after"
+          grep -qx 'model_relay_configured_models=0' "$scratch/after"
+          echo '::notice::Staged model relay updated and authenticated from VPS; provider keys and Hermes route unchanged.'

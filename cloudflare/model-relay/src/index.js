@@ -2,16 +2,62 @@
 // response contents, credentials, or upstream error bodies are logged.
 const MAX_BODY = 2_000_000;
 const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
-const ROUTES = Object.freeze({
+const routes = {
   'crow/nemotron-ultra': { url: 'https://crowllm.com/v1/chat/completions', key: 'CROWLLM_API_KEY', model: 'nemotron-3-ultra-550b-a55b-uncensored:free' },
   'crow/nemotron-lightning': { url: 'https://crowllm.com/v1/chat/completions', key: 'CROWLLM_API_KEY', model: 'nemotron-3.5-lightning-30b-a3b-uncensored:free' },
   'crow/particle': { url: 'https://crowllm.com/v1/chat/completions', key: 'CROWLLM_API_KEY', model: 'particle-1-uncensored:free' },
   'kitani/qwen-35b': { url: 'https://api.kitani.ai/v1/chat/completions', key: 'KITANI_API_KEY', model: 'qwen/qwen4-35b-a3b-uncensored' },
   'kitani/qwen-27b': { url: 'https://api.kitani.ai/v1/chat/completions', key: 'KITANI_API_KEY', model: 'qwen/qwen3.8-27b-uncensored' },
+  'kitani/qwen-35b-abliterated': { url: 'https://api.kitani.ai/v1/chat/completions', key: 'KITANI_API_KEY', model: 'qwen/qwen4-35b-a3b-abliterated' },
   'groq/gpt-oss-20b': { url: 'https://api.groq.com/openai/v1/chat/completions', key: 'GROQ_API_KEY', model: 'openai/gpt-oss-20b' },
   'infercom/gpt-oss-120b': { url: 'https://api.infercom.ai/v1/chat/completions', key: 'INFERCOM_API_KEY', model: 'gpt-oss-120b' },
   'ahura/puta': { url: 'https://ahura.site/v1/chat/completions', key: 'AI_API_KEY', model: 'puta' },
-});
+  'gemini/flash-lite': { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', key: 'GEMINI_API_KEY', model: 'gemini-3.5-flash-lite' },
+  'mistral/small': { url: 'https://api.mistral.ai/v1/chat/completions', key: 'MISTRAL_API_KEY', model: 'mistral-small-latest' },
+};
+// Additional Crow accounts are explicit choices, not automatic rate-limit bypass.
+for (let n = 2; n <= 4; n++) {
+  for (const [alias, route] of Object.entries(routes).filter(([name]) => name.startsWith('crow/'))) {
+    routes[alias.replace('crow/', `crow${n}/`)] = { ...route, key: `CROWLLM_API_KEY_${n}` };
+  }
+}
+const ROUTES = Object.freeze(routes);
+const PROVIDER_KEYS = new Set(Object.values(ROUTES).map(route => route.key));
+
+export function parseMasterEnv(text) {
+  if (typeof text !== 'string' || new TextEncoder().encode(text).length > 65_536) throw new Error('Invalid master secret');
+  const result = Object.create(null);
+  const seen = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (!match || !PROVIDER_KEYS.has(match[1])) continue;
+    const name = match[1];
+    if (seen.has(name)) throw new Error('Duplicate provider key');
+    seen.add(name);
+    let value = match[2];
+    if (!value) continue;
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+    // Keys are literal tokens. Never interpolate variables, execute shell syntax,
+    // accept whitespace, or include comments from the supplied text.
+    if (!value || value.length > 4096 || !/^[A-Za-z0-9_.\/:+=-]+$/.test(value)) throw new Error('Invalid provider key');
+    result[name] = value;
+  }
+  return result;
+}
+
+async function providerKeys(env) {
+  let master = Object.create(null);
+  if (env.MASTER_ENV !== undefined) {
+    if (typeof env.MASTER_ENV?.get !== 'function') throw new Error('Invalid secret binding');
+    master = parseMasterEnv(await env.MASTER_ENV.get());
+  }
+  // Individual secrets deliberately override entries in the bundled secret.
+  for (const name of PROVIDER_KEYS) {
+    const value = env[name];
+    if (typeof value === 'string' && value.length > 0) master[name] = value;
+  }
+  return master;
+}
 
 function json(status, value) {
   return new Response(JSON.stringify(value), { status, headers: { ...HEADERS, 'Content-Type': 'application/json' } });
@@ -55,8 +101,10 @@ export async function handle(request, env, upstreamFetch = fetch) {
   if (url.pathname === '/health' && !url.search && request.method === 'GET') return json(200, { ok: true });
   if (!await authorized(request.headers.get('authorization'), env.MODEL_RELAY_SECRET)) return fail(401, 'Unauthorized');
   if (url.search) return fail(404, 'Not found');
+  let keys;
+  try { keys = await providerKeys(env); } catch { return fail(503, 'Provider secrets unavailable'); }
   if (url.pathname === '/v1/models' && request.method === 'GET') {
-    const data = Object.entries(ROUTES).filter(([, route]) => typeof env[route.key] === 'string' && env[route.key].length > 0)
+    const data = Object.entries(ROUTES).filter(([, route]) => typeof keys[route.key] === 'string' && keys[route.key].length > 0)
       .map(([id]) => ({ id, object: 'model', owned_by: 'configured-relay' }));
     return json(200, { object: 'list', data });
   }
@@ -73,7 +121,7 @@ export async function handle(request, env, upstreamFetch = fetch) {
   if (!payload || Array.isArray(payload) || typeof payload !== 'object' || typeof payload.model !== 'string') return fail(400, 'Invalid request');
   const route = Object.hasOwn(ROUTES, payload.model) ? ROUTES[payload.model] : null;
   if (!route) return fail(400, 'Unknown model');
-  const apiKey = env[route.key];
+  const apiKey = keys[route.key];
   if (typeof apiKey !== 'string' || !apiKey || /[\r\n]/.test(apiKey)) return fail(503, 'Provider not configured');
   payload.model = route.model;
   try {
