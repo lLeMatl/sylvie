@@ -67,7 +67,7 @@ jobs:
           timeout 160 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 -c 'import base64;exec(base64.b64decode(\"$script\"))' '$TARGET' '$RUN_ID' '$origin'" < deploy/autodeploy/probe_candidate.py > "$scratch/report" 2> "$scratch/error" || status=$?
           report=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^probe_phase=(started|imports|transport|getme)$ || "$line" =~ ^probe_error=(ValueError|OSError|ImportError|ModuleNotFoundError|RuntimeError|NetworkError|TimedOut|InvalidToken|Forbidden|other)$ || "$line" =~ ^(candidate_real_adapter_getme|original_gateway_still_active|probe_timed_out)=(success|yes)$ ]]; then
+            if [[ "$line" =~ ^probe_missing=(telegram|ruamel|truststore|yaml|httpx|dotenv|pydantic|openai|other)$ || "$line" =~ ^probe_phase=(started|imports|transport|getme)$ || "$line" =~ ^probe_error=(ValueError|OSError|ImportError|ModuleNotFoundError|RuntimeError|NetworkError|TimedOut|InvalidToken|Forbidden|other)$ || "$line" =~ ^(candidate_real_adapter_getme|original_gateway_still_active|probe_timed_out)=(success|yes)$ ]]; then
               report+="${line},"
             else
               echo '::error::Unexpected output suppressed.'; exit 1
