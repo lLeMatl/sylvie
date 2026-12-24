@@ -33,11 +33,28 @@ def classify_config(data):
     if not isinstance(reasoning, dict):
         reasoning = {}
     effort = str(reasoning.get('reasoning_effort') or '').lower()
+    providers = data.get('custom_providers')
+    entries = providers if isinstance(providers, list) else list(providers.values()) if isinstance(providers, dict) else []
+    target = provider.lower().removeprefix('custom:')
+    chosen = next((entry for entry in entries if isinstance(entry, dict)
+                   and str(entry.get('name') or '').lower() == target), {})
+    if not chosen and isinstance(providers, dict):
+        chosen = next((entry for key, entry in providers.items() if str(key).lower() == target and isinstance(entry, dict)), {})
+    def key_status(value):
+        if not value:
+            return 'absent'
+        return 'reference' if isinstance(value, str) and value.strip().startswith('$') else 'inline'
     return {
         'model_puta': 'yes' if model_name.lower() == 'puta' else ('no' if model_name else 'unset'),
         'provider_custom': 'yes' if provider.lower().startswith('custom') else ('no' if provider else 'unset'),
         'streaming': 'enabled' if stream is True else ('disabled' if stream is False else 'unknown'),
         'reasoning': effort if effort in ('none', 'minimal', 'low', 'medium', 'high', 'xhigh') else 'default',
+        'streaming_section': 'mapping' if isinstance(data.get('streaming'), dict) else ('absent' if 'streaming' not in data else 'other'),
+        'model_base_ahura': 'yes' if isinstance(model, dict) and str(model.get('base_url') or model.get('api_base') or '').rstrip('/') == 'https://ahura.site/v1' else 'no',
+        'model_auth': key_status(model.get('api_key')) if isinstance(model, dict) else 'absent',
+        'custom_provider_section': 'list' if isinstance(providers, list) else ('mapping' if isinstance(providers, dict) else 'absent'),
+        'custom_provider_base_ahura': 'yes' if str(chosen.get('base_url') or '').rstrip('/') == 'https://ahura.site/v1' else 'no',
+        'custom_provider_auth': key_status(chosen.get('api_key')),
     }
 
 
@@ -99,6 +116,13 @@ def main():
             print('config_' + key + '=' + value)
     except Exception:
         print('config_unavailable=yes')
+    try:
+        text = (home / '.hermes/.env').read_text(encoding='utf-8')
+        for key in ('OPENAI_API_KEY', 'CUSTOM_API_KEY', 'AHURA_API_KEY'):
+            found = re.search(r'(?m)^\s*(?:export\s+)?' + key + r'\s*=\s*\S', text)
+            print('env_' + key.lower() + '=' + ('present' if found else 'absent'))
+    except (OSError, UnicodeError):
+        print('env_unavailable=yes')
     journal = subprocess.run(['journalctl', '--user', '-u', 'hermes-gateway.service', '--since=-3 hours',
                               '-n', '5000', '--no-pager', '-o', 'cat', '--quiet'], capture_output=True, text=True, timeout=25)
     if journal.returncode == 0:

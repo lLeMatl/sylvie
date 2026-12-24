@@ -12,7 +12,11 @@ class PerformanceTests(unittest.TestCase):
     def test_configuration_reports_only_fixed_categories(self):
         result = mod.classify_config({'model': {'default': 'puta', 'provider': 'custom:private'},
                                       'streaming': {'enabled': True}, 'agent': {'reasoning_effort': 'high'}})
-        self.assertEqual(result, {'model_puta': 'yes', 'provider_custom': 'yes', 'streaming': 'enabled', 'reasoning': 'high'})
+        self.assertEqual(result['model_puta'], 'yes')
+        self.assertEqual(result['provider_custom'], 'yes')
+        self.assertEqual(result['streaming'], 'enabled')
+        self.assertEqual(result['reasoning'], 'high')
+        self.assertEqual(result['streaming_section'], 'mapping')
         self.assertEqual(mod.classify_config({'model': 'secret-data'})['model_puta'], 'no')
 
     def test_latency_and_provider_errors_exclude_telegram_timeout(self):
