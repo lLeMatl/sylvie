@@ -41,12 +41,12 @@ jobs:
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^(gateway_active|unit_envfiles|unit_dropins|unit_token|unit_relay_url|unit_relay_secret|unit_home|unit_proxy|workdir_default_home|process_env_readable|go_available|lantern_socket)=(yes|no)$ || "$line" =~ ^process_(token|relay_url|relay_secret|proxy)=(yes|no|unknown)$ || "$line" =~ ^process_home=(default|other|unknown)$ || "$line" =~ ^(home|project)_env=(absent|private|nonprivate|unsafe|unavailable)$ || "$line" =~ ^(home|project)_(token|relay_url|relay_secret|proxy|home|managed_dir)_assignments=(none|one|multiple|unknown)$ || "$line" =~ ^(config|relay_secret_file)=(private|other|absent|unknown)$ || "$line" =~ ^machine_arch=(amd64|arm64|other)$ ]]; then
+            if [[ "$line" =~ ^(gateway_active|unit_envfiles|unit_dropins|unit_token|unit_relay_url|unit_relay_secret|unit_home|unit_proxy|unit_managed_dir|unit_config_backend|workdir_default_home|process_env_readable|go_available|lantern_socket|yaml_inspected|legacy_gateway_json|system_managed_config|systemd_run_available)=(yes|no)$ || "$line" =~ ^process_(token|relay_url|relay_secret|proxy|managed_dir|config_backend)=(yes|no|unknown)$ || "$line" =~ ^process_home=(default|other|unknown)$ || "$line" =~ ^(home|project)_env=(absent|private|nonprivate|unsafe|unavailable)$ || "$line" =~ ^(home|project)_(token|relay_url|relay_secret|proxy|home|managed_dir|config_backend)_assignments=(none|one|multiple|unknown)$ || "$line" =~ ^(config|relay_secret_file)=(private|other|absent|unknown)$ || "$line" =~ ^yaml_(telegram_disabled|telegram_proxy|telegram_custom_base|telegram_drop_pending|external_secret_config)=(yes|no|unknown)$ || "$line" =~ ^machine_arch=(amd64|arm64|other)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 34 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          [[ "$count" == 49 ]] || { echo '::error::Incomplete report.'; exit 1; }
           printf '::notice title=Read-only cutover prerequisites::%s\n' "$report"
