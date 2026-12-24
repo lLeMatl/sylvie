@@ -1,4 +1,4 @@
-name: Inspect relay cutover prerequisites
+name: Switch existing gateway to Telegram relay
 
 on:
   workflow_dispatch:
@@ -12,17 +12,18 @@ concurrency:
 
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Inspect fixed prerequisite categories only
+      - name: Switch the existing gateway and verify polling
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          RUN_ID: ${{ github.run_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -35,18 +36,17 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/inspect_cutover.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Read-only inspection failed; details suppressed.'; exit 1
-          fi
+          [[ "$RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          python3 deploy/autodeploy/build_live_cutover.py > "$scratch/remote.py"
+          status=0
+          timeout 360 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - '$RUN_ID'" < "$scratch/remote.py" > "$scratch/report" 2> "$scratch/error" || status=$?
           report=''
-          count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^(gateway_active|unit_envfiles|unit_dropins|unit_token|unit_relay_url|unit_relay_secret|unit_home|unit_proxy|unit_managed_dir|unit_config_backend|workdir_default_home|process_env_readable|go_available|lantern_socket|yaml_inspected|legacy_gateway_json|system_managed_config|systemd_run_available)=(yes|no)$ || "$line" =~ ^process_(token|relay_url|relay_secret|proxy|managed_dir|config_backend)=(yes|no|unknown)$ || "$line" =~ ^process_home=(default|other|unknown)$ || "$line" =~ ^(home|project)_env=(absent|private|nonprivate|unsafe|unavailable)$ || "$line" =~ ^(home|project)_(token|relay_url|relay_secret|proxy|home|managed_dir|config_backend)_assignments=(none|one|multiple|unknown)$ || "$line" =~ ^(config|relay_secret_file)=(private|other|absent|unknown)$ || "$line" =~ ^yaml_(telegram_disabled|telegram_proxy|telegram_custom_base|telegram_drop_pending|external_secret_config)=(yes|no|unknown)$ || "$line" =~ ^machine_arch=(amd64|arm64|other)$ ]]; then
+            if [[ "$line" =~ ^preflight=(checkout_ok|environment_ok|rollback_files_saved)$ || "$line" =~ ^watchdog=armed$ || "$line" =~ ^previous_gateway=stopped$ || "$line" =~ ^relay_files=installed$ || "$line" =~ ^gateway_polling=connected$ || "$line" =~ ^gateway_issue=(dependency|network|unauthorized|conflict)$ || "$line" =~ ^cutover=(committed|failed)$ || "$line" =~ ^recovery=(already_finished|unchanged|restored|failed)$ || "$line" =~ ^cutover_operation=failed$ ]]; then
               report+="${line},"
-              count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 49 ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Read-only cutover prerequisites::%s\n' "$report"
+          printf '::notice title=Gateway relay transition::%s\n' "$report"
+          [[ "$status" == 0 ]] && grep -qx 'gateway_polling=connected' "$scratch/report" && grep -qx 'cutover=committed' "$scratch/report"
