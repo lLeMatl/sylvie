@@ -1,10 +1,6 @@
 name: Inspect relay cutover prerequisites
 
 on:
-  pull_request:
-    paths:
-      - 'deploy/autodeploy/inspect_cutover.py'
-      - '.github/workflows/inspect-relay-cutover.yml'
   workflow_dispatch:
 
 permissions:
@@ -16,8 +12,7 @@ concurrency:
 
 jobs:
   inspect:
-    # Never expose secrets to a fork or to another branch's pull request.
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'arena/492cd88a-sylvie')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
