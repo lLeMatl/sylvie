@@ -1,0 +1,57 @@
+name: Inspect VPS safely
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Inspect existing service without changing it
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo 'Invalid VPS_USER' >&2; exit 1; }
+          [[ "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]] || { echo 'Invalid VPS_HOST' >&2; exit 1; }
+          [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]] || { echo 'Missing VPS SSH settings' >&2; exit 1; }
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          unset VPS_SSH_KEY VPS_KNOWN_HOSTS
+          if ! timeout 90 ssh -T -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'bash -s' < deploy/autodeploy/inspect.sh > "$RUNNER_TEMP/vps-report" 2> "$RUNNER_TEMP/vps-error"; then
+            if grep -Eqi 'host key verification failed|remote host identification has changed' "$RUNNER_TEMP/vps-error"; then
+              echo '::error::VPS host key was not verified. Check the independently verified known_hosts entry.'
+            elif grep -Eqi 'permission denied' "$RUNNER_TEMP/vps-error"; then
+              echo '::error::VPS SSH authentication was rejected.'
+            else
+              echo '::error::VPS inspection failed; check network, SSH availability, and the inspection script.'
+            fi
+            exit 1
+          fi
+          # Allow only known sanitized fields through, including as annotations.
+          grep -Eq '^hermes_vps_active=(yes|no)$' "$RUNNER_TEMP/vps-report"
+          grep -Eq '^hermes_gateway_active=(yes|no)$' "$RUNNER_TEMP/vps-report"
+          grep -Eq '^default_home_telegram_token=(unknown|absent|placeholder|present)$' "$RUNNER_TEMP/vps-report"
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^(hermes_vps|hermes_gateway)_(active|user|working_directory|repository|head|branch|expected_origin|checkout_clean|git_repository)=[a-zA-Z0-9_./-]+$ || "$line" =~ ^default_home_telegram_token=(unknown|absent|placeholder|present)$ ]]; then
+              printf '::notice title=VPS inspection::%s\n' "$line"
+            else
+              echo '::error::Unexpected inspection output was suppressed.'
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/vps-report"
