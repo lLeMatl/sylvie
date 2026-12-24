@@ -58,10 +58,12 @@ Additional six-call synthetic comparisons used paired requests against the
 current alias and alternatives on three narrow tasks (strict Persian JSON, a
 small arithmetic answer and a mock weather-tool call). The current alias passed
 all three each time. `gemini-3-flash-preview` failed JSON and arithmetic;
-`gemini-3.1-flash-lite-preview` failed JSON and was slower on two tasks
-([run 51675771874](https://github.com/lLeMatl/sylvie/actions/runs/51675771874),
-[run 51676072720](https://github.com/lLeMatl/sylvie/actions/runs/51676072720)).
+`gemini-3.1-flash-lite-preview` failed JSON and was slower on two tasks;
+`gemini-3.1-pro-preview` returned no content on the first two and HTTP 503 on
+the tool task ([run 51675771874](https://github.com/lLeMatl/sylvie/actions/runs/51675771874),
+[run 51676072720](https://github.com/lLeMatl/sylvie/actions/runs/51676072720),
+[run 51676268171](https://github.com/lLeMatl/sylvie/actions/runs/51676268171)).
 These are small, potentially billable synthetic requests and do not establish
-quality or costs generally. Neither alternative was installed as a replacement.
+quality or costs generally. None of the alternatives was installed as a replacement.
 The large outlier has not been fixed; replacing a slow successful request with a
 timeout/error or an unvalidated model would not demonstrate faster answers.
