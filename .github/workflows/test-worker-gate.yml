@@ -1,0 +1,32 @@
+name: Test Worker gate without deployment
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/test-worker-gate.yml'
+      - 'deploy/autodeploy/verify_worker_from_vps.sh'
+      - 'deploy/autodeploy/diagnose_vps_relay.py'
+      - '.github/workflows/deploy.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'arena/492cd88a-sylvie'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Run non-polling readiness gate from VPS
+        env:
+          RELAY_URL: ${{ secrets.TELEGRAM_RELAY_URL }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: bash deploy/autodeploy/verify_worker_from_vps.sh

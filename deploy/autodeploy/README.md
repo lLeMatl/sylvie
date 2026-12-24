@@ -1,6 +1,6 @@
 # Telegram relay and production deployment
 
-**Status:** the Worker has been tested against the real bot, and the user confirmed receipt of one private relay test message. A separate candidate's actual Telegram adapter also passed `getMe` from the VPS without polling. The active user-service gateway has **not** been moved to the relay: inbound gateway handling and replies remain unverified, and Telegram reported pending updates. The VPS deploy job is disabled; the Worker deploy job's existing GitHub relay secret is not synchronized with the staged secret and its pre-deploy check fails. Do not run the legacy VPS deploy script. The Ahura `https://ahura.site/v1` / `puta` configuration was not changed.
+**Status:** the Worker has been tested against the real bot, and the user confirmed receipt of one private relay test message. A separate candidate's actual Telegram adapter also passed `getMe` from the VPS without polling. The active user-service gateway has **not** been moved to the relay: inbound gateway handling and replies remain unverified, and Telegram reported pending updates. The VPS deploy job is disabled. The last main-branch Worker deployment failed its pre-deploy gate with the old GitHub secret; the gate in this branch instead checks readiness from the VPS using its private staged secret, without copying the bearer credential to CI. This change is not in production until merged and verified. Do not run the legacy VPS deploy script. The Ahura `https://ahura.site/v1` / `puta` configuration was not changed.
 
 ## Architecture and limits
 
@@ -40,7 +40,7 @@ The manual `.github/workflows/bootstrap-relay.yml` can create and configure the 
 
 ## GitHub Actions setup
 
-`.github/workflows/deploy.yml` runs validation and then parallel, independent Worker and VPS jobs on push to `main` or manual dispatch **on main only**, never on PRs. The VPS job is currently disabled: the legacy deployment script stops the service before validating the candidate and does not support the discovered user service. Do not run it in production until a staged replacement is implemented and tested. The Worker job requires the existing relay's authenticated `/ready` check to pass before it deploys. GitHub concurrency prevents simultaneous executions in this repository but pending runs can be superseded; it is not a durable deployment queue. Protect `main`, require review and restrict who can dispatch workflows or edit secrets. A manual run deploys the selected main SHA; VPS requires a fast-forward. GitHub Actions must be enabled.
+`.github/workflows/deploy.yml` runs validation and then parallel, independent Worker and VPS jobs on push to `main` or manual dispatch **on main only**, never on PRs. The VPS job is currently disabled: the legacy deployment script stops the service before validating the candidate and does not support the discovered user service. Do not run it in production until a staged replacement is implemented and tested. The Worker job in this branch performs its pre- and post-deploy readiness checks over pinned SSH from the VPS, using the staged private secret on the VPS and exposing only fixed statuses to CI; it does not read the stale GitHub relay secret. This intentionally makes Worker deployment dependent on VPS and SSH availability, and requires staging the relay first. A failed post-deploy check does not roll the Worker back. The non-deploying PR gate exercises this check separately. GitHub concurrency prevents simultaneous executions in this repository but pending runs can be superseded; it is not a durable deployment queue. Protect `main`, require review and restrict who can dispatch workflows or edit secrets. A manual run deploys the selected main SHA; VPS requires a fast-forward. GitHub Actions must be enabled.
 
 Set these repository or environment secrets in GitHub settings (never commit values):
 
@@ -49,7 +49,7 @@ Set these repository or environment secrets in GitHub settings (never commit val
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID |
 | `CLOUDFLARE_API_TOKEN` | Scoped deployment token: edit only this Worker after initial creation; add only permissions/routes actually required |
 | `TELEGRAM_RELAY_URL` | Exact HTTPS Worker origin, no path/query/credentials and default HTTPS port |
-| `TELEGRAM_RELAY_SECRET` | Same URL-safe shared secret as Worker `RELAY_SECRET` and VPS `HERMES_TELEGRAM_RELAY_SECRET` |
+| `TELEGRAM_RELAY_SECRET` | Needed by the first-time bootstrap workflow; the revised routine Worker gate instead uses the private staged VPS secret |
 | `VPS_HOST` | IPv4 address or DNS hostname of the VPS (IPv6 literals are not supported) |
 | `VPS_USER` | Existing SSH account running the gateway |
 | `VPS_SSH_KEY` | Dedicated private SSH deployment key for the existing account |

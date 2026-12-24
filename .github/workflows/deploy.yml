@@ -51,23 +51,14 @@ jobs:
           cache-dependency-path: cloudflare/telegram-relay/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: cloudflare/telegram-relay
-      - name: Verify the configured relay before deploying
+      - name: Verify the relay from the VPS before deploying
         env:
           RELAY_URL: ${{ secrets.TELEGRAM_RELAY_URL }}
-          RELAY_SECRET: ${{ secrets.TELEGRAM_RELAY_SECRET }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os, re
-          from urllib.parse import urlsplit
-          s = urlsplit(os.environ.get('RELAY_URL', ''))
-          if s.scheme != 'https' or not s.hostname or s.username or s.password or s.path not in ('', '/') or s.query or s.fragment or s.port not in (None, 443):
-              raise SystemExit('Invalid or missing TELEGRAM_RELAY_URL')
-          if not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', os.environ.get('RELAY_SECRET', '')):
-              raise SystemExit('Invalid or missing TELEGRAM_RELAY_SECRET')
-          PY
-          url="${RELAY_URL%/}"
-          printf 'header = "Authorization: Bearer %s"\n' "$RELAY_SECRET" | curl -q --silent --show-error --fail --max-time 30 --proto '=https' --config - "$url/ready" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: bash deploy/autodeploy/verify_worker_from_vps.sh
       - name: Require an already provisioned Worker
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -84,26 +75,14 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npm run deploy
-      - name: Check Worker and authenticated Telegram connectivity
+      - name: Verify the deployed relay from the VPS
         env:
           RELAY_URL: ${{ secrets.TELEGRAM_RELAY_URL }}
-          RELAY_SECRET: ${{ secrets.TELEGRAM_RELAY_SECRET }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os, re
-          from urllib.parse import urlsplit
-          s = urlsplit(os.environ.get('RELAY_URL', ''))
-          secret = os.environ.get('RELAY_SECRET', '')
-          if s.scheme != 'https' or not s.hostname or s.username or s.password or s.path not in ('', '/') or s.query or s.fragment or s.port not in (None, 443):
-              raise SystemExit('Invalid TELEGRAM_RELAY_URL')
-          if not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', secret):
-              raise SystemExit('Invalid TELEGRAM_RELAY_SECRET')
-          PY
-          url="${RELAY_URL%/}"
-          curl -q --silent --show-error --fail --max-time 20 --proto '=https' "$url/health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
-          printf 'header = "Authorization: Bearer %s"\n' "$RELAY_SECRET" | curl -q --silent --show-error --fail --max-time 30 --proto '=https' --config - "$url/ready" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: bash deploy/autodeploy/verify_worker_from_vps.sh
 
   vps:
     # Disabled until staged candidate health is verified without stopping the
