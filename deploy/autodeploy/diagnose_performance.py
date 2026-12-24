@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Inspect bounded performance indicators without printing prompts or credentials.
+
+Database access is read-only and only roles, timestamps, lengths and counters
+are selected. Timing between persisted messages is an estimate, not network
+latency or a direct quality measurement. No model inference is triggered.
+"""
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+
+def classify_config(data):
+    if not isinstance(data, dict):
+        data = {}
+    model = data.get('model')
+    if isinstance(model, dict):
+        model_name = str(model.get('default') or model.get('name') or model.get('model') or '')
+        provider = str(model.get('provider') or '')
+    else:
+        model_name = str(model or '')
+        provider = ''
+    streaming = data.get('streaming')
+    if not isinstance(streaming, dict):
+        streaming = {}
+    stream = streaming.get('enabled', False)
+    reasoning = data.get('agent', {})
+    if not isinstance(reasoning, dict):
+        reasoning = {}
+    effort = str(reasoning.get('reasoning_effort') or '').lower()
+    return {
+        'model_puta': 'yes' if model_name.lower() == 'puta' else ('no' if model_name else 'unset'),
+        'provider_custom': 'yes' if provider.lower().startswith('custom') else ('no' if provider else 'unset'),
+        'streaming': 'enabled' if stream is True else ('disabled' if stream is False else 'unknown'),
+        'reasoning': effort if effort in ('none', 'minimal', 'low', 'medium', 'high', 'xhigh') else 'default',
+    }
+
+
+def classify_journal(text):
+    values = []
+    failures = {name: 0 for name in ('turn_failed', 'rate_limit', 'provider_timeout', 'provider_auth', 'provider_error')}
+    for line in text.splitlines():
+        match = re.search(r'\bAPI call #\d+:.*?\blatency=([0-9]+(?:\.[0-9]+)?)s\b', line, re.I)
+        if match:
+            value = float(match.group(1))
+            if 0 <= value <= 3600:
+                values.append(value)
+        if re.search(r'agent turn (?:failed|ended partially)', line, re.I):
+            failures['turn_failed'] += 1
+        if re.search(r'\b(?:provider|model|completion|openai)\b', line, re.I):
+            for name, pattern in {
+                'rate_limit': r'\b429\b|rate.limit|quota.exceeded',
+                'provider_timeout': r'timed?\s*out|timeout',
+                'provider_auth': r'\b401\b|unauthorized|invalid.api.key|authentication.error',
+                'provider_error': r'error|failed|failure|exception',
+            }.items():
+                if re.search(pattern, line, re.I):
+                    failures[name] += 1
+    return values, failures
+
+
+def message_intervals(rows):
+    """Return user-to-last-assistant persisted intervals, not text or IDs."""
+    intervals = []
+    current_session, start, end = None, None, None
+    for session, role, timestamp, chars, tool_chars in rows:
+        if session != current_session:
+            if start is not None and end is not None and 0 <= end - start <= 3600:
+                intervals.append(round(end - start))
+            current_session, start, end = session, None, None
+        if role == 'user':
+            if start is not None and end is not None and 0 <= end - start <= 3600:
+                intervals.append(round(end - start))
+            start, end = timestamp, None
+        elif role == 'assistant' and start is not None and chars and not tool_chars:
+            end = timestamp
+    if start is not None and end is not None and 0 <= end - start <= 3600:
+        intervals.append(round(end - start))
+    return intervals
+
+
+def main():
+    home = Path.home()
+    runtime = '/run/user/' + str(os.getuid())
+    if Path(runtime, 'bus').exists():
+        os.environ.setdefault('XDG_RUNTIME_DIR', runtime)
+        os.environ.setdefault('DBUS_SESSION_BUS_ADDRESS', 'unix:path=' + runtime + '/bus')
+    status = subprocess.run(['systemctl', '--user', 'is-active', '--quiet', 'hermes-gateway.service'], capture_output=True, timeout=15)
+    print('gateway_active=' + ('yes' if status.returncode == 0 else 'no'))
+    try:
+        import yaml
+        cfg = yaml.safe_load((home / '.hermes/config.yaml').read_text(encoding='utf-8'))
+        for key, value in classify_config(cfg).items():
+            print('config_' + key + '=' + value)
+    except Exception:
+        print('config_unavailable=yes')
+    journal = subprocess.run(['journalctl', '--user', '-u', 'hermes-gateway.service', '--since=-3 hours',
+                              '-n', '5000', '--no-pager', '-o', 'cat', '--quiet'], capture_output=True, text=True, timeout=25)
+    if journal.returncode == 0:
+        latencies, failures = classify_journal(journal.stdout)
+        print('api_latency_samples=' + str(len(latencies)))
+        if latencies:
+            print('api_latency_last_seconds=' + str(round(latencies[-1])))
+            print('api_latency_avg_seconds=' + str(round(sum(latencies) / len(latencies))))
+        for key, value in failures.items():
+            print('recent_' + key + '=' + str(value))
+    else:
+        print('journal_unavailable=yes')
+    try:
+        dbpath = (home / '.hermes/state.db').resolve()
+        db = sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True, timeout=3)
+        try:
+            db.execute('PRAGMA query_only=ON')
+            rows = db.execute('''SELECT m.session_id,m.role,m.timestamp,coalesce(length(m.content),0),
+                CASE WHEN m.tool_calls IS NULL OR trim(m.tool_calls) IN ('', '[]', 'null') THEN 0 ELSE 1 END
+                FROM messages m JOIN sessions s ON s.id=m.session_id
+                WHERE lower(s.source) LIKE '%telegram%' AND m.role IN ('user','assistant') AND m.timestamp > ?
+                ORDER BY m.session_id,m.timestamp,m.id LIMIT 2000''', (time.time() - 86400,)).fetchall()
+            intervals = message_intervals(rows)
+        finally:
+            db.close()
+        print('reply_interval_samples=' + str(len(intervals)))
+        if intervals:
+            print('reply_interval_max_seconds=' + str(max(intervals)))
+            print('reply_interval_avg_seconds=' + str(round(sum(intervals) / len(intervals))))
+    except (OSError, ValueError, sqlite3.Error):
+        print('state_metrics_unavailable=yes')
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        request = urllib.request.Request('https://hermes-telegram-relay.altiora-ir.workers.dev/health',
+                                         headers={'User-Agent': 'python-telegram-bot v22.8 (https://python-telegram-bot.org)'})
+        started = time.monotonic()
+        with opener.open(request, timeout=10) as response:
+            print('relay_health=' + ('ok' if response.status == 200 else 'other'))
+            print('relay_health_ms=' + str(round((time.monotonic() - started) * 1000)))
+    except (OSError, ValueError, urllib.error.URLError):
+        print('relay_health=unavailable')
+    cpus = os.cpu_count() or 1
+    load = os.getloadavg()[0] / cpus
+    print('host_load=' + ('high' if load >= 1 else 'moderate' if load >= 0.5 else 'low'))
+    memory = {}
+    for line in Path('/proc/meminfo').read_text().splitlines():
+        if line.startswith(('MemTotal:', 'MemAvailable:')):
+            parts = line.split()
+            memory[parts[0][:-1]] = int(parts[1])
+    if memory.get('MemTotal') and 'MemAvailable' in memory:
+        free_ratio = memory['MemAvailable'] / memory['MemTotal']
+        print('memory_available=' + ('low' if free_ratio < 0.1 else 'moderate' if free_ratio < 0.25 else 'adequate'))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
+        print('performance_probe_failed=yes')
+        raise SystemExit(1) from None

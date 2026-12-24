@@ -1,0 +1,31 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+path = Path(__file__).resolve().parents[2] / 'deploy/autodeploy/diagnose_performance.py'
+spec = importlib.util.spec_from_file_location('diagnose_performance', path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+
+class PerformanceTests(unittest.TestCase):
+    def test_configuration_reports_only_fixed_categories(self):
+        result = mod.classify_config({'model': {'default': 'puta', 'provider': 'custom:private'},
+                                      'streaming': {'enabled': True}, 'agent': {'reasoning_effort': 'high'}})
+        self.assertEqual(result, {'model_puta': 'yes', 'provider_custom': 'yes', 'streaming': 'enabled', 'reasoning': 'high'})
+        self.assertEqual(mod.classify_config({'model': 'secret-data'})['model_puta'], 'no')
+
+    def test_latency_and_provider_errors_exclude_telegram_timeout(self):
+        logs = 'API call #1: model=puta provider=custom in=5 out=2 total=7 latency=2.4s\nTelegram timed out\nprovider 429 error'
+        samples, failures = mod.classify_journal(logs)
+        self.assertEqual(samples, [2.4])
+        self.assertEqual(failures['provider_timeout'], 0)
+        self.assertEqual(failures['rate_limit'], 1)
+
+    def test_intervals_use_final_message_and_ignore_tool_calls(self):
+        rows = [('a','user',100,4,0), ('a','assistant',103,5,1), ('a','assistant',112,5,0),
+                ('a','user',200,4,0), ('a','assistant',230,5,0), ('b','user',300,3,0)]
+        self.assertEqual(mod.message_intervals(rows), [12, 30])
+
+
+if __name__ == '__main__': unittest.main()
