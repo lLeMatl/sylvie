@@ -7,6 +7,8 @@ private relay dotenv configuration, then started the same service. Its journal
 reported `Connected to Telegram (polling mode)` and the operation committed.
 A subsequent [diagnostic](https://github.com/lLeMatl/sylvie/actions/runs/51670700262)
 reported the gateway active and no polling conflict in its bounded journal.
+A read-only [post-cutover relay check](https://github.com/lLeMatl/sylvie/actions/runs/51670992995)
+reported no webhook, no pending updates and successful VPS relay `getMe`.
 This is not yet proof that a user message received a successful agent reply.
 
 The live checkout remains at its original commit and contains the original
