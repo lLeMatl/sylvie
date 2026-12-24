@@ -5,6 +5,7 @@ Runs on the VPS as its current user. It cannot edit the real gateway or its
 state: only dynamically named, disposable test units and files are targeted.
 No Telegram or external network connection is made. This is not a deployment.
 """
+import faulthandler
 import os
 from pathlib import Path
 import re
@@ -157,6 +158,16 @@ def run_trial(root, run_id, phase):
                 except OSError:
                     print('watchdog_wait=unknown', flush=True)
             print('fixture_active=' + ('yes' if active(unit) else 'no'), flush=True)
+            cmd('systemctl', '--user', 'kill', '--kill-who=main', '--signal=SIGUSR1', watchdog + '.service')
+            time.sleep(0.2)
+            trace_path = directory / 'trace.log'
+            if trace_path.exists():
+                allowed = {'transaction_lock', 'recover', 'stop_and_confirm', 'start_and_confirm', 'cmd',
+                           '_read_file', '_replace', 'restore', '_write_marker', '_sync_dir', 'main'}
+                trace = trace_path.read_text(encoding='utf-8', errors='replace')
+                names = set(re.findall(r', in ([a-zA-Z_]+)\n', trace)) & allowed
+                for name in sorted(names):
+                    print('watchdog_stack=' + name.lower(), flush=True)
             # Only print fixed error categories emitted by our own fixture unit.
             result = subprocess.run(['journalctl', '--user', '--no-pager', '-u', watchdog + '.service', '-o', 'cat'],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
@@ -205,7 +216,9 @@ def main():
             raise ValueError('invalid fixture path')
         ensure_unit(unit)
         if sys.argv[1] == 'recover' and len(sys.argv) == 5:
-            ctl.recover(tx, SyntheticService(root, unit, False))
+            with (root / 'trace.log').open('w') as trace:
+                faulthandler.register(signal.SIGUSR1, file=trace)
+                ctl.recover(tx, SyntheticService(root, unit, False))
         elif sys.argv[1] == 'controller' and len(sys.argv) == 7 and sys.argv[6] in ('before', 'after'):
             phase, watchdog = sys.argv[6], sys.argv[5]
             ctl.run(tx, SyntheticService(root, unit, phase == 'before'), SyntheticWatchdog(root, tx, unit, watchdog))

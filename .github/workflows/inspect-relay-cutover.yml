@@ -42,7 +42,7 @@ jobs:
           timeout 140 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - '$RUN_ID'" < "$scratch/remote.py" > "$scratch/report" 2> "$scratch/error" || status=$?
           report=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^sandbox_before_start_recovery=success$ || "$line" =~ ^sandbox_after_start_fenced=success$ || "$line" =~ ^original_gateway_still_active=yes$ || "$line" =~ ^sandbox_transaction_probe=failed$ || "$line" =~ ^((controller|watchdog)_)?sandbox_error=[a-z_]+$ || "$line" =~ ^(watchdog_(loadstate|activestate|result|execmainstatus|timer|wait|command)|fixture_active)=[a-z0-9-]{1,40}$ ]]; then
+            if [[ "$line" =~ ^sandbox_before_start_recovery=success$ || "$line" =~ ^sandbox_after_start_fenced=success$ || "$line" =~ ^original_gateway_still_active=yes$ || "$line" =~ ^sandbox_transaction_probe=failed$ || "$line" =~ ^((controller|watchdog)_)?sandbox_error=[a-z_]+$ || "$line" =~ ^(watchdog_(loadstate|activestate|result|execmainstatus|timer|wait|command|stack)|fixture_active)=[a-z0-9_-]{1,40}$ ]]; then
               report+="${line},"
             else
               echo '::error::Unexpected output suppressed.'; exit 1
