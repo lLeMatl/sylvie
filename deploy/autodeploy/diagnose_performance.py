@@ -183,8 +183,27 @@ def main():
                 WHERE lower(s.source) LIKE '%telegram%' AND m.role IN ('user','assistant') AND m.timestamp > ?
                 ORDER BY m.session_id,m.timestamp,m.id LIMIT 2000''', (time.time() - 86400,)).fetchall()
             intervals = message_intervals(rows)
+            session = db.execute('''SELECT id,coalesce(message_count,0),coalesce(tool_call_count,0),
+                coalesce(api_call_count,0),coalesce(length(system_prompt),0)
+                FROM sessions WHERE lower(source) LIKE '%telegram%'
+                ORDER BY coalesce(last_activity_at,started_at) DESC LIMIT 1''').fetchone()
+            detail = None
+            if session:
+                detail = db.execute('''SELECT count(*),
+                    sum(CASE WHEN role='user' THEN 1 ELSE 0 END),
+                    sum(CASE WHEN role='tool' THEN 1 ELSE 0 END),
+                    coalesce(sum(CASE WHEN role='user' THEN length(content) ELSE 0 END),0),
+                    coalesce(sum(CASE WHEN role='assistant' THEN length(content) ELSE 0 END),0),
+                    coalesce(sum(CASE WHEN role='tool' THEN length(content) ELSE 0 END),0)
+                    FROM messages WHERE session_id=?''', (session[0],)).fetchone()
         finally:
             db.close()
+        if session and detail:
+            for key, value in zip(('session_message_count','session_tool_calls','session_api_calls','session_system_prompt_chars'), session[1:]):
+                print(key + '=' + str(max(0, int(value or 0))))
+            for key, value in zip(('session_rows','session_user_messages','session_tool_messages','session_user_chars',
+                                   'session_assistant_chars','session_tool_chars'), detail):
+                print(key + '=' + str(max(0, int(value or 0))))
         print('reply_interval_samples=' + str(len(intervals)))
         if intervals:
             print('reply_interval_max_seconds=' + str(max(intervals)))
