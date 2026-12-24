@@ -143,6 +143,44 @@ def turn_breakdown(rows):
     return groups
 
 
+def correlate_calls(rows, text):
+    """Time-match log calls to non-overlapping persisted turns; association is approximate."""
+    turns, current, session = [], None, None
+    def finish():
+        if current and current[1] is not None and 0 <= current[1] - current[0] <= 3600:
+            turns.append(tuple(current))
+    for sid, role, timestamp, chars, has_calls in rows:
+        if sid != session:
+            finish()
+            current, session = None, sid
+        if role == 'user':
+            finish()
+            current = [timestamp, None]
+        elif current and role == 'assistant' and chars and not has_calls:
+            current[1] = timestamp
+    finish()
+    calls = []
+    for line in text.splitlines():
+        match = re.search(r'\bAPI call #\d+:.*?\blatency=([0-9]+(?:\.[0-9]+)?)s\b', line, re.I)
+        if match:
+            try:
+                end = datetime.strptime(line[:19], '%Y-%m-%d %H:%M:%S').timestamp()
+                seconds = float(match.group(1))
+                if 0 <= seconds <= 3600:
+                    calls.append((end, seconds))
+            except ValueError:
+                pass
+    matched = []
+    for index, (start, end) in enumerate(turns):
+        if any(i != index and other[0] <= end and other[1] >= start for i, other in enumerate(turns)):
+            continue
+        in_window = [duration for stamp, duration in calls if start - 2 <= stamp <= end + 2
+                     and stamp - duration >= start - 3]
+        if in_window:
+            matched.append((round(end - start), round(sum(in_window)), len(in_window)))
+    return matched
+
+
 def main():
     home = Path.home()
     runtime = '/run/user/' + str(os.getuid())
@@ -177,6 +215,7 @@ def main():
             print('recent_' + key + '=' + str(value))
     else:
         print('journal_unavailable=yes')
+    recent = ''
     try:
         path = home / '.hermes/logs/agent.log'
         with path.open('rb') as log:
@@ -220,6 +259,7 @@ def main():
                 ORDER BY m.session_id,m.timestamp,m.id LIMIT 2000''', (time.time() - 86400,)).fetchall()
             intervals = message_intervals(rows)
             breakdown = turn_breakdown(rows)
+            matched = correlate_calls(rows, recent)
             session = db.execute('''SELECT id,coalesce(message_count,0),coalesce(tool_call_count,0),
                 coalesce(api_call_count,0),coalesce(length(system_prompt),0)
                 FROM sessions WHERE lower(source) LIKE '%telegram%'
@@ -249,6 +289,13 @@ def main():
             for key, value in zip(('session_rows','session_user_messages','session_tool_messages','session_user_chars',
                                    'session_assistant_chars','session_tool_chars'), detail):
                 print(key + '=' + str(max(0, int(value or 0))))
+        print('turn_correlated_samples=' + str(len(matched)))
+        if matched:
+            print('turn_correlated_reply_avg_seconds=' + str(round(sum(item[0] for item in matched) / len(matched))))
+            print('turn_correlated_api_avg_seconds=' + str(round(sum(item[1] for item in matched) / len(matched))))
+            slowest = max(matched, key=lambda item: item[0])
+            for key, value in zip(('reply_seconds', 'api_seconds', 'api_calls'), slowest):
+                print('turn_correlated_slowest_' + key + '=' + str(value))
         for column, size in extra_sizes.items():
             print('session_' + column + '_chars=' + str(size))
         for kind, samples in breakdown.items():
