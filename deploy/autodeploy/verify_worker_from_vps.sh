@@ -6,12 +6,32 @@ umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 fail() { printf '::error title=Worker gate::%s\n' "$1" >&2; exit 1; }
 [[ -n ${RUNNER_TEMP:-} && -n ${VPS_HOST:-} && -n ${VPS_USER:-} && -n ${VPS_SSH_KEY:-} && -n ${VPS_KNOWN_HOSTS:-} ]] || fail 'Required SSH settings are missing.'
-[[ -n ${RELAY_URL:-} ]] || fail 'Relay URL is missing.'
 [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]] || fail 'Invalid SSH settings.'
-url=${RELAY_URL%/}
-[[ "$url" =~ ^https://hermes-telegram-relay\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$ ]] || fail 'Relay URL is not the expected Worker origin.'
+[[ ${CLOUDFLARE_ACCOUNT_ID:-} =~ ^[a-fA-F0-9]{32}$ && ${CLOUDFLARE_API_TOKEN:-} =~ ^[a-zA-Z0-9_-]{20,200}$ ]] || fail 'Invalid Cloudflare settings.'
 scratch=$(mktemp -d "$RUNNER_TEMP/worker-gate.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
+# Do not depend on a possibly missing or stale GitHub relay URL. Derive the
+# subdomain from the authenticated Cloudflare account, never from the VPS.
+endpoint="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain"
+if ! printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -q --silent --show-error --fail --max-time 20 --proto '=https' --config - --output "$scratch/subdomain.json" "$endpoint" 2> "$scratch/curl-error"; then
+  fail 'Worker origin discovery failed; details suppressed.'
+fi
+if ! subdomain=$(python3 - "$scratch/subdomain.json" <<'PY'
+import json, re, sys
+try:
+    data = json.load(open(sys.argv[1], encoding='utf-8'))
+    value = data['result']['subdomain']
+    if data.get('success') is not True or not isinstance(value, str) or not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', value):
+        raise ValueError('invalid subdomain')
+    print(value)
+except (OSError, ValueError, KeyError, TypeError):
+    raise SystemExit(1) from None
+PY
+); then
+  fail 'Worker origin discovery returned invalid data.'
+fi
+url="https://hermes-telegram-relay.$subdomain.workers.dev"
+unset CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
 printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
 printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
 unset VPS_SSH_KEY VPS_KNOWN_HOSTS

@@ -22,12 +22,18 @@ class VerifyWorkerTests(unittest.TestCase):
         ssh = bindir / 'ssh'
         ssh.write_text('#!/usr/bin/env bash\ncat >/dev/null\ncat "$FAKE_REPORT"\n')
         ssh.chmod(0o755)
+        curl = bindir / 'curl'
+        curl.write_text('#!/usr/bin/env bash\nwhile [[ $# -gt 0 ]]; do if [[ "$1" == --output ]]; then out=$2; shift 2; else shift; fi; done\ncat >/dev/null\ncat "$FAKE_SUBDOMAIN" > "$out"\n')
+        curl.chmod(0o755)
+        self.subdomain = self.root / 'subdomain.json'
+        self.subdomain.write_text('{"success":true,"result":{"subdomain":"example"}}')
         self.report = self.root / 'report'
         self.report.write_text(GOOD)
         self.env = {**os.environ, 'RUNNER_TEMP': str(self.root), 'PATH': str(bindir) + ':' + os.environ['PATH'],
                     'VPS_HOST': 'vps.example', 'VPS_USER': 'service', 'VPS_SSH_KEY': 'sensitive_key',
                     'VPS_KNOWN_HOSTS': f'vps.example {algo} {public}',
-                    'RELAY_URL': 'https://hermes-telegram-relay.example.workers.dev', 'FAKE_REPORT': str(self.report)}
+                    'CLOUDFLARE_ACCOUNT_ID': 'a' * 32, 'CLOUDFLARE_API_TOKEN': 't' * 32,
+                    'FAKE_SUBDOMAIN': str(self.subdomain), 'FAKE_REPORT': str(self.report)}
 
     def tearDown(self): self.temp.cleanup()
 
@@ -47,8 +53,10 @@ class VerifyWorkerTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('secret=oops', result.stdout + result.stderr)
         self.report.write_text(GOOD)
-        self.env['RELAY_URL'] = 'https://other.example/ready'
-        self.assertNotEqual(self.run_gate().returncode, 0)
+        for payload in ('{"success":true,"result":{"subdomain":"evil.example/escape"}}',
+                        '{"success":false,"result":{"subdomain":"example"}}', '{}'):
+            self.subdomain.write_text(payload)
+            self.assertNotEqual(self.run_gate().returncode, 0)
 
 
 if __name__ == '__main__': unittest.main()
