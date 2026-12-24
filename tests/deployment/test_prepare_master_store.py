@@ -2,11 +2,16 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+import sys
 
 path = Path(__file__).resolve().parents[2] / 'cloudflare/model-relay/prepare_master_store.py'
 spec = importlib.util.spec_from_file_location('prepare_master_store', path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
+sys.path.insert(0, str(path.parent))
+bound_spec = importlib.util.spec_from_file_location('build_bound_config', path.parent / 'build_bound_config.py')
+bound = importlib.util.module_from_spec(bound_spec)
+bound_spec.loader.exec_module(bound)
 STORE = 'a' * 32
 SECRET = 'b' * 32
 
@@ -60,6 +65,17 @@ class MasterStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mod.prepare(api)
         self.assertFalse(any(call[0] != 'GET' for call in api.calls))
+
+    def test_redeploy_requires_the_expected_binding_and_refuses_other_resources(self):
+        master = {'name': 'MASTER_ENV', 'type': 'secrets_store_secret', 'secret_name': 'HERMES_MASTER_ENV', 'store_id': STORE}
+        client = {'name': 'MODEL_RELAY_SECRET', 'type': 'secret_text'}
+        self.assertEqual(bound.existing_store({'result': {'bindings': [client, master]}}), STORE)
+        with self.assertRaises(ValueError):
+            bound.existing_store({'result': {'bindings': [client]}})
+        with self.assertRaises(ValueError):
+            bound.existing_store({'result': {'bindings': [client, {**master, 'secret_name': 'OTHER'}]}})
+        with self.assertRaises(ValueError):
+            bound.existing_store({'result': {'bindings': [client, master, {'name': 'DB', 'type': 'd1'}]}})
 
     def test_temporary_wrangler_config_is_private_and_preserves_bindings(self):
         with tempfile.TemporaryDirectory() as root:

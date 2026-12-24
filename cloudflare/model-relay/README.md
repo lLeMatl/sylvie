@@ -37,22 +37,29 @@ installed. [Run 51685533196](https://github.com/lLeMatl/sylvie/actions/runs/5168
 confirmed health and authenticated `/v1/models` from the VPS; the configured
 model count was zero. Master-secret support was deployed and the existing
 client secret and VPS connectivity rechecked in [run 51687885830](https://github.com/lLeMatl/sylvie/actions/runs/51687885830).
-No master secret was created or bound in that run. The VPS diagnostic uses a
-specific user agent, so it does not prove the Hermes SDK's request behavior. The
-live gateway model route has not been changed. Do not reuse the client secret
-for the Telegram Worker.
+In [run 51688763336](https://github.com/lLeMatl/sylvie/actions/runs/51688763336),
+a new account Secrets Store was created with a `HERMES_MASTER_ENV` **placeholder**,
+scoped to Workers and bound to this Worker as `MASTER_ENV`. It contains no API
+keys. Authenticated VPS verification returned zero configured models. The VPS
+diagnostic uses a specific user agent, so it does not prove the Hermes SDK's
+request behavior. The live gateway model route has not been changed. Do not
+reuse the client secret for the Telegram Worker.
 
 ## Pasting a single master configuration
 
 Cloudflare Worker secret variables are limited to 5 KB, so the complete provided
 file cannot be reliably stored as one ordinary Worker secret. Cloudflare's
-account-level Secrets Store supports up to 65,536 bytes per secret. Create an
-account secret named `HERMES_MASTER_ENV` scoped to **Workers**, paste the whole
-file there once, and bind it to this Worker using the binding name `MASTER_ENV`.
-Never replace or remove the existing `MODEL_RELAY_SECRET` binding. Dashboard
-bindings are not declared in the repository's Wrangler config: a later code
-deployment must explicitly preserve or re-declare the Secrets Store binding,
-then verify it. The Worker reads `MASTER_ENV` asynchronously and extracts only its fixed allowlist of
+account-level Secrets Store supports up to 65,536 bytes per secret. The account
+secret `HERMES_MASTER_ENV` and Worker binding `MASTER_ENV` already exist. Edit
+that account secret's placeholder value and paste the whole file there once;
+keep its Workers scope. Never replace or remove the existing `MODEL_RELAY_SECRET` binding.
+For future deployments, `npm run deploy` uses a temporary Wrangler configuration
+resolved from the existing Worker bindings and fails closed if an unexpected
+binding is present. It needs the standard Cloudflare account and API token
+environment variables. Verify authenticated access after deployment. Do not run
+`wrangler deploy` directly with the repository's bare configuration, which does
+not declare this account's master binding. The Worker reads `MASTER_ENV`
+asynchronously and extracts only its fixed allowlist of
 provider API keys; comments, blank keys, URLs and other settings are ignored.
 A duplicate or malformed recognized key fails closed. No shell expansion or
 arbitrary destinations from the pasted text are permitted. Separately-set Worker
