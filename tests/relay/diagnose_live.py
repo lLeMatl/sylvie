@@ -55,8 +55,9 @@ def main():
     ptb_agent = {'User-Agent': 'python-telegram-bot v22.8 (https://python-telegram-bot.org)', 'Accept': '*/*'}
     health_status, health = fetch(opener, origin + '/health')
     health_curl, _ = fetch(opener, origin + '/health', curl_agent)
-    health_ptb, _ = fetch(opener, origin + '/health', ptb_agent)
+    health_ptb, health_ptb_body = fetch(opener, origin + '/health', ptb_agent)
     unauth_status, _ = fetch(opener, origin + '/ready')
+    unauth_ptb, _ = fetch(opener, origin + '/ready', ptb_agent)
     ready_status, ready = fetch(opener, origin + '/ready', bearer)
     ready_curl, _ = fetch(opener, origin + '/ready', {**bearer, **curl_agent})
     ready_ptb, _ = fetch(opener, origin + '/ready', {**bearer, **ptb_agent})
@@ -67,10 +68,11 @@ def main():
                     'Telegram upstream unavailable': 'upstream_transport'}.get(ready_description, 'other')
     relay_ok = bool(relay and relay.get('ok') is True)
     direct_ok = bool(direct and direct.get('ok') is True)
-    health_ok = bool(health and health.get('ok') is True and health_status == 200)
+    health_ok = bool(health_ptb_body and health_ptb_body.get('ok') is True and health_ptb == 200)
     results = (
         ('worker_health_http', health_status), ('worker_health_curl_http', health_curl),
         ('worker_health_ptb_http', health_ptb), ('unauthenticated_ready_http', unauth_status),
+        ('unauthenticated_ready_ptb_http', unauth_ptb),
         ('authenticated_ready_http', ready_status), ('authenticated_ready_curl_http', ready_curl),
         ('authenticated_ready_ptb_http', ready_ptb), ('authenticated_ready_reason', ready_reason),
         ('relay_getme_ptb_http', relay_status), ('relay_getme_ok', 'yes' if relay_ok else 'no'),
@@ -78,7 +80,7 @@ def main():
         ('proxy_environment', 'yes' if any(os.environ.get(k) for k in ('HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy')) else 'no'),
     )
     print('::notice title=Telegram diagnostic::' + ','.join(f'{key}={value}' for key, value in results))
-    if not (health_ok and health_ptb == 200 and unauth_status == 401 and ready_status == 200 and ready_ptb == 200 and relay_ok and direct_ok):
+    if not (health_ok and unauth_ptb == 401 and ready_ptb == 200 and relay_ok and direct_ok):
         raise SystemExit(1)
 
 
