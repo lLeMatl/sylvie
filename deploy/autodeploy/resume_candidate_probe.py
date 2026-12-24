@@ -68,6 +68,7 @@ def main():
                b'candidate_real_adapter_getme=success'}
     errors = {('probe_error=' + value).encode() for value in ('ValueError', 'OSError', 'ImportError',
               'ModuleNotFoundError', 'RuntimeError', 'NetworkError', 'TimedOut', 'InvalidToken', 'Forbidden', 'other')}
+    errors |= {('probe_missing=' + value).encode() for value in ('telegram', 'ruamel', 'truststore', 'yaml', 'httpx', 'dotenv', 'pydantic', 'openai', 'other')}
     lines = output.splitlines()
     for line in lines:
         if line in allowed or line in errors:

@@ -68,4 +68,9 @@ if __name__ == '__main__':
                             'NetworkError', 'TimedOut', 'InvalidToken', 'Forbidden'}:
             category = 'other'
         print('probe_error=' + category, flush=True)
+        if isinstance(exc, ModuleNotFoundError):
+            name = (exc.name or '').split('.')[0]
+            if name not in {'telegram', 'ruamel', 'truststore', 'yaml', 'httpx', 'dotenv', 'pydantic', 'openai'}:
+                name = 'other'
+            print('probe_missing=' + name, flush=True)
         raise SystemExit(1) from None
