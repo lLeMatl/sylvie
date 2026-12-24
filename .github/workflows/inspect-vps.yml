@@ -36,6 +36,21 @@ jobs:
           if ! timeout 90 ssh -T -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'bash -s' < deploy/autodeploy/inspect.sh > "$RUNNER_TEMP/vps-report" 2> "$RUNNER_TEMP/vps-error"; then
             if grep -Eqi 'host key verification failed|remote host identification has changed' "$RUNNER_TEMP/vps-error"; then
               echo '::error::VPS host key was not verified. Check the independently verified known_hosts entry.'
+              # Diagnostics only: scanned keys are untrusted and must never be installed automatically.
+              echo '::notice::Observed SSH fingerprints are unauthenticated; compare them with the VPS console before updating known_hosts.'
+              ssh-keygen -lf "$HOME/.ssh/known_hosts" 2>/dev/null | awk '{print $2}' > "$RUNNER_TEMP/configured-fingerprints" || true
+              timeout 20 ssh-keyscan -T 8 -t ed25519,ecdsa,rsa "$VPS_HOST" > "$RUNNER_TEMP/scanned-keys" 2>/dev/null || true
+              ssh-keygen -lf "$RUNNER_TEMP/scanned-keys" 2>/dev/null | awk '{print $2}' > "$RUNNER_TEMP/observed-fingerprints" || true
+              if [[ ! -s "$RUNNER_TEMP/configured-fingerprints" ]]; then
+                echo '::notice::The supplied known_hosts secret has no parseable public host key.'
+              fi
+              for source in configured observed; do
+                while IFS= read -r fp; do
+                  if [[ "$fp" =~ ^SHA256:[a-zA-Z0-9+/]{43}$ ]]; then
+                    printf '::notice title=SSH fingerprint::%s=%s\n' "$source" "$fp"
+                  fi
+                done < "$RUNNER_TEMP/$source-fingerprints"
+              done
             elif grep -Eqi 'permission denied' "$RUNNER_TEMP/vps-error"; then
               echo '::error::VPS SSH authentication was rejected.'
             else
