@@ -1,4 +1,4 @@
-name: Enable gateway response streaming
+name: Classify configured provider catalog
 
 on:
   workflow_dispatch:
@@ -14,16 +14,15 @@ jobs:
   inspect:
     if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Apply streaming configuration and restart gateway
+      - name: Classify catalog without exposing model IDs
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-          RUN_ID: ${{ github.run_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -36,17 +35,16 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          [[ "$RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
-          python3 deploy/autodeploy/build_streaming_change.py > "$scratch/remote.py"
-          status=0
-          timeout 420 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - '$RUN_ID'" < "$scratch/remote.py" > "$scratch/report" 2> "$scratch/error" || status=$?
+          python3 deploy/autodeploy/build_model_catalog_probe.py > "$scratch/remote.py"
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/remote.py" > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::Catalog probe failed; details suppressed.'; exit 1
+          fi
           report=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^stream_watchdog=armed$ || "$line" =~ ^gateway_restart=stopped$ || "$line" =~ ^gateway_polling=connected$ || "$line" =~ ^gateway_issue=(dependency|network|unauthorized|conflict)$ || "$line" =~ ^streaming_config=(enabled|failed)$ || "$line" =~ ^stream_recovery=(already_finished|unchanged|restored|failed)$ || "$line" =~ ^streaming_change=failed$ ]]; then
+            if [[ "$line" =~ ^catalog_http=(ok|other|400|401|403|404|429|500|502|503|504)$ || "$line" =~ ^catalog_models=[0-9]+$ || "$line" =~ ^catalog_(puta|gpt|claude|gemini|deepseek|qwen)=(yes|no)$ || "$line" =~ ^catalog_probe=failed$ ]]; then
               report+="${line},"
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          printf '::notice title=Gateway streaming change::%s\n' "$report"
-          [[ "$status" == 0 ]] && grep -qx 'gateway_polling=connected' "$scratch/report" && grep -qx 'streaming_config=enabled' "$scratch/report"
+          printf '::notice title=Provider catalog categories::%s\n' "$report"
