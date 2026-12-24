@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 ORIGIN = 'https://ahura.site/v1'
-PROMPT = 'فقط حاصل ۲+۲ را با رقم بنویس.'
+PROMPT = 'به فارسی و در پنج جمله کوتاه، چند راهکار عملی برای صرفه‌جویی در مصرف آب بنویس.'
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -105,6 +105,7 @@ def main():
             text = ''
             first = None
             events = 0
+            content_chunks = 0
             for line in iter(lambda: response.readline(131073), b''):
                 if len(line) > 131072 or events > 1000:
                     raise ValueError('Oversized response')
@@ -114,6 +115,7 @@ def main():
                     break
                 piece = parse_event(line)
                 if piece:
+                    content_chunks += 1
                     if first is None:
                         first = time.monotonic()
                     text += piece
@@ -124,7 +126,8 @@ def main():
             if first is not None:
                 print('stream_first_content_ms=' + str(round((first - start) * 1000)))
                 print('stream_total_ms=' + str(round((time.monotonic() - start) * 1000)))
-                print('simple_arithmetic=' + ('pass' if re.search(r'(?<![0-9۰-۹])[4۴](?![0-9۰-۹])', text) else 'not_confirmed'))
+                print('stream_content_chunks=' + str(content_chunks))
+                print('persian_text=' + ('yes' if re.search(r'[\u0600-\u06ff]', text) else 'no'))
     except urllib.error.HTTPError as error:
         status = error.code
         print('model_http=' + (str(status) if status in (400, 401, 403, 404, 429, 500, 502, 503, 504) else 'other'))
