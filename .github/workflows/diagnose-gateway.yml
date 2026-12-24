@@ -41,12 +41,12 @@ jobs:
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^(gateway_active|journal_available)=(yes|no)$ || "$line" =~ ^modified_(adapter|sender|network|local_policy)=(yes|no|unknown)$ || "$line" =~ ^journal_(connect_attempt|connected_polling|connected_webhook|connect_failed|poll_error|poll_progress|poll_conflict|telegram_network|unauthorized|agent_failed|model_error|dependency_error)=[0-9]+$ ]]; then
+            if [[ "$line" =~ ^(gateway_active|journal_available|project_env_present)=(yes|no)$ || "$line" =~ ^staging_disk_space=(sufficient|insufficient|unknown)$ || "$line" =~ ^modified_(adapter|sender|network|local_policy)=(yes|no|unknown)$ || "$line" =~ ^journal_(connect_attempt|connected_polling|connected_webhook|connect_failed|poll_error|poll_progress|poll_conflict|telegram_network|unauthorized|agent_failed|model_error|dependency_error)=[0-9]+$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected diagnostic output was suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 18 ]] || { echo '::error::Incomplete diagnostic report.'; exit 1; }
+          [[ "$count" == 20 ]] || { echo '::error::Incomplete diagnostic report.'; exit 1; }
           printf '::notice title=Gateway diagnostics (up to 3000 journal lines in 24 hours)::%s\n' "$report"
