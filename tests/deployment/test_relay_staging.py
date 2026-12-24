@@ -53,6 +53,18 @@ class RelayStagingTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(target.read_text(), secret)
 
+    def test_staged_relay_reader_requires_private_owned_file(self):
+        self.assertEqual(self.call('save_staged_relay.py', 'z' * 48).returncode, 0)
+        target = self.home / '.config/hermes-telegram-relay/relay-secret'
+        result = self.call('read_staged_relay.py')
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, 'z' * 48)
+        target.chmod(0o644)
+        result = self.call('read_staged_relay.py')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+        self.assertNotIn('z' * 48, result.stderr)
+
     def test_relay_rejects_symlink_and_insecure_parent(self):
         outside = self.home / 'elsewhere'
         outside.mkdir()
