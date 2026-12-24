@@ -31,9 +31,13 @@ PROBE = 'deploy/autodeploy/probe_candidate.py'
 def extract_overlay(stream):
     """Accept only the expected files, exactly once, from a bounded archive."""
     result = {}
+    allowed = (*OVERLAY, PROBE)
+    directories = {str(parent) for name in allowed for parent in Path(name).parents if str(parent) != '.'}
     with tarfile.open(fileobj=stream, mode='r|*') as archive:
         for member in archive:
-            if member.name not in (*OVERLAY, PROBE) or member.name in result or not member.isfile() or member.size > 1_000_000:
+            if member.isdir() and member.name.rstrip('/') in directories:
+                continue
+            if member.name not in allowed or member.name in result or not member.isfile() or member.size > 1_000_000:
                 raise ValueError('Unexpected input archive member')
             item = archive.extractfile(member)
             if item is None:

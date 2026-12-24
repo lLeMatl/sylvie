@@ -34,6 +34,12 @@ class CandidateStagingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage.extract_overlay(archive(members))
 
+    def test_real_git_archive_is_accepted(self):
+        import subprocess
+        repo = SCRIPT.parents[2]
+        data = subprocess.check_output(['git', '-C', str(repo), 'archive', '--format=tar', 'HEAD', '--', *stage.OVERLAY, stage.PROBE])
+        self.assertEqual(len(stage.extract_overlay(io.BytesIO(data))), 5)
+
     def test_rejects_staged_untracked_renamed_and_overlapping_changes(self):
         stage.check_status(b'')
         stage.check_status(b' M hermes-agent/some-local-file.py\0')
