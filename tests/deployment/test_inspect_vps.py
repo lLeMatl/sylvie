@@ -19,10 +19,14 @@ class InspectTests(unittest.TestCase):
             (home / '.hermes' / '.env').write_text('TELEGRAM_BOT_TOKEN=' + token + '\n')
             systemctl = bin_dir / 'systemctl'
             systemctl.write_text('''#!/usr/bin/env bash
+scope=system
+if [[ $1 == --user ]]; then scope=user; shift; fi
 if [[ $1 == list-unit-files ]]; then echo 'hermes-gateway.service disabled enabled'; exit; fi
-if [[ $1 == is-active ]]; then [[ $3 == hermes-vps.service ]]; exit; fi
+if [[ $1 == is-active ]]; then [[ $3 == hermes-vps.service || ( $scope == user && $3 == hermes-gateway.service ) ]]; exit; fi
 if [[ $1 == show && $4 == User ]]; then echo hermes; exit; fi
 if [[ $1 == show && $4 == WorkingDirectory ]]; then echo "$TEST_WORKDIR"; exit; fi
+if [[ $1 == show && $4 == FragmentPath ]]; then echo "$HOME/.config/systemd/user/hermes-gateway.service"; exit; fi
+if [[ $1 == show && $4 == MainPID ]]; then echo "${TEST_PID:-0}"; exit; fi
 exit 1
 ''')
             git = bin_dir / 'git'
@@ -40,7 +44,10 @@ esac
             for p in (systemctl, git):
                 p.chmod(0o755)
             env = {**os.environ, 'HOME': str(home), 'PATH': str(bin_dir) + ':' + os.environ['PATH'], 'TEST_WORKDIR': str(workdir)}
-            process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', 'hermes', 'gateway', token], cwd=workdir)
+            executable = home / 'hermes'
+            executable.touch()
+            process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', str(executable), 'gateway', token], cwd=workdir)
+            env['TEST_PID'] = str(process.pid)
             try:
                 run = subprocess.run(['bash', str(SCRIPT)], env=env, capture_output=True, text=True, check=True)
             finally:
@@ -52,6 +59,8 @@ esac
             self.assertIn('hermes_vps_checkout_clean=yes', run.stdout)
             self.assertIn('unit_system_count=1', run.stdout)
             self.assertIn('unit_system_0=hermes-gateway.service', run.stdout)
+            self.assertIn('unit_user_0_active=yes', run.stdout)
+            self.assertIn('unit_user_0_candidate_0=' + str(executable), run.stdout)
             self.assertIn('gateway_process_0_cwd=' + str(workdir), run.stdout)
             self.assertIn('default_home_telegram_token=present', run.stdout)
             self.assertNotIn(token, run.stdout + run.stderr)

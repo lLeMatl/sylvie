@@ -113,6 +113,46 @@ for scope in ('system', 'user'):
             wd = systemctl(scope, 'show', name, '-p', 'WorkingDirectory', '--value')
             value = wd.stdout.strip() if wd and wd.returncode == 0 else ''
             print(f'unit_{scope}_{i}_workdir=' + (value if safe.fullmatch(value) else 'unavailable'))
+            fragment = systemctl(scope, 'show', name, '-p', 'FragmentPath', '--value')
+            value = fragment.stdout.strip() if fragment and fragment.returncode == 0 else ''
+            print(f'unit_{scope}_{i}_fragment=' + (value if safe.fullmatch(value) else 'unavailable'))
+            pid_result = systemctl(scope, 'show', name, '-p', 'MainPID', '--value')
+            pid = pid_result.stdout.strip() if pid_result and pid_result.returncode == 0 else ''
+            candidates = []
+            if pid.isdigit() and int(pid) > 0:
+                try:
+                    raw = (Path('/proc') / pid / 'cmdline').read_bytes()[:65536]
+                    args = [x.decode('utf-8', 'replace') for x in raw.split(b'\0') if x]
+                    for arg in args:
+                        if (safe.fullmatch(arg) and arg.startswith(str(Path.home()) + '/')
+                                and Path(arg).name in ('hermes', 'hermes.py', 'run.py', 'run-in-hermes-env')
+                                and Path(arg).is_file()):
+                            candidates.append(arg)
+                except OSError:
+                    pass
+            candidates = list(dict.fromkeys(candidates))[:4]
+            print(f'unit_{scope}_{i}_candidate_count={len(candidates)}')
+            for j, path in enumerate(candidates):
+                print(f'unit_{scope}_{i}_candidate_{j}={path}')
+                resolved = str(Path(path).resolve())
+                print(f'unit_{scope}_{i}_resolved_{j}=' + (resolved if safe.fullmatch(resolved) else 'unavailable'))
+                try:
+                    result = subprocess.run(['git', '-C', str(Path(resolved).parent), 'rev-parse', '--show-toplevel'],
+                                            env=env, capture_output=True, text=True, timeout=8)
+                    root = result.stdout.strip() if result.returncode == 0 else ''
+                except (OSError, subprocess.TimeoutExpired):
+                    root = ''
+                print(f'unit_{scope}_{i}_repo_{j}=' + (root if safe.fullmatch(root) else 'unavailable'))
+                if root:
+                    try:
+                        origin = subprocess.run(['git', '-C', root, 'remote', 'get-url', 'origin'], env=env,
+                                                capture_output=True, text=True, timeout=8)
+                        valid = origin.returncode == 0 and origin.stdout.strip() in (
+                            'https://github.com/lLeMatl/sylvie.git', 'https://github.com/lLeMatl/sylvie',
+                            'git@github.com:lLeMatl/sylvie.git', 'git@github.com:lLeMatl/sylvie')
+                    except (OSError, subprocess.TimeoutExpired):
+                        valid = False
+                    print(f'unit_{scope}_{i}_repo_{j}_expected_origin=' + ('yes' if valid else 'no'))
 
 processes = []
 for proc in Path('/proc').iterdir():
