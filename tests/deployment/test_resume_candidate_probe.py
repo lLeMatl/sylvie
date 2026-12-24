@@ -29,6 +29,10 @@ class ResumeProbeTests(unittest.TestCase):
             probe = root / 'relay_candidate_probe.py'
             probe.write_text('old')
             (stage / 'isolated-home').mkdir()
+            key = module.hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+            state = stage / 'source/installs' / key
+            state.mkdir(parents=True)
+            (state / 'facts.json').write_text('{}')
             original = home / '.hermes/.env'
             original.parent.mkdir()
             original.write_text('do not modify')

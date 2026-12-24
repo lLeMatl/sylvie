@@ -4,6 +4,7 @@
 The probe script arrives on stdin. It is the sole staged file overwritten; no
 live checkout, production home, systemd unit or Telegram update is modified.
 """
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -75,6 +76,16 @@ def main():
     borrowed.mkdir(mode=0o700)
     if borrowed.is_symlink() or borrowed.resolve() != borrowed:
         raise ValueError('Unsafe borrowed home')
+    # PM selects dependencies per (home, checkout). Link only this candidate's
+    # isolated install state into the disposable borrowing home; never link or
+    # change the production Hermes home here. This is an explicit compatibility
+    # experiment, not a production cutover.
+    key = hashlib.sha256(str((source / 'hermes-agent').resolve()).encode()).hexdigest()[:16]
+    owner_state = source / 'installs' / key
+    if owner_state.is_symlink() or not owner_state.is_dir() or not (owner_state / 'facts.json').is_file():
+        raise ValueError('Candidate dependency state unavailable')
+    (borrowed / 'installs').mkdir(mode=0o700)
+    (borrowed / 'installs' / key).symlink_to(owner_state, target_is_directory=True)
     allowed = {b'probe_phase=started', b'probe_phase=imports', b'probe_phase=transport', b'probe_phase=getme',
                b'candidate_real_adapter_getme=success'}
     errors = {('probe_error=' + value).encode() for value in ('ValueError', 'OSError', 'ImportError',
