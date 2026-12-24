@@ -15,6 +15,16 @@ import probe_model_stream as stream
 CANDIDATES = ('gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-5', 'gpt-5-mini',
               'gpt-5.1', 'gpt-5.2', 'gpt-5.4', 'gemini-2.5-pro', 'gemini-2.5-flash',
               'gemini-3-pro-preview', 'gemini-3-flash-preview', 'deepseek-chat', 'deepseek-reasoner')
+# Probe only fixed public model IDs; never print arbitrary catalog entries.
+_MORE = ('gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano',
+         'gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-5.1', 'gpt-5.2', 'gpt-5.3', 'gpt-5.4',
+         'gpt-5.1-codex', 'gpt-5.2-codex', 'gpt-5.3-codex', 'o3', 'o4-mini',
+         'gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro',
+         'gemini-3-pro-preview', 'gemini-3-flash-preview', 'gemini-3.1-pro-preview',
+         'gemini-3.1-flash-lite-preview', 'deepseek-chat', 'deepseek-reasoner',
+         'deepseek-v3', 'deepseek-v3.1', 'deepseek-v3.2', 'deepseek-r1',
+         'qwen3-32b', 'qwen3-235b-a22b', 'qwen3-coder', 'qwen3.5-plus')
+CANDIDATES += tuple(prefix + name for prefix in ('', 'openai/', 'google/', 'deepseek/', 'qwen/') for name in _MORE)
 
 
 def classify_catalog(body):
