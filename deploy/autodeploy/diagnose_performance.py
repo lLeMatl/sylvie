@@ -5,6 +5,7 @@ Database access is read-only and only roles, timestamps, lengths and counters
 are selected. Timing between persisted messages is an estimate, not network
 latency or a direct quality measurement. No model inference is triggered.
 """
+from datetime import datetime, timedelta
 import os
 from pathlib import Path
 import re
@@ -81,6 +82,20 @@ def classify_journal(text):
     return values, failures
 
 
+def recent_file_lines(raw, now):
+    """Retain only timestamped lines from the last three hours, never emit them."""
+    threshold = now - timedelta(hours=3)
+    result = []
+    for line in raw.splitlines():
+        try:
+            timestamp = datetime.strptime(line[:19], '%Y-%m-%d %H:%M:%S')
+        except ValueError:
+            continue
+        if threshold <= timestamp <= now + timedelta(minutes=5):
+            result.append(line)
+    return '\n'.join(result)
+
+
 def message_intervals(rows):
     """Return user-to-last-assistant persisted intervals, not text or IDs."""
     intervals = []
@@ -135,6 +150,28 @@ def main():
             print('recent_' + key + '=' + str(value))
     else:
         print('journal_unavailable=yes')
+    try:
+        path = home / '.hermes/logs/agent.log'
+        with path.open('rb') as log:
+            log.seek(0, 2)
+            log.seek(max(0, log.tell() - 2_000_000))
+            recent = recent_file_lines(log.read().decode('utf-8', 'replace'), datetime.now())
+        values, _ = classify_journal(recent)
+        print('file_api_latency_samples=' + str(len(values)))
+        if values:
+            print('file_api_latency_last_seconds=' + str(round(values[-1])))
+            print('file_api_latency_avg_seconds=' + str(round(sum(values) / len(values))))
+            print('file_api_latency_max_seconds=' + str(round(max(values))))
+        tokens = []
+        for line in recent.splitlines():
+            match = re.search(r'\bAPI call #\d+:.*?\bin=(\d+)\s+out=(\d+)\s+total=', line, re.I)
+            if match:
+                tokens.append((int(match.group(1)), int(match.group(2))))
+        if tokens:
+            print('file_api_input_tokens_avg=' + str(round(sum(item[0] for item in tokens) / len(tokens))))
+            print('file_api_output_tokens_avg=' + str(round(sum(item[1] for item in tokens) / len(tokens))))
+    except (OSError, UnicodeError):
+        print('file_metrics_unavailable=yes')
     try:
         dbpath = (home / '.hermes/state.db').resolve()
         db = sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True, timeout=3)

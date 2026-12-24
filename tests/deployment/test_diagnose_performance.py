@@ -26,6 +26,11 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(failures['provider_timeout'], 0)
         self.assertEqual(failures['rate_limit'], 1)
 
+    def test_recent_file_filter_drops_old_and_unstructured_lines(self):
+        from datetime import datetime
+        logs = '2026-12-24 08:00:00 old\nprivate data\n2026-12-24 11:00:00 recent\n'
+        self.assertEqual(mod.recent_file_lines(logs, datetime(2026, 12, 24, 12)), '2026-12-24 11:00:00 recent')
+
     def test_intervals_use_final_message_and_ignore_tool_calls(self):
         rows = [('a','user',100,4,0), ('a','assistant',103,5,1), ('a','assistant',112,5,0),
                 ('a','user',200,4,0), ('a','assistant',230,5,0), ('b','user',300,3,0)]
