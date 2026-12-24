@@ -68,29 +68,40 @@ def main():
         print('dependency_prepare=failed', flush=True)
         raise ValueError('Candidate dependency installation failed')
     print('dependency_prepare=success', flush=True)
-    try:
-        result = subprocess.run([str(launcher), '--run-module', 'relay_candidate_probe'], cwd=source / 'hermes-agent',
-                                env=env, capture_output=True, timeout=120)
-        output, code = result.stdout, result.returncode
-    except subprocess.TimeoutExpired as exc:
-        output, code = exc.stdout or b'', 124
-    # No log text or exception messages may leave the host.
+    # The service will use a Hermes home distinct from the release's dependency
+    # owner. Test both the owner's isolated home and a second disposable home;
+    # neither is the production Hermes home.
+    borrowed = stage / 'borrowed-home'
+    borrowed.mkdir(mode=0o700, exist_ok=True)
+    if borrowed.is_symlink() or borrowed.resolve() != borrowed:
+        raise ValueError('Unsafe borrowed home')
     allowed = {b'probe_phase=started', b'probe_phase=imports', b'probe_phase=transport', b'probe_phase=getme',
                b'candidate_real_adapter_getme=success'}
     errors = {('probe_error=' + value).encode() for value in ('ValueError', 'OSError', 'ImportError',
               'ModuleNotFoundError', 'RuntimeError', 'NetworkError', 'TimedOut', 'InvalidToken', 'Forbidden', 'other')}
     errors |= {('probe_missing=' + value).encode() for value in ('telegram', 'ruamel', 'truststore', 'yaml', 'httpx', 'dotenv', 'pydantic', 'openai', 'other')}
-    lines = output.splitlines()
-    for line in lines:
-        if line in allowed or line in errors:
-            print(line.decode('ascii'))
-    if code == 124:
-        print('probe_timed_out=yes')
+    for label, hermes_home in (('owner', source), ('borrowed', borrowed)):
+        print('probe_home=' + label, flush=True)
+        try:
+            result = subprocess.run([str(launcher), '--run-module', 'relay_candidate_probe'], cwd=source / 'hermes-agent',
+                                    env={**env, 'HERMES_HOME': str(hermes_home)}, capture_output=True, timeout=120)
+            output, code = result.stdout, result.returncode
+        except subprocess.TimeoutExpired as exc:
+            output, code = exc.stdout or b'', 124
+        lines = output.splitlines()
+        for line in lines:
+            if line in allowed or line in errors:
+                print(line.decode('ascii'))
+        if code == 124:
+            print('probe_timed_out=yes')
+        if code or b'candidate_real_adapter_getme=success' not in lines:
+            if active():
+                print('original_gateway_still_active=yes')
+            raise ValueError('Probe did not pass')
     if not active():
         raise ValueError('Gateway not active after preflight')
+    print('borrowed_home_probe=success')
     print('original_gateway_still_active=yes')
-    if code or b'candidate_real_adapter_getme=success' not in lines:
-        raise ValueError('Probe did not pass')
 
 
 if __name__ == '__main__':
