@@ -49,8 +49,18 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: cloudflare/telegram-relay/package-lock.json
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: cloudflare/telegram-relay
+      - name: Require an already provisioned Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ && "$CLOUDFLARE_API_TOKEN" =~ ^[A-Za-z0-9_-]{20,200}$ ]]
+          endpoint="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/hermes-telegram-relay"
+          status=$(printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -q --silent --show-error --max-time 30 --proto '=https' --config - --output /dev/null --write-out '%{http_code}' "$endpoint")
+          [[ "$status" == 200 ]] || { echo 'Worker not found or access denied; use the manual bootstrap procedure.' >&2; exit 1; }
       - name: Deploy Worker
         working-directory: cloudflare/telegram-relay
         env:
