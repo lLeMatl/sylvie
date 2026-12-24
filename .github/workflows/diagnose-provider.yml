@@ -30,15 +30,15 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known"
-          if ! timeout 50 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < cloudflare/model-relay/probe_from_vps.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::VPS model relay probe failed; details suppressed.'; exit 1
-          fi
+          outcome=0
+          timeout 50 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < cloudflare/model-relay/probe_from_vps.py > "$scratch/report" 2> "$scratch/error" || outcome=1
           report=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^model_relay_(health|authenticated)=ok$ || "$line" =~ ^model_relay_(health_ms|configured_models)=[0-9]+$ ]]; then
+            if [[ "$line" =~ ^model_relay_(health|authenticated)=ok$ || "$line" =~ ^model_relay_(health_ms|configured_models)=[0-9]+$ || "$line" =~ ^model_relay_stage=(secret|health|auth)$ || "$line" =~ ^model_relay_http=(400|401|403|404|429|500|502|503|504|other)$ || "$line" =~ ^model_relay_error=(URLError|TimeoutError|ValueError|FileNotFoundError|PermissionError|other)$ || "$line" =~ ^model_relay_probe=failed$ ]]; then
               report+="${line},"
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
           printf '::notice title=VPS to model relay::%s\n' "$report"
+          [[ "$outcome" == 0 ]] || { echo '::error::VPS model relay probe failed; other details suppressed.'; exit 1; }

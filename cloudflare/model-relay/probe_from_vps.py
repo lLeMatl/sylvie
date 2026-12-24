@@ -26,6 +26,7 @@ def load_secret(path):
 
 
 def main():
+    print('model_relay_stage=secret', flush=True)
     token = load_secret(Path.home() / '.config/hermes-model-relay/client-secret')
     # Refuse redirects, especially on authenticated requests.
     class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -33,12 +34,14 @@ def main():
             return None
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     started = time.monotonic()
-    with opener.open(urllib.request.Request(ORIGIN + '/health'), timeout=15) as response:
+    print('model_relay_stage=health', flush=True)
+    with opener.open(urllib.request.Request(ORIGIN + '/health', headers={'User-Agent': 'Hermes-Model-Relay/1.0'}), timeout=15) as response:
         if response.status != 200 or json.loads(response.read(4097)).get('ok') is not True:
             raise ValueError('Health failed')
     print('model_relay_health=ok', flush=True)
     print('model_relay_health_ms=' + str(round((time.monotonic() - started) * 1000)), flush=True)
-    request = urllib.request.Request(ORIGIN + '/v1/models', headers={'Authorization': 'Bearer ' + token})
+    print('model_relay_stage=auth', flush=True)
+    request = urllib.request.Request(ORIGIN + '/v1/models', headers={'Authorization': 'Bearer ' + token, 'User-Agent': 'Hermes-Model-Relay/1.0'})
     with opener.open(request, timeout=15) as response:
         raw = response.read(32769)
         if len(raw) > 32768:
@@ -53,6 +56,12 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, TypeError, AttributeError, UnicodeError, urllib.error.URLError):
+    except urllib.error.HTTPError as error:
+        print('model_relay_http=' + (str(error.code) if error.code in (400, 401, 403, 404, 429, 500, 502, 503, 504) else 'other'), flush=True)
+        print('model_relay_probe=failed', flush=True)
+        raise SystemExit(1) from None
+    except (OSError, ValueError, TypeError, AttributeError, UnicodeError, urllib.error.URLError) as error:
+        kind = type(error).__name__
+        print('model_relay_error=' + (kind if kind in ('URLError', 'TimeoutError', 'ValueError', 'FileNotFoundError', 'PermissionError') else 'other'), flush=True)
         print('model_relay_probe=failed', flush=True)
         raise SystemExit(1) from None
