@@ -12,6 +12,10 @@ import urllib.request
 import yaml
 import probe_model_stream as stream
 
+CANDIDATES = ('gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-5', 'gpt-5-mini',
+              'gpt-5.1', 'gpt-5.2', 'gpt-5.4', 'gemini-2.5-pro', 'gemini-2.5-flash',
+              'gemini-3-pro-preview', 'gemini-3-flash-preview', 'deepseek-chat', 'deepseek-reasoner')
+
 
 def classify_catalog(body):
     data = body.get('data') if isinstance(body, dict) else None
@@ -19,7 +23,7 @@ def classify_catalog(body):
         raise ValueError('Invalid catalog')
     names = [item.get('id', '') for item in data[:500] if isinstance(item, dict) and isinstance(item.get('id'), str)]
     lower = [name.lower() for name in names]
-    return {
+    result = {
         'catalog_models': len(names),
         'catalog_puta': 'yes' if 'puta' in lower else 'no',
         'catalog_gpt': 'yes' if any('gpt-' in name for name in lower) else 'no',
@@ -28,6 +32,9 @@ def classify_catalog(body):
         'catalog_deepseek': 'yes' if any('deepseek' in name for name in lower) else 'no',
         'catalog_qwen': 'yes' if any('qwen' in name for name in lower) else 'no',
     }
+    for index, candidate in enumerate(CANDIDATES):
+        result['candidate_' + str(index)] = 'yes' if candidate in lower else 'no'
+    return result
 
 
 def main():

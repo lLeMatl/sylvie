@@ -41,7 +41,7 @@ jobs:
           fi
           report=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^catalog_http=(ok|other|400|401|403|404|429|500|502|503|504)$ || "$line" =~ ^catalog_models=[0-9]+$ || "$line" =~ ^catalog_(puta|gpt|claude|gemini|deepseek|qwen)=(yes|no)$ || "$line" =~ ^catalog_probe=failed$ ]]; then
+            if [[ "$line" =~ ^catalog_http=(ok|other|400|401|403|404|429|500|502|503|504)$ || "$line" =~ ^catalog_models=[0-9]+$ || "$line" =~ ^catalog_(puta|gpt|claude|gemini|deepseek|qwen)=(yes|no)$ || "$line" =~ ^candidate_[0-9]+=(yes|no)$ || "$line" =~ ^catalog_probe=failed$ ]]; then
               report+="${line},"
             else
               echo '::error::Unexpected output suppressed.'; exit 1
