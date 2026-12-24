@@ -16,7 +16,7 @@ import urllib.request
 import yaml
 import probe_model_stream as common
 
-MODELS = {'current': 'puta', 'alternative': 'gemini-3-flash-preview'}
+MODELS = {'current': 'puta', 'alternative': 'gemini-3.1-flash-lite-preview'}
 TASKS = {
     'json': 'فقط یک شیء JSON بدون توضیح برگردان: مقدار n برابر حاصل ۱۱ ضربدر ۱۳ و متن t دقیقاً سلام باشد.',
     'math': 'فقط عدد حاصل را بنویس: ۲۷ ضربدر ۴ به‌علاوه ۵.',
