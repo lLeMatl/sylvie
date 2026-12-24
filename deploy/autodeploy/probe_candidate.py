@@ -30,8 +30,11 @@ async def run():
     print('probe_phase=started', flush=True)
     root = Path(__file__).resolve().parent
     os.environ['HERMES_TELEGRAM_RELAY_SECRET'] = secret_from_file()
+    # Exercise the gateway's real config validation with a synthetic isolated
+    # home; never read or alter the production .env or config.yaml.
+    os.environ['TELEGRAM_BOT_TOKEN'] = '0:relay'
     print('probe_phase=imports', flush=True)
-    from gateway.config import PlatformConfig
+    from gateway.config import Platform, load_gateway_config
     from plugins.platforms.telegram import adapter as adapter_module
     from plugins.platforms.telegram import telegram_network as network
     from telegram.ext import Application
@@ -39,8 +42,14 @@ async def run():
     if (Path(adapter_module.__file__).resolve() != root / 'plugins/platforms/telegram/adapter.py'
             or Path(network.__file__).resolve() != root / 'plugins/platforms/telegram/telegram_network.py'):
         raise ValueError('Wrong candidate source')
+    print('probe_phase=config', flush=True)
+    config = load_gateway_config(strict=True)
+    telegram_config = config.platforms.get(Platform.TELEGRAM)
+    if telegram_config is None or not telegram_config.enabled or telegram_config.token != '0:relay':
+        raise ValueError('Synthetic Telegram configuration was not enabled')
+    print('candidate_synthetic_config=success', flush=True)
     print('probe_phase=transport', flush=True)
-    adapter = adapter_module.TelegramAdapter(PlatformConfig(enabled=True, token='0:relay', extra={}))
+    adapter = adapter_module.TelegramAdapter(telegram_config)
     general, updates = await adapter._build_ptb_requests()
     urls = network.bot_api_urls({})
     app = (Application.builder().token('0:relay').request(general).get_updates_request(updates)

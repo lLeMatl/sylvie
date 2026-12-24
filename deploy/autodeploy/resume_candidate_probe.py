@@ -86,8 +86,8 @@ def main():
         raise ValueError('Candidate dependency state unavailable')
     (borrowed / 'installs').mkdir(mode=0o700)
     (borrowed / 'installs' / key).symlink_to(owner_state, target_is_directory=True)
-    allowed = {b'probe_phase=started', b'probe_phase=imports', b'probe_phase=transport', b'probe_phase=getme',
-               b'candidate_real_adapter_getme=success'}
+    allowed = {b'probe_phase=started', b'probe_phase=imports', b'probe_phase=config', b'probe_phase=transport', b'probe_phase=getme',
+               b'candidate_synthetic_config=success', b'candidate_real_adapter_getme=success'}
     errors = {('probe_error=' + value).encode() for value in ('ValueError', 'OSError', 'ImportError',
               'ModuleNotFoundError', 'RuntimeError', 'NetworkError', 'TimedOut', 'InvalidToken', 'Forbidden', 'other')}
     errors |= {('probe_missing=' + value).encode() for value in ('telegram', 'ruamel', 'truststore', 'yaml', 'httpx', 'dotenv', 'pydantic', 'openai', 'other')}
@@ -105,7 +105,7 @@ def main():
                 print(line.decode('ascii'))
         if code == 124:
             print('probe_timed_out=yes')
-        if code or b'candidate_real_adapter_getme=success' not in lines:
+        if code or b'candidate_real_adapter_getme=success' not in lines or b'candidate_synthetic_config=success' not in lines:
             # No stderr is forwarded. Emit fixed categories only, including
             # failures before the probe's own Python module is entered.
             print('launcher_exit=' + str(code))
