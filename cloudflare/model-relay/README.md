@@ -49,8 +49,10 @@ file cannot be reliably stored as one ordinary Worker secret. Cloudflare's
 account-level Secrets Store supports up to 65,536 bytes per secret. Create an
 account secret named `HERMES_MASTER_ENV` scoped to **Workers**, paste the whole
 file there once, and bind it to this Worker using the binding name `MASTER_ENV`.
-Never replace or remove the existing `MODEL_RELAY_SECRET` binding. The Worker
-reads `MASTER_ENV` asynchronously and extracts only its fixed allowlist of
+Never replace or remove the existing `MODEL_RELAY_SECRET` binding. Dashboard
+bindings are not declared in the repository's Wrangler config: a later code
+deployment must explicitly preserve or re-declare the Secrets Store binding,
+then verify it. The Worker reads `MASTER_ENV` asynchronously and extracts only its fixed allowlist of
 provider API keys; comments, blank keys, URLs and other settings are ignored.
 A duplicate or malformed recognized key fails closed. No shell expansion or
 arbitrary destinations from the pasted text are permitted. Separately-set Worker
