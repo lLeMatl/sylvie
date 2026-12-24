@@ -41,6 +41,23 @@ class RelayStagingTests(unittest.TestCase):
             self.assertEqual(result.stdout, '')
             self.assertNotIn('123:fake', result.stderr)
 
+    def test_private_target_requires_unambiguous_explicit_allowlist(self):
+        self.dotenv.write_text('TELEGRAM_HOME_CHANNEL=314159265\nTELEGRAM_ALLOWED_USERS=314159265,271828182\n')
+        self.dotenv.chmod(0o600)
+        result = self.call('read_telegram_target.py')
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '314159265')
+        self.assertNotIn('314159265', result.stderr)
+        for content in ('TELEGRAM_HOME_CHANNEL=-100123\nTELEGRAM_ALLOWED_USERS=314159265\n',
+                        'TELEGRAM_HOME_CHANNEL=271828182\nTELEGRAM_ALLOWED_USERS=314159265\n',
+                        'TELEGRAM_ALLOWED_USERS=314159265,271828182\n',
+                        'TELEGRAM_ALLOWED_USERS=314159265,@someone\n'):
+            self.dotenv.write_text(content)
+            result = self.call('read_telegram_target.py')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, '')
+            self.assertNotIn('314159265', result.stderr)
+
     def test_relay_secret_created_private_and_never_overwritten(self):
         secret = 'x' * 48
         result = self.call('save_staged_relay.py', secret)
