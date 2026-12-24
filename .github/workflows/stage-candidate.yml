@@ -66,7 +66,7 @@ jobs:
           git archive --format=tar "$TARGET_SHA" -- "${files[@]}" deploy/autodeploy/probe_candidate.py | timeout 1500 ssh "${sshopts[@]}" "$VPS_USER@$VPS_HOST" "python3 -c 'import base64;exec(base64.b64decode(\"$script\"))' '$TARGET_SHA' '$GITHUB_RUN_ID' '$origin'" > "$scratch/report" 2> "$scratch/error" || status=$?
           report=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^stage_step=(copy|dependencies|adapter_probe)$ || "$line" =~ ^(candidate_staged|candidate_adapter_getme|original_gateway_still_active)=yes$ ]]; then
+            if [[ "$line" =~ ^stage_step=(copy|dependencies|telegram_dependency|adapter_probe)$ || "$line" =~ ^(candidate_staged|candidate_adapter_getme|original_gateway_still_active)=yes$ ]]; then
               report+="${line},"
             else
               echo '::error::Unexpected stage output was suppressed.'; exit 1

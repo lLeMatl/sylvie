@@ -57,6 +57,17 @@ def main():
                               env=env, capture_output=True, timeout=15).returncode == 0
     if not active():
         raise ValueError('Gateway not active')
+    print('dependency_prepare=started', flush=True)
+    try:
+        install = subprocess.run([str(launcher), '--run-module', 'pm.cli', 'install', '--extra', 'telegram'],
+                                 cwd=source / 'hermes-agent', env=env, capture_output=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        print('dependency_prepare=timeout', flush=True)
+        raise ValueError('Candidate dependency installation timed out') from None
+    if install.returncode:
+        print('dependency_prepare=failed', flush=True)
+        raise ValueError('Candidate dependency installation failed')
+    print('dependency_prepare=success', flush=True)
     try:
         result = subprocess.run([str(launcher), '--run-module', 'relay_candidate_probe'], cwd=source / 'hermes-agent',
                                 env=env, capture_output=True, timeout=120)
