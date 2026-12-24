@@ -27,8 +27,10 @@ def secret_from_file():
 
 
 async def run():
+    print('probe_phase=started', flush=True)
     root = Path(__file__).resolve().parent
     os.environ['HERMES_TELEGRAM_RELAY_SECRET'] = secret_from_file()
+    print('probe_phase=imports', flush=True)
     from gateway.config import PlatformConfig
     from plugins.platforms.telegram import adapter as adapter_module
     from plugins.platforms.telegram import telegram_network as network
@@ -37,6 +39,7 @@ async def run():
     if (Path(adapter_module.__file__).resolve() != root / 'plugins/platforms/telegram/adapter.py'
             or Path(network.__file__).resolve() != root / 'plugins/platforms/telegram/telegram_network.py'):
         raise ValueError('Wrong candidate source')
+    print('probe_phase=transport', flush=True)
     adapter = adapter_module.TelegramAdapter(PlatformConfig(enabled=True, token='0:relay', extra={}))
     general, updates = await adapter._build_ptb_requests()
     urls = network.bot_api_urls({})
@@ -44,6 +47,7 @@ async def run():
            .base_url(urls['base_url']).base_file_url(urls['base_file_url']).build())
     initialized = False
     try:
+        print('probe_phase=getme', flush=True)
         await app.initialize()  # Real getMe; never start the application/updater.
         initialized = True
         if app.updater and app.updater.running:
@@ -57,6 +61,11 @@ async def run():
 if __name__ == '__main__':
     try:
         asyncio.run(run())
-    except Exception:
-        print('Candidate adapter preflight failed; details suppressed.', file=sys.stderr)
+    except Exception as exc:
+        # Report only a fixed class category; messages can contain credentials.
+        category = type(exc).__name__
+        if category not in {'ValueError', 'OSError', 'ImportError', 'ModuleNotFoundError', 'RuntimeError',
+                            'NetworkError', 'TimedOut', 'InvalidToken', 'Forbidden'}:
+            category = 'other'
+        print('probe_error=' + category, flush=True)
         raise SystemExit(1) from None
