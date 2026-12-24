@@ -51,6 +51,23 @@ jobs:
           cache-dependency-path: cloudflare/telegram-relay/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: cloudflare/telegram-relay
+      - name: Verify the configured relay before deploying
+        env:
+          RELAY_URL: ${{ secrets.TELEGRAM_RELAY_URL }}
+          RELAY_SECRET: ${{ secrets.TELEGRAM_RELAY_SECRET }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from urllib.parse import urlsplit
+          s = urlsplit(os.environ.get('RELAY_URL', ''))
+          if s.scheme != 'https' or not s.hostname or s.username or s.password or s.path not in ('', '/') or s.query or s.fragment or s.port not in (None, 443):
+              raise SystemExit('Invalid or missing TELEGRAM_RELAY_URL')
+          if not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', os.environ.get('RELAY_SECRET', '')):
+              raise SystemExit('Invalid or missing TELEGRAM_RELAY_SECRET')
+          PY
+          url="${RELAY_URL%/}"
+          printf 'header = "Authorization: Bearer %s"\n' "$RELAY_SECRET" | curl -q --silent --show-error --fail --max-time 30 --proto '=https' --config - "$url/ready" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
       - name: Require an already provisioned Worker
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -89,7 +106,8 @@ jobs:
           printf 'header = "Authorization: Bearer %s"\n' "$RELAY_SECRET" | curl -q --silent --show-error --fail --max-time 30 --proto '=https' --config - "$url/ready" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
 
   vps:
-    if: github.ref == 'refs/heads/main'
+    # Opt in only after verifying the actual server, service, host key and SSH access.
+    if: github.ref == 'refs/heads/main' && vars.HERMES_VPS_DEPLOY_ENABLED == 'true'
     needs: validate
     runs-on: ubuntu-latest
     steps:
