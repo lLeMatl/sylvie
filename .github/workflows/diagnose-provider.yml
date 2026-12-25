@@ -1,4 +1,4 @@
-name: Deploy and test additive model relay compression
+name: Inspect provider error categories
 
 on:
   workflow_dispatch:
@@ -14,10 +14,10 @@ jobs:
   inspect:
     if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Test isolated long-request bridge from VPS
+      - name: Install verified chunk bridge route without restarting gateway
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -29,25 +29,25 @@ jobs:
           [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
           [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/model-probe.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/provider-probe.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          python3 deploy/autodeploy/build_chunk_probe.py > "$scratch/probe"
-          if ! timeout 320 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'HERMES_CHUNK_PROBE_INSTALLED=1 python3 -' < "$scratch/probe" > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Compressed probe failed; details suppressed.'; exit 1
-          fi
+          python3 deploy/autodeploy/build_chunk_route.py > "$scratch/bootstrap"
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          result=0
+          timeout 240 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || result=$?
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^candidate_(short|long)_chunked=(yes|no)$ || "$line" =~ ^candidate_(short|long)=(pass|fail|bad_type|http(400|401|403|413|429|500|502|503|504|other))_ms[0-9]+$ || "$line" =~ ^candidate_probe=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^chunk_config=installed$ || "$line" =~ ^chunk_(gateway|old_bridge|new_bridge)=active$ || "$line" =~ ^chunk_(change=failed|rollback=(restored|failed))$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 5 ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Candidate bridge VPS probe::%s\n' "$report"
+          printf '::notice title=Chunk route change::%s\n' "$report"
+          [[ "$result" == 0 && "$count" == 4 && "$report" == *chunk_config=installed,* ]] || { echo '::error::Route change did not complete; inspect notice before retrying.'; exit 1; }
