@@ -28,12 +28,17 @@ try:
                'call_shot':False,'err_harness_missing':False,'err_binary_missing':False,'err_launch':False,
                'err_timeout':False,'err_cdp':False,'err_permission':False,'err_python':False,'err_image':False}
         replies=[]
+        browser_results=[]
         for role,name,calls,content,ts in rows:
             if role=='assistant' and not calls: replies.append(ts)
             if role=='tool':
                 n=str(name or '').lower()
                 key = 'browser_exec' if n=='browser_exec' else 'browser' if n.startswith('browser') else 'terminal' if 'terminal' in n else 'computer' if 'computer' in n else 'other'
                 names[key]+=1
+                if key=='browser_exec':
+                    try: parsed=json.loads(content or '')
+                    except (ValueError,TypeError): parsed=None
+                    browser_results.append(parsed if isinstance(parsed,dict) else {})
             if role in ('tool','assistant'):
                 calltext=str(calls or '')[:500000]
                 flags['call_shot'] |= bool(re.search(r'capture_screenshot|Page\.captureScreenshot|screenshot',calltext,re.I))
@@ -56,6 +61,15 @@ try:
                 flags['tool_error'] |= role=='tool' and bool(re.search(r'\b(?:error|exception|failed|timeout|unavailable)\b',text,re.I))
                 flags['lightpanda'] |= bool(re.search(r'lightpanda',text,re.I))
                 flags['send_media'] |= bool(re.search(r'MEDIA:[^\s]+',text))
+        text = ' '.join(str(value or '')[:500000] for obj in browser_results for value in obj.values() if isinstance(value, str))
+        for key, pattern in {'not_found':r'not found|no such file|does not exist', 'capture':r'capture|screenshot',
+                             'sandbox':r'sandbox', 'display':r'display|x11|wayland', 'browser':r'chrom(?:e|ium)|browser',
+                             'dependency':r'dependency|dependencies|shared librar|package', 'http':r'HTTPError|HTTP [45][0-9][0-9]',
+                             'python':r'Error|Exception|Traceback', 'unknown_command':r'unknown command|not recognized|invalid command'}.items():
+            print('browser_result_word_'+key+'='+('yes' if re.search(pattern,text,re.I) else 'no'))
+        for key in ('success','error','stderr','output','exit_code','screenshot_path'):
+            print('browser_result_has_'+key+'='+('yes' if any(key in obj for obj in browser_results) else 'no'))
+        print('browser_result_success='+('yes' if any(obj.get('success') is True for obj in browser_results) else 'no' if any(obj.get('success') is False for obj in browser_results) else 'unknown'))
         for key,value in names.items(): print('browser_tool_'+key+'='+str(value))
         for key,value in flags.items(): print('browser_flag_'+key+'='+('yes' if value else 'no'))
         print('browser_reply_seconds='+str(max(0,min(99999,round(max(replies)-stamp)))) if replies else 'browser_reply_seconds=none')
