@@ -350,3 +350,6 @@ This one-time out-of-band send did **not** deploy the screenshot opt-in code to
 the gateway, prove automatic delivery in a later turn, or fix vision analysis
 or the model retry latency. The temporary send/inspection workflow and scripts
 were removed after use; no gateway service was restarted by this action.
+The user subsequently confirmed that the one-time image arrived and showed the
+intended page. This is an end-to-end confirmation of that **manual** send,
+not of automatic gateway delivery on a new screenshot request.
