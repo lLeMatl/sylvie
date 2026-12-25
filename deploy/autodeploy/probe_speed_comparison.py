@@ -25,12 +25,12 @@ TASKS = {
     'json': 'فقط یک شیء JSON بدون توضیح برگردان: مقدار n برابر حاصل ۱۱ ضربدر ۱۳ و متن t دقیقاً سلام باشد.',
     'math': 'فقط عدد حاصل را بنویس: ۲۷ ضربدر ۴ به‌علاوه ۵.',
     'tool': 'برای دریافت وضعیت آب و هوای تهران از ابزار weather استفاده کن و حدس نزن.',
-    'long': LONG + '\nفقط یک شیء JSON بدون توضیح برگردان: مقدار n برابر حاصل ۱۱ ضربدر ۱۳ و متن t دقیقاً سلام باشد.',
+    **{f'long{n}': '\n'.join(LONG.splitlines()[:n]) + '\nفقط یک شیء JSON بدون توضیح برگردان: مقدار n برابر حاصل ۱۱ ضربدر ۱۳ و متن t دقیقاً سلام باشد.' for n in (200, 500, 900, 1300)},
 }
 
 
 def passed(task, text, calls):
-    if task in ('json', 'long'):
+    if task == 'json' or task.startswith('long'):
         try:
             return json.loads(text.strip()) == {'n': 143, 't': 'سلام'}
         except (ValueError, TypeError):
@@ -121,7 +121,7 @@ def main():
     signal.signal(signal.SIGALRM, deadline)
     signal.alarm(180)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        for task in ('long',):
+        for task in ('long200', 'long500', 'long900', 'long1300'):
             jobs = {label: pool.submit(attempt, task, *route) for label, route in routes.items()}
             for label, future in jobs.items():
                 print('speed_' + task + '_' + label + '=' + future.result(), flush=True)
