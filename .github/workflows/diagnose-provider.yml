@@ -35,12 +35,12 @@ jobs:
           bash ../../deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known"
           opts=(-T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15)
           dest="$VPS_USER@$VPS_HOST"
-          python3 build_gateway_sdk_probe.py > "$scratch/bootstrap"
+          python3 build_gateway_sdk_probe.py fallback > "$scratch/bootstrap"
           status=0
           timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < "$scratch/bootstrap" > "$scratch/results" 2> "$scratch/ssh-error" || status=1
           summary=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^sdk_runtime=(gateway|mapped_venv|import_failed|failed)$ || "$line" =~ ^sdk_probe=(completed|failed|timeout)$ || "$line" =~ ^sdk_(groq|infercom|kitani|ahura)=(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):ms[0-9]+$ ]]; then
+            if [[ "$line" =~ ^sdk_runtime=(gateway|mapped_venv|import_failed|failed)$ || "$line" =~ ^fallback_(resolver|json|tool)=(pass|fail)$ || "$line" =~ ^fallback_probe=(complete|failed)$ || "$line" =~ ^fallback_http=(400|401|403|404|408|422|429|500|502|503|504)$ || "$line" =~ ^fallback_error=(ImportError|ModuleNotFoundError|ValueError|KeyError|TypeError|AttributeError|other)$ ]]; then
               summary+="${line},"
             else
               echo 'Unexpected SDK output suppressed.' >&2; exit 1
