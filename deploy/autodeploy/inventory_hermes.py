@@ -51,6 +51,19 @@ def main():
             fields = line.split()
             if fields and HERMES.search(fields[0]) and not AOP.search(fields[0]):
                 emit(f"unit_user_{entry.pw_uid}_{fields[0]}", fields[1] if len(fields) > 1 else "")
+        unit_dir = os.path.join(entry.pw_dir, ".config", "systemd", "user")
+        try:
+            for name in sorted(os.listdir(unit_dir)):
+                if HERMES.search(name) and not AOP.search(name):
+                    emit(f"user_unit_file_{entry.pw_uid}", name)
+        except OSError:
+            emit(f"user_unit_dir_{entry.pw_uid}", "absent")
+        try:
+            hermes_home = sorted(os.listdir(os.path.join(entry.pw_dir, ".hermes")))[:80]
+            emit(f"dot_hermes_entries_{entry.pw_uid}", " ".join(hermes_home))
+        except OSError:
+            emit(f"dot_hermes_entries_{entry.pw_uid}", "absent")
+        emit(f"sylvie_checkout_{entry.pw_uid}", os.path.isdir(os.path.join(entry.pw_dir, "sylvie")))
         linger = run(["loginctl", "show-user", entry.pw_name, "-p", "Linger", "--value"]).strip()
         emit(f"linger_{entry.pw_uid}", linger or "unknown")
         try:
@@ -80,8 +93,8 @@ def main():
             uid = os.stat(f"/proc/{pid}").st_uid
         except OSError:
             continue
-        unit = re.search(r"([\w@.-]+\.(?:service|scope|socket|timer))", cgroup)
-        unit_name = unit.group(1) if unit else ""
+        units = re.findall(r"([\w@.-]+\.(?:service|scope|socket|timer))", cgroup)
+        unit_name = units[-1] if units else ""  # innermost unit, not the enclosing user@ manager
         if (HERMES.search(unit_name) or HERMES.search(comm)) and not AOP.search(unit_name + comm):
             key = (unit_name, uid)
             if key not in seen_units:
