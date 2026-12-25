@@ -35,19 +35,19 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          python3 cloudflare/model-relay/build_gateway_sdk_probe.py bridge > "$scratch/bootstrap"
-          if ! timeout 220 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::SDK bridge probe failed; details suppressed.'; exit 1
-          fi
+          python3 deploy/autodeploy/build_fast_route.py > "$scratch/bootstrap"
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          result=0
+          timeout 240 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID preflight" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || result=$?
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^sdk_runtime=(gateway|mapped_venv)$ || "$line" =~ ^sdk_kitani27=(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):ms[0-9]+$ || "$line" =~ ^sdk_probe=completed$ ]]; then
+            if [[ "$line" =~ ^switch_(primary|fallback|preflight)=pass$ || "$line" =~ ^switch_config=unchanged$ || "$line" =~ ^switch_probe=(failed|http(400|401|403|404|408|413|422|429|500|502|503|504))$ || "$line" =~ ^switch_change=failed$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 3 ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Gateway SDK bridge probe::%s\n' "$report"
+          printf '::notice title=Route preflight::%s\n' "$report"
+          [[ "$result" == 0 && "$count" == 4 && "$report" == *switch_config=unchanged,* ]] || { echo '::error::Route preflight did not pass.'; exit 1; }
