@@ -170,3 +170,7 @@ than silently dropping context; requests over 2 MB raw or 1,024,000 bytes
 compressed still fail. Provider outages, per-session overrides, actual
 Telegram latency and answer quality are not established by these synthetic
 checks. An actual Telegram turn after the switch is still needed.
+The installed primary configuration also resolved to the new bridge in the
+running gateway's mapped SDK environment
+([run 51757100990](https://github.com/lLeMatl/sylvie/actions/runs/51757100990));
+this is not proof of the model used for any individual live Telegram message.
