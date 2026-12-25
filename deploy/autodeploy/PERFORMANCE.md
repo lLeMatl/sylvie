@@ -124,3 +124,16 @@ failover. `configure_fast_route.py` requires the expected old route and stores
 private pre/post images before installing the new route; it does not restart the
 gateway or touch history. Its recovery cannot eliminate races with unrelated
 config writers. Keep the private transaction images confidential.
+
+The reversible route was subsequently installed without a gateway restart in
+[run 51754321564](https://github.com/lLeMatl/sylvie/actions/runs/51754321564).
+The gateway and bridge were active, and the old Ahura route was configured as a
+fallback using its existing environment reference. The installed primary config
+resolved to the intended loopback endpoint, model and credential in an isolated
+run of the gateway-mapped runtime ([run 51754782902](https://github.com/lLeMatl/sylvie/actions/runs/51754782902)).
+The private pre/post images are in
+`~/.config/hermes-model-relay/switches/51754321564/transaction`. They contain
+credentials and must not be published. Real Telegram behavior, session-specific
+model overrides and automatic failover remain unverified until exercised; the
+24 KB compressed limit can route longer/incompressible requests to fallback
+and may cause retries. A model switch alone does not establish answer quality.
