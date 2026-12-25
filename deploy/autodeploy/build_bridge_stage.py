@@ -13,7 +13,8 @@ if len(sys.argv) != 2 or not re.fullmatch(r'[1-9][0-9]{0,19}', sys.argv[1]):
     raise SystemExit(1)
 os.umask(0o077)
 home = pathlib.Path.home().resolve()
-if not re.fullmatch(r'/home/[a-zA-Z0-9_.-]+', str(home)):
+if not re.fullmatch(r'/(?:home/[a-zA-Z0-9_.-]+|root)', str(home)):
+    print('bridge_step=home_rejected', flush=True)
     raise SystemExit(1)
 uid = os.getuid()
 runtime = '/run/user/' + str(uid)
@@ -41,9 +42,11 @@ run = root / sys.argv[1]
 created_unit = False
 started = False
 try:
+    print('bridge_step=directories', flush=True)
     for path in (home / '.local', home / '.local/share', home / '.config', home / '.config/systemd', unit.parent):
         directory(path)
     directory(root, private=True)
+    print('bridge_step=preflight', flush=True)
     if unit.exists() or unit.is_symlink() or unit.with_name(unit.name + '.d').exists():
         raise ValueError('Existing service')
     existing = systemctl('show', unit.name, '-p', 'LoadState', '--value', check=False).stdout.decode().strip()
@@ -51,6 +54,7 @@ try:
         raise ValueError('Existing loaded service')
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(('127.0.0.1', 18517))
+    print('bridge_step=install', flush=True)
     run.mkdir(mode=0o700)
     script = run / 'local_proxy.py'
     create(script, base64.b64decode(payload['bridge']))
@@ -60,6 +64,7 @@ try:
                '[Install]\\nWantedBy=default.target\\n').encode()
     create(unit, service)
     created_unit = True
+    print('bridge_step=service', flush=True)
     systemctl('daemon-reload')
     systemctl('start', unit.name)
     started = True
@@ -73,6 +78,7 @@ try:
             time.sleep(0.1)
     if not ready or systemctl('is-active', '--quiet', unit.name, check=False).returncode:
         raise ValueError('Bridge did not start')
+    print('bridge_step=probe', flush=True)
     p_env = dict(os.environ, HERMES_TEST_LOCAL_BRIDGE='1')
     result = subprocess.run(['/usr/bin/python3', '-'], input=base64.b64decode(payload['probe']), env=p_env,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
@@ -83,6 +89,7 @@ try:
         if not re.fullmatch(r'compressed_' + task + r'=pass_ms[0-9]+', line):
             raise ValueError('Bridge probe failed')
         print('bridge_' + line, flush=True)
+    print('bridge_step=enable', flush=True)
     systemctl('enable', unit.name)
     if systemctl('is-active', '--quiet', unit.name, check=False).returncode:
         raise ValueError('Bridge no longer active')
