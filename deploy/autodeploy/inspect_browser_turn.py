@@ -68,7 +68,14 @@ try:
         for key, pattern in {'not_found':r'not found|no such file|does not exist', 'capture':r'capture|screenshot',
                              'sandbox':r'sandbox', 'display':r'display|x11|wayland', 'browser':r'chrom(?:e|ium)|browser',
                              'dependency':r'dependency|dependencies|shared librar|package', 'http':r'HTTPError|HTTP [45][0-9][0-9]',
-                             'python':r'Error|Exception|Traceback', 'unknown_command':r'unknown command|not recognized|invalid command'}.items():
+                             'python':r'Error|Exception|Traceback', 'unknown_command':r'unknown command|not recognized|invalid command',
+                             'tool':r'\btool\b', 'disabled':r'disabl|not enabled|not available|unavailable|not registered',
+                             'unsupported':r'not support|unsupported|not implemented', 'install':r'install',
+                             'auth':r'auth|api.?key|credential', 'blocked':r'blocked|forbidden|denied|refus',
+                             'config':r'config|setup', 'remote':r'cloud|remote|provider', 'busy':r'busy|lock|in use',
+                             'image':r'image|png|jpg|jpeg|webp', 'rate':r'quota|rate.?limit|credits',
+                             'help':r'help|usage|example', 'path':r'path|file|directory', 'url':r'URL|https?',
+                             'succeed':r'success|completed|opened', 'run':r'run|execut|call'}.items():
             print('browser_result_word_'+key+'='+('yes' if re.search(pattern,text,re.I) else 'no'))
         for key in ('success','error','stderr','output','exit_code','screenshot_path'):
             print('browser_result_has_'+key+'='+('yes' if any(key in obj for obj in browser_results) else 'no'))
