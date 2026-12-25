@@ -150,6 +150,16 @@ def test_hidden_tab_screenshot_on_the_users_chrome_never_switches_their_tab(run_
     assert [s["format"] for s in shots] == ["png", "jpeg"] and shots[0]["timeout"] <= 10, shots
 
 
+def test_bare_capture_reports_path_to_browser_exec(run_exec):
+    # Models are told capture_screenshot saves and prints a path; they need not
+    # wrap the helper call in print for browser_exec to find the new image.
+    result, shot, _ = run_exec(True, code="capture_screenshot({shot!r})")
+    assert result.get("success") is True, result.get("stderr") or result
+    assert result.get("screenshot_path") == str(shot)
+    with Image.open(shot) as img:
+        assert img.format == "PNG"
+
+
 @pytest.mark.parametrize("activate_works", [True, False], ids=["activated", "activation-unsupported"])
 def test_hidden_tab_screenshot_on_a_cloud_browser_is_brought_to_front(run_exec, activate_works):
     result, shot, calls = run_exec(activate_works, cloud=True)

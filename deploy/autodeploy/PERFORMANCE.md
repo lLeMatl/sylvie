@@ -174,3 +174,34 @@ The installed primary configuration also resolved to the new bridge in the
 running gateway's mapped SDK environment
 ([run 51757100990](https://github.com/lLeMatl/sylvie/actions/runs/51757100990));
 this is not proof of the model used for any individual live Telegram message.
+
+## Follow-up: real-turn timeout and screenshot handling
+
+A real post-switch Telegram turn recorded both Kitani and Ahura usage; the user
+also reported a Kitani HTTP 429 and a multi-minute wait. These are not proof
+that all latency has been fixed. A gateway-mapped runtime inspection found the
+loopback relay was treated as a local model and inherited a 900-second stream
+idle threshold ([run 51760363435](https://github.com/lLeMatl/sylvie/actions/runs/51760363435)).
+A model-specific 60-second **idle-between-chunks** threshold was installed
+without restarting the gateway in
+[run 51761006184](https://github.com/lLeMatl/sylvie/actions/runs/51761006184).
+It resolved to 60 seconds in the mapped runtime in
+[run 51761123160](https://github.com/lLeMatl/sylvie/actions/runs/51761123160);
+the fallback model has no new model-specific timeout. This can abort a slow but
+healthy stream and incur retries or partial-delivery handling. It is not a
+60-second end-to-end guarantee and does not remove provider rate limits. The
+private config pre/post images, which contain credentials, are at
+`~/.config/hermes-model-relay/switches/51761006184/transaction`.
+
+The screenshot request invoked `capture_screenshot` without printing its return
+value and did not record an image path or a media directive. An isolated test
+confirmed the installed Chromium and browser tool can create a PNG, but a bare
+helper call did not reliably surface the path to the tool's stdout scanner.
+The helper was updated to print its saved path as documented, and an isolated
+bare-call screenshot test passed against the installed file without opening any
+user tabs or restarting the gateway
+([run 51762225899](https://github.com/lLeMatl/sylvie/actions/runs/51762225899)).
+The previous code is retained at
+`~/.config/hermes-model-relay/switches/51762225899/transaction`. This verifies
+creation and path detection in a synthetic browser, **not** sending an actual
+screenshot in Telegram or the model's ability to choose a requested page.
