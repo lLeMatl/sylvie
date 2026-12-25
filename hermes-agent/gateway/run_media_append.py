@@ -51,9 +51,74 @@ def _json_payload_media_paths(tool_name: Optional[str], content: str) -> list[st
     return [path for path in (payload.get(field) for field in fields) if isinstance(path, str) and path]
 
 
+def _explicit_browser_deliveries(messages: list[dict[str, Any]]) -> set[str]:
+    """Call IDs explicitly marking this capture for chat delivery; fail closed on malformed arguments.
+
+    This is not inferred from page text or the presence of an image. It is a separate, visible
+    tool-call argument so normal intermediate browser screenshots stay private.
+    """
+    selected: set[str] = set()
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for msg in messages:
+        if msg.get("role") != "assistant":
+            continue
+        for call in msg.get("tool_calls") or []:
+            if not isinstance(call, dict):
+                continue
+            call_id = str(call.get("id") or call.get("call_id") or "")
+            if not call_id:
+                continue
+            if call_id in seen:
+                duplicates.add(call_id)
+            seen.add(call_id)
+            fn = call.get("function") or {}
+            if not isinstance(fn, dict) or fn.get("name") != "browser_exec":
+                continue
+            args = fn.get("arguments")
+            try:
+                args = json.loads(args) if isinstance(args, str) else args
+            except ValueError:
+                continue
+            if isinstance(args, dict) and args.get("deliver_screenshot") is True:
+                selected.add(call_id)
+    return selected - duplicates
+
+
+def _browser_delivery_path(content: Any) -> str:
+    """Read only the successful structured screenshot result, not echoed stdout or page text."""
+    if isinstance(content, list):
+        # Native-vision tool results retain the JSON first, followed by this exact note.
+        if not content or not isinstance(content[0], dict) or content[0].get("type") != "text":
+            return ""
+        text = content[0].get("text")
+        if not isinstance(text, str):
+            return ""
+        try:
+            parsed, end = json.JSONDecoder().raw_decode(text)
+        except ValueError:
+            return ""
+        if text[end:] != "\n\nThe screenshot from this call is attached — inspect it with your native vision.":
+            return ""
+        content = parsed
+    elif isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            return ""
+    if not isinstance(content, dict) or content.get("success") is not True:
+        return ""
+    path = content.get("screenshot_path")
+    if (not isinstance(path, str) or "MEDIA:" in path or any(ord(ch) < 32 or ch in "\"'`" for ch in path)
+            or not re.fullmatch(_ABS_PATH_PREFIX + r".+\.(?:png|jpe?g|gif|webp)", path, re.I)):
+        return ""
+    return path
+
+
 def _collect_auto_append_media_tags(
     messages: list[dict[str, Any]], history_offset: int = 0,
-    history_media_paths: Optional[set] = None) -> tuple[list[str], bool]:
+    history_media_paths: Optional[set] = None, *,
+    browser_delivery_enabled: bool = True) -> tuple[list[str], bool]:
     """Collect real media tags from current-turn producer-tool results only.
 
     Producer allowlist: docs/logs/search results contain example MEDIA: strings that must never become
@@ -73,6 +138,11 @@ def _collect_auto_append_media_tags(
                     if history_offset and len(messages) >= history_offset else messages)
 
     tool_name_by_call_id = _tool_name_by_call_id(new_messages)
+    # A compressed history has no reliable turn boundary. Unlike deliberate producer tools,
+    # a browser can capture sensitive intermediate pages, so never rescan old browser calls.
+    boundary_is_reliable = not history_offset or len(messages) >= history_offset
+    browser_deliveries = (_explicit_browser_deliveries(new_messages)
+                          if browser_delivery_enabled and boundary_is_reliable else set())
 
     media_tags: list[str] = []
     has_voice_directive = False
@@ -81,6 +151,11 @@ def _collect_auto_append_media_tags(
             continue
         call_id = str(msg.get("tool_call_id") or msg.get("call_id") or "")
         tool_name = tool_name_by_call_id.get(call_id)
+        if tool_name == "browser_exec" and call_id in browser_deliveries:
+            path = _browser_delivery_path(msg.get("content"))
+            if path and path not in history_media_paths:
+                media_tags.append(f"MEDIA:{path}")
+            continue
         if tool_name not in _AUTO_APPEND_MEDIA_TOOL_NAMES:
             continue
         content = str(msg.get("content") or "")
