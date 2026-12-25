@@ -32,18 +32,23 @@ its credentials are separate and must not be modified by this proxy's deploy.
 The isolated Worker was created in [run 51685226340](https://github.com/lLeMatl/sylvie/actions/runs/51685226340)
 at `https://hermes-model-relay.altiora-ir.workers.dev`. A fresh client secret was
 stored as `MODEL_RELAY_SECRET` on that Worker and in the private VPS file
-`~/.config/hermes-model-relay/client-secret`. No provider keys have been
-installed. [Run 51685533196](https://github.com/lLeMatl/sylvie/actions/runs/51685533196)
-confirmed health and authenticated `/v1/models` from the VPS; the configured
-model count was zero. Master-secret support was deployed and the existing
-client secret and VPS connectivity rechecked in [run 51687885830](https://github.com/lLeMatl/sylvie/actions/runs/51687885830).
+`~/.config/hermes-model-relay/client-secret`. Master-secret support was deployed
+in [run 51687885830](https://github.com/lLeMatl/sylvie/actions/runs/51687885830).
 In [run 51688763336](https://github.com/lLeMatl/sylvie/actions/runs/51688763336),
-a new account Secrets Store was created with a `HERMES_MASTER_ENV` **placeholder**,
-scoped to Workers and bound to this Worker as `MASTER_ENV`. It contains no API
-keys. Authenticated VPS verification returned zero configured models. The VPS
-diagnostic uses a specific user agent, so it does not prove the Hermes SDK's
-request behavior. The live gateway model route has not been changed. Do not
-reuse the client secret for the Telegram Worker.
+a new Secrets Store secret was bound as `MASTER_ENV`; the user subsequently
+updated its placeholder. The secret editor flattened the supplied text into one
+line, so the parser now also handles space-delimited assignments. In
+[run 51690245686](https://github.com/lLeMatl/sylvie/actions/runs/51690245686),
+an authenticated VPS probe saw 20 mapped model IDs. Synthetic arithmetic
+streaming and non-streamed tool-call checks passed for Kitani, Groq, Infercom
+and Ahura; Gemini failed the arithmetic check, Crow routes returned 503 and
+Mistral returned 502. These are individual samples, not general reliability or
+quality results. A later [SDK probe](https://github.com/lLeMatl/sylvie/actions/runs/51690995106)
+using a VPS virtual environment passed synthetic JSON, streamed tool call, and
+tool-result follow-up checks for Kitani, Infercom and Ahura; Groq returned 403.
+The selected interpreter has not been established as the live gateway's exact
+environment. The live gateway model route has not been changed. Do not reuse the
+client secret for the Telegram Worker.
 
 ## Pasting a single master configuration
 
@@ -60,9 +65,12 @@ environment variables. Verify authenticated access after deployment. Do not run
 `wrangler deploy` directly with the repository's bare configuration, which does
 not declare this account's master binding. The Worker reads `MASTER_ENV`
 asynchronously and extracts only its fixed allowlist of
-provider API keys; comments, blank keys, URLs and other settings are ignored.
-A duplicate or malformed recognized key fails closed. No shell expansion or
-arbitrary destinations from the pasted text are permitted. Separately-set Worker
+provider API keys. In normal multiline input, comment lines, blank keys, URLs
+and unrelated settings are ignored. In flattened input, whitespace separates
+assignments and literal values; original comment boundaries cannot be recovered,
+so avoid commented-out provider assignments. A duplicate or malformed
+recognized key fails closed. No shell expansion or arbitrary destinations from
+the pasted text are permitted. Separately-set Worker
 secrets take precedence over entries in the master secret. The full master text
 is nevertheless accessible to the Worker at runtime; do not include unrelated
 credentials. The exposed keys should be rotated.
