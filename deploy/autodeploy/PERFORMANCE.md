@@ -205,3 +205,98 @@ The previous code is retained at
 `~/.config/hermes-model-relay/switches/51762225899/transaction`. This verifies
 creation and path detection in a synthetic browser, **not** sending an actual
 screenshot in Telegram or the model's ability to choose a requested page.
+
+## Follow-up: screenshot retest and latency remain unresolved
+
+The user's subsequent real Telegram retest took approximately 470 seconds and
+fell back from Kitani to Ahura. A read-only inspection of the turn found that
+the second `browser_exec` result reported success and included a screenshot
+path. Without logging the path or image, a later check found that the file
+existed and had a PNG/JPEG/WebP image header
+([run 51764900047](https://github.com/lLeMatl/sylvie/actions/runs/51764900047)).
+This does not verify the depicted page, full image integrity, or a Telegram
+upload. No `MEDIA:` directive was found in the stored tool/assistant messages;
+the available journal also contained no `sendPhoto` or `sendDocument` match
+([run 51764406400](https://github.com/lLeMatl/sylvie/actions/runs/51764406400)).
+Absence in these logs does not establish an upload failure: a delivery may not
+have been attempted. Browser screenshots are not among the producer tools whose
+outputs the gateway automatically appends to replies; automatically sending all
+browser screenshots would risk exposing intermediate pages. The existing
+Telegram prompt tells the model how to emit `MEDIA:` but did not prevent this
+omission. The delivery problem remains unresolved.
+
+The gateway environment did not set `HERMES_STREAM_RETRIES`, whose default is
+two retries per stream request; the 60-second idle threshold is not a total turn
+deadline. The shared journal includes other sessions, so its stale-stream count
+cannot be assigned to this turn, and the precise delay breakdown is unproven.
+A synthetic four-case comparison through the installed chunk bridge saw Kitani
+pass and Infercom return HTTP 429 on all four cases
+([run 51764632543](https://github.com/lLeMatl/sylvie/actions/runs/51764632543)).
+This is a small snapshot, not a general model ranking or production latency
+fix. Neither routing nor retry configuration was changed during this follow-up.
+
+### Further timing and media diagnostics
+
+Read-only categorization of the same 470-second turn located the first
+assistant tool call at +432 seconds, its first browser result at +439, the
+screenshot browser result at +444, a vision tool call at +462 and the final
+reply at +470. The vision call referenced the screenshot path and returned
+`success: false` with an explicit HTTP 422 and the generic text `Provider
+request failed` ([run 51765760569](https://github.com/lLeMatl/sylvie/actions/runs/51765760569)).
+The config file did not explicitly set an auxiliary vision provider or model;
+this does not identify the effective runtime route. The generic error does not
+explain why the request was rejected, and is not evidence of a Telegram upload
+failure.
+
+In the same time window the shared gateway journal contains six Kitani stale
+stream kills at offsets +78, +144, +210, +277, +342 and +409 seconds, each with
+a 60-second threshold, in two sets of three retry records; fallback was logged
+at +411 seconds. The records do not include the session identifier, so their
+alignment with this turn is strong circumstantial evidence, not a uniquely
+attributed trace. The code has both stream-level retries and an outer API retry
+loop; changing one limit alone is not a verified total deadline.
+
+A local, no-network regression test exercises the real media collector and
+extractor. It confirms that a `browser_exec` screenshot path is not
+implicitly attached, while an explicit `MEDIA:` directive is extracted and a
+separate image-generation producer is auto-attached. It does not test actual
+Telegram upload. Automatically appending every browser screenshot would risk
+sending private intermediate page contents; no such behavior was enabled.
+
+## Capability selection and Cloudflare vision probe
+
+An isolated preflight passed without changing the configuration in
+[run 51769132021](https://github.com/lLeMatl/sylvie/actions/runs/51769132021).
+The reviewed Telegram toolset selection and manual-approval policy were then
+installed transactionally without a gateway restart in
+[run 51769230414](https://github.com/lLeMatl/sylvie/actions/runs/51769230414).
+The private preimage is under
+`~/.config/hermes-model-relay/switches/51769230414/transaction` and contains
+credentials. A separate mapped-runtime resolver check passed in
+[run 51769320515](https://github.com/lLeMatl/sylvie/actions/runs/51769320515).
+These checks do **not** establish that the running gateway reloaded the config,
+or that external credentials and services work. The renderer declines to
+replace existing tool restrictions or approval configuration. Its sensitive
+operations are set to ask, and unattended, cron and single-query approval modes
+to deny; the approval implementation can cache an identical invocation within
+a session. Existing skill compatibility checks are not bypassed: 38 of 43
+bundled skills were visible and enabled in the inspected environment.
+
+The user confirmed the Cloudflare Workers account is on Free; a separate API
+subscription check was inconclusive. A synthetic red image, not a user image,
+was submitted to Cloudflare Workers AI in
+[run 51769586694](https://github.com/lLeMatl/sylvie/actions/runs/51769586694)
+and returned HTTP 403, code 5016. Cloudflare's
+[error reference](https://developers.cloudflare.com/workers-ai/platform/errors/)
+identifies this as the Llama 3.2 model agreement not being accepted. The test
+therefore did not establish inference, image-schema compatibility, or a fix for
+the existing vision provider's unrelated HTTP 422. No terms were accepted, no
+Worker AI binding was added, and no user image was transmitted to this model.
+The [Workers AI pricing documentation](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+lists a daily free allowance; paid-plan overage and model-specific restrictions
+must be checked independently before any future deployment. Cloudflare's
+[Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+and [Browser Rendering limits](https://developers.cloudflare.com/browser-run/limits/)
+also constrain offloading. Preserve existing Worker bindings and test actual
+privacy, access, quota, image input and end-to-end delivery before routing real
+screenshots through a cloud vision service.
