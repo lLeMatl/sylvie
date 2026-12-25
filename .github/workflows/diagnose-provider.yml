@@ -14,10 +14,10 @@ jobs:
   inspect:
     if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Inspect safe activation readiness without changing the gateway
+      - name: Activate tested screenshot delivery with rollback watchdog
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -35,10 +35,13 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          python3 deploy/autodeploy/build_screenshot_delivery_readiness.py > "$scratch/bootstrap"
+          python3 deploy/autodeploy/build_screenshot_delivery_install.py > "$scratch/bootstrap"
           code=0
-          timeout 180 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || code=$?
-          report=$(cat "$scratch/report")
-          [[ "$report" =~ ^delivery_ready=(pass|bridge|idle|restart|preimage|journal)$ ]] || { echo '::error::Preflight failed without a recognized status'; exit 1; }
-          printf '::notice title=Screenshot activation readiness::%s\n' "$report"
-          [[ "$code" == 0 && "$report" == delivery_ready=pass ]]
+          timeout 420 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || code=$?
+          report=''
+          while IFS= read -r line; do
+            [[ "$line" =~ ^delivery_(watchdog=armed|gateway=polling|install=(committed|failed)|recovery=(restored|unchanged|already_finished|failed)|operation=(failed|timeout_watchdog_armed))$ ]] || { echo '::error::Unexpected activation output suppressed'; exit 1; }
+            report+="${line},"
+          done < "$scratch/report"
+          printf '::notice title=Screenshot activation::%s\n' "$report"
+          [[ "$code" == 0 && "$report" == *delivery_install=committed,* && "$report" == *delivery_gateway=polling,* ]]

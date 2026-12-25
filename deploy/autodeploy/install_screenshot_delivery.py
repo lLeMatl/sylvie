@@ -86,11 +86,18 @@ def await_new_polling(old_pid, since):
     while time.monotonic()<deadline:
         state,pid=gateway.unit_props()
         if state=='active' and pid.isdigit() and pid not in ('0',old_pid):
-            journal=gateway.command('journalctl','--user','-u','hermes-gateway.service',
-                '--since','@'+str(since),'--no-pager','-o','cat','-n','500','_PID='+pid,timeout=15)
-            if journal.returncode==0 and re.search(rb'connected to telegram \(polling mode\)',journal.stdout,re.I):
-                print('delivery_gateway=polling',flush=True)
-                return
+            invocation=gateway.command('systemctl','--user','show','hermes-gateway.service',
+                                       '-p','InvocationID','--value')
+            value=invocation.stdout.strip().decode('ascii') if invocation.returncode==0 else ''
+            if re.fullmatch(r'[a-f0-9]{32}',value):
+                journal=gateway.command('journalctl','--user','-u','hermes-gateway.service',
+                    '--since','@'+str(since),'--no-pager','-o','cat','-n','20000',
+                    '_SYSTEMD_INVOCATION_ID='+value,timeout=15)
+                if journal.returncode==0 and re.search(rb'connected to telegram \(polling mode\)',journal.stdout,re.I):
+                    if restart_eligible()!=pid:
+                        raise ValueError('Gateway changed during verification')
+                    print('delivery_gateway=polling',flush=True)
+                    return
         time.sleep(2)
     raise RuntimeError('New polling gateway not verified')
 
