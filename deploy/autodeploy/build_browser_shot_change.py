@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Emit a pinned exact-preimage bootstrap for the screenshot path fix."""
 import base64
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -8,15 +9,17 @@ import sys
 root=Path(__file__).resolve().parent
 repo=root.parents[1]
 target='hermes-agent/tools/browser_use_shot.py'
-old=subprocess.run(['git','show','439ff8b46ae8004254e2ff7e5cb8f88befb6ff7e:'+target],cwd=repo,check=True,capture_output=True).stdout
 new=(repo/target).read_bytes()
 needle=b'                img.save(path)\n        return path\n'
 replacement=(b'                img.save(path)\n'
              b'        # browser_exec discovers screenshots from harness stdout. The documented\n'
              b'        # bare capture_screenshot() call must expose its path as well as return it.\n'
              b'        print(path, flush=True)\n        return path\n')
-if old.count(needle)!=1 or old.replace(needle,replacement)!=new:
+if new.count(replacement)!=1:
     raise ValueError('Unexpected candidate patch')
+old=new.replace(replacement,needle)
+if hashlib.sha256(old).hexdigest()!='5166e4e6981c1160349a2ae5304597741ddd3e2a75a1d265bd3391e5bb1c8ae6':
+    raise ValueError('Unexpected expected preimage')
 names=('configure_browser_shot.py','configure_chunk_route.py','render_chunk_route.py','render_fast_route.py','transaction_files.py')
 payload={name:base64.b64encode((root/name).read_bytes()).decode('ascii') for name in names}
 payload['old.py']=base64.b64encode(old).decode('ascii')
