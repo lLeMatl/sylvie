@@ -35,19 +35,19 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          python3 deploy/autodeploy/build_runtime_caps.py > "$scratch/bootstrap"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error"; then
+          python3 deploy/autodeploy/build_browser_candidate.py > "$scratch/bootstrap"
+          if ! timeout 160 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Provider diagnostic failed; details suppressed.'; exit 1
           fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^caps_stream_timeout_seconds=[0-9]+$ || "$line" =~ ^caps_stream_timeout_kind=(local|explicit|default)$ || "$line" =~ ^caps_browser_(chromium|harness)=(yes|no)$ || "$line" =~ ^caps_config_(providers|custom|models|model)=(absent|mapping|other)$ || "$line" =~ ^caps_config_stale=(yes|no)$ || "$line" =~ ^caps_kitani_(calls|median_seconds|max_seconds)=[0-9]+$ || "$line" =~ ^caps_inspection=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^shot_(tool_success|file_valid)=(yes|no)$ || "$line" =~ ^shot_error_(missing|timeout|launch|dependency|permission|approval)=(yes|no)$ || "$line" =~ ^shot_probe=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$report" == *caps_inspection=complete,* ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Gateway runtime capabilities::%s\n' "$report"
+          [[ "$report" == *shot_probe=complete,* ]] || { echo '::error::Incomplete report.'; exit 1; }
+          printf '::notice title=Isolated browser screenshot probe::%s\n' "$report"
