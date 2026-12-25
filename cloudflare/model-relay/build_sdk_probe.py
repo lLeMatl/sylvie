@@ -59,6 +59,21 @@ for root in (home, home / 'sylvie', home / '.local/share', home / '.local/share/
                     candidates.extend((child / 'bin/python', child / '.venv/bin/python', child / 'venv/bin/python'))
         except OSError:
             pass
+# A packaged gateway may keep its venv in a nested managed-install directory.
+# Bound the read-only search and exclude bulky cache/repository trees.
+for visited, (root, dirs, files) in enumerate(os.walk(home, topdown=True, followlinks=False)):
+    if visited >= 4000:
+        break
+    current = pathlib.Path(root)
+    depth = len(current.relative_to(home).parts)
+    dirs[:] = [d for d in dirs if d not in ('.git', 'node_modules', '.cache', 'site-packages', 'backups', '.npm', '.rustup', '.cargo')]
+    if 'pyvenv.cfg' in files:
+        candidates.append(current / 'bin/python')
+        dirs[:] = []
+    elif depth >= 5:
+        dirs[:] = []
+    if len(candidates) > 500:
+        break
 candidates += [path.with_name('python3') for path in candidates if path.name == 'python']
 candidates.append(pathlib.Path(sys.executable))
 selected = None
