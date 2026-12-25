@@ -96,6 +96,16 @@ def run():
                 result=json.loads(response.read(65537))
         except urllib.error.HTTPError as exc:
             stage='http'+str(exc.code) if exc.code in (400,401,403,404,408,413,422,429,500,502,503,504) else 'httpother'
+            if exc.code==403:
+                try:
+                    body=exc.read(65536)
+                    if b'error code: 1010' in body.lower(): stage='cf1010'
+                    elif body.lstrip().startswith(b'<'): stage='cfhtml'
+                    else:
+                        value=json.loads(body)
+                        if isinstance(value,dict) and value.get('ok') is False and value.get('error_code')==403: stage='tg403'
+                        else: stage='other403'
+                except (ValueError,TypeError,OSError): stage='other403'
             raise
         except urllib.error.URLError as exc:
             stage='tls' if isinstance(exc.reason,ssl.SSLError) else 'network'
