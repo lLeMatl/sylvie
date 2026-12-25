@@ -115,12 +115,15 @@ try:
     if systemctl('is-active', '--quiet', unit.name, check=False).returncode:
         raise ValueError('Bridge no longer active')
     print('bridge_stage=enabled', flush=True)
-except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
+except Exception as error:
+    name = type(error).__name__
+    allowed = ('OSError', 'ValueError', 'UnicodeError', 'TimeoutExpired', 'CalledProcessError', 'TypeError', 'NameError', 'AttributeError', 'KeyError', 'UnboundLocalError')
+    print('bridge_exception=' + (name if name in allowed else 'other'), flush=True)
     if started:
         try:
             systemctl('stop', unit.name, check=False)
             systemctl('disable', unit.name, check=False)
-        except subprocess.SubprocessError:
+        except Exception:
             print('bridge_cleanup=timeout', flush=True)
     if created_unit:
         try:
