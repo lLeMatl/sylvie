@@ -35,18 +35,18 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 420 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/probe_cloudflare_edges.py > "$scratch/report" 2> "$scratch/error"; then
+          if ! timeout 420 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_history_size.py > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Upload diagnostic failed; details suppressed.'; exit 1
           fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^edge_(dns|cf1|cf2|cf3|cf4|cf5|cf6)=(http(200|400|401|403|404|413|429|500|502|503|504|other)|timeout|disconnected|error|certificate|tls)_ms[0-9]+$ || "$line" =~ ^edge_probe=complete$ ]]; then
+            if [[ "$line" =~ ^history_(messages|raw_bytes|gzip_bytes)=[0-9]+$ || "$line" =~ ^history_size=(complete|missing|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 8 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          [[ "$count" == 4 ]] || { echo '::error::Incomplete report.'; exit 1; }
           printf '::notice title=Upload modes::%s\n' "$report"
