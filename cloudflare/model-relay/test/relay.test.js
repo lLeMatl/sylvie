@@ -64,3 +64,23 @@ test('missing provider, upstream errors, redirects and bad content do not leak s
   assert.equal((await handle(request('crow/particle'), env, async () => new Response(null, { status: 302, headers: { location: 'https://evil.example' } }))).status, 502);
   assert.equal((await handle(request('crow/particle'), env, async () => new Response('html', { headers: { 'content-type': 'text/html' } }))).status, 502);
 });
+
+test('authenticated gzip payloads are decoded with bounded wire and expanded sizes', async () => {
+  const { gzipSync } = await import('node:zlib');
+  const headers = { authorization: 'Bearer ' + secret, 'content-type': 'application/json', 'x-hermes-compression': 'gzip' };
+  const body = JSON.stringify({ model: 'crow/particle', messages: [{ role: 'user', content: 'synthetic'.repeat(10000) }], stream: true });
+  let calls = 0;
+  const upstream = async (_target, options) => {
+    calls++;
+    assert.equal(JSON.parse(options.body).messages[0].content, 'synthetic'.repeat(10000));
+    return new Response('data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  const r = await handle(new Request(url, { method: 'POST', headers, body: gzipSync(body) }), env, upstream);
+  assert.equal(r.status, 200);
+  assert.equal(calls, 1);
+  assert.equal((await handle(new Request(url, { method: 'POST', headers, body: gzipSync('a'.repeat(2_000_001)) }), env, upstream)).status, 413);
+  assert.equal((await handle(new Request(url, { method: 'POST', headers, body: 'bad gzip' }), env, upstream)).status, 400);
+  assert.equal((await handle(new Request(url, { method: 'POST', headers: { ...headers, 'x-hermes-compression': 'other' }, body: '{}' }), env, upstream)).status, 415);
+  assert.equal((await handle(new Request(url, { method: 'POST', headers: { ...headers, 'content-encoding': 'gzip' }, body: gzipSync(body) }), env, upstream)).status, 415);
+  assert.equal(calls, 1);
+});
