@@ -17,25 +17,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
-      - name: Test and deploy additive relay change, preserving secrets
-        working-directory: cloudflare/model-relay
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          npm ci --ignore-scripts --no-audit --no-fund > "$RUNNER_TEMP/model-install.log" 2>&1
-          npm test
-          if ! npm run deploy > "$RUNNER_TEMP/model-deploy.log" 2>&1; then
-            echo '::error::Model Worker deployment failed; details suppressed.'; exit 1
-          fi
-          echo '::notice title=Model Worker::Additive compression deployed with existing bindings preserved'
-      - name: Test compressed synthetic requests from VPS
+      - name: Test isolated long-request bridge from VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -53,18 +35,19 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 320 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/probe_compressed_relay.py > "$scratch/report" 2> "$scratch/error"; then
+          python3 deploy/autodeploy/build_chunk_probe.py > "$scratch/probe"
+          if ! timeout 320 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/probe" > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Compressed probe failed; details suppressed.'; exit 1
           fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^compressed_(json|long|tool)=(pass|fail|http(400|401|403|413|429|500|502|503|504|other)|error)_ms[0-9]+$ || "$line" =~ ^compressed_(json|long|tool)=(wire_too_large|bad_type)$ || "$line" =~ ^compressed_probe=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^candidate_(short|long)_chunked=(yes|no)$ || "$line" =~ ^candidate_(short|long)=(pass|fail|bad_type|http(400|401|403|413|429|500|502|503|504|other))_ms[0-9]+$ || "$line" =~ ^candidate_probe=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 4 ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Compressed VPS probe::%s\n' "$report"
+          [[ "$count" == 5 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          printf '::notice title=Candidate bridge VPS probe::%s\n' "$report"
