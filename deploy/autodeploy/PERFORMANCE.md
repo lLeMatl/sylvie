@@ -323,3 +323,7 @@ The user-service checkout was not modified or restarted for this candidate;
 production installation requires pinned preimages, isolated tests, a safe
 restart/load plan, rollback, and an end-to-end user test. This candidate does
 not change model retry/timeout settings or provision Cloudflare vision.
+The 14 screenshot-helper integration tests also passed locally with the pinned
+`browser-harness==0.1.16` installed under Python 3.11 using an explicit
+`--ignore-requires-python` override. This unsupported test environment does not
+replace verification against the gateway's supported runtime.
