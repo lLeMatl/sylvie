@@ -12,12 +12,12 @@ concurrency:
 
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Verify installed capture and approval resolver in isolated runtime
+      - name: Count provider error categories without journal contents
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -35,13 +35,18 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          python3 deploy/autodeploy/build_screenshot_delivery_verify.py > "$scratch/bootstrap"
-          code=0
-          timeout 240 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || code=$?
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_provider.py > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::Provider diagnostic failed; details suppressed.'; exit 1
+          fi
           report=''
+          count=0
           while IFS= read -r line; do
-            [[ "$line" =~ ^delivery_verify=(pass|service|files|capability|browser|capture|capture_(startup|import|schema|capture|image|collector|runner|privacy|unexpected)|final)$ || "$line" == capability_verify=pass ]] || { echo '::error::Unexpected verification output suppressed'; exit 1; }
-            report+="${line},"
+            if [[ "$line" =~ ^provider_(warmup_nonfatal|agent_turn_failed|auth|forbidden|rate_limit|server_error|not_found|timeout|connection|bad_request|provider_error_lines|other_provider_error)=[0-9]+$ ]]; then
+              report+="${line},"
+              count=$((count + 1))
+            else
+              echo '::error::Unexpected output suppressed.'; exit 1
+            fi
           done < "$scratch/report"
-          printf '::notice title=Installed screenshot and approval verification::%s\n' "$report"
-          [[ "$code" == 0 && "$report" == *delivery_verify=pass,* && "$report" == *capability_verify=pass,* ]]
+          [[ "$count" == 12 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          printf '::notice title=Provider diagnostics (up to 3000 lines)::%s\n' "$report"

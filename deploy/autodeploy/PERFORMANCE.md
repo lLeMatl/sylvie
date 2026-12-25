@@ -319,9 +319,8 @@ security checks remain necessary.
 Local regression tests exercise the collector, the turn runner and the media
 extractor, including a native-vision result. They do not exercise an actual
 Telegram upload, the deployed gateway, or a real model's choice of the flag.
-The user-service checkout was not modified or restarted for this candidate;
-production installation requires pinned preimages, isolated tests, a safe
-restart/load plan, rollback, and an end-to-end user test. This candidate does
+At the time of this candidate test the user-service checkout had not been modified or restarted;
+see the later activation and verification below. An end-to-end user test is still required. This candidate does
 not change model retry/timeout settings or provision Cloudflare vision.
 The 14 screenshot-helper integration tests also passed locally with the pinned
 `browser-harness==0.1.16` installed under Python 3.11 using an explicit
@@ -353,3 +352,34 @@ were removed after use; no gateway service was restarted by this action.
 The user subsequently confirmed that the one-time image arrived and showed the
 intended page. This is an end-to-end confirmation of that **manual** send,
 not of automatic gateway delivery on a new screenshot request.
+
+
+## Guarded screenshot activation and independent verification
+
+The isolated candidate preflight passed on the VPS runtime in
+[run 51776534272](https://github.com/lLeMatl/sylvie/actions/runs/51776534272).
+Readiness passed in [run 51776915838](https://github.com/lLeMatl/sylvie/actions/runs/51776915838).
+The guarded activation in [run 51777155282](https://github.com/lLeMatl/sylvie/actions/runs/51777155282)
+reported a committed installation and reconnected Telegram polling. It installed
+three pinned files using exact preimages, a bounded graceful restart, a watchdog
+and private rollback material under
+`~/.local/share/hermes-screenshot-delivery/51777155282/transaction`. That
+material can contain secrets; a full production restore has not been tested,
+and the watchdog is best effort.
+
+A separate, non-sending isolated verification
+([run 51777560208](https://github.com/lLeMatl/sylvie/actions/runs/51777560208))
+checked installed file hashes, the commit marker, gateway/bridge service state,
+the mapped capability/approval resolver, and synthetic browser capture plus
+collector and runner behavior. Two earlier verification attempts failed at the
+synthetic image step; the final probe removed the inherited Telegram approval
+context **only from the isolated synthetic capture**, not from the production
+gateway or the policy resolver. The verification neither tests an interactive
+approval nor establishes the readiness of every external service.
+
+No new real Telegram screenshot has been requested since activation. Therefore
+automatic end-to-end delivery, model selection of `deliver_screenshot`, and
+intent security remain unproven. The one-time manual upload above must not be
+repeated as a substitute. The model-selected flag is not a hard authorization
+boundary. Vision HTTP 422, provider 429s and the reported long latency also
+remain unresolved; no paid Cloudflare service was enabled.
