@@ -35,18 +35,18 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/inspect_real_turn.py > "$scratch/report" 2> "$scratch/error"; then
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/inspect_turn_failure.py > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Provider diagnostic failed; details suppressed.'; exit 1
           fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^turn_user_age_seconds=[0-9]+$ || "$line" =~ ^turn_session_model=(kitani27|ahura|other|none)$ || "$line" =~ ^turn_usage_(kitani27|ahura|other)=(yes|no)$ || "$line" =~ ^turn_persisted_override=(kitani27|ahura|other|none|multiple)$ || "$line" =~ ^turn_log_(fallback_activated|model_429|model_503|transport_error|model_error)=[0-9]+$ || "$line" =~ ^turn_window_(kitani27|ahura|other)=[0-9]+$ || "$line" =~ ^turn_window=unavailable$ || "$line" =~ ^turn_inspection=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^cause_(limit|activated|fallback|status503|status429|status400|connection|timeout|kitani|ahura|failed)=[0-9]+$ || "$line" =~ ^cause_event_[0-9]+=[0-9]+(_(limit|activated|fallback|status503|status429|status400|connection|timeout|kitani|ahura|failed))+$ || "$line" =~ ^cause_inspection=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$report" == *turn_inspection=complete,* ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Recent Telegram turn route::%s\n' "$report"
+          [[ "$report" == *cause_inspection=complete,* ]] || { echo '::error::Incomplete report.'; exit 1; }
+          printf '::notice title=Latest turn failure categories::%s\n' "$report"
