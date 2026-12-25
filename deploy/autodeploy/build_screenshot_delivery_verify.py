@@ -59,7 +59,11 @@ with tempfile.TemporaryDirectory(prefix='hermes-delivery-verify-',dir='/dev/shm'
         for key in ('BU_CDP_URL','BU_CDP_WS','BROWSER_CDP_URL','BU_AUTOSPAWN'): env.pop(key,None)
         stage='capture'
         check=subprocess.run([str(exe),str(probe),'test'],cwd=str(isolated),env=env,capture_output=True,timeout=110)
-        if check.returncode or check.stdout!=b'delivery_preflight=pass\\n': raise ValueError('Capture')
+        if check.returncode or check.stdout!=b'delivery_preflight=pass\\n':
+            text=check.stdout.decode('ascii','replace').strip()
+            match=re.fullmatch(r'delivery_preflight=(startup|import|schema|capture|image|collector|runner|privacy)',text)
+            stage='capture_'+(match.group(1) if match else 'unexpected')
+            raise ValueError('Capture')
         stage='final'
         bridges.check_services()
         if gateway.unit_props()!=('active',pid): raise ValueError('Gateway changed')

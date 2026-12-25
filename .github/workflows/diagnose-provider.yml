@@ -40,7 +40,7 @@ jobs:
           timeout 240 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || code=$?
           report=''
           while IFS= read -r line; do
-            [[ "$line" =~ ^delivery_verify=(pass|service|files|capability|browser|capture|final)$ || "$line" == capability_verify=pass ]] || { echo '::error::Unexpected verification output suppressed'; exit 1; }
+            [[ "$line" =~ ^delivery_verify=(pass|service|files|capability|browser|capture|capture_(startup|import|schema|capture|image|collector|runner|privacy|unexpected)|final)$ || "$line" == capability_verify=pass ]] || { echo '::error::Unexpected verification output suppressed'; exit 1; }
             report+="${line},"
           done < "$scratch/report"
           printf '::notice title=Installed screenshot and approval verification::%s\n' "$report"
