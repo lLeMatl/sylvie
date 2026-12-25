@@ -17,7 +17,7 @@ else:
         from tools.browser_use_cli import browser_exec, stop_harness_daemons
         from browser.launcher import stop_all_browsers
         try:
-            raw=browser_exec('print(capture_screenshot())',session='hermes-synthetic-probe',timeout_s=35,local=True)
+            raw=browser_exec('print(capture_screenshot())',session='hermes-synthetic-probe',timeout_s=35)
             try: result=json.loads(raw) if isinstance(raw,str) else raw
             except (ValueError,TypeError): result={}
             if not isinstance(result,dict): result={}
