@@ -24,5 +24,5 @@ jobs:
         run: |
           set -euo pipefail
           result=$(python3 deploy/autodeploy/probe_cf_vision_tmp.py)
-          [[ "$result" =~ ^cf_vision_probe=(pass_red|pass_other|empty|http(400|401|403|404|408|413|422|429|500|502|503|504|other)|error|invalid)$ ]]
+          [[ "$result" =~ ^cf_vision_probe=(pass_red|pass_other|empty|http(400|401|403|404|408|413|422|429|500|502|503|504|other)(_(c10000|c5016|c5018|c5035|c3023|c3041))?|error|invalid)$ ]]
           printf '::notice title=Cloudflare synthetic vision::%s\n' "$result"

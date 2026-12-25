@@ -28,5 +28,14 @@ if re.fullmatch(r'[a-fA-F0-9]{32}',account) and re.fullmatch(r'[A-Za-z0-9_-]{20,
         result='pass_red' if text and re.search(r'\bred\b',text,re.I) else 'pass_other' if text else 'empty'
     except urllib.error.HTTPError as exc:
         result='http'+str(exc.code) if exc.code in (400,401,403,404,408,413,422,429,500,502,503,504) else 'httpother'
+        if exc.code == 403:
+            try:
+                data=json.loads(exc.read(65536))
+                codes={x.get('code') for x in data.get('errors',[]) if isinstance(x,dict)}
+                for code in (10000,5016,5018,5035,3023,3041):
+                    if code in codes:
+                        result += '_c'+str(code)
+                        break
+            except (ValueError,TypeError,OSError): pass
     except (OSError,ValueError,TypeError,urllib.error.URLError): result='error'
 print('cf_vision_probe='+result)
