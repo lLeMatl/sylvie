@@ -31,7 +31,7 @@ def user_systemctl(*args):
 
 def main():
     report("teardown_started", "yes")
-    report("aop_units_before", len(sh(["systemctl", "list-units", "--all", "--no-legend", "--plain"]).stdout.count("aop-")))
+    report("aop_units_before", sh(["systemctl", "list-units", "--all", "--no-legend", "--plain"]).stdout.count("aop-"))
 
     for unit in UNITS:
         result = user_systemctl("disable", "--now", unit)
@@ -61,7 +61,7 @@ def main():
         os.remove(SUDOERS)
         report("removed_sudoers_grant", "yes")
     report("aop_root_still_present", "yes" if os.path.isdir("/opt/aop") else "no")
-    report("aop_units_after", len(sh(["systemctl", "list-units", "--all", "--no-legend", "--plain"]).stdout.count("aop-")))
+    report("aop_units_after", sh(["systemctl", "list-units", "--all", "--no-legend", "--plain"]).stdout.count("aop-"))
     report("teardown_finished", "yes")
 
 
