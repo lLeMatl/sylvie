@@ -48,7 +48,9 @@ jobs:
               if re.search(r"\b" + category + r"\b", text):
                   print("::notice::bridge_stderr_category=" + category)
           PY2
-            while IFS= read -r line; do [[ "$line" =~ ^bridge_step=(home_rejected|directories|preflight|install|service|probe|enable)$ || "$line" =~ ^bridge_dir=(config|systemd|user|relay|root)$ || "$line" =~ ^bridge_dir_issue=(not_dir|owner|mode|resolve)$ || "$line" =~ ^bridge_exception=(OSError|ValueError|UnicodeError|TimeoutExpired|CalledProcessError|TypeError|NameError|AttributeError|KeyError|UnboundLocalError|other)$ || "$line" =~ ^bridge_cleanup=timeout$ || "$line" =~ ^bridge_result_compressed_(json|long|tool)=(pass|fail|error|bad_type|wire_too_large|http(400|401|403|413|429|500|502|503|504|other))(_ms[0-9]+)?$ || "$line" =~ ^bridge_stage=failed$ ]] && echo "::notice::$line"; done < "$scratch/report"
+            report=''
+            while IFS= read -r line; do [[ "$line" =~ ^bridge_step=(home_rejected|directories|preflight|install|service|probe|enable)$ || "$line" =~ ^bridge_dir=(config|systemd|user|relay|root)$ || "$line" =~ ^bridge_dir_issue=(not_dir|owner|mode|resolve)$ || "$line" =~ ^bridge_exception=(OSError|ValueError|UnicodeError|TimeoutExpired|CalledProcessError|TypeError|NameError|AttributeError|KeyError|UnboundLocalError|other)$ || "$line" =~ ^bridge_cleanup=timeout$ || "$line" =~ ^bridge_result_compressed_(json|long|tool)=(pass|fail|error|bad_type|wire_too_large|http(400|401|403|413|429|500|502|503|504|other))(_ms[0-9]+)?$ || "$line" =~ ^bridge_stage=failed$ ]] && report+="${line}," || true; done < "$scratch/report"
+            printf '::notice title=Bridge failure detail::%s\n' "$report"
             echo '::error::Bridge stage failed; other details suppressed.'; exit 1
           fi
           report=''
