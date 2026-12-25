@@ -1,4 +1,4 @@
-name: Diagnose staged master binding
+name: Configure tested gateway fallback
 on:
   workflow_dispatch:
 permissions:
@@ -7,16 +7,21 @@ concurrency:
   group: production-deploy
   cancel-in-progress: false
 jobs:
-  diagnose:
+  configure:
     if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
     timeout-minutes: 6
-    env:
-      WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Test Hermes SDK with synthetic model and tool requests
-        working-directory: cloudflare/model-relay
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Test safe configuration renderer
+        run: |
+          set -euo pipefail
+          python -m pip install 'PyYAML==6.0.3'
+          PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests/deployment -p 'test_model_fallback_change.py' -v
+      - name: Preflight actual Hermes resolver, then install fallback
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -24,27 +29,36 @@ jobs:
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
-          [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
+          [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/master-diag.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/fallback-change.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
-          bash ../../deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known"
+          bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known"
           opts=(-T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15)
           dest="$VPS_USER@$VPS_HOST"
-          python3 build_gateway_sdk_probe.py fallback > "$scratch/bootstrap"
+          python3 cloudflare/model-relay/build_gateway_sdk_probe.py fallback > "$scratch/preflight"
           status=0
-          timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < "$scratch/bootstrap" > "$scratch/results" 2> "$scratch/ssh-error" || status=1
+          timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < "$scratch/preflight" > "$scratch/result" 2> "$scratch/error" || status=1
           summary=''
           while IFS= read -r line; do
             if [[ "$line" =~ ^sdk_runtime=(gateway|mapped_venv|import_failed|failed)$ || "$line" =~ ^fallback_(resolver|json|tool)=(pass|fail)$ || "$line" =~ ^fallback_probe=(complete|failed)$ || "$line" =~ ^fallback_http=(400|401|403|404|408|422|429|500|502|503|504)$ || "$line" =~ ^fallback_error=(ImportError|ModuleNotFoundError|ValueError|KeyError|TypeError|AttributeError|other)$ ]]; then
               summary+="${line},"
-            else
-              echo 'Unexpected SDK output suppressed.' >&2; exit 1
-            fi
-          done < "$scratch/results"
-          echo "::notice::$summary"
-          [[ "$status" == 0 ]]
+            else echo 'Unexpected preflight output suppressed.' >&2; exit 1; fi
+          done < "$scratch/result"
+          echo "::notice title=Fallback preflight::$summary"
+          [[ "$status" == 0 ]] && grep -qx 'fallback_probe=complete' "$scratch/result" || { echo 'Preflight failed; configuration unchanged.' >&2; exit 1; }
+          python3 deploy/autodeploy/build_model_fallback_change.py > "$scratch/change"
+          status=0
+          timeout 90 ssh "${opts[@]}" "$dest" "python3 - $GITHUB_RUN_ID" < "$scratch/change" > "$scratch/change-result" 2> "$scratch/error" || status=1
+          summary=''
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^fallback_(preflight=pass|config=installed|gateway=active|primary=unchanged|rollback=(restored|failed)|change=failed)$ ]]; then
+              summary+="${line},"
+            else echo 'Unexpected change output suppressed.' >&2; exit 1; fi
+          done < "$scratch/change-result"
+          echo "::notice title=Fallback change::$summary"
+          [[ "$status" == 0 ]] && grep -qx 'fallback_config=installed' "$scratch/change-result" || { echo 'Fallback change failed; inspect rollback status.' >&2; exit 1; }
