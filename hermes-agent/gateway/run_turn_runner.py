@@ -1515,7 +1515,8 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 combined = (combined + "\n\n" + extra).strip()
         return combined
 
-    def _append_auto_media_tags(self, final_response: str, result, agent_history, history_media_paths) -> str:
+    def _append_auto_media_tags(self, final_response: str, result, agent_history, history_media_paths,
+                                *, browser_delivery_enabled=True) -> str:
         """Append MEDIA:<path> tags from tool results (e.g. TTS) that the model's final text omits, so
         extract_media() delivers each file once. Scoped to THIS turn (slice at len(agent_history)) so
         a stale MEDIA: path from an earlier turn never rides a later reply; the history-path dedup is
@@ -1551,6 +1552,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         # history length, preserving the compression-safe behaviour of #160.
         media_tags, has_voice_directive = _collect_auto_append_media_tags(
             result.get("messages", []), history_offset=len(agent_history), history_media_paths=history_media_paths,
+            browser_delivery_enabled=browser_delivery_enabled,
         )
         if not media_tags:
             return final_response
@@ -1856,7 +1858,13 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 }
             return {"final_response": final_response, **common,
                     "agent_persisted": _agent_persisted_flag(result, agent)}
-        final_response = self._append_auto_media_tags(final_response, result, agent_history, history_media_paths)
+        # A browser image is more sensitive than an ordinary generated artifact. If compression changed
+        # the transcript, the old history length no longer proves which capture belongs to this turn.
+        browser_delivery_enabled = (not compacted_in_place and effective_session_id == ctx.session_id
+                                    and not result.get("failed") and not result.get("interrupted")
+                                    and result.get("completed") is not False)
+        final_response = self._append_auto_media_tags(final_response, result, agent_history, history_media_paths,
+                                                      browser_delivery_enabled=browser_delivery_enabled)
         # Auto-titling runs at TURN START (agent/turn_context.py) from the user's message alone, so a
         # failed/interrupted turn is still titled.
         return {

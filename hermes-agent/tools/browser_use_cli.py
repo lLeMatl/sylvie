@@ -1325,6 +1325,7 @@ BROWSER_EXEC_SCHEMA: dict[str, Any] = {
         "type": "object",
         "properties": {
             "code": {"type": "string", "description": "Python using the pre-imported browser helpers."},
+            "deliver_screenshot": {"type": "boolean", "default": False, "description": "Only if the user explicitly asked to receive this capture in chat, set true on the call that captures it. Otherwise leave false; intermediate screenshots may be private. This requests delivery of the successful call’s screenshot, not every browser image."},
             "session": {"type": "string", "description": "Named isolated browser session — its own daemon and (on cloud backends) own browser, so concurrent tasks don't share tabs. Reuse the same name on every related call; omit for the shared default session."},
             "timeout_s": {"type": "integer", "default": _DEFAULT_TIMEOUT_S,
                           "description": "Max seconds to wait for the code to finish.", "maximum": _MAX_TIMEOUT_S},

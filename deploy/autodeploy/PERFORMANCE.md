@@ -300,3 +300,30 @@ and [Browser Rendering limits](https://developers.cloudflare.com/browser-run/lim
 also constrain offloading. Preserve existing Worker bindings and test actual
 privacy, access, quota, image input and end-to-end delivery before routing real
 screenshots through a cloud vision service.
+
+## Candidate: explicitly requested browser screenshot delivery
+
+The repository includes a candidate opt-in `browser_exec` argument,
+`deliver_screenshot`. It defaults to false and is intended only for a screenshot
+the user explicitly asks to receive. The gateway collector associates the flag
+with the matching tool-call ID and extracts only a successful structured image
+path; it rejects malformed flags, failed calls, unstructured page text, duplicate
+call IDs and unsafe path delimiters. It does not auto-attach ordinary browser
+captures. A compressed message list without a trustworthy history boundary is
+not rescanned for browser captures. Existing history-path deduplication can
+still suppress a reused path, and the model must elect to set the flag; this is
+not a guarantee of delivery. A model-generated flag, like an explicit `MEDIA:`
+directive, is not proof of the user's intent: existing approval and media-path
+security checks remain necessary.
+
+Local regression tests exercise the collector, the turn runner and the media
+extractor, including a native-vision result. They do not exercise an actual
+Telegram upload, the deployed gateway, or a real model's choice of the flag.
+The user-service checkout was not modified or restarted for this candidate;
+production installation requires pinned preimages, isolated tests, a safe
+restart/load plan, rollback, and an end-to-end user test. This candidate does
+not change model retry/timeout settings or provision Cloudflare vision.
+The 14 screenshot-helper integration tests also passed locally with the pinned
+`browser-harness==0.1.16` installed under Python 3.11 using an explicit
+`--ignore-requires-python` override. This unsupported test environment does not
+replace verification against the gateway's supported runtime.
