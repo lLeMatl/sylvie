@@ -26,6 +26,7 @@ try:
             if path.is_absolute() and path.name.startswith('python'):
                 candidates.insert(0, path)
             elif path.is_absolute() and path.is_file():
+                candidates.extend((path.parent / 'python', path.parent.parent / '.venv/bin/python', path.parent.parent / 'venv/bin/python'))
                 try:
                     with path.open('rb') as source:
                         first = source.readline(512)
