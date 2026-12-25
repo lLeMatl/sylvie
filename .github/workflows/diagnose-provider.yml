@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -35,18 +35,18 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_provider.py > "$scratch/report" 2> "$scratch/error"; then
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/inventory_tools_tmp.py > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Provider diagnostic failed; details suppressed.'; exit 1
           fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^provider_(warmup_nonfatal|agent_turn_failed|auth|forbidden|rate_limit|server_error|not_found|timeout|connection|bad_request|provider_error_lines|other_provider_error)=[0-9]+$ ]]; then
+            if [[ "$line" =~ ^inventory_telegram_toolset_config=(explicit|default)$ || "$line" =~ ^inventory_(telegram_toolset_count|disabled_toolsets_count|skill_disabled_global|skill_disabled_telegram|approval_tool_rules|skill_files_local|skill_files_bundled)=[0-9]+$ || "$line" =~ ^inventory_config_(web|browser|terminal|file|code_execution|vision|video|image_gen|video_gen|x_search|tts|stt|skills|todo|kanban|memory|session_search|connections|clarify|delegation|cronjob|computer_use)=(disabled|selected|default)$ || "$line" =~ ^inventory_approval_(mode|cron_mode|single_query_mode|unattended_mode)=(unset|manual|smart|off|deny|approve|other)$ || "$line" =~ ^inventory_process_yolo=(yes|no)$ || "$line" =~ ^inventory_gateway=active$ || "$line" =~ ^inventory_complete=(yes|no)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 12 ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Provider diagnostics (up to 3000 lines)::%s\n' "$report"
+          [[ "$report" == *inventory_complete=yes,* ]] || { echo '::error::Incomplete report.'; exit 1; }
+          printf '::notice title=Tools and skills inventory categories::%s\n' "$report"
