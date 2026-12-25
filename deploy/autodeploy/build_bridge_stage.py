@@ -6,7 +6,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[2]
 files = {'bridge': root / 'cloudflare/model-relay/local_proxy.py', 'probe': root / 'deploy/autodeploy/probe_compressed_relay.py'}
 payload = {name: base64.b64encode(path.read_bytes()).decode('ascii') for name, path in files.items()}
-print('import base64, os, pathlib, re, socket, stat, subprocess, sys, time')
+print('import base64, errno, grp, os, pathlib, pwd, re, socket, stat, subprocess, sys, time')
 print('payload = ' + repr(payload))
 print('''
 if len(sys.argv) != 2 or not re.fullmatch(r'[1-9][0-9]{0,19}', sys.argv[1]):
@@ -30,8 +30,20 @@ def directory(path, private=False):
         print('bridge_dir_issue=not_dir', flush=True); raise ValueError('Unsafe directory')
     if info.st_uid != uid:
         print('bridge_dir_issue=owner', flush=True); raise ValueError('Unsafe directory')
-    if info.st_mode & (0o077 if private else 0o022):
+    if info.st_mode & (0o077 if private else 0o002):
         print('bridge_dir_issue=mode', flush=True); raise ValueError('Unsafe directory')
+    if info.st_mode & 0o020:
+        username = pwd.getpwuid(uid).pw_name
+        members = set(grp.getgrgid(info.st_gid).gr_mem) | {entry.pw_name for entry in pwd.getpwall() if entry.pw_gid == info.st_gid}
+        if not members <= {username}:
+            print('bridge_dir_issue=mode', flush=True); raise ValueError('Shared group directory')
+    try:
+        os.getxattr(path, 'system.posix_acl_access')
+    except OSError as exc:
+        if exc.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+    else:
+        print('bridge_dir_issue=mode', flush=True); raise ValueError('Extended ACL')
     if path.resolve() != path:
         print('bridge_dir_issue=resolve', flush=True); raise ValueError('Unsafe directory')
 
@@ -43,15 +55,15 @@ def create(path, data):
         os.fsync(f.fileno())
 
 unit = home / '.config/systemd/user/hermes-model-compression.service'
-root = home / '.local/share/hermes-model-compression'
+root = home / '.config/hermes-model-relay/compression'
 run = root / sys.argv[1]
 created_unit = False
 started = False
 try:
     print('bridge_step=directories', flush=True)
-    for label, path in (('local', home / '.local'), ('share', home / '.local/share'), ('config', home / '.config'), ('systemd', home / '.config/systemd'), ('user', unit.parent), ('root', root)):
+    for label, path in (('config', home / '.config'), ('systemd', home / '.config/systemd'), ('user', unit.parent), ('relay', home / '.config/hermes-model-relay'), ('root', root)):
         print('bridge_dir=' + label, flush=True)
-        directory(path, private=(label == 'root'))
+        directory(path, private=(label in ('relay', 'root')))
     print('bridge_step=preflight', flush=True)
     if unit.exists() or unit.is_symlink() or unit.with_name(unit.name + '.d').exists():
         raise ValueError('Existing service')
