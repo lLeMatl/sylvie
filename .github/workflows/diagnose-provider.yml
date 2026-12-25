@@ -38,7 +38,7 @@ jobs:
           python3 deploy/autodeploy/build_bridge_stage.py > "$scratch/bootstrap"
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           if ! timeout 400 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error"; then
-            while IFS= read -r line; do [[ "$line" =~ ^bridge_step=(home_rejected|directories|preflight|install|service|probe|enable)$ || "$line" =~ ^bridge_dir=(local|share|config|systemd|user|root)$ || "$line" =~ ^bridge_stage=failed$ ]] && echo "::notice::$line"; done < "$scratch/report"
+            while IFS= read -r line; do [[ "$line" =~ ^bridge_step=(home_rejected|directories|preflight|install|service|probe|enable)$ || "$line" =~ ^bridge_dir=(local|share|config|systemd|user|root)$ || "$line" =~ ^bridge_dir_issue=(not_dir|owner|mode|resolve)$ || "$line" =~ ^bridge_stage=failed$ ]] && echo "::notice::$line"; done < "$scratch/report"
             echo '::error::Bridge stage failed; other details suppressed.'; exit 1
           fi
           report=''

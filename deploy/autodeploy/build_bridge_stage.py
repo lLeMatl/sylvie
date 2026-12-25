@@ -26,8 +26,14 @@ def systemctl(*args, check=True):
 def directory(path, private=False):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & (0o077 if private else 0o022) or path.resolve() != path:
-        raise ValueError('Unsafe directory')
+    if not stat.S_ISDIR(info.st_mode):
+        print('bridge_dir_issue=not_dir', flush=True); raise ValueError('Unsafe directory')
+    if info.st_uid != uid:
+        print('bridge_dir_issue=owner', flush=True); raise ValueError('Unsafe directory')
+    if info.st_mode & (0o077 if private else 0o022):
+        print('bridge_dir_issue=mode', flush=True); raise ValueError('Unsafe directory')
+    if path.resolve() != path:
+        print('bridge_dir_issue=resolve', flush=True); raise ValueError('Unsafe directory')
 
 def create(path, data):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
