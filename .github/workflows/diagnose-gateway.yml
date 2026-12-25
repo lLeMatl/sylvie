@@ -55,8 +55,10 @@ jobs:
             echo '::error::Host-key preparation failed; nothing was changed on the VPS.'
             exit 1
           fi
-          if ! timeout 300 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'sudo -n python3 -' < deploy/autodeploy/teardown_hermes_vps.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::VPS teardown failed; SSH details and VPS output were suppressed.'
+          status=0
+          timeout 300 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'sudo -n python3 -' < deploy/autodeploy/teardown_hermes_vps.py > "$scratch/report" 2> "$scratch/error" || status=$?
+          python3 deploy/autodeploy/annotate_report.py "$scratch/report" "VPS teardown"
+          if [ "$status" -ne 0 ]; then
+            echo "::notice title=VPS teardown exit::status=$status last_error_line=$(tail -n 1 "$scratch/error" | cut -c1-200 | sed 's/%/%25/g')"
             exit 1
           fi
-          python3 deploy/autodeploy/annotate_report.py "$scratch/report" "VPS teardown"
