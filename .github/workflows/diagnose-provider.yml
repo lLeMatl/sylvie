@@ -40,7 +40,7 @@ jobs:
           fi
           report=$(cat "$scratch/report")
           while IFS= read -r line; do
-            [[ "$line" =~ ^shot_(history_match|result_exact|latest_browser_match|later_user|exists|file_safe|mtime_matches_turn|recent|private_route_match)=(yes|no|unknown)$ || "$line" =~ ^shot_header=(png|other|none)$ || "$line" =~ ^shot_deploy_preimage=(base|changed)$ || "$line" == shot_inspection=complete ]] || { echo '::error::Unexpected probe output suppressed'; exit 1; }
+            [[ "$line" =~ ^shot_(history_match|result_exact|json_success|json_pathkey|json_list|json_dict|latest_browser_match|later_user|exists|file_safe|mtime_matches_turn|recent|private_route_match)=(yes|no|unknown)$ || "$line" =~ ^shot_header=(png|other|none)$ || "$line" =~ ^shot_deploy_preimage=(base|changed)$ || "$line" == shot_inspection=complete ]] || { echo '::error::Unexpected probe output suppressed'; exit 1; }
           done <<< "$report"
           [[ "$report" == *shot_inspection=complete* ]] || exit 1
           printf '::notice title=Screenshot verification::%s\n' "$(tr '\n' ',' <<< "$report")"

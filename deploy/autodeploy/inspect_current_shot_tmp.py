@@ -36,6 +36,11 @@ try:
                 except (TypeError,ValueError,SyntaxError,RecursionError,MemoryError): pass
             break
     print('shot_result_exact='+('yes' if exact else 'no'))
+    raw=str(next((r[2] or '' for r in rows if str(target) in str(r[2] or '')), ''))
+    print('shot_json_success='+('yes' if re.search(r"[\"']success[\"']\s*:\s*(?:true|True)",raw) else 'no'))
+    print('shot_json_pathkey='+('yes' if re.search(r"[\"']screenshot_path[\"']\s*:",raw) else 'no'))
+    print('shot_json_list='+('yes' if raw.lstrip().startswith('[') else 'no'))
+    print('shot_json_dict='+('yes' if raw.lstrip().startswith('{') else 'no'))
     print('shot_latest_browser_match='+('yes' if found and rows and str(target) in str(rows[0][2] or '') else 'no'))
     if found:
         sid=matches[0][0]
