@@ -16,6 +16,10 @@ try:
     result = subprocess.run(['systemctl', '--user', 'show', 'hermes-gateway.service', '-p', 'MainPID', '--value'], env=env, capture_output=True, timeout=10, check=True)
     pid = result.stdout.decode().strip()
     if pid.isdigit() and pid != '0':
+        cwd = pathlib.Path(os.readlink('/proc/' + pid + '/cwd'))
+        if cwd.is_absolute():
+            for root in (cwd, cwd.parent):
+                candidates.extend((root / '.venv/bin/python', root / 'venv/bin/python'))
         argv = pathlib.Path('/proc', pid, 'cmdline').read_bytes().split(b'\\0')
         for raw in argv[:3]:
             path = pathlib.Path(os.fsdecode(raw))
@@ -46,6 +50,15 @@ try:
             pass
 except (OSError, subprocess.SubprocessError, UnicodeError):
     pass
+for root in (home, home / 'sylvie', home / '.local/share', home / '.local/share/uv/tools'):
+    if root.is_dir():
+        try:
+            for child in root.iterdir():
+                if child.is_dir() and child.name not in ('.git', 'node_modules', '.cache'):
+                    candidates.extend((child / 'bin/python', child / '.venv/bin/python', child / 'venv/bin/python'))
+        except OSError:
+            pass
+candidates += [path.with_name('python3') for path in candidates if path.name == 'python']
 candidates.append(pathlib.Path(sys.executable))
 selected = None
 for path in candidates:
