@@ -205,3 +205,32 @@ The previous code is retained at
 `~/.config/hermes-model-relay/switches/51762225899/transaction`. This verifies
 creation and path detection in a synthetic browser, **not** sending an actual
 screenshot in Telegram or the model's ability to choose a requested page.
+
+## Follow-up: screenshot retest and latency remain unresolved
+
+The user's subsequent real Telegram retest took approximately 470 seconds and
+fell back from Kitani to Ahura. A read-only inspection of the turn found that
+the second `browser_exec` result reported success and included a screenshot
+path. Without logging the path or image, a later check found that the file
+existed and had a PNG/JPEG/WebP image header
+([run 51764900047](https://github.com/lLeMatl/sylvie/actions/runs/51764900047)).
+This does not verify the depicted page, full image integrity, or a Telegram
+upload. No `MEDIA:` directive was found in the stored tool/assistant messages;
+the available journal also contained no `sendPhoto` or `sendDocument` match
+([run 51764406400](https://github.com/lLeMatl/sylvie/actions/runs/51764406400)).
+Absence in these logs does not establish an upload failure: a delivery may not
+have been attempted. Browser screenshots are not among the producer tools whose
+outputs the gateway automatically appends to replies; automatically sending all
+browser screenshots would risk exposing intermediate pages. The existing
+Telegram prompt tells the model how to emit `MEDIA:` but did not prevent this
+omission. The delivery problem remains unresolved.
+
+The gateway environment did not set `HERMES_STREAM_RETRIES`, whose default is
+two retries per stream request; the 60-second idle threshold is not a total turn
+deadline. The shared journal includes other sessions, so its stale-stream count
+cannot be assigned to this turn, and the precise delay breakdown is unproven.
+A synthetic four-case comparison through the installed chunk bridge saw Kitani
+pass and Infercom return HTTP 429 on all four cases
+([run 51764632543](https://github.com/lLeMatl/sylvie/actions/runs/51764632543)).
+This is a small snapshot, not a general model ranking or production latency
+fix. Neither routing nor retry configuration was changed during this follow-up.
