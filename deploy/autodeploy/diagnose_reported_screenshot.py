@@ -57,7 +57,11 @@ def shot_state():
     emit('shot_resolved', 'expected' if path.resolve(strict=True) == path else 'different')
     with path.open('rb') as stream:
         emit('shot_png', 'yes' if stream.read(8) == b'\x89PNG\r\n\x1a\n' else 'no')
-    emit('shot_age_seconds', str(max(0, int(__import__('time').time() - info.st_mtime))))
+    age = max(0, int(__import__('time').time() - info.st_mtime))
+    emit('shot_age_seconds', str(age))
+    import sys as _sys
+    if _sys.argv[1:] == ['fields']:
+        return
 
 
 def history_state():
@@ -100,8 +104,16 @@ def main():
         if Path(runtime, 'bus').exists():
             os.environ.setdefault('XDG_RUNTIME_DIR', runtime)
             os.environ.setdefault('DBUS_SESSION_BUS_ADDRESS', 'unix:path=' + runtime + '/bus')
+        if sys.argv[1:] == ['fields']:
+            history_state()
+            journal_state()
+            return
         cfg_state()
         shot_state()
+        if sys.argv[1:] == ['fields']:
+            history_state()
+            journal_state()
+            return
         history_state()
         journal_state()
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, subprocess.SubprocessError, yaml.YAMLError):
