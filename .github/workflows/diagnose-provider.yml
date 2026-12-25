@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Test isolated long-request bridge from VPS
+      - name: Stage and test local bridge without changing the gateway
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -35,19 +35,33 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          python3 deploy/autodeploy/build_chunk_probe.py > "$scratch/probe"
-          if ! timeout 320 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/probe" > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Compressed probe failed; details suppressed.'; exit 1
+          python3 deploy/autodeploy/build_chunk_stage.py > "$scratch/bootstrap"
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          result=0
+          timeout 400 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || result=$?
+          if [[ "$result" != 0 ]]; then
+            echo "::notice::bridge_ssh_exit=$result"
+            python3 - "$scratch/error" <<'PY2'
+          import re, sys
+          text = open(sys.argv[1], errors="replace").read()[-20000:]
+          for category in ("Traceback", "Killed", "Terminated", "MemoryError", "TypeError", "NameError", "AttributeError", "KeyError", "SyntaxError"):
+              if re.search(r"\b" + category + r"\b", text):
+                  print("::notice::bridge_stderr_category=" + category)
+          PY2
+            report=''
+            while IFS= read -r line; do [[ "$line" =~ ^bridge_step=(home_rejected|directories|preflight|install|service|probe|enable)$ || "$line" =~ ^bridge_dir=(config|systemd|user|relay|root)$ || "$line" =~ ^bridge_dir_issue=(not_dir|owner|mode|resolve)$ || "$line" =~ ^bridge_exception=(OSError|ValueError|UnicodeError|TimeoutExpired|CalledProcessError|TypeError|NameError|AttributeError|KeyError|UnboundLocalError|other)$ || "$line" =~ ^bridge_cleanup=timeout$ || "$line" =~ ^bridge_result_compressed_(json|long|tool)=(pass|fail|error|bad_type|wire_too_large|http(400|401|403|413|429|500|502|503|504|other))(_ms[0-9]+)?$ || "$line" =~ ^bridge_stage=failed$ ]] && report+="${line}," || true; done < "$scratch/report"
+            printf '::notice title=Bridge failure detail::%s\n' "$report"
+            echo '::error::Bridge stage failed; other details suppressed.'; exit 1
           fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^candidate_(short|long)_chunked=(yes|no)$ || "$line" =~ ^candidate_(short|long)=(pass|fail|bad_type|http(400|401|403|413|429|500|502|503|504|other))_ms[0-9]+$ || "$line" =~ ^candidate_probe=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^bridge_compressed_(json|long|tool)=(pass|http429)_ms[0-9]+$ || "$line" =~ ^bridge_stage=(enabled|failed)$ || "$line" =~ ^bridge_result_compressed_(json|long|tool)=(pass|fail|error|bad_type|wire_too_large|http(400|401|403|413|429|500|502|503|504|other))(_ms[0-9]+)?$ || "$line" =~ ^bridge_step=(directories|preflight|install|service|probe|enable)$ || "$line" =~ ^bridge_dir=(config|systemd|user|relay|root)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 5 ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Candidate bridge VPS probe::%s\n' "$report"
+          [[ "$count" == 18 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          printf '::notice title=Local bridge stage::%s\n' "$report"
