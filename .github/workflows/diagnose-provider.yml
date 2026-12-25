@@ -35,19 +35,17 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          python3 deploy/autodeploy/build_fast_route.py > "$scratch/bootstrap"
-          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
-          result=0
-          timeout 240 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID install" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || result=$?
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/inspect_fast_route.py > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::Fast route inspection failed; details suppressed.'; exit 1
+          fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^switch_(primary|fallback|preflight)=pass$ || "$line" =~ ^switch_config=installed$ || "$line" =~ ^switch_(gateway|bridge)=active$ || "$line" =~ ^switch_probe=(failed|http(400|401|403|404|408|413|422|429|500|502|503|504))$ || "$line" =~ ^switch_(change=failed|rollback=(restored|failed))$ ]]; then
+            if [[ "$line" =~ ^fast_(gateway|bridge)=(active|inactive)$ || "$line" =~ ^fast_(primary|fallback)=(configured|other)$ || "$line" =~ ^fast_last_user_age_seconds=[0-9]+$ || "$line" =~ ^fast_last_reply=(yes|no)$ || "$line" =~ ^fast_last_reply_seconds=[0-9]+$ || "$line" =~ ^fast_last_user=missing$ || "$line" =~ ^fast_inspection=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          printf '::notice title=Fast route change::%s\n' "$report"
-          [[ "$result" == 0 && "$count" == 6 && "$report" == *switch_config=installed,* ]] || { echo '::error::Route change did not complete; inspect notice before retrying.'; exit 1; }
+          printf '::notice title=Fast route verification::%s\n' "$report"
