@@ -77,3 +77,24 @@ This rules out the smaller output allowance as the sole cause of these particula
 failures, not as a general assessment of either model. The user has not provided
 a representative quality failure, and a reliable faster production replacement
 has not been demonstrated. Do not claim the performance or quality issues fixed.
+
+## Model fallback added
+
+[Run 51692951266](https://github.com/lLeMatl/sylvie/actions/runs/51692951266)
+added `infercom/gpt-oss-120b` via the authenticated Cloudflare model relay as a
+fallback in the private gateway config. The existing Ahura/`puta` primary and
+streaming settings were left unchanged; no gateway restart was needed. The
+relay client credential is present in that private config, and the private
+pre/post images at `~/.local/share/hermes-model-fallback/51692951266/transaction`
+contain credentials. Keep them private.
+
+The selected gateway-mapped Python environment and Hermes' fallback route
+resolver passed synthetic JSON and tool-call requests to the installed entry
+([run 51693347494](https://github.com/lLeMatl/sylvie/actions/runs/51693347494)).
+[Run 51693503716](https://github.com/lLeMatl/sylvie/actions/runs/51693503716)
+confirmed the service active and the fallback configured. A real production
+failure and automatic failover were not induced. This improves the available
+recovery path but does not establish a latency or answer-quality improvement:
+the primary is unchanged, timeout/retry policy is unchanged, and the prior long
+outlier remains unresolved. Other configured providers have mixed synthetic
+results and are not automatic fallbacks.

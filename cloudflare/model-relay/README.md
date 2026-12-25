@@ -21,11 +21,13 @@ names are `CROWLLM_API_KEY`, `KITANI_API_KEY`, `GROQ_API_KEY`,
 `GET /v1/models` is authenticated. An advertised model is not proof that its
 provider account can use it or that it supports tools correctly.
 
-Before switching any live gateway, verify the selected provider with synthetic
+Before switching a live primary route, verify the selected provider with synthetic
 Persian, streaming and tool-call requests, then stage the gateway configuration
 with private preimages and a tested recovery path. Preserve existing gateway
-settings and do not deploy an untested route. The existing Telegram Worker and
-its credentials are separate and must not be modified by this proxy's deploy.
+settings and do not deploy an untested route. A separately tested fallback has
+been added as described below; this does not change the primary model. The
+existing Telegram Worker and its credentials are separate and must not be
+modified by this proxy's deploy.
 
 ## Current staged deployment (2026-12-24)
 
@@ -46,8 +48,20 @@ Mistral returned 502. These are individual samples, not general reliability or
 quality results. A later [SDK probe](https://github.com/lLeMatl/sylvie/actions/runs/51690995106)
 using a VPS virtual environment passed synthetic JSON, streamed tool call, and
 tool-result follow-up checks for Kitani, Infercom and Ahura; Groq returned 403.
-The selected interpreter has not been established as the live gateway's exact
-environment. The live gateway model route has not been changed. Do not reuse the
+A later [probe](https://github.com/lLeMatl/sylvie/actions/runs/51692206259) used
+a virtual environment mapped by the live gateway process: Infercom and Ahura
+passed the same checks; Kitani failed JSON on that attempt. In
+[run 51692951266](https://github.com/lLeMatl/sylvie/actions/runs/51692951266),
+the gateway was configured with Infercom as a fallback while keeping the
+existing Ahura primary and without restarting the gateway. The relay client
+credential is also stored in the private gateway config for this fallback;
+provider keys remain in the Secrets Store. Private pre/post images are retained
+under `~/.local/share/hermes-model-fallback/51692951266/transaction` and contain
+credentials. [Run 51693347494](https://github.com/lLeMatl/sylvie/actions/runs/51693347494)
+tested the installed entry using Hermes' route resolver with synthetic JSON and
+tool requests; [run 51693503716](https://github.com/lLeMatl/sylvie/actions/runs/51693503716)
+confirmed the gateway active, fallback configured and primary unchanged. An
+actual production-turn failover has not been forced or verified. Do not reuse the
 client secret for the Telegram Worker.
 
 ## Pasting a single master configuration
@@ -81,5 +95,6 @@ quota, that its quality is adequate, or that tool calls and streaming work.
 Speech endpoints, empty keys and unrelated providers are not automatically
 implemented; there is no automatic cross-provider fallback. After the binding
 is installed, rerun the sanitized VPS probe and test synthetic model, tool and
-streaming requests before any gateway switch. Adding keys alone does not change
-Hermes or prove speed, quality, availability, pricing or provider privacy.
+streaming requests before any gateway switch. The existing Infercom fallback is not a
+primary switch. Adding keys alone does not prove speed, quality, availability,
+pricing or provider privacy.
