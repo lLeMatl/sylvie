@@ -4,7 +4,7 @@ import base64
 from pathlib import Path
 
 payload = base64.b64encode((Path(__file__).parent / 'probe_sdk.py').read_bytes()).decode('ascii')
-print('import base64, os, pathlib, subprocess, sys, tempfile')
+print('import base64, os, pathlib, re, subprocess, sys, tempfile')
 print('payload = ' + repr(payload))
 print('''
 os.umask(0o077)
@@ -38,10 +38,30 @@ try:
     env.setdefault('HOME', str(pathlib.Path.home()))
     cwd = os.readlink(proc / 'cwd')
     check = subprocess.run([str(executable), '-c', 'import openai'], cwd=cwd, env=env, capture_output=True, timeout=15)
+    source = 'gateway'
     if check.returncode:
-        print('sdk_runtime=import_failed', flush=True)
-        raise SystemExit(1)
-    print('sdk_runtime=gateway', flush=True)
+        # Gateway bootstrappers sometimes add a venv to sys.path after process
+        # startup. Native extension mappings identify environments actually
+        # loaded by this gateway rather than an arbitrary installed venv.
+        source = 'mapped_venv'
+        matched = re.findall(rb'(/[^\\s]+?)/lib/python[0-9.]+/site-packages/', proc.joinpath('maps').read_bytes())
+        selected = None
+        for raw in dict.fromkeys(matched):
+            root = pathlib.Path(os.fsdecode(raw))
+            if not root.is_absolute() or not root.is_relative_to(pathlib.Path.home()) or not (root / 'pyvenv.cfg').is_file():
+                continue
+            candidate = root / 'bin/python'
+            if not candidate.is_file() or not os.access(candidate, os.X_OK):
+                continue
+            trial = subprocess.run([str(candidate), '-c', 'import openai'], cwd=cwd, env=env, capture_output=True, timeout=15)
+            if trial.returncode == 0:
+                selected = candidate
+                break
+        if selected is None:
+            print('sdk_runtime=import_failed', flush=True)
+            raise SystemExit(1)
+        executable = selected
+    print('sdk_runtime=' + source, flush=True)
     with tempfile.TemporaryDirectory(prefix='hermes-gateway-sdk-', dir='/dev/shm') as name:
         path = pathlib.Path(name) / 'probe.py'
         path.write_bytes(base64.b64decode(payload))
