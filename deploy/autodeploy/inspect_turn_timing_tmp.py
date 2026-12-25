@@ -44,6 +44,18 @@ try:
         typ='send' if 'send' in name or 'message' in name else 'vision' if 'vision' in name or 'image' in name else 'terminal' if 'terminal' in name or 'shell' in name else 'other'
         print('timing_other_type='+typ)
         print('timing_other_error='+('yes' if re.search(r'\berror\b|exception|failed|timeout',content,re.I) else 'no'))
+        vision_patterns={'http429':r'\b429\b|rate.limit', 'http4xx':r'\b4[0-9][0-9]\b', 'http5xx':r'\b5[0-9][0-9]\b',
+            'unsupported':r'not support|does not support|not.*vision|vision.*not.*support|multimodal',
+            'timeout':r'timed?\s*out|timeout', 'missing_file':r'not found|no such file|does not exist|source.unavailable',
+            'auth':r'auth|api.?key|credential|unauthorized', 'config':r'not configured|no.*provider|configuration|no.*client',
+            'too_large':r'too large|size limit|payload', 'network':r'connect|network|unreachable',
+            'analysis_failure':r'error analyzing image|could not be analyzed', 'success_false':r'[\"\\']success[\"\\']\s*:\s*(?:false|False)',
+            'source_failed':r'source_unavailable[\"\\']?\s*:\s*(?:true|True)'}
+        for key,pat in vision_patterns.items(): print('timing_vision_'+key+'='+('yes' if re.search(pat,content,re.I) else 'no'))
+        shot_matches=[re.search(r'''[\"']screenshot_path[\"']\s*:\s*[\"']([^\"'\r\n]{1,4096})[\"']''',str(r[3] or '')) for r in browser]
+        paths=[m.group(1) for m in shot_matches if m]
+        calls_blob=' '.join(str(r[2] or '') for r in rows if r[0]=='assistant' and r[2])
+        print('timing_vision_uses_screenshot_path='+('yes' if any(p in calls_blob for p in paths) else 'no'))
     db.close()
     runtime='/run/user/'+str(os.getuid())
     env=dict(os.environ,XDG_RUNTIME_DIR=runtime,DBUS_SESSION_BUS_ADDRESS='unix:path='+runtime+'/bus')
