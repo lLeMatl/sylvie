@@ -17,10 +17,33 @@ try:
     pid = result.stdout.decode().strip()
     if pid.isdigit() and pid != '0':
         argv = pathlib.Path('/proc', pid, 'cmdline').read_bytes().split(b'\\0')
-        for raw in argv[:2]:
+        for raw in argv[:3]:
             path = pathlib.Path(os.fsdecode(raw))
             if path.is_absolute() and path.name.startswith('python'):
                 candidates.insert(0, path)
+            elif path.is_absolute() and path.is_file():
+                try:
+                    with path.open('rb') as source:
+                        first = source.readline(512)
+                    if first.startswith(b'#!'):
+                        executable = pathlib.Path(os.fsdecode(first[2:].strip().split(b' ', 1)[0]))
+                        if executable.is_absolute() and executable.name.startswith('python'):
+                            candidates.insert(0, executable)
+                except OSError:
+                    pass
+        try:
+            for item in pathlib.Path('/proc', pid, 'environ').read_bytes().split(b'\\0'):
+                if item.startswith(b'VIRTUAL_ENV='):
+                    directory = pathlib.Path(os.fsdecode(item.split(b'=', 1)[1]))
+                    if directory.is_absolute() and directory.is_relative_to(home):
+                        candidates.insert(0, directory / 'bin/python')
+                elif item.startswith(b'PATH='):
+                    for part in item.split(b'=', 1)[1].split(b':'):
+                        directory = pathlib.Path(os.fsdecode(part))
+                        if directory.is_absolute() and directory.is_relative_to(home):
+                            candidates.append(directory / 'python')
+        except OSError:
+            pass
 except (OSError, subprocess.SubprocessError, UnicodeError):
     pass
 candidates.append(pathlib.Path(sys.executable))
