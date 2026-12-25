@@ -24,16 +24,6 @@ try:
     print('caps_stream_timeout_kind='+mode)
     print('caps_browser_chromium='+('yes' if _resolve_executable() else 'no'))
     print('caps_browser_harness='+('yes' if _find_cli() else 'no'))
-    import yaml
-    config=yaml.safe_load((Path.home()/'.hermes/config.yaml').read_bytes()) or {}
-    def kind(value): return 'absent' if value is None else 'mapping' if isinstance(value,dict) else 'other'
-    providers=config.get('providers')
-    custom=providers.get('custom') if isinstance(providers,dict) else None
-    models=custom.get('models') if isinstance(custom,dict) else None
-    model=models.get(agent.model) if isinstance(models,dict) else None
-    for key,value in (('providers',providers),('custom',custom),('models',models),('model',model)):
-        print('caps_config_'+key+'='+kind(value))
-    print('caps_config_stale='+('yes' if isinstance(model,dict) and 'stale_timeout_seconds' in model else 'no'))
     path=Path.home()/'.hermes/logs/agent.log'
     with path.open('rb') as stream:
         stream.seek(0,2); stream.seek(max(0,stream.tell()-4_000_000))

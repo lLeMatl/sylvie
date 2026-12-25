@@ -16,6 +16,16 @@ with tempfile.TemporaryDirectory(prefix='hermes-caps-',dir='/dev/shm') as name:
     sys.path.insert(0,name)
     import configure_fast_route as helper
     home=pathlib.Path.home().resolve()
+    import yaml
+    config=yaml.safe_load((home/'.hermes/config.yaml').read_bytes()) or {}
+    def kind(value): return 'absent' if value is None else 'mapping' if isinstance(value,dict) else 'other'
+    providers=config.get('providers')
+    custom=providers.get('custom') if isinstance(providers,dict) else None
+    models=custom.get('models') if isinstance(custom,dict) else None
+    model=models.get('kitani/qwen-27b') if isinstance(models,dict) else None
+    for key,value in (('providers',providers),('custom',custom),('models',models),('model',model)):
+        print('caps_config_'+key+'='+kind(value),flush=True)
+    print('caps_config_stale='+('yes' if isinstance(model,dict) and 'stale_timeout_seconds' in model else 'no'),flush=True)
     executable, env=helper.mapped_venv(home)
     system_env=helper.user_env()
     cp=subprocess.run(['systemctl','--user','show','hermes-gateway.service','-p','MainPID','--value'],env=system_env,capture_output=True,check=True,timeout=10)
