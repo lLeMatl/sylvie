@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Preflight screenshot delivery without sending
+      - name: Send the approved screenshot once
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -35,9 +35,8 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/preflight_reported_shot_tmp.py > "$scratch/report" 2> "$scratch/error"; then
-            : # inspect the fixed non-sensitive stage code below
+          if ! timeout 150 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/send_reported_shot_tmp.py > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::Send failed or its outcome is ambiguous. Do not retry automatically.'; exit 1
           fi
-          report=$(cat "$scratch/report")
-          [[ "$report" =~ ^shot_preflight=(pass|path|open|image|database|env|routing|relay|secret|getchat|receipt|http(400|401|403|404|408|413|422|429|500|502|503|504|other)|tls|network|decode|telegramerror|chatmismatch|cf1010|cfhtml|tg403|other403)$ ]] || { echo '::error::Unexpected probe output suppressed'; exit 1; }
-          printf '::notice title=Screenshot read-only preflight::%s\n' "$report"
+          [[ $(cat "$scratch/report") == shot_send=accepted ]] || { echo '::error::Unexpected receipt; do not retry automatically.'; exit 1; }
+          printf '::notice title=Screenshot delivery::Telegram accepted one approved screenshot.\n'

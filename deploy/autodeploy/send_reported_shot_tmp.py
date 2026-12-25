@@ -77,7 +77,7 @@ def run():
     opener=urllib.request.build_opener(NoRedirect)
     def post(method,body,ctype):
         req=urllib.request.Request(ORIGIN+'/bot0%3Arelay/'+method,data=body,method='POST',headers={
-            'Authorization':'Bearer '+secret,'Content-Type':ctype,'Accept':'application/json'})
+            'Authorization':'Bearer '+secret,'Content-Type':ctype,'Accept':'application/json','User-Agent':'python-telegram-bot v22.8'})
         with opener.open(req,timeout=45) as response:
             if response.status!=200: raise ValueError('telegram status')
             result=json.loads(response.read(65537))
