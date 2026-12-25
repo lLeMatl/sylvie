@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix='hermes-delivery-verify-',dir='/dev/shm'
         (isolated/'config.yaml').chmod(0o600)
         env.update(HOME=str(isolated),HERMES_HOME=str(isolated),XDG_CONFIG_HOME=str(isolated),
                    XDG_CACHE_HOME=str(isolated),TMPDIR=str(isolated))
-        for key in ('BU_CDP_URL','BU_CDP_WS','BROWSER_CDP_URL','BU_AUTOSPAWN'): env.pop(key,None)
+        for key in ('BU_CDP_URL','BU_CDP_WS','BROWSER_CDP_URL','BU_AUTOSPAWN','HERMES_SESSION_PLATFORM'): env.pop(key,None)
         stage='capture'
         check=subprocess.run([str(exe),str(probe),'test'],cwd=str(isolated),env=env,capture_output=True,timeout=110)
         if check.returncode or check.stdout!=b'delivery_preflight=pass\\n':
