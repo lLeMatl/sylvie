@@ -44,12 +44,12 @@ jobs:
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^bridge_path_(home|local|share|config|systemd|user|relay)=(directory|symlink|other)_(own|other)_[0-7]{4}$ || "$line" =~ ^bridge_path_(home|local|share|config|systemd|user|relay)=absent$ ]]; then
+            if [[ "$line" =~ ^bridge_group_(home|local|share|config|systemd|user|relay)=(exclusive|shared)$ || "$line" =~ ^bridge_path_(home|local|share|config|systemd|user|relay)=(directory|symlink|other)_(own|other)_[0-7]{4}$ || "$line" =~ ^bridge_path_(home|local|share|config|systemd|user|relay)=absent$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 7 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          [[ "$count" == 14 ]] || { echo '::error::Incomplete report.'; exit 1; }
           printf '::notice title=Local bridge stage::%s\n' "$report"
