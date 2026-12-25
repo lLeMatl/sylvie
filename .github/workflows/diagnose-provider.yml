@@ -39,5 +39,5 @@ jobs:
             : # inspect the fixed non-sensitive stage code below
           fi
           report=$(cat "$scratch/report")
-          [[ "$report" =~ ^shot_preflight=(pass|path|open|image|database|env|routing|relay|secret|getchat|receipt)$ ]] || { echo '::error::Unexpected probe output suppressed'; exit 1; }
+          [[ "$report" =~ ^shot_preflight=(pass|path|open|image|database|env|routing|relay|secret|getchat|receipt|http(400|401|403|404|408|413|422|429|500|502|503|504|other)|tls|network|decode|telegramerror|chatmismatch)$ ]] || { echo '::error::Unexpected probe output suppressed'; exit 1; }
           printf '::notice title=Screenshot read-only preflight::%s\n' "$report"

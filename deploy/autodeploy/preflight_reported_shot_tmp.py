@@ -11,6 +11,8 @@ import stat
 import sys
 import time
 import urllib.parse
+import urllib.error
+import ssl
 import urllib.request
 
 ORIGIN='https://hermes-telegram-relay.altiora-ir.workers.dev'
@@ -87,13 +89,26 @@ def run():
     def post(method,body,ctype):
         req=urllib.request.Request(ORIGIN+'/bot0%3Arelay/'+method,data=body,method='POST',headers={
             'Authorization':'Bearer '+secret,'Content-Type':ctype,'Accept':'application/json'})
-        with opener.open(req,timeout=45) as response:
-            if response.status!=200: raise ValueError('telegram status')
-            result=json.loads(response.read(65537))
-        if not isinstance(result,dict) or result.get('ok') is not True: raise ValueError('telegram error')
+        global stage
+        try:
+            with opener.open(req,timeout=45) as response:
+                if response.status!=200: stage='httpother'; raise ValueError('telegram status')
+                result=json.loads(response.read(65537))
+        except urllib.error.HTTPError as exc:
+            stage='http'+str(exc.code) if exc.code in (400,401,403,404,408,413,422,429,500,502,503,504) else 'httpother'
+            raise
+        except urllib.error.URLError as exc:
+            stage='tls' if isinstance(exc.reason,ssl.SSLError) else 'network'
+            raise
+        except (ValueError,TypeError):
+            if stage=='getchat': stage='decode'
+            raise
+        if not isinstance(result,dict) or result.get('ok') is not True:
+            stage='telegramerror'; raise ValueError('telegram error')
         return result.get('result') or {}
     stage='getchat'
     remote=post('getChat',urllib.parse.urlencode({'chat_id':chat}).encode(),'application/x-www-form-urlencoded')
+    stage='chatmismatch'
     if remote.get('type')!='private' or str(remote.get('id'))!=chat: raise ValueError('not private')
     stage='receipt'
     boundary='hermes'+secrets.token_hex(16)
