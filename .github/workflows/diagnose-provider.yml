@@ -1,4 +1,4 @@
-name: Temporary autonomous approval preflight
+name: Temporary autonomous approval activation
 on:
   workflow_dispatch:
 permissions:
@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Run isolated approval preflight
+      - name: Install preflighted approval policy
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -33,11 +33,11 @@ jobs:
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
           python3 deploy/autodeploy/build_autonomous_approval.py > "$scratch/bootstrap"
           code=0
-          timeout 240 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID preflight" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || code=$?
+          timeout 240 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID install" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || code=$?
           report=''
           while IFS= read -r line; do
-            [[ "$line" =~ ^autonomous_(preflight=pass|config=unchanged|change=failed)$ ]] || { echo '::error::Unexpected output suppressed'; exit 1; }
+            [[ "$line" =~ ^autonomous_(preflight=pass|config=installed|rollback=(restored|failed)|change=failed)$ ]] || { echo '::error::Unexpected output suppressed'; exit 1; }
             report+="${line},"
           done < "$scratch/report"
-          printf '::notice title=Autonomous approval preflight::%s\n' "$report"
-          [[ "$code" == 0 && "$report" == 'autonomous_preflight=pass,autonomous_config=unchanged,' ]]
+          printf '::notice title=Autonomous approval activation::%s\n' "$report"
+          [[ "$code" == 0 && "$report" == 'autonomous_preflight=pass,autonomous_preflight=pass,autonomous_config=installed,' ]]
