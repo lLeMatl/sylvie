@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Send the approved screenshot once
+      - name: Inspect screenshot send fence without sending
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -35,8 +35,12 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 150 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/send_reported_shot_tmp.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Send failed or its outcome is ambiguous. Do not retry automatically.'; exit 1
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/inspect_current_shot_tmp.py > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::Read-only check failed; details suppressed.'; exit 1
           fi
-          [[ $(cat "$scratch/report") == shot_send=accepted ]] || { echo '::error::Unexpected receipt; do not retry automatically.'; exit 1; }
-          printf '::notice title=Screenshot delivery::Telegram accepted one approved screenshot.\n'
+          report=$(cat "$scratch/report")
+          while IFS= read -r line; do
+            [[ "$line" =~ ^shot_(history_match|result_exact|json_success|json_pathkey|json_list|json_dict|pathkey_exact|latest_browser_match|later_user|exists|file_safe|mtime_matches_turn|recent|private_route_match|private_files)=(yes|no|unknown)$ || "$line" =~ ^shot_send_fence=(present|absent|unknown)$ || "$line" =~ ^shot_header=(png|other|none)$ || "$line" =~ ^shot_deploy_preimage=(base|changed)$ || "$line" == shot_inspection=complete ]] || { echo '::error::Unexpected probe output suppressed'; exit 1; }
+          done <<< "$report"
+          [[ "$report" == *shot_inspection=complete* ]] || exit 1
+          printf '::notice title=Screenshot fence verification::%s\n' "$(tr '\n' ',' <<< "$report")"

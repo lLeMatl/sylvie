@@ -39,6 +39,7 @@ try:
     raw=str(next((r[2] or '' for r in rows if str(target) in str(r[2] or '')), ''))
     print('shot_json_success='+('yes' if re.search(r"[\"']success[\"']\s*:\s*(?:true|True)",raw) else 'no'))
     print('shot_json_pathkey='+('yes' if re.search(r"[\"']screenshot_path[\"']\s*:",raw) else 'no'))
+    print('shot_pathkey_exact='+('yes' if re.search(r"[\"']screenshot_path[\"']\s*:\s*[\"']"+re.escape(str(target))+r"[\"']",raw) else 'no'))
     print('shot_json_list='+('yes' if raw.lstrip().startswith('[') else 'no'))
     print('shot_json_dict='+('yes' if raw.lstrip().startswith('{') else 'no'))
     print('shot_latest_browser_match='+('yes' if found and rows and str(target) in str(rows[0][2] or '') else 'no'))
@@ -77,9 +78,19 @@ try:
         print('shot_file_safe='+('yes' if good else 'no'))
         print('shot_mtime_matches_turn='+('yes' if found and -120<=stamp-st.st_mtime<=120 else 'no'))
         print('shot_recent='+('yes' if time.time()-st.st_mtime<3600 else 'no'))
+        with target.open('rb') as stream: digest=hashlib.sha256(stream.read(10_000_001)).hexdigest()
+        marker=home/'.config/hermes-telegram-relay'/('manual-screenshot-'+digest)
+        print('shot_send_fence='+('present' if marker.is_file() and not marker.is_symlink() else 'absent'))
+        private=True
+        for path in (home/'.hermes/.env',home/'.hermes/sessions/sessions.json',home/'.config/hermes-telegram-relay/relay-secret'):
+            info=path.lstat()
+            private &= stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and not info.st_mode&0o077 and info.st_nlink==1
+        print('shot_private_files='+('yes' if private else 'no'))
     else:
         for name in ('shot_file_safe','shot_mtime_matches_turn','shot_recent'): print(name+'=no')
         print('shot_header=none')
+        print('shot_send_fence=unknown')
+        print('shot_private_files=unknown')
     project=home/'sylvie/hermes-agent'
     paths=('gateway/run_media_append.py','gateway/run_turn_runner.py','tools/browser_use_cli.py')
     clean=True
