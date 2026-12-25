@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Create a temporary credential-free bootstrap for the VPS SDK probe."""
+import base64
+from pathlib import Path
+
+payload = base64.b64encode((Path(__file__).parent / 'probe_sdk.py').read_bytes()).decode('ascii')
+print('import base64, os, pathlib, subprocess, sys, tempfile')
+print('payload = ' + repr(payload))
+print('''
+os.umask(0o077)
+home = pathlib.Path.home()
+candidates = [home / 'sylvie/hermes-agent/.venv/bin/python', home / 'sylvie/.venv/bin/python', home / '.hermes/venv/bin/python', home / '.local/share/hermes/venv/bin/python']
+runtime = '/run/user/' + str(os.getuid())
+env = dict(os.environ, XDG_RUNTIME_DIR=runtime, DBUS_SESSION_BUS_ADDRESS='unix:path=' + runtime + '/bus')
+try:
+    result = subprocess.run(['systemctl', '--user', 'show', 'hermes-gateway.service', '-p', 'MainPID', '--value'], env=env, capture_output=True, timeout=10, check=True)
+    pid = result.stdout.decode().strip()
+    if pid.isdigit() and pid != '0':
+        argv = pathlib.Path('/proc', pid, 'cmdline').read_bytes().split(b'\\0')
+        for raw in argv[:2]:
+            path = pathlib.Path(os.fsdecode(raw))
+            if path.is_absolute() and path.name.startswith('python'):
+                candidates.insert(0, path)
+except (OSError, subprocess.SubprocessError, UnicodeError):
+    pass
+candidates.append(pathlib.Path(sys.executable))
+selected = None
+for path in candidates:
+    if not path.is_file() or not os.access(path, os.X_OK):
+        continue
+    try:
+        result = subprocess.run([str(path), '-c', 'import openai'], capture_output=True, timeout=12)
+        if result.returncode == 0:
+            selected = path
+            break
+    except (OSError, subprocess.SubprocessError):
+        pass
+if selected is None:
+    print('sdk_interpreter=missing', flush=True)
+    raise SystemExit(1)
+print('sdk_interpreter=' + ('system' if selected == pathlib.Path(sys.executable) else 'venv'), flush=True)
+with tempfile.TemporaryDirectory(prefix='hermes-sdk-probe-', dir='/dev/shm') as name:
+    path = pathlib.Path(name) / 'probe.py'
+    path.write_bytes(base64.b64decode(payload))
+    result = subprocess.run([str(selected), str(path)], timeout=165)
+    raise SystemExit(result.returncode)
+''')

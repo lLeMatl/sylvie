@@ -15,14 +15,9 @@ jobs:
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-      - name: Deploy and inspect authenticated content-free diagnostics
+      - name: Test Hermes SDK with synthetic model and tool requests
         working-directory: cloudflare/model-relay
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -31,8 +26,6 @@ jobs:
           set -euo pipefail
           [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
           [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm test
           umask 077
           scratch=$(mktemp -d "$RUNNER_TEMP/master-diag.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
@@ -42,27 +35,14 @@ jobs:
           bash ../../deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known"
           opts=(-T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15)
           dest="$VPS_USER@$VPS_HOST"
-          runprobe() { timeout 55 ssh "${opts[@]}" "$dest" 'python3 -' < "$1" > "$2" 2> "$scratch/ssh-error"; }
-          runprobe probe_from_vps.py "$scratch/before" || { echo 'VPS preflight failed; no deployment.' >&2; exit 1; }
-          grep -qx 'model_relay_authenticated=ok' "$scratch/before"
-          npm run deploy > "$scratch/deploy" 2>&1 || { echo 'Deployment failed; details suppressed.' >&2; exit 1; }
-          post_status=0
-          runprobe probe_from_vps.py "$scratch/after" || post_status=1
-          if [[ "$post_status" != 0 ]]; then
-            if grep -qx 'model_relay_http=503' "$scratch/after"; then echo '::notice::catalog_http=503'; fi
-            echo 'Post-deploy relay verification failed; no gateway change.' >&2; exit 1
-          fi
-          grep -qx 'model_relay_authenticated=ok' "$scratch/after"
-          count=$(sed -n 's/^model_relay_configured_models=\([0-9][0-9]*\)$/\1/p' "$scratch/after")
-          [[ "$count" =~ ^[0-9]+$ ]]
-          echo "::notice::catalog_count=$count"
-          timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < probe_providers.py > "$scratch/results" 2> "$scratch/ssh-error" || { echo 'Synthetic provider probe failed.' >&2; exit 1; }
+          python3 build_sdk_probe.py > "$scratch/bootstrap"
+          timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < "$scratch/bootstrap" > "$scratch/results" 2> "$scratch/ssh-error" || { echo 'SDK probe failed; details suppressed.' >&2; exit 1; }
           summary=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^(catalog_count=[0-9]+|provider_probe=completed|provider_(crow|crow2|crow3|crow4|kitani|groq|infercom|ahura|gemini|mistral)=not_configured|provider_(crow|crow2|crow3|crow4|kitani|groq|infercom|ahura|gemini|mistral)_(stream|tool)=(pass|fail)(_c[0-9]+)?_ms[0-9]+|provider_(crow|crow2|crow3|crow4|kitani|groq|infercom|ahura|gemini|mistral)_(stream|tool)=(http(400|401|403|404|408|422|429|500|502|503|504|other)|error|not_json|not_stream))$ ]]; then
+            if [[ "$line" =~ ^sdk_interpreter=(venv|system)$ || "$line" =~ ^sdk_probe=completed$ || "$line" =~ ^sdk_(groq|infercom|kitani|ahura)=(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):ms[0-9]+$ ]]; then
               summary+="${line},"
             else
-              echo 'Unexpected probe output suppressed.' >&2; exit 1
+              echo 'Unexpected SDK probe output suppressed.' >&2; exit 1
             fi
           done < "$scratch/results"
           echo "::notice::$summary"
