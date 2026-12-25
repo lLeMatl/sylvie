@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Read-only, content-free categorization of the latest Telegram browser turn."""
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import time
+import yaml
+
+try:
+    home = Path.home().resolve()
+    db = sqlite3.connect((home/'.hermes/state.db').resolve().as_uri()+'?mode=ro', uri=True, timeout=3)
+    try:
+        db.execute('PRAGMA query_only=ON')
+        row=db.execute("SELECT m.session_id,m.timestamp FROM messages m JOIN sessions s ON s.id=m.session_id WHERE lower(s.source) LIKE '%telegram%' AND m.role='user' ORDER BY m.timestamp DESC,m.id DESC LIMIT 1").fetchone()
+        if not row: raise ValueError('No turn')
+        sid, stamp = row
+        print('browser_turn_age_seconds='+str(max(0,min(604800,round(time.time()-stamp)))))
+        switched = datetime.fromisoformat('2026-12-25T08:41:21+00:00').timestamp()
+        print('browser_turn_after_switch='+('yes' if stamp >= switched else 'no'))
+        rows=db.execute("SELECT role,tool_name,tool_calls,content,timestamp FROM messages WHERE session_id=? AND timestamp>=? ORDER BY timestamp,id LIMIT 500", (sid,stamp)).fetchall()
+        names={'browser_exec':0,'browser':0,'terminal':0,'computer':0,'other':0}
+        flags={'shot_requested':False,'shot_path':False,'shot_error':False,'tool_error':False,'lightpanda':False,'send_media':False}
+        replies=[]
+        for role,name,calls,content,ts in rows:
+            if role=='assistant' and not calls: replies.append(ts)
+            if role=='tool':
+                n=str(name or '').lower()
+                key = 'browser_exec' if n=='browser_exec' else 'browser' if n.startswith('browser') else 'terminal' if 'terminal' in n else 'computer' if 'computer' in n else 'other'
+                names[key]+=1
+            if role in ('tool','assistant'):
+                text=' '.join(str(x or '')[:500000] for x in (calls, content))
+                flags['shot_requested'] |= bool(re.search(r'capture_screenshot|Page\.captureScreenshot|screenshot',text,re.I))
+                flags['shot_path'] |= bool(re.search(r'screenshot_path|MEDIA:[^\s]+\.(?:png|jpe?g|webp)',text,re.I))
+                flags['shot_error'] |= bool(re.search(r'(?:screenshot|capture).{0,100}(?:error|failed|unsupported|not available|cannot|timed?\s*out)',text,re.I|re.S))
+                flags['tool_error'] |= role=='tool' and bool(re.search(r'\b(?:error|exception|failed|timeout|unavailable)\b',text,re.I))
+                flags['lightpanda'] |= bool(re.search(r'lightpanda',text,re.I))
+                flags['send_media'] |= bool(re.search(r'MEDIA:[^\s]+',text))
+        for key,value in names.items(): print('browser_tool_'+key+'='+str(value))
+        for key,value in flags.items(): print('browser_flag_'+key+'='+('yes' if value else 'no'))
+        print('browser_reply_seconds='+str(max(0,min(99999,round(max(replies)-stamp)))) if replies else 'browser_reply_seconds=none')
+        usage=db.execute("SELECT model FROM session_model_usage WHERE session_id=? AND last_seen>=?",(sid,stamp-5)).fetchall()
+        models={str(item[0] or '').lower() for item in usage}
+        print('browser_usage_kitani='+('yes' if 'kitani/qwen-27b' in models else 'no'))
+        print('browser_usage_ahura='+('yes' if 'puta' in models else 'no'))
+    finally: db.close()
+    config=yaml.safe_load((home/'.hermes/config.yaml').read_bytes()) or {}
+    browser=config.get('browser') or {}
+    if not isinstance(browser,dict): browser={}
+    for field in ('engine','mode','backend'):
+        val=browser.get(field)
+        val=str(val).lower() if val is not None else 'unset'
+        if val not in ('unset','chromium','chrome','lightpanda','local','auto','browser-use','browser_use','playwright','cloud'): val='other'
+        print('browser_config_'+field+'='+val)
+    for binary in ('chromium','chromium-browser','google-chrome','lightpanda','Xvfb'):
+        print('browser_binary_'+binary.replace('-','_').lower()+'='+('yes' if shutil.which(binary) else 'no'))
+    ps=subprocess.run(['ps','-eo','comm='],capture_output=True,text=True,timeout=8,check=True).stdout.splitlines()
+    procs={line.strip().lower() for line in ps}
+    for label, values in {'chrome':{'chrome','chromium','chromium-browse'},'lightpanda':{'lightpanda'},'xvfb':{'xvfb'}}.items():
+        print('browser_process_'+label+'='+('yes' if values & procs else 'no'))
+    print('browser_inspection=complete')
+except (OSError,ValueError,TypeError,KeyError,sqlite3.Error,subprocess.SubprocessError,yaml.YAMLError):
+    print('browser_inspection=failed')
+    raise SystemExit(1) from None
