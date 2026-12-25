@@ -31,10 +31,15 @@ def main():
     emit('runtime_command', 'python' if first.startswith('python') else 'hermes' if 'hermes' in first else 'shell' if first in ('bash', 'sh') else 'other')
     emit('runtime_argv0_absolute', 'yes' if argv and Path(argv[0]).is_absolute() else 'no')
     emit('runtime_argv0_venv', 'yes' if argv and ('/.venv/' in argv[0] or '/venv/' in argv[0]) else 'no')
+    emit('runtime_executable_origin', 'system' if argv[0].startswith(('/usr/', '/bin/')) else 'home' if Path(argv[0]).is_relative_to(home) else 'other')
+    emit('runtime_entry', 'module' if '-m' in argv[1:3] else 'script' if any(a.endswith('.py') for a in argv[1:4]) else 'other')
+    maps = proc.joinpath('maps').read_bytes()
+    emit('runtime_maps_env', 'yes' if re.search(rb'/lib/python[0-9.]+/site-packages/', maps) else 'no')
     emit('runtime_cwd_home', 'yes' if Path(os.readlink(proc / 'cwd')).is_relative_to(home) else 'no')
     environ = proc.joinpath('environ').read_bytes().split(b'\0')
     names = {part.split(b'=', 1)[0] for part in environ if b'=' in part}
     emit('runtime_virtual_env', 'yes' if b'VIRTUAL_ENV' in names else 'no')
+    emit('runtime_pythonpath', 'yes' if b'PYTHONPATH' in names else 'no')
     cfg = yaml.safe_load((home / '.hermes/config.yaml').read_text(encoding='utf-8'))
     if not isinstance(cfg, dict) or not isinstance(cfg.get('model'), dict):
         raise ValueError('Unexpected model config')

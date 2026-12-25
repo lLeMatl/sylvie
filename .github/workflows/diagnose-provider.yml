@@ -35,15 +35,14 @@ jobs:
           bash ../../deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known"
           opts=(-T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15)
           dest="$VPS_USER@$VPS_HOST"
-          python3 build_gateway_sdk_probe.py > "$scratch/bootstrap"
           status=0
-          timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < "$scratch/bootstrap" > "$scratch/results" 2> "$scratch/ssh-error" || status=1
+          timeout 60 ssh "${opts[@]}" "$dest" 'python3 -' < ../../deploy/autodeploy/inspect_model_runtime.py > "$scratch/results" 2> "$scratch/ssh-error" || status=1
           summary=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^sdk_runtime=(gateway|import_failed|failed)$ || "$line" =~ ^sdk_probe=(completed|failed|timeout)$ || "$line" =~ ^sdk_(groq|infercom|kitani|ahura)=(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):ms[0-9]+$ ]]; then
+            if [[ "$line" =~ ^runtime_service=(active|inactive|failed|activating|other)$ || "$line" =~ ^runtime_command=(python|hermes|shell|other)$ || "$line" =~ ^runtime_(argv0_absolute|argv0_venv|cwd_home|virtual_env|key_reference|maps_env|pythonpath)=(yes|no)$ || "$line" =~ ^runtime_executable_origin=(system|home|other)$ || "$line" =~ ^runtime_entry=(module|script|other)$ || "$line" =~ ^runtime_route=(ahura|relay|other)$ || "$line" =~ ^runtime_model=(puta|kitani|other)$ || "$line" =~ ^runtime_provider=(custom|auto|openai|other)$ || "$line" =~ ^runtime_model_keys=[0-9]+$ || "$line" =~ ^runtime_fallback=(present|absent)$ || "$line" =~ ^runtime_streaming=(on|other)$ || "$line" =~ ^runtime_inspection=(complete|failed)$ ]]; then
               summary+="${line},"
             else
-              echo 'Unexpected SDK output suppressed.' >&2; exit 1
+              echo 'Unexpected runtime output suppressed.' >&2; exit 1
             fi
           done < "$scratch/results"
           echo "::notice::$summary"
