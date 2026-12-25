@@ -41,7 +41,7 @@ jobs:
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^result[12]_(json_dict|json_list|native_multimodal|success_true|success_false|screenshot_key|screenshot_filename|profile|busy|error|timeout|permission|refused|browser_config|screenshot_word|length_over_1000)=(yes|no)$ || "$line" =~ ^result_inspection=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^result[12]_(json_dict|json_list|native_multimodal|success_true|success_false|screenshot_key|screenshot_value_absolute|screenshot_file_exists|screenshot_image_header|screenshot_filename|profile|busy|error|timeout|permission|refused|browser_config|screenshot_word|length_over_1000)=(yes|no)$ || "$line" =~ ^result_inspection=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
