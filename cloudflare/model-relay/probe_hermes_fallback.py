@@ -79,5 +79,9 @@ if __name__ == '__main__':
         else:
             name = type(error).__name__
             print('fallback_error=' + (name if name in ('ImportError', 'ModuleNotFoundError', 'ValueError', 'KeyError', 'TypeError', 'AttributeError') else 'other'), flush=True)
+            if isinstance(error, ModuleNotFoundError):
+                missing = error.name or ''
+                allowed = {'agent.route_binding', 'hermes_cli', 'yaml', 'agent', 'openai', 'hermes_time', 'hermes_scope', 'pydantic'}
+                print('fallback_missing=' + (missing if missing in allowed else 'other'), flush=True)
         print('fallback_probe=failed', flush=True)
         raise SystemExit(1) from None

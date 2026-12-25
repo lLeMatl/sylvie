@@ -40,7 +40,7 @@ jobs:
           timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < "$scratch/bootstrap" > "$scratch/results" 2> "$scratch/ssh-error" || status=1
           summary=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^sdk_runtime=(gateway|mapped_venv|import_failed|failed)$ || "$line" =~ ^fallback_(resolver|json|tool)=(pass|fail)$ || "$line" =~ ^fallback_probe=(complete|failed)$ || "$line" =~ ^fallback_http=(400|401|403|404|408|422|429|500|502|503|504)$ || "$line" =~ ^fallback_error=(ImportError|ModuleNotFoundError|ValueError|KeyError|TypeError|AttributeError|other)$ ]]; then
+            if [[ "$line" =~ ^sdk_runtime=(gateway|mapped_venv|import_failed|failed)$ || "$line" =~ ^fallback_(resolver|json|tool)=(pass|fail)$ || "$line" =~ ^fallback_probe=(complete|failed)$ || "$line" =~ ^fallback_http=(400|401|403|404|408|422|429|500|502|503|504)$ || "$line" =~ ^fallback_error=(ImportError|ModuleNotFoundError|ValueError|KeyError|TypeError|AttributeError|other)$ || "$line" =~ ^fallback_missing=(agent\.route_binding|hermes_cli|yaml|agent|openai|hermes_time|hermes_scope|pydantic|other)$ ]]; then
               summary+="${line},"
             else
               echo 'Unexpected SDK output suppressed.' >&2; exit 1
