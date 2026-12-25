@@ -37,7 +37,9 @@ with tempfile.TemporaryDirectory(prefix='hermes-browser-probe-',dir='/dev/shm') 
         env.update(HOME=isolated,HERMES_HOME=isolated,XDG_CONFIG_HOME=isolated,XDG_CACHE_HOME=isolated,TMPDIR=isolated)
         for key in ('BU_CDP_URL','BU_CDP_WS','BROWSER_CDP_URL','BU_AUTOSPAWN'):
             env.pop(key,None)
-        result=subprocess.run([str(executable),str(probe),'test',str(root/'candidate_screenshot.py')],env=env,cwd=isolated,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=110)
+        cmd=[str(executable),str(probe),'test']
+        if os.environ.get('HERMES_BROWSER_PROBE_INSTALLED') != '1': cmd.append(str(root/'candidate_screenshot.py'))
+        result=subprocess.run(cmd,env=env,cwd=isolated,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=110)
         sys.stdout.buffer.write(result.stdout)
         raise SystemExit(result.returncode)
 ''')
