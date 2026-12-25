@@ -50,3 +50,12 @@ jobs:
           done < "$scratch/report"
           [[ "$report" == *inventory_complete=yes,* ]] || { echo '::error::Incomplete report.'; exit 1; }
           printf '::notice title=Tools and skills inventory categories::%s\n' "$report"
+      - name: Inspect Workers plan without exposing account data
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(python3 deploy/autodeploy/probe_cf_plan_tmp.py)
+          [[ "$result" =~ ^cf_workers_plan=(free|paid|unknown)$ ]]
+          printf '::notice title=Cloudflare Workers plan::%s\n' "$result"
