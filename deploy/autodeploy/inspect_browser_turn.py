@@ -29,6 +29,7 @@ try:
                'err_timeout':False,'err_cdp':False,'err_permission':False,'err_python':False,'err_image':False}
         replies=[]
         browser_results=[]
+        browser_raw=[]
         for role,name,calls,content,ts in rows:
             if role=='assistant' and not calls: replies.append(ts)
             if role=='tool':
@@ -36,6 +37,7 @@ try:
                 key = 'browser_exec' if n=='browser_exec' else 'browser' if n.startswith('browser') else 'terminal' if 'terminal' in n else 'computer' if 'computer' in n else 'other'
                 names[key]+=1
                 if key=='browser_exec':
+                    browser_raw.append(str(content or '')[:500000])
                     try: parsed=json.loads(content or '')
                     except (ValueError,TypeError): parsed=None
                     browser_results.append(parsed if isinstance(parsed,dict) else {})
@@ -61,7 +63,8 @@ try:
                 flags['tool_error'] |= role=='tool' and bool(re.search(r'\b(?:error|exception|failed|timeout|unavailable)\b',text,re.I))
                 flags['lightpanda'] |= bool(re.search(r'lightpanda',text,re.I))
                 flags['send_media'] |= bool(re.search(r'MEDIA:[^\s]+',text))
-        text = ' '.join(str(value or '')[:500000] for obj in browser_results for value in obj.values() if isinstance(value, str))
+        text = ' '.join(browser_raw)
+        print('browser_result_empty='+('yes' if not text.strip() else 'no'))
         for key, pattern in {'not_found':r'not found|no such file|does not exist', 'capture':r'capture|screenshot',
                              'sandbox':r'sandbox', 'display':r'display|x11|wayland', 'browser':r'chrom(?:e|ium)|browser',
                              'dependency':r'dependency|dependencies|shared librar|package', 'http':r'HTTPError|HTTP [45][0-9][0-9]',
