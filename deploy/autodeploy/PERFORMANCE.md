@@ -234,3 +234,31 @@ pass and Infercom return HTTP 429 on all four cases
 ([run 51764632543](https://github.com/lLeMatl/sylvie/actions/runs/51764632543)).
 This is a small snapshot, not a general model ranking or production latency
 fix. Neither routing nor retry configuration was changed during this follow-up.
+
+### Further timing and media diagnostics
+
+Read-only categorization of the same 470-second turn located the first
+assistant tool call at +432 seconds, its first browser result at +439, the
+screenshot browser result at +444, a vision tool call at +462 and the final
+reply at +470. The vision call referenced the screenshot path and returned
+`success: false` with an explicit HTTP 422 and the generic text `Provider
+request failed` ([run 51765760569](https://github.com/lLeMatl/sylvie/actions/runs/51765760569)).
+The config file did not explicitly set an auxiliary vision provider or model;
+this does not identify the effective runtime route. The generic error does not
+explain why the request was rejected, and is not evidence of a Telegram upload
+failure.
+
+In the same time window the shared gateway journal contains six Kitani stale
+stream kills at offsets +78, +144, +210, +277, +342 and +409 seconds, each with
+a 60-second threshold, in two sets of three retry records; fallback was logged
+at +411 seconds. The records do not include the session identifier, so their
+alignment with this turn is strong circumstantial evidence, not a uniquely
+attributed trace. The code has both stream-level retries and an outer API retry
+loop; changing one limit alone is not a verified total deadline.
+
+A local, no-network regression test exercises the real media collector and
+extractor. It confirms that a `browser_exec` screenshot path is not
+implicitly attached, while an explicit `MEDIA:` directive is extracted and a
+separate image-generation producer is auto-attached. It does not test actual
+Telegram upload. Automatically appending every browser screenshot would risk
+sending private intermediate page contents; no such behavior was enabled.
