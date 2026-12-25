@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Read-only inventory of Hermes footprint on the VPS. Names and paths only; never reads secret contents.
+"""Read-only inventory of the Hermes footprint on the VPS. Names, paths and states only.
 
-Reports, for every candidate: its path/unit name and whether it exists. Excludes AOP entirely.
-Writes nothing and runs no state-changing command.
+Never reads secret contents, never prints command lines, and never writes. AOP is excluded.
 """
-import glob
 import os
 import pwd
 import re
@@ -14,9 +12,9 @@ HERMES = re.compile(r"hermes|relay|telegram", re.IGNORECASE)
 AOP = re.compile(r"aop", re.IGNORECASE)
 
 
-def run(args):
+def run(args, env=None, timeout=20):
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=20).stdout
+        return subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -29,59 +27,71 @@ def main():
     emit("inventory_ok", "yes")
     emit("effective_uid", os.geteuid())
 
-    for scope, extra in (("system", []), ("user", ["--user"])):
-        out = run(["systemctl", *extra, "list-unit-files", "--type=service,timer,path,socket", "--all",
-                   "--no-legend", "--no-pager"])
-        for line in out.splitlines():
-            fields = line.split()
-            if not fields or AOP.search(fields[0]) or not HERMES.search(fields[0]):
-                continue
-            show = run(["systemctl", *extra, "show", fields[0], "-p", "FragmentPath", "-p", "User",
-                        "-p", "ActiveState"])
-            emit(f"unit_{scope}_{fields[0]}", " ".join(l for l in show.splitlines()))
+    system_units = run(["systemctl", "list-unit-files", "--type=service,timer,path,socket", "--all",
+                        "--no-legend", "--no-pager"])
+    emit("system_unit_count", len(system_units.splitlines()))
+    for line in system_units.splitlines():
+        fields = line.split()
+        if fields and HERMES.search(fields[0]) and not AOP.search(fields[0]):
+            emit(f"unit_system_{fields[0]}", fields[1] if len(fields) > 1 else "")
 
+    hermes_users = []
     for entry in pwd.getpwall():
         if HERMES.search(entry.pw_name) and not AOP.search(entry.pw_name):
-            emit("user", f"{entry.pw_name} uid={entry.pw_uid} home={entry.pw_dir}")
+            hermes_users.append(entry)
+            emit(f"user_{entry.pw_uid}", f"home_exists={os.path.isdir(entry.pw_dir)} shell={entry.pw_shell}")
 
-    roots = ["/opt", "/srv", "/home", "/var/lib", "/var/log", "/var/backups", "/etc", "/usr/local/bin",
-             "/usr/local/lib", "/root/.config", "/etc/cron.d", "/etc/logrotate.d", "/etc/sudoers.d"]
-    seen = set()
-    for root in roots:
+    for entry in hermes_users:
+        env = {"PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": f"/run/user/{entry.pw_uid}",
+               "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{entry.pw_uid}/bus"}
+        user_units = run(["runuser", "-u", entry.pw_name, "--", "systemctl", "--user",
+                          "list-unit-files", "--all", "--no-legend", "--no-pager"], env=env)
+        emit(f"user_units_{entry.pw_uid}_count", len(user_units.splitlines()))
+        for line in user_units.splitlines():
+            fields = line.split()
+            if fields and HERMES.search(fields[0]) and not AOP.search(fields[0]):
+                emit(f"unit_user_{entry.pw_uid}_{fields[0]}", fields[1] if len(fields) > 1 else "")
+        linger = run(["loginctl", "show-user", entry.pw_name, "-p", "Linger", "--value"]).strip()
+        emit(f"linger_{entry.pw_uid}", linger or "unknown")
+        try:
+            top = sorted(os.listdir(entry.pw_dir))[:80]
+        except OSError:
+            top = []
+        emit(f"home_entries_{entry.pw_uid}", " ".join(name for name in top if not AOP.search(name)))
+        crontab = run(["crontab", "-u", entry.pw_name, "-l"], timeout=10)
+        emit(f"crontab_lines_{entry.pw_uid}", len([l for l in crontab.splitlines() if l.strip()]))
+
+    for root in ("/opt", "/srv", "/var/lib", "/var/log", "/var/backups", "/usr/local/bin", "/etc/cron.d",
+                 "/etc/logrotate.d", "/etc/sudoers.d", "/etc/systemd/system", "/etc/nginx/sites-enabled"):
         try:
             names = os.listdir(root)
         except OSError:
             continue
         for name in names:
             if HERMES.search(name) and not AOP.search(name):
-                path = os.path.join(root, name)
-                if path not in seen:
-                    seen.add(path)
-                    emit("path", path)
+                emit("path", os.path.join(root, name))
 
-    for pattern in ("/etc/nginx/sites-*/*", "/etc/nginx/conf.d/*", "/etc/cloudflared/*"):
-        for path in glob.glob(pattern):
-            try:
-                with open(path, errors="replace") as handle:
-                    body = handle.read(20000)
-            except OSError:
-                continue
-            if re.search(r"hermes|relay", body, re.IGNORECASE) and not AOP.search(body):
-                emit("nginx_or_tunnel_file", path)
+    seen_units = set()
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/cgroup") as handle:
+                cgroup = handle.read()
+            comm = open(f"/proc/{pid}/comm").read().strip()
+            uid = os.stat(f"/proc/{pid}").st_uid
+        except OSError:
+            continue
+        unit = re.search(r"([\w@.-]+\.(?:service|scope|socket|timer))", cgroup)
+        unit_name = unit.group(1) if unit else ""
+        if (HERMES.search(unit_name) or HERMES.search(comm)) and not AOP.search(unit_name + comm):
+            key = (unit_name, uid)
+            if key not in seen_units:
+                seen_units.add(key)
+                emit("process", f"unit={unit_name or '-'} comm={comm} uid={uid}")
 
-    ps = run(["ps", "-eo", "pid,user,comm,args"]).splitlines()[1:]
-    for line in ps:
-        if HERMES.search(line) and not AOP.search(line):
-            parts = line.split(None, 3)
-            emit("process", f"pid={parts[0]} user={parts[1]} comm={parts[2]}")
-
-    ports = run(["ss", "-ltnpH"]).splitlines()
-    for line in ports:
-        if HERMES.search(line) and not AOP.search(line):
-            emit("listener", re.sub(r"\s+", " ", line)[:200])
-
+    sudoers = [name for name in os.listdir("/etc/sudoers.d") if HERMES.search(name)] \
+        if os.path.isdir("/etc/sudoers.d") else []
+    emit("sudoers_files", " ".join(sudoers) or "none")
     emit("aop_root_still_present", "yes" if os.path.isdir("/opt/aop") else "no")
-    emit("aop_units_seen_excluded", "yes")
 
 
 if __name__ == "__main__":

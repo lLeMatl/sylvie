@@ -11,12 +11,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  describe:
+  inventory:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Read-only Hermes inventory
+      - name: Read-only Cloudflare Worker names
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          [[ -n "$CF_TOKEN" && -n "$CF_ACCOUNT" ]] || { echo '::error::Cloudflare secrets are unavailable.'; exit 1; }
+          body=$(curl -sS --max-time 30 -H "Authorization: Bearer $CF_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts" 2>/dev/null) || true
+          python3 - "$body" <<'PY'
+          import json, re, sys
+          try:
+              data = json.loads(sys.argv[1])
+          except ValueError:
+              print("cloudflare_workers_query=failed"); raise SystemExit(0)
+          print(f"cloudflare_success={data.get('success')}")
+          for script in data.get("result") or []:
+              name = str(script.get("id", ""))
+              if re.search(r"hermes|relay|telegram", name, re.I) and not re.search(r"aop", name, re.I):
+                  print(f"cloudflare_worker={name} modified={script.get('modified_on', '')}")
+          print(f"cloudflare_worker_total={len(data.get('result') or [])}")
+          PY
+      - name: Read-only Hermes VPS inventory
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -38,42 +61,7 @@ jobs:
             exit 1
           fi
           if ! timeout 120 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'if sudo -n true 2>/dev/null; then sudo -n python3 -; else python3 -; fi' < deploy/autodeploy/inventory_hermes.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Read-only Hermes inventory failed; SSH details and VPS output were suppressed.'
+            echo '::error::Hermes inventory failed; SSH details and VPS output were suppressed.'
             exit 1
           fi
-          python3 - "$scratch/report" <<'PY'
-          import re
-          import sys
-
-          # Second, independent pass: withhold any line that still looks like a secret.
-          suspicious = re.compile(
-              r"(?i)(secret|pass(word|wd)?|token|api[_-]?key|private[_-]?key|credential|bearer|dsn)"
-              r"[A-Za-z0-9_.\-]*[\"']?\s*[=:]\s*[\"']?[^\s\"'<>,;)#]{3,}"
-              r"|[a-z][a-z0-9+.\-]*://[^\s:/@]+:[^\s@/]+@|-----BEGIN [A-Z0-9 ]*PRIVATE KEY"
-          )
-          lines = []
-          withheld = 0
-          for raw in open(sys.argv[1], encoding="utf-8", errors="replace"):
-              line = raw.rstrip("\r\n")
-              if suspicious.search(line) and "<redacted" not in line:
-                  line = "<line withheld: possible secret>"
-                  withheld += 1
-              lines.append(line)
-          lines.append(f"withheld_lines={withheld}")
-          # Emit as notices in bounded chunks; annotations keep the output visible in the run.
-          chunk, size, index = [], 0, 0
-          def emit(parts, number):
-              body = "\n".join(parts).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-              print(f"::notice title=Hermes inventory {number}::{body}")
-          for line in lines:
-              if size + len(line) > 3000 and chunk:
-                  index += 1
-                  emit(chunk, index)
-                  chunk, size = [], 0
-              chunk.append(line)
-              size += len(line) + 1
-          if chunk:
-              index += 1
-              emit(chunk, index)
-          print(f"chunks={index}")
-          PY
+          cat "$scratch/report"
