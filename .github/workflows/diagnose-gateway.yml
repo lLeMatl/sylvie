@@ -1,4 +1,4 @@
-name: Describe AOP project
+name: Inventory Hermes footprint
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Read-only redacted project description
+      - name: Read-only Hermes inventory
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -28,7 +28,7 @@ jobs:
           [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
           [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/aop-describe.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/hermes-inventory.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
@@ -37,8 +37,8 @@ jobs:
             echo '::error::Host-key preparation failed; details suppressed.'
             exit 1
           fi
-          if ! timeout 120 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'if sudo -n true 2>/dev/null; then sudo -n python3 -; else python3 -; fi' < deploy/autodeploy/describe_aop.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Read-only AOP description failed; SSH details and VPS output were suppressed.'
+          if ! timeout 120 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'if sudo -n true 2>/dev/null; then sudo -n python3 -; else python3 -; fi' < deploy/autodeploy/inventory_hermes.py > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::Read-only Hermes inventory failed; SSH details and VPS output were suppressed.'
             exit 1
           fi
           python3 - "$scratch/report" <<'PY'
@@ -64,7 +64,7 @@ jobs:
           chunk, size, index = [], 0, 0
           def emit(parts, number):
               body = "\n".join(parts).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-              print(f"::notice title=AOP description {number}::{body}")
+              print(f"::notice title=Hermes inventory {number}::{body}")
           for line in lines:
               if size + len(line) > 3000 and chunk:
                   index += 1
