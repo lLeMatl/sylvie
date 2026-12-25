@@ -91,9 +91,9 @@ async function authorized(header, secret) {
   return difference === 0;
 }
 
-async function readLimited(request) {
-  if (!request.body) return null;
-  const reader = request.body.getReader();
+async function readLimited(stream) {
+  if (!stream) return null;
+  const reader = stream.getReader();
   const chunks = [];
   let size = 0;
   try {
@@ -127,10 +127,18 @@ export async function handle(request, env, upstreamFetch = fetch) {
   if (request.method !== 'POST') return fail(405, 'Method not allowed');
   if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return fail(415, 'JSON required');
   if (request.headers.has('content-encoding')) return fail(415, 'Encoded bodies are not supported');
+  const compression = request.headers.get('x-hermes-compression');
+  if (compression !== null && compression !== 'gzip') return fail(415, 'Unsupported compression');
   let payload;
   try {
-    const data = await readLimited(request);
+    let data = await readLimited(request.body);
     if (!data) return fail(413, 'Request missing or too large');
+    if (compression === 'gzip') {
+      // Limit both the compressed wire bytes and expanded JSON, so a small gzip
+      // bomb cannot bypass the same request-size limit as uncompressed clients.
+      data = await readLimited(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')));
+      if (!data) return fail(413, 'Request missing or too large');
+    }
     payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data));
   } catch { return fail(400, 'Invalid request'); }
   if (!payload || Array.isArray(payload) || typeof payload !== 'object' || typeof payload.model !== 'string') return fail(400, 'Invalid request');

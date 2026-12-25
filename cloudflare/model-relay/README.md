@@ -98,3 +98,21 @@ is installed, rerun the sanitized VPS probe and test synthetic model, tool and
 streaming requests before any gateway switch. The existing Infercom fallback is not a
 primary switch. Adding keys alone does not prove speed, quality, availability,
 pricing or provider privacy.
+
+## Optional bounded local compression bridge
+
+`local_proxy.py` provides an authenticated loopback-only OpenAI-compatible
+bridge for VPS paths that fail on large uploads to the Worker. It gzip-encodes
+requests and forwards them over verified TLS to the fixed Worker; it does not
+receive provider credentials, log messages, or truncate input. The Worker only
+accepts the explicit `X-Hermes-Compression: gzip` extension after client
+authentication and bounds both compressed and decompressed data at 2 MB.
+
+On the measured VPS, unauthenticated 50 KB uploads to the Worker disconnected
+while the same request from a GitHub runner worked. The bridge uses a
+conservative 24 KB compressed-wire limit; larger inputs fail with HTTP 503
+instead of being silently cut. A functioning separately tested fallback route is
+needed, because incompressible or growing conversations can exceed that limit.
+The limit is not a guarantee of connectivity. The bridge does not by itself
+change the primary model or establish a latency or quality improvement; it
+must be deployed and verified independently before any route change.
