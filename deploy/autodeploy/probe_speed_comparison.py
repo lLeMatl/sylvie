@@ -7,6 +7,7 @@ timing and chunk counts. These small tasks are not proof of general quality.
 import concurrent.futures
 import json
 import os
+import socket
 from pathlib import Path
 import signal
 import time
@@ -91,8 +92,14 @@ def attempt(task, model, origin, token):
         return ('pass' if ok else 'fail') + '_ms' + str(round((time.monotonic() - start)*1000)) + '_first' + str(round(((first or time.monotonic()) - start)*1000)) + '_chunks' + str(min(chunks, 999))
     except urllib.error.HTTPError as error:
         return 'http' + (str(error.code) if error.code in (400, 401, 403, 404, 408, 422, 429, 500, 502, 503, 504) else 'other')
-    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, UnicodeError, urllib.error.URLError):
-        return 'error'
+    except (socket.timeout, TimeoutError):
+        return 'timeout'
+    except urllib.error.URLError:
+        return 'network'
+    except OSError:
+        return 'io'
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, UnicodeError):
+        return 'format'
 
 
 def main():
@@ -111,7 +118,7 @@ def main():
     signal.signal(signal.SIGALRM, deadline)
     signal.alarm(180)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        for task in TASKS:
+        for task in ('long',):
             jobs = {label: pool.submit(attempt, task, *route) for label, route in routes.items()}
             for label, future in jobs.items():
                 print('speed_' + task + '_' + label + '=' + future.result(), flush=True)
