@@ -42,7 +42,7 @@ jobs:
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^shot_(tool_success|file_valid)=(yes|no)$ || "$line" =~ ^shot_error_(missing|timeout|launch|dependency|permission|approval)=(yes|no)$ || "$line" =~ ^shot_probe=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^shot_(tool_success|file_valid)=(yes|no)$ || "$line" =~ ^shot_result_kind=(mapping|string|other)$ || "$line" =~ ^shot_has_(success|error|stderr|output|exit_code|meta|multimodal|screenshot_path)=(yes|no)$ || "$line" =~ ^shot_error_(missing|timeout|launch|dependency|permission|approval|python|current_tab|harness|empty)=(yes|no)$ || "$line" =~ ^shot_probe=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else

@@ -32,6 +32,9 @@ else:
                     with candidate.open('rb') as stream: valid=stream.read(8)==b'\x89PNG\r\n\x1a\n'
             print('shot_tool_success='+('yes' if success else 'no'),flush=True)
             print('shot_file_valid='+('yes' if valid else 'no'),flush=True)
+            print('shot_result_kind='+('mapping' if isinstance(raw,dict) else 'string' if isinstance(raw,str) else 'other'),flush=True)
+            for key in ('success','error','stderr','output','exit_code','meta','_multimodal','screenshot_path'):
+                print('shot_has_'+key.lstrip('_')+'='+('yes' if key in result else 'no'),flush=True)
             text=str(raw).lower()[:100000]
             for label,needles in {
                 'missing':('not installed','no chromium','not found','missing'),
@@ -40,6 +43,10 @@ else:
                 'dependency':('dependency','shared librar','module not found','modulenotfounderror'),
                 'permission':('permission denied','not permitted','sandbox'),
                 'approval':('approval','blocked','not allowed'),
+                'python':('nameerror','attributeerror','typeerror','valueerror','keyerror','runtimeerror','traceback'),
+                'current_tab':('current tab','no tab','no page','not connected'),
+                'harness':('harness','browser-use','browser_exec'),
+                'empty':('no output','empty','no result'),
             }.items(): print('shot_error_'+label+'='+('yes' if any(n in text for n in needles) else 'no'),flush=True)
             print('shot_probe=complete',flush=True)
         finally:
