@@ -29,14 +29,13 @@ def main():
     from hermes_cli.fallback_config import get_fallback_chain
     from agent.route_binding import resolve_route_entry_client
     if os.environ.get('FALLBACK_READ_LIVE_CONFIG') == '1':
-        import yaml
         config_path = Path(os.environ['MODEL_RELAY_CONFIG_FILE'])
         info = config_path.lstat()
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
                 or info.st_nlink != 1 or config_path.resolve() != config_path or info.st_size > 2_000_000):
             raise ValueError('Unsafe config')
         with os.fdopen(os.open(config_path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as f:
-            config = yaml.safe_load(f.read(2_000_001))
+            config = json.loads(f.read(2_000_001))
     else:
         config = {'fallback_providers': [{'provider': 'custom', 'model': MODEL, 'base_url': ORIGIN, 'api_key': token}]}
     entries = get_fallback_chain(config)

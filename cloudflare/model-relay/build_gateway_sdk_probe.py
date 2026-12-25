@@ -9,7 +9,7 @@ if mode not in ('sdk', 'fallback', 'configured'):
     raise SystemExit(1)
 filename = 'probe_hermes_fallback.py' if mode in ('fallback', 'configured') else 'probe_sdk.py'
 payload = base64.b64encode((Path(__file__).parent / filename).read_bytes()).decode('ascii')
-print('import base64, os, pathlib, re, subprocess, sys, tempfile')
+print('import base64, json, os, pathlib, re, stat, subprocess, sys, tempfile')
 print('payload = ' + repr(payload))
 print('mode = ' + repr(mode))
 print('''
@@ -82,7 +82,23 @@ try:
                         'MODEL_RELAY_SECRET_FILE': str(original_home / '.config/hermes-model-relay/client-secret'),
                         'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_TERMINAL_PROMPT': '0'})
             if mode == 'configured':
-                env.update({'FALLBACK_READ_LIVE_CONFIG': '1', 'MODEL_RELAY_CONFIG_FILE': str(original_home / '.hermes/config.yaml')})
+                import yaml
+                config = original_home / '.hermes/config.yaml'
+                info = config.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077 or
+                        info.st_nlink != 1 or config.resolve() != config or info.st_size > 2000000):
+                    raise ValueError('Unsafe configuration')
+                with os.fdopen(os.open(config, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as stream:
+                    raw_config = yaml.safe_load(stream.read(2000001))
+                if not isinstance(raw_config, dict) or not isinstance(raw_config.get('fallback_providers'), list):
+                    raise ValueError('Missing configured fallback')
+                # Only the fallback list is copied into private tmpfs; no other
+                # production config or user state is passed into the sandbox.
+                isolated = pathlib.Path(name) / 'fallback.json'
+                fd = os.open(isolated, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                    json.dump({'fallback_providers': raw_config['fallback_providers']}, stream)
+                env.update({'FALLBACK_READ_LIVE_CONFIG': '1', 'MODEL_RELAY_CONFIG_FILE': str(isolated)})
             cwd = name
         result = subprocess.run([str(executable), str(path)], cwd=cwd, env=env, timeout=165)
         raise SystemExit(result.returncode)
