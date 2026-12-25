@@ -35,21 +35,21 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          cp deploy/autodeploy/inspect_bridge_service.py "$scratch/bootstrap"
+          python3 deploy/autodeploy/build_bridge_stage.py > "$scratch/bootstrap"
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
-          if ! timeout 400 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 -" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error"; then
-            while IFS= read -r line; do [[ "$line" =~ ^bridge_step=(home_rejected|directories|preflight|install|service|probe|enable)$ || "$line" =~ ^bridge_dir=(config|systemd|user|relay|root)$ || "$line" =~ ^bridge_dir_issue=(not_dir|owner|mode|resolve)$ || "$line" =~ ^bridge_stage=failed$ ]] && echo "::notice::$line"; done < "$scratch/report"
+          if ! timeout 400 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error"; then
+            while IFS= read -r line; do [[ "$line" =~ ^bridge_step=(home_rejected|directories|preflight|install|service|probe|enable)$ || "$line" =~ ^bridge_dir=(config|systemd|user|relay|root)$ || "$line" =~ ^bridge_dir_issue=(not_dir|owner|mode|resolve)$ || "$line" =~ ^bridge_cleanup=timeout$ || "$line" =~ ^bridge_result_compressed_(json|long|tool)=(pass|fail|error|bad_type|wire_too_large|http(400|401|403|413|429|500|502|503|504|other))(_ms[0-9]+)?$ || "$line" =~ ^bridge_stage=failed$ ]] && echo "::notice::$line"; done < "$scratch/report"
             echo '::error::Bridge stage failed; other details suppressed.'; exit 1
           fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^service_(loadstate|activestate|substate|unitfilestate)=(loaded|not-found|inactive|active|failed|activating|deactivating|running|dead|stop-sigterm|stop-sigkill|enabled|disabled|static|other|error)$ || "$line" =~ ^service_port=(open|closed)$ ]]; then
+            if [[ "$line" =~ ^bridge_compressed_(json|long|tool)=pass_ms[0-9]+$ || "$line" =~ ^bridge_stage=(enabled|failed)$ || "$line" =~ ^bridge_result_compressed_(json|long|tool)=(pass|fail|error|bad_type|wire_too_large|http(400|401|403|413|429|500|502|503|504|other))(_ms[0-9]+)?$ || "$line" =~ ^bridge_step=(directories|preflight|install|service|probe|enable)$ || "$line" =~ ^bridge_dir=(config|systemd|user|relay|root)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 5 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          [[ "$count" == 18 ]] || { echo '::error::Incomplete report.'; exit 1; }
           printf '::notice title=Local bridge stage::%s\n' "$report"

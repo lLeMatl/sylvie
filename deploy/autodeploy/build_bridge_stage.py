@@ -101,6 +101,9 @@ try:
     result = subprocess.run(['/usr/bin/python3', '-'], input=base64.b64decode(payload['probe']), env=p_env,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
     lines = result.stdout.decode('ascii').splitlines()
+    for line in lines:
+        if re.fullmatch(r'compressed_(json|long|tool)=(pass|fail|error|bad_type|wire_too_large|http(?:400|401|403|413|429|500|502|503|504|other))(?:_ms[0-9]+)?', line):
+            print('bridge_result_' + line, flush=True)
     if result.returncode or len(lines) != 4 or lines[-1] != 'compressed_probe=complete':
         raise ValueError('Incomplete bridge probe')
     for task, line in zip(('json', 'long', 'tool'), lines[:3]):
@@ -114,8 +117,11 @@ try:
     print('bridge_stage=enabled', flush=True)
 except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
     if started:
-        systemctl('stop', unit.name, check=False)
-        systemctl('disable', unit.name, check=False)
+        try:
+            systemctl('stop', unit.name, check=False)
+            systemctl('disable', unit.name, check=False)
+        except subprocess.SubprocessError:
+            print('bridge_cleanup=timeout', flush=True)
     if created_unit:
         try:
             unit.unlink()
