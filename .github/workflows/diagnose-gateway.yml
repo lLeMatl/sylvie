@@ -1,4 +1,4 @@
-name: Diagnose active user gateway
+name: Inspect VPS for AOP
 
 on:
   workflow_dispatch:
@@ -11,12 +11,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  diagnose:
+  inspect:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Read fixed diagnostic counts without journal contents
+      - name: Read-only project-name and runtime inspection
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -28,31 +28,68 @@ jobs:
           [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
           [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/gateway-diagnostic.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/aop-inspection.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_reported_screenshot.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Read-only screenshot diagnostic failed; details suppressed.'; exit 1
+          if ! timeout 120 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'if sudo -n true 2>/dev/null; then printf "privilege_mode=passwordless_sudo\n"; sudo -n python3 -; else printf "privilege_mode=direct_user\n"; python3 -; fi' < deploy/autodeploy/inspect_aop.py > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::Read-only AOP inspection failed; SSH details and VPS output were suppressed.'
+            exit 1
           fi
-          printf '::notice title=Screenshot diagnostic fields::'; sed -E 's/^(media_allow_dirs|shot_age_seconds|reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=[0-9]+$/\1=<int>/' "$scratch/report" | paste -sd, -
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 - fields' < deploy/autodeploy/diagnose_reported_screenshot.py > "$scratch/types" 2> "$scratch/error"; then
-            echo '::error::Read-only screenshot field check failed; details suppressed.'; exit 1
-          fi
-          printf '::notice title=Reported screenshot type check::'; sed -E 's/^(reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=[0-9]+$/\1=<int>/' "$scratch/types" | paste -sd, -
-          report=''
-          while IFS= read -r line; do
-            line=${line//$'\r'/}
-              if ! [[ "$line" =~ ^(media_strict|media_trust_recent_files|approval_mode|shot_exists|shot_resolved|shot_png|reported_path_in_last_day|journal_available)=(yes|no|on|off|default|expected|different|invalid|other|manual|smart|yolo)$ || "$line" =~ ^(media_allow_dirs|shot_age_seconds|reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=([0-9]+|none)$ ]]; then
-              printf '::notice title=Rejected diagnostic key::%s\n' "${line%%=*}"
-            fi
-            if [[ "$line" =~ ^(media_strict|media_trust_recent_files|approval_mode|shot_exists|shot_resolved|shot_png|reported_path_in_last_day|journal_available)=(yes|no|on|off|default|expected|different|invalid|other|manual|smart|yolo)$ || "$line" =~ ^(media_allow_dirs|shot_age_seconds|reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=([0-9]+|none)$ ]]; then
-              report+="${line},"
-            else
-              echo '::error::Unexpected diagnostic output was suppressed.'; exit 1
-            fi
-          done < "$scratch/report"
-          [[ -n "$report" ]] || { echo '::error::Empty diagnostic report.'; exit 1; }
-          printf '::notice title=Reported screenshot diagnostics (no content or network send)::%s\n' "$report"
+          python3 - "$scratch/report" <<'PY'
+          import re
+          import sys
+
+          required = {
+              "diagnostic_ok", "privilege_mode", "login_user", "effective_user", "effective_uid",
+              "effective_root", "login_home_readable", "root_home_readable", "filesystem_root_readable",
+              "project_aop_found", "aop_exact_directory_found", "aop_name_match_count",
+              "aop_git_remote_match_count", "aop_systemd_match_count", "aop_process_match_count",
+              "aop_container_match_count", "aop_systemd_check", "aop_container_check",
+              "search_complete", "entries_scanned", "git_repositories_scanned", "permission_denied_roots",
+          }
+          booleans = {
+              "effective_root", "login_home_readable", "root_home_readable", "filesystem_root_readable",
+              "project_aop_found", "aop_exact_directory_found", "search_complete",
+          }
+          integers = {
+              "effective_uid", "aop_name_match_count", "aop_git_remote_match_count",
+              "aop_systemd_match_count", "aop_process_match_count", "aop_container_match_count",
+              "entries_scanned", "git_repositories_scanned", "permission_denied_roots",
+          }
+          users = {"login_user", "effective_user"}
+          states = {"diagnostic_ok": {"yes"}, "privilege_mode": {"passwordless_sudo", "direct_user"},
+                    "aop_systemd_check": {"available", "unavailable"},
+                    "aop_container_check": {"available", "unavailable"}}
+          detail = re.compile(r"aop_(path|git_repo|git_remote|service|process|container)_[1-9][0-9]*(_kind)?\Z")
+          safe_value = re.compile(r"[A-Za-z0-9_./@:+%=-]{0,500}\Z")
+          seen = set()
+          for raw in open(sys.argv[1], encoding="utf-8"):
+              line = raw.rstrip("\r\n")
+              key, separator, value = line.partition("=")
+              if not separator or not re.fullmatch(r"[a-z0-9_]{1,64}", key):
+                  raise SystemExit("invalid diagnostic line")
+              seen.add(key)
+              if key in booleans:
+                  valid = value in {"yes", "no"}
+              elif key in integers:
+                  valid = re.fullmatch(r"[0-9]{1,12}", value) is not None
+              elif key in users:
+                  valid = re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", value) is not None
+              elif key in states:
+                  valid = value in states[key]
+              elif detail.fullmatch(key):
+                  if key.endswith("_kind"):
+                      valid = value in {"directory", "file"}
+                  else:
+                      valid = safe_value.fullmatch(value) is not None
+              else:
+                  valid = False
+              if not valid:
+                  raise SystemExit("unexpected diagnostic value")
+          if not required.issubset(seen):
+              raise SystemExit("incomplete diagnostic report")
+          PY
+          printf '::notice title=AOP read-only inspection::%s\n' "$(paste -sd, "$scratch/report")"
