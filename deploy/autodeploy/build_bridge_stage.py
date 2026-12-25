@@ -43,9 +43,9 @@ created_unit = False
 started = False
 try:
     print('bridge_step=directories', flush=True)
-    for path in (home / '.local', home / '.local/share', home / '.config', home / '.config/systemd', unit.parent):
-        directory(path)
-    directory(root, private=True)
+    for label, path in (('local', home / '.local'), ('share', home / '.local/share'), ('config', home / '.config'), ('systemd', home / '.config/systemd'), ('user', unit.parent), ('root', root)):
+        print('bridge_dir=' + label, flush=True)
+        directory(path, private=(label == 'root'))
     print('bridge_step=preflight', flush=True)
     if unit.exists() or unit.is_symlink() or unit.with_name(unit.name + '.d').exists():
         raise ValueError('Existing service')
