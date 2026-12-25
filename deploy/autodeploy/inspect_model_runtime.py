@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -52,7 +53,21 @@ def main():
     emit('runtime_key_reference', 'yes' if isinstance(key, str) and re.fullmatch(r'\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)', key) else 'no')
     emit('runtime_provider', str(model.get('provider')) if model.get('provider') in ('custom', 'auto', 'openai') else 'other')
     emit('runtime_model_keys', str(len(model)))
-    emit('runtime_fallback', 'present' if any(k in cfg for k in ('fallback', 'fallbacks', 'fallback_models')) else 'absent')
+    chain = cfg.get('fallback_providers')
+    fallback = 'absent' if chain is None else 'present'
+    if isinstance(chain, list) and len(chain) == 1 and isinstance(chain[0], dict):
+        entry = chain[0]
+        token_path = home / '.config/hermes-model-relay/client-secret'
+        token_info = token_path.lstat()
+        if (stat.S_ISREG(token_info.st_mode) and token_info.st_uid == os.getuid() and token_info.st_nlink == 1
+                and token_info.st_size == 64 and not token_info.st_mode & 0o077 and token_path.resolve() == token_path):
+            with os.fdopen(os.open(token_path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as secret_file:
+                token = secret_file.read(65).decode('ascii')
+            if (entry.get('provider') == 'custom' and entry.get('model') == 'infercom/gpt-oss-120b'
+                    and entry.get('base_url', '').rstrip('/') == 'https://hermes-model-relay.altiora-ir.workers.dev/v1'
+                    and re.fullmatch(r'[a-f0-9]{64}', token) and entry.get('api_key') == token):
+                fallback = 'correct'
+    emit('runtime_fallback', fallback)
     emit('runtime_streaming', 'on' if isinstance(cfg.get('streaming'), dict) and cfg['streaming'].get('enabled') is True else 'other')
     print('runtime_inspection=complete', flush=True)
 
