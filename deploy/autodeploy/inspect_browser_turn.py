@@ -27,7 +27,9 @@ try:
         names={'browser_exec':0,'browser':0,'terminal':0,'computer':0,'other':0}
         flags={'shot_requested':False,'shot_path':False,'shot_error':False,'tool_error':False,'lightpanda':False,'send_media':False,
                'call_shot':False,'err_harness_missing':False,'err_binary_missing':False,'err_launch':False,
-               'err_timeout':False,'err_cdp':False,'err_permission':False,'err_python':False,'err_image':False}
+               'err_timeout':False,'err_cdp':False,'err_permission':False,'err_python':False,'err_image':False,
+               'browser_call_shot':False,'browser_call_print':False,'browser_call_local':False,
+               'browser_call_tab':False,'terminal_call_shot':False,'browser_result_realprofile':False}
         replies=[]
         browser_results=[]
         browser_raw=[]
@@ -44,6 +46,24 @@ try:
                         try: parsed=ast.literal_eval(str(content or '')[:500000])
                         except (ValueError,TypeError,SyntaxError,RecursionError,MemoryError): parsed=None
                     browser_results.append(parsed if isinstance(parsed,dict) else {})
+            if role=='assistant' and calls:
+                try: entries=json.loads(calls)
+                except (ValueError,TypeError): entries=[]
+                for entry in entries if isinstance(entries,list) else []:
+                    function=entry.get('function',{}) if isinstance(entry,dict) else {}
+                    fn=str(function.get('name','')).lower() if isinstance(function,dict) else ''
+                    args=function.get('arguments','') if isinstance(function,dict) else ''
+                    try: args=json.loads(args) if isinstance(args,str) else args
+                    except (ValueError,TypeError): args={}
+                    args=args if isinstance(args,dict) else {}
+                    body=str(args.get('code') or args.get('command') or '')[:100000]
+                    if fn=='browser_exec':
+                        flags['browser_call_shot'] |= bool(re.search(r'capture_screenshot|captureScreenshot',body,re.I))
+                        flags['browser_call_print'] |= bool(re.search(r'\bprint\s*\(',body))
+                        flags['browser_call_local'] |= args.get('local') is True
+                        flags['browser_call_tab'] |= bool(re.search(r'new_tab|goto_url',body,re.I))
+                    if 'terminal' in fn:
+                        flags['terminal_call_shot'] |= bool(re.search(r'screenshot|captureScreenshot',body,re.I))
             if role in ('tool','assistant'):
                 calltext=str(calls or '')[:500000]
                 flags['call_shot'] |= bool(re.search(r'capture_screenshot|Page\.captureScreenshot|screenshot',calltext,re.I))
@@ -67,6 +87,7 @@ try:
                 flags['lightpanda'] |= bool(re.search(r'lightpanda',text,re.I))
                 flags['send_media'] |= bool(re.search(r'MEDIA:[^\s]+',text))
         text = ' '.join(browser_raw)
+        flags['browser_result_realprofile'] = bool(re.search(r'local=true.{0,80}browser\.use_real_profile',text,re.I|re.S))
         print('browser_result_empty='+('yes' if not text.strip() else 'no'))
         for key, pattern in {'not_found':r'not found|no such file|does not exist', 'capture':r'capture|screenshot',
                              'sandbox':r'sandbox', 'display':r'display|x11|wayland', 'browser':r'chrom(?:e|ium)|browser',
