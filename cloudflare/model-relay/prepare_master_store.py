@@ -122,7 +122,9 @@ def write_config(store, source, destination):
             'compatibility_date = "2026-12-01"\nworkers_dev = true\nkeep_vars = true\n'
             '[observability]\nenabled = false\n'
             '[[secrets_store_secrets]]\nbinding = "MASTER_ENV"\n'
-            'store_id = ' + json.dumps(ident(store)) + '\nsecret_name = "HERMES_MASTER_ENV"\n')
+            'store_id = ' + json.dumps(ident(store)) + '\nsecret_name = "HERMES_MASTER_ENV"\n'
+            '[[durable_objects.bindings]]\nname = "UPLOADS"\nclass_name = "HermesUploadSession"\n'
+            '[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["HermesUploadSession"]\n')
     fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'w', encoding='utf-8') as output:
         output.write(data)

@@ -1,5 +1,7 @@
 // Authenticated, fixed-destination OpenAI-compatible proxy. No request or
 // response contents, credentials, or upstream error bodies are logged.
+import { HermesUploadSession, CHUNK_SIZE, MAX_CHUNKS } from './upload_session.js';
+export { HermesUploadSession };
 const MAX_BODY = 2_000_000;
 const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const routes = {
@@ -91,7 +93,7 @@ async function authorized(header, secret) {
   return difference === 0;
 }
 
-async function readLimited(stream) {
+async function readLimited(stream, limit = MAX_BODY) {
   if (!stream) return null;
   const reader = stream.getReader();
   const chunks = [];
@@ -101,7 +103,7 @@ async function readLimited(stream) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > MAX_BODY) { await reader.cancel(); return null; }
+      if (size > limit) { await reader.cancel(); return null; }
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }
@@ -116,6 +118,29 @@ export async function handle(request, env, upstreamFetch = fetch) {
   if (url.pathname === '/health' && !url.search && request.method === 'GET') return json(200, { ok: true });
   if (!await authorized(request.headers.get('authorization'), env.MODEL_RELAY_SECRET)) return fail(401, 'Unauthorized');
   if (url.search) return fail(404, 'Not found');
+  // Only authenticated callers can address an upload. A random per-request id
+  // keeps simultaneous clients isolated; each DO expires without storage.
+  const upload = url.pathname.match(/^\/v1\/uploads\/([a-f0-9]{32})\/(chunk\/(0|[1-9][0-9]?)|commit)$/);
+  if (upload) {
+    if (request.method !== 'POST') return fail(405, 'Method not allowed');
+    if (!env.UPLOADS) return fail(503, 'Upload service unavailable');
+    const target = env.UPLOADS.get(env.UPLOADS.idFromName(upload[1]));
+    if (upload[2].startsWith('chunk/')) {
+      if (Number(upload[3]) >= MAX_CHUNKS) return fail(400, 'Invalid chunk');
+      const bytes = await readLimited(request.body, CHUNK_SIZE);
+      if (!bytes) return fail(413, 'Invalid chunk');
+      return target.fetch(new Request('https://upload.internal/' + upload[2], { method: 'POST', body: bytes }));
+    }
+    const commit = await readLimited(request.body, 256);
+    if (!commit) return fail(400, 'Invalid commit');
+    const assembled = await target.fetch(new Request('https://upload.internal/commit', { method: 'POST', body: commit }));
+    if (!assembled.ok) return fail(assembled.status, 'Upload incomplete');
+    const synthetic = new Request('https://relay.internal/v1/chat/completions', {
+      method: 'POST', headers: { 'authorization': request.headers.get('authorization'), 'content-type': 'application/json', 'x-hermes-compression': 'gzip' },
+      body: assembled.body, duplex: 'half',
+    });
+    return handle(synthetic, env, upstreamFetch);
+  }
   let keys;
   try { keys = await providerKeys(env); } catch { return fail(503, 'Provider secrets unavailable'); }
   if (url.pathname === '/v1/models' && request.method === 'GET') {

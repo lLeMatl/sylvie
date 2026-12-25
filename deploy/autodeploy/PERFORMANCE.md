@@ -137,3 +137,22 @@ credentials and must not be published. Real Telegram behavior, session-specific
 model overrides and automatic failover remain unverified until exercised; the
 24 KB compressed limit can route longer/incompressible requests to fallback
 and may cause retries. A model switch alone does not establish answer quality.
+
+## Diagnosis of a real long turn
+
+[Run 51755647524](https://github.com/lLeMatl/sylvie/actions/runs/51755647524)
+identified Ahura as the model recorded for the most recent Telegram turn, with
+no stored per-session model override. In
+[run 51755772356](https://github.com/lLeMatl/sylvie/actions/runs/51755772356),
+journal entries in that turn's time window contained the bridge's compressed
+request limit error and a Kitani-to-Ahura fallback. The journal is shared, so
+the timing is strong evidence but not an end-to-end request trace. This explains
+why the configured faster route did not serve that long turn; neither the cause
+of all slow answers nor answer quality is established.
+
+The chunked-upload implementation in this repository is **not yet deployed or
+verified on the VPS**. It requires a Cloudflare Durable Object binding and
+migration, uses ephemeral bounded in-memory storage for at most 120 seconds,
+and must be validated on the actual network before the bridge is switched.
+Loss/expiry of any part fails the upload rather than silently dropping context;
+requests over the 2 MB raw or approximately 1 MB compressed limits still fail.
