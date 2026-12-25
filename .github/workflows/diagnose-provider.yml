@@ -41,7 +41,7 @@ jobs:
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^timing_turn_found=yes$ || "$line" =~ ^timing_duration_seconds=[0-9]+$ || "$line" =~ ^timing_event_[0-9]+=(assistant_calls|assistant_reply|tool_browser|tool_other):[0-9]+$ || "$line" =~ ^timing_journal_(stale|superseded|retry|fallback|rate429|timeout|kitani|ahura)=[0-9]+(:[0-9]+){7}$ || "$line" =~ ^timing_journal_session_tagged=[0-9]+$ || "$line" =~ ^timing_inspection=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^timing_turn_found=yes$ || "$line" =~ ^timing_duration_seconds=[0-9]+$ || "$line" =~ ^timing_event_[0-9]+=(assistant_calls|assistant_reply|tool_browser|tool_other):[0-9]+$ || "$line" =~ ^timing_journal_(stale|superseded|retry|fallback|rate429|timeout|kitani|ahura)=[0-9]+(:[0-9]+){7}$ || "$line" =~ ^timing_journal_session_tagged=[0-9]+$ || "$line" =~ ^timing_other_type=(send|vision|terminal|other)$ || "$line" =~ ^timing_other_error=(yes|no)$ || "$line" =~ ^timing_stale_[0-9]+=[0-9]+:[0-9]+:(kitani|other)$ || "$line" =~ ^timing_stale_context_variants=[0-9]+$ || "$line" =~ ^timing_retry_[0-9]+=[0-9]+:[0-9]+:[0-9]+$ || "$line" =~ ^timing_fallback_[0-9]+=[0-9]+$ || "$line" =~ ^timing_inspection=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else

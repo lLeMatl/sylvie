@@ -38,6 +38,12 @@ try:
         n+=1
         offset=max(0,round(ts-stamp))
         print(f'timing_event_{n}={kind}:{offset}')
+    other=[(str(name or '').lower(),str(content or '')) for role,name,calls,content,ts in rows if role=='tool' and name!='browser_exec' and ts<=end]
+    if len(other)==1:
+        name,content=other[0]
+        typ='send' if 'send' in name or 'message' in name else 'vision' if 'vision' in name or 'image' in name else 'terminal' if 'terminal' in name or 'shell' in name else 'other'
+        print('timing_other_type='+typ)
+        print('timing_other_error='+('yes' if re.search(r'\berror\b|exception|failed|timeout',content,re.I) else 'no'))
     db.close()
     runtime='/run/user/'+str(os.getuid())
     env=dict(os.environ,XDG_RUNTIME_DIR=runtime,DBUS_SESSION_BUS_ADDRESS='unix:path='+runtime+'/bus')
@@ -48,6 +54,10 @@ try:
               'timeout':r'timed?\s*out|timeout', 'kitani':r'kitani/qwen-27b', 'ahura':r'\bputa\b'}
     counts={k:[0]*8 for k in patterns}
     tagged=0
+    stale_events=[]
+    stale_contexts=set()
+    stream_retries=[]
+    fallback_offsets=[]
     for line in cp.stdout.splitlines():
         try:
             obj=json.loads(line); text=str(obj.get('MESSAGE','')); ts=int(obj['__REALTIME_TIMESTAMP'])/1e6
@@ -55,8 +65,21 @@ try:
         idx=min(7,max(0,int((ts-stamp)//60)))
         for name,pat in patterns.items():
             if re.search(pat,text,re.I): counts[name][idx]+=1
+        if re.search(patterns['stale'],text,re.I):
+            m=re.search(r'Stream stale for ([0-9]+)s \(threshold ([0-9]+)s\).*?model=([^ ]+).*?context=~([0-9,]+)',text,re.I)
+            if m:
+                model='kitani' if m.group(3)=='kitani/qwen-27b' else 'other'
+                stale_contexts.add(m.group(4))
+                stale_events.append((round(ts-stamp),int(m.group(2)),model))
+        m=re.search(r'Stream .{0,30} on attempt ([0-9]+)/([0-9]+) .{0,12} retrying',text,re.I)
+        if m: stream_retries.append((round(ts-stamp),int(m.group(1)),int(m.group(2))))
+        if re.search(r'fallback|falling back',text,re.I): fallback_offsets.append(round(ts-stamp))
         if sid and sid in text: tagged+=1
     for name,items in counts.items(): print('timing_journal_'+name+'='+':'.join(map(str,items)))
+    for i,(offset,threshold,model) in enumerate(stale_events[:12],1): print(f'timing_stale_{i}={offset}:{threshold}:{model}')
+    print('timing_stale_context_variants='+str(len(stale_contexts)))
+    for i,(offset,attempt,total) in enumerate(stream_retries[:12],1): print(f'timing_retry_{i}={offset}:{attempt}:{total}')
+    for i,offset in enumerate(fallback_offsets[:8],1): print(f'timing_fallback_{i}={offset}')
     print('timing_journal_session_tagged='+str(tagged))
     print('timing_inspection=complete')
 except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError):
