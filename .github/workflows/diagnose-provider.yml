@@ -35,20 +35,19 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          for model in kitani35 kitani27; do
-            if ! timeout 320 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "HERMES_TEST_LOCAL_BRIDGE=1 HERMES_TEST_MODEL=$model python3 -" < deploy/autodeploy/probe_compressed_relay.py > "$scratch/report" 2> "$scratch/error"; then
-              echo '::error::Synthetic provider probe failed; details suppressed.'; exit 1
+          python3 cloudflare/model-relay/build_gateway_sdk_probe.py bridge > "$scratch/bootstrap"
+          if ! timeout 220 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::SDK bridge probe failed; details suppressed.'; exit 1
+          fi
+          report=''
+          count=0
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^sdk_runtime=(gateway|mapped_venv)$ || "$line" =~ ^sdk_kitani27=(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):ms[0-9]+$ || "$line" =~ ^sdk_probe=completed$ ]]; then
+              report+="${line},"
+              count=$((count + 1))
+            else
+              echo '::error::Unexpected output suppressed.'; exit 1
             fi
-            report=''
-            count=0
-            while IFS= read -r line; do
-              if [[ "$line" =~ ^compressed_(json|long|tool)=(pass|fail|http(400|401|403|413|429|500|502|503|504|other)|error)_ms[0-9]+$ || "$line" =~ ^compressed_(json|long|tool)=(wire_too_large|bad_type)$ || "$line" =~ ^compressed_probe=(complete|failed)$ ]]; then
-                report+="${line},"
-                count=$((count + 1))
-              else
-                echo '::error::Unexpected output suppressed.'; exit 1
-              fi
-            done < "$scratch/report"
-            [[ "$count" == 4 ]] || { echo '::error::Incomplete report.'; exit 1; }
-            printf '::notice title=Model %s::%s\n' "$model" "$report"
-          done
+          done < "$scratch/report"
+          [[ "$count" == 3 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          printf '::notice title=Gateway SDK bridge probe::%s\n' "$report"
