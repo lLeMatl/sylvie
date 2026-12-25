@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only categories for the user's named screenshot; never print content or IDs."""
 import hashlib
+import ast
 import json
 import os
 from pathlib import Path
@@ -28,7 +29,11 @@ try:
             try:
                 payload=json.loads(row[2])
                 exact=isinstance(payload,dict) and payload.get('success') is True and payload.get('screenshot_path')==str(target)
-            except (TypeError,ValueError): pass
+            except (TypeError,ValueError):
+                try:
+                    payload=ast.literal_eval(str(row[2])[:500000])
+                    exact=isinstance(payload,dict) and payload.get('success') is True and payload.get('screenshot_path')==str(target)
+                except (TypeError,ValueError,SyntaxError,RecursionError,MemoryError): pass
             break
     print('shot_result_exact='+('yes' if exact else 'no'))
     print('shot_latest_browser_match='+('yes' if found and rows and str(target) in str(rows[0][2] or '') else 'no'))
