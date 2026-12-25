@@ -43,7 +43,12 @@ def probe(task, token):
     data = gzip.compress(raw, mtime=0)
     if len(data) > 24000:
         return 'wire_too_large'
-    request = urllib.request.Request(ORIGIN, data=data, headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Hermes-Compression': 'gzip', 'Accept': 'text/event-stream', 'User-Agent': 'Hermes-Model-Relay/1.0'})
+    local = os.environ.get('HERMES_TEST_LOCAL_BRIDGE') == '1'
+    target = 'http://127.0.0.1:18517/v1/chat/completions' if local else ORIGIN
+    headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'text/event-stream', 'User-Agent': 'Hermes-Model-Relay/1.0'}
+    if not local:
+        headers['X-Hermes-Compression'] = 'gzip'
+    request = urllib.request.Request(target, data=raw if local else data, headers=headers)
     start = time.monotonic()
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
