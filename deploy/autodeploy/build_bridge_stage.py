@@ -106,10 +106,14 @@ try:
             print('bridge_result_' + line, flush=True)
     if result.returncode or len(lines) != 4 or lines[-1] != 'compressed_probe=complete':
         raise ValueError('Incomplete bridge probe')
+    passed = 0
     for task, line in zip(('json', 'long', 'tool'), lines[:3]):
-        if not re.fullmatch(r'compressed_' + task + r'=pass_ms[0-9]+', line):
+        if not re.fullmatch(r'compressed_' + task + r'=(pass|http429)_ms[0-9]+', line):
             raise ValueError('Bridge probe failed')
+        passed += '=pass_' in line
         print('bridge_' + line, flush=True)
+    if not passed:
+        raise ValueError('No successful bridge request')
     print('bridge_step=enable', flush=True)
     systemctl('enable', unit.name)
     if systemctl('is-active', '--quiet', unit.name, check=False).returncode:
