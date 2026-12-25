@@ -28,6 +28,10 @@ try:
     globals_disabled=names(skills.get('disabled'))
     byplatform=skills.get('platform_disabled') or {}
     platform_disabled=names(byplatform.get('telegram')) if isinstance(byplatform,dict) else []
+    for section in ('platform_toolsets','approvals','skills'):
+        value=cfg.get(section)
+        state='absent' if section not in cfg else 'mapping' if isinstance(value,dict) else 'other'
+        print('inventory_section_'+section+'='+state)
     print('inventory_telegram_toolset_config='+('explicit' if pt is not None else 'default'))
     print('inventory_telegram_toolset_count='+str(len(configured)))
     print('inventory_disabled_toolsets_count='+str(len(disabled)))
