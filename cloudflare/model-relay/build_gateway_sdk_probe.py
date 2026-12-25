@@ -5,9 +5,9 @@ from pathlib import Path
 import sys
 
 mode = sys.argv[1] if len(sys.argv) == 2 else 'sdk'
-if mode not in ('sdk', 'fallback', 'configured'):
+if mode not in ('sdk', 'fallback', 'configured', 'bridge'):
     raise SystemExit(1)
-filename = 'probe_hermes_fallback.py' if mode in ('fallback', 'configured') else 'probe_sdk.py'
+filename = 'probe_hermes_fallback.py' if mode in ('fallback', 'configured') else 'probe_bridge_sdk.py' if mode == 'bridge' else 'probe_sdk.py'
 payload = base64.b64encode((Path(__file__).parent / filename).read_bytes()).decode('ascii')
 print('import base64, json, os, pathlib, re, stat, subprocess, sys, tempfile')
 print('payload = ' + repr(payload))

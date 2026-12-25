@@ -98,3 +98,29 @@ recovery path but does not establish a latency or answer-quality improvement:
 the primary is unchanged, timeout/retry policy is unchanged, and the prior long
 outlier remains unresolved. Other configured providers have mixed synthetic
 results and are not automatic fallbacks.
+
+## Compressed route preparation
+
+The VPS disconnected on unauthenticated 50 KB uploads to the model Worker while
+a GitHub runner reached the same endpoint. Smaller TCP MSS and chunked request
+writes did not fix the measured path. An additive Worker gzip protocol was
+merged in PR #34 and deployed with existing bindings preserved. Synthetic
+compressed short, long and tool requests from the VPS passed in
+[run 51751628834](https://github.com/lLeMatl/sylvie/actions/runs/51751628834).
+A loopback bridge was started as `hermes-model-compression.service` without
+stopping the gateway in [run 51753304811](https://github.com/lLeMatl/sylvie/actions/runs/51753304811).
+Its compressed wire limit is 24 KB; it does not truncate and cannot guarantee
+large incompressible requests will fit. Infercom intermittently returned HTTP
+429 in that run, so it was not selected as the primary.
+
+The Kitani `kitani/qwen-27b` route passed short and long Persian JSON, a tool
+call, and a tool-result follow-up via the bridge using the gateway-mapped SDK
+([run 51753608892](https://github.com/lLeMatl/sylvie/actions/runs/51753608892)).
+The prospective primary and Ahura fallback each passed a synthetic request via
+Hermes' route resolver in [run 51754061367](https://github.com/lLeMatl/sylvie/actions/runs/51754061367),
+without changing the gateway configuration. These small tests do not establish
+general answer quality, actual end-to-end Telegram latency, or automatic
+failover. `configure_fast_route.py` requires the expected old route and stores
+private pre/post images before installing the new route; it does not restart the
+gateway or touch history. Its recovery cannot eliminate races with unrelated
+config writers. Keep the private transaction images confidential.
