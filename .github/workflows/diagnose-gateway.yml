@@ -1,7 +1,12 @@
-name: Inventory Hermes footprint
+name: Remove Hermes deployment (destructive)
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type REMOVE-HERMES to confirm'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -11,27 +16,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  inventory:
+  teardown:
+    if: ${{ inputs.confirm == 'REMOVE-HERMES' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Read-only Cloudflare Worker names
+      - name: Delete Hermes Cloudflare Workers
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         shell: bash
         run: |
           set -uo pipefail
-          [[ -n "$CF_TOKEN" && -n "$CF_ACCOUNT" ]] || { echo '::error::Cloudflare secrets are unavailable.'; exit 1; }
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/cf-inventory.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/teardown-cf.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
-          body=$(curl -sS --max-time 30 -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts" 2>/dev/null) || body=""
-          printf '%s' "$body" > "$scratch/cf.json"
-          python3 deploy/autodeploy/inventory_cloudflare.py "$scratch/cf.json" > "$scratch/report"
-          python3 deploy/autodeploy/annotate_report.py "$scratch/report" "Cloudflare Worker inventory"
-      - name: Read-only Hermes VPS inventory
+          python3 deploy/autodeploy/teardown_cloudflare.py > "$scratch/report" 2>/dev/null
+          python3 deploy/autodeploy/annotate_report.py "$scratch/report" "Cloudflare teardown"
+      - name: Remove Hermes from the VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -43,17 +46,17 @@ jobs:
           [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
           [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/hermes-inventory.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/teardown-vps.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           if ! bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts" 2>/dev/null; then
-            echo '::error::Host-key preparation failed; details suppressed.'
+            echo '::error::Host-key preparation failed; nothing was changed on the VPS.'
             exit 1
           fi
-          if ! timeout 120 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'if sudo -n true 2>/dev/null; then sudo -n python3 -; else python3 -; fi' < deploy/autodeploy/inventory_hermes.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Hermes inventory failed; SSH details and VPS output were suppressed.'
+          if ! timeout 300 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'sudo -n python3 -' < deploy/autodeploy/teardown_hermes_vps.py > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::VPS teardown failed; SSH details and VPS output were suppressed.'
             exit 1
           fi
-          python3 deploy/autodeploy/annotate_report.py "$scratch/report" "Hermes VPS inventory"
+          python3 deploy/autodeploy/annotate_report.py "$scratch/report" "VPS teardown"
