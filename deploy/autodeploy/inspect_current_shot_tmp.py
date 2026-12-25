@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only categories for the user's named screenshot; never print content or IDs."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -27,6 +28,24 @@ try:
         print('shot_later_user='+('yes' if later else 'no'))
     else:
         print('shot_later_user=unknown')
+    route='unknown'
+    if found:
+        try:
+            entries=json.loads((home/'.hermes/sessions/sessions.json').read_text())
+            candidates=[v for v in entries.values() if isinstance(v,dict) and v.get('session_id') == sid]
+            envtext=(home/'.hermes/.env').read_text()
+            def value(key):
+                rows=re.findall(r'^\s*(?:export\s+)?'+key+r'\s*=\s*(.*?)\s*$',envtext,re.M)
+                return [r.strip().strip('\"\'') for r in rows]
+            allowed=value('TELEGRAM_ALLOWED_USERS'); channel=value('TELEGRAM_HOME_CHANNEL')
+            ids=[p.strip() for p in allowed[0].split(',') if p.strip()] if len(allowed)==1 else []
+            selected=channel[0] if len(channel)==1 and channel[0] in ids else ids[0] if not channel and len(set(ids))==1 else ''
+            origins=[v.get('origin') for v in candidates if isinstance(v.get('origin'),dict)]
+            if len(origins)==1 and re.fullmatch(r'[1-9][0-9]{0,19}',selected):
+                o=origins[0]
+                route='yes' if str(o.get('chat_id') or '')==selected and str(o.get('chat_type') or '')=='dm' and not o.get('thread_id') else 'no'
+        except (OSError,ValueError,TypeError): pass
+    print('shot_private_route_match='+route)
     db.close()
     exists=target.is_file() and not target.is_symlink()
     print('shot_exists='+('yes' if exists else 'no'))
