@@ -262,3 +262,41 @@ implicitly attached, while an explicit `MEDIA:` directive is extracted and a
 separate image-generation producer is auto-attached. It does not test actual
 Telegram upload. Automatically appending every browser screenshot would risk
 sending private intermediate page contents; no such behavior was enabled.
+
+## Capability selection and Cloudflare vision probe
+
+An isolated preflight passed without changing the configuration in
+[run 51769132021](https://github.com/lLeMatl/sylvie/actions/runs/51769132021).
+The reviewed Telegram toolset selection and manual-approval policy were then
+installed transactionally without a gateway restart in
+[run 51769230414](https://github.com/lLeMatl/sylvie/actions/runs/51769230414).
+The private preimage is under
+`~/.config/hermes-model-relay/switches/51769230414/transaction` and contains
+credentials. A separate mapped-runtime resolver check passed in
+[run 51769320515](https://github.com/lLeMatl/sylvie/actions/runs/51769320515).
+These checks do **not** establish that the running gateway reloaded the config,
+or that external credentials and services work. The renderer declines to
+replace existing tool restrictions or approval configuration. Its sensitive
+operations are set to ask, and unattended, cron and single-query approval modes
+to deny; the approval implementation can cache an identical invocation within
+a session. Existing skill compatibility checks are not bypassed: 38 of 43
+bundled skills were visible and enabled in the inspected environment.
+
+The user confirmed the Cloudflare Workers account is on Free; a separate API
+subscription check was inconclusive. A synthetic red image, not a user image,
+was submitted to Cloudflare Workers AI in
+[run 51769586694](https://github.com/lLeMatl/sylvie/actions/runs/51769586694)
+and returned HTTP 403, code 5016. Cloudflare's
+[error reference](https://developers.cloudflare.com/workers-ai/platform/errors/)
+identifies this as the Llama 3.2 model agreement not being accepted. The test
+therefore did not establish inference, image-schema compatibility, or a fix for
+the existing vision provider's unrelated HTTP 422. No terms were accepted, no
+Worker AI binding was added, and no user image was transmitted to this model.
+The [Workers AI pricing documentation](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+lists a daily free allowance; paid-plan overage and model-specific restrictions
+must be checked independently before any future deployment. Cloudflare's
+[Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+and [Browser Rendering limits](https://developers.cloudflare.com/browser-run/limits/)
+also constrain offloading. Preserve existing Worker bindings and test actual
+privacy, access, quota, image input and end-to-end delivery before routing real
+screenshots through a cloud vision service.
