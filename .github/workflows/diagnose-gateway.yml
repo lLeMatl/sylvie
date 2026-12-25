@@ -33,7 +33,10 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
-          bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
+          if ! bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts" 2>/dev/null; then
+            echo '::error::Host-key preparation failed; details suppressed.'
+            exit 1
+          fi
           if ! timeout 120 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'if sudo -n true 2>/dev/null; then sudo -n python3 -; else python3 -; fi' < deploy/autodeploy/describe_aop.py > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Read-only AOP description failed; SSH details and VPS output were suppressed.'
             exit 1
@@ -42,15 +45,35 @@ jobs:
           import re
           import sys
 
-          # Fail closed if any secret-like value slipped past redaction.
-          leak = re.compile(
-              r"(?i)(password|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret"
-              r"|credential)\s*[=:]\s*[^\s=\"'<>#]{3,}|"
-              r"(?i)[a-z]+://[^\s:/@]+:[^\s@/]+@|"
-              r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+          # Second, independent pass: withhold any line that still looks like a secret.
+          suspicious = re.compile(
+              r"(?i)(secret|pass(word|wd)?|token|api[_-]?key|private[_-]?key|credential|bearer|dsn)"
+              r"[A-Za-z0-9_.\-]*[\"']?\s*[=:]\s*[\"']?[^\s\"'<>,;)#]{3,}"
+              r"|[a-z][a-z0-9+.\-]*://[^\s:/@]+:[^\s@/]+@|-----BEGIN [A-Z0-9 ]*PRIVATE KEY"
           )
-          for raw in open(sys.argv[1], encoding="utf-8"):
-              if leak.search(raw):
-                  raise SystemExit("leak: possible secret in redacted report")
+          lines = []
+          withheld = 0
+          for raw in open(sys.argv[1], encoding="utf-8", errors="replace"):
+              line = raw.rstrip("\r\n")
+              if suspicious.search(line) and "<redacted" not in line:
+                  line = "<line withheld: possible secret>"
+                  withheld += 1
+              lines.append(line)
+          lines.append(f"withheld_lines={withheld}")
+          # Emit as notices in bounded chunks; annotations keep the output visible in the run.
+          chunk, size, index = [], 0, 0
+          def emit(parts, number):
+              body = "\n".join(parts).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::notice title=AOP description {number}::{body}")
+          for line in lines:
+              if size + len(line) > 3000 and chunk:
+                  index += 1
+                  emit(chunk, index)
+                  chunk, size = [], 0
+              chunk.append(line)
+              size += len(line) + 1
+          if chunk:
+              index += 1
+              emit(chunk, index)
+          print(f"chunks={index}")
           PY
-          cat "$scratch/report"
