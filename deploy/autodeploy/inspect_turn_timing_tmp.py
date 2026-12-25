@@ -52,6 +52,15 @@ try:
             'analysis_failure':r'error analyzing image|could not be analyzed', 'success_false':r"success.{0,3}:\s*(?:false|False)",
             'source_failed':r"source_unavailable.{0,3}:\s*(?:true|True)"}
         for key,pat in vision_patterns.items(): print('timing_vision_'+key+'='+('yes' if re.search(pat,content,re.I) else 'no'))
+        for code in (400,401,402,403,404,408,413,422,429):
+            print(f'timing_vision_status_{code}='+('yes' if re.search(r'\b'+str(code)+r'\b',content) else 'no'))
+        for key,pat in {'no_provider':r'no.{0,40}provider', 'not_configured':r'not configured',
+                        'no_client':r'no.{0,40}client', 'invalid_model':r'model.{0,60}(not found|unknown|invalid)',
+                        'model_not_vision':r'not.{0,30}vision|vision.{0,30}not.{0,30}model',
+                        'source_denied':r'denied|not allowed|blocked|forbidden',
+                        'image_rejected':r'image.{0,40}(invalid|rejected|unsupported)',
+                        'provider_not_found':r'provider.{0,80}not found|unknown.{0,30}provider'}.items():
+            print('timing_vision_detail_'+key+'='+('yes' if re.search(pat,content,re.I) else 'no'))
         shot_matches=[re.search(r'''[\"']screenshot_path[\"']\s*:\s*[\"']([^\"'\r\n]{1,4096})[\"']''',str(r[3] or '')) for r in browser]
         paths=[m.group(1) for m in shot_matches if m]
         calls_blob=' '.join(str(r[2] or '') for r in rows if r[0]=='assistant' and r[2])
