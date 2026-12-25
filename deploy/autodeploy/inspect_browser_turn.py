@@ -24,7 +24,9 @@ try:
         print('browser_turn_after_switch='+('yes' if stamp >= switched else 'no'))
         rows=db.execute("SELECT role,tool_name,tool_calls,content,timestamp FROM messages WHERE session_id=? AND timestamp>=? ORDER BY timestamp,id LIMIT 500", (sid,stamp)).fetchall()
         names={'browser_exec':0,'browser':0,'terminal':0,'computer':0,'other':0}
-        flags={'shot_requested':False,'shot_path':False,'shot_error':False,'tool_error':False,'lightpanda':False,'send_media':False}
+        flags={'shot_requested':False,'shot_path':False,'shot_error':False,'tool_error':False,'lightpanda':False,'send_media':False,
+               'call_shot':False,'err_harness_missing':False,'err_binary_missing':False,'err_launch':False,
+               'err_timeout':False,'err_cdp':False,'err_permission':False,'err_python':False,'err_image':False}
         replies=[]
         for role,name,calls,content,ts in rows:
             if role=='assistant' and not calls: replies.append(ts)
@@ -33,6 +35,20 @@ try:
                 key = 'browser_exec' if n=='browser_exec' else 'browser' if n.startswith('browser') else 'terminal' if 'terminal' in n else 'computer' if 'computer' in n else 'other'
                 names[key]+=1
             if role in ('tool','assistant'):
+                calltext=str(calls or '')[:500000]
+                flags['call_shot'] |= bool(re.search(r'capture_screenshot|Page\.captureScreenshot|screenshot',calltext,re.I))
+                if role == 'tool':
+                    output = str(content or '')[:500000]
+                    for key, pattern in {
+                        'err_harness_missing':r'browser-harness is missing|browser.use CLI is not installed|No module named .?browser_harness',
+                        'err_binary_missing':r'executable doesn.t exist|(?:chromium|chrome|browser).{0,80}(?:not installed|not found|no such file)',
+                        'err_launch':r'failed to launch|launch.*(?:failed|error)|browser.*failed to start',
+                        'err_timeout':r'timed?\s*out|timeout',
+                        'err_cdp':r'CDP.{0,80}(?:error|failed|refused)|connection refused|unable to connect',
+                        'err_permission':r'permission denied|not permitted',
+                        'err_python':r'NameError|ImportError|ModuleNotFoundError|Traceback|SyntaxError',
+                        'err_image':r'screenshot.{0,80}(?:failed|error|not supported)|captureScreenshot.{0,80}(?:failed|error|not supported)',
+                    }.items(): flags[key] |= bool(re.search(pattern, output, re.I|re.S))
                 text=' '.join(str(x or '')[:500000] for x in (calls, content))
                 flags['shot_requested'] |= bool(re.search(r'capture_screenshot|Page\.captureScreenshot|screenshot',text,re.I))
                 flags['shot_path'] |= bool(re.search(r'screenshot_path|MEDIA:[^\s]+\.(?:png|jpe?g|webp)',text,re.I))
@@ -56,6 +72,9 @@ try:
         val=str(val).lower() if val is not None else 'unset'
         if val not in ('unset','chromium','chrome','lightpanda','local','auto','browser-use','browser_use','playwright','cloud'): val='other'
         print('browser_config_'+field+'='+val)
+    cache=home/'.cache/ms-playwright'
+    installed=cache.is_dir() and any(cache.glob('chromium-*/chrome-linux/chrome')) or cache.is_dir() and any(cache.glob('chromium-*/chrome-linux64/chrome'))
+    print('browser_playwright_chromium='+('yes' if installed else 'no'))
     for binary in ('chromium','chromium-browser','google-chrome','lightpanda','Xvfb'):
         print('browser_binary_'+binary.replace('-','_').lower()+'='+('yes' if shutil.which(binary) else 'no'))
     ps=subprocess.run(['ps','-eo','comm='],capture_output=True,text=True,timeout=8,check=True).stdout.splitlines()
