@@ -79,6 +79,8 @@ class MasterStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bound.existing_store({'result': {'bindings': [client, master, {**upload, 'class_name': 'Other'}]}})
         with self.assertRaises(ValueError):
+            bound.existing_store({'result': {'bindings': [client, master, {'name': 'UPLOADS', 'type': 'secret_text'}]}})
+        with self.assertRaises(ValueError):
             bound.existing_store({'result': {'bindings': [client, master, {'name': 'DB', 'type': 'd1'}]}})
 
     def test_temporary_wrangler_config_is_private_and_preserves_bindings(self):

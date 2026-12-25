@@ -150,9 +150,23 @@ the timing is strong evidence but not an end-to-end request trace. This explains
 why the configured faster route did not serve that long turn; neither the cause
 of all slow answers nor answer quality is established.
 
-The chunked-upload implementation in this repository is **not yet deployed or
-verified on the VPS**. It requires a Cloudflare Durable Object binding and
-migration, uses ephemeral bounded in-memory storage for at most 120 seconds,
-and must be validated on the actual network before the bridge is switched.
-Loss/expiry of any part fails the upload rather than silently dropping context;
-requests over the 2 MB raw or approximately 1 MB compressed limits still fail.
+The additive Worker with ephemeral chunk assembly was deployed in
+[run 51756387755](https://github.com/lLeMatl/sylvie/actions/runs/51756387755),
+preserving the existing bindings. The new bridge was started alongside the old
+bridge in [run 51756650727](https://github.com/lLeMatl/sylvie/actions/runs/51756650727).
+An installed-bridge synthetic request with compressed data over 24 KB returned
+the expected streamed JSON in 5.5 seconds in
+[run 51756793107](https://github.com/lLeMatl/sylvie/actions/runs/51756793107).
+The config was switched to the parallel bridge without restarting the gateway
+in [run 51756961734](https://github.com/lLeMatl/sylvie/actions/runs/51756961734);
+the old bridge remains active for in-flight requests and rollback. Private
+pre/post images containing credentials are at
+`~/.config/hermes-model-relay/switches/51756961734/transaction`.
+
+The upload object holds parts in bounded ephemeral memory, does not persist
+conversation text, and rejects uploads after 120 seconds; cleanup is best-effort
+if the runtime remains alive. A lost or expired part fails the request rather
+than silently dropping context; requests over 2 MB raw or 1,024,000 bytes
+compressed still fail. Provider outages, per-session overrides, actual
+Telegram latency and answer quality are not established by these synthetic
+checks. An actual Telegram turn after the switch is still needed.

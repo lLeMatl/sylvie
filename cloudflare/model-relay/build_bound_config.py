@@ -29,8 +29,9 @@ def existing_store(data):
             if master is not None or item.get('type') != 'secrets_store_secret' or item.get('secret_name') != base.STORE_SECRET:
                 raise ValueError('Unexpected master binding')
             master = base.ident(item.get('store_id'))
-        elif name == 'UPLOADS' and item.get('type') == 'durable_object_namespace' and item.get('class_name') == 'HermesUploadSession' and not item.get('script_name'):
-            pass
+        elif name == 'UPLOADS':
+            if item.get('type') != 'durable_object_namespace' or item.get('class_name') != 'HermesUploadSession' or item.get('script_name'):
+                raise ValueError('Unexpected upload binding')
         elif item.get('type') != 'secret_text':
             raise ValueError('Unexpected resource binding')
         elif name == 'MODEL_RELAY_SECRET':

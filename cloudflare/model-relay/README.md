@@ -109,10 +109,19 @@ accepts the explicit `X-Hermes-Compression: gzip` extension after client
 authentication and bounds both compressed and decompressed data at 2 MB.
 
 On the measured VPS, unauthenticated 50 KB uploads to the Worker disconnected
-while the same request from a GitHub runner worked. The bridge uses a
-conservative 24 KB compressed-wire limit; larger inputs fail with HTTP 503
-instead of being silently cut. A functioning separately tested fallback route is
-needed, because incompressible or growing conversations can exceed that limit.
-The limit is not a guarantee of connectivity. The bridge does not by itself
-change the primary model or establish a latency or quality improvement; it
-must be deployed and verified independently before any route change.
+while the same request from a GitHub runner worked. The bridge sends compressed
+payloads of up to 24 KB directly; larger ones are split into authenticated
+16 KB requests, assembled by an ephemeral Durable Object, then forwarded without
+truncation. Each upload has a 120-second acceptance window and holds at most
+1,024,000 compressed bytes in memory. No upload content is written to Durable
+Object storage or logs; expiration cleanup is best-effort while the object is
+alive, and eviction or missing chunks fails the request. The raw input limit is
+still 2 MB. The Worker deployment requires the `UPLOADS` Durable Object binding
+and its migration; the preserving deploy script declares both and refuses
+unexpected bindings. The authenticated client secret is a trust boundary:
+anyone holding it can submit model requests and temporary uploads.
+
+The additive Worker and a parallel bridge were deployed and tested; the gateway
+configuration now points at the parallel bridge without stopping the old one.
+See `deploy/autodeploy/PERFORMANCE.md` for run links, rollback image location,
+and the distinction between synthetic tests and an actual Telegram turn.
