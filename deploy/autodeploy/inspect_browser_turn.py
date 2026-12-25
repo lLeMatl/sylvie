@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only, content-free categorization of the latest Telegram browser turn."""
 from datetime import datetime
+import ast
 import json
 import os
 from pathlib import Path
@@ -39,7 +40,9 @@ try:
                 if key=='browser_exec':
                     browser_raw.append(str(content or '')[:500000])
                     try: parsed=json.loads(content or '')
-                    except (ValueError,TypeError): parsed=None
+                    except (ValueError,TypeError):
+                        try: parsed=ast.literal_eval(str(content or '')[:500000])
+                        except (ValueError,TypeError,SyntaxError,RecursionError,MemoryError): parsed=None
                     browser_results.append(parsed if isinstance(parsed,dict) else {})
             if role in ('tool','assistant'):
                 calltext=str(calls or '')[:500000]

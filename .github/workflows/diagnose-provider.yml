@@ -42,7 +42,7 @@ jobs:
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^caps_stream_timeout_seconds=[0-9]+$ || "$line" =~ ^caps_stream_timeout_kind=(local|explicit|default)$ || "$line" =~ ^caps_browser_(chromium|harness)=(yes|no)$ || "$line" =~ ^caps_kitani_(calls|median_seconds|max_seconds)=[0-9]+$ || "$line" =~ ^caps_inspection=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^caps_stream_timeout_seconds=[0-9]+$ || "$line" =~ ^caps_stream_timeout_kind=(local|explicit|default)$ || "$line" =~ ^caps_browser_(chromium|harness)=(yes|no)$ || "$line" =~ ^caps_config_(providers|custom|models|model)=(absent|mapping|other)$ || "$line" =~ ^caps_config_stale=(yes|no)$ || "$line" =~ ^caps_kitani_(calls|median_seconds|max_seconds)=[0-9]+$ || "$line" =~ ^caps_inspection=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
