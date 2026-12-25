@@ -13,9 +13,18 @@ from pathlib import Path
 ns = {'__name__': 'hermes_candidate_bridge'}
 exec(compile(source, '<candidate>', 'exec'), ns)
 token = ns['read_secret'](Path.home() / '.config/hermes-model-relay/client-secret')
-server = ns['Server'](('127.0.0.1', 0), ns['Handler'], token)
-thread = threading.Thread(target=server.serve_forever, daemon=True)
-thread.start()
+if os.environ.get('HERMES_CHUNK_PROBE_INSTALLED') == '1':
+    class Existing:
+        server_port = 18518
+        def shutdown(self): pass
+        def server_close(self): pass
+    class NoThread:
+        def join(self, timeout=None): pass
+    server, thread = Existing(), NoThread()
+else:
+    server = ns['Server'](('127.0.0.1', 0), ns['Handler'], token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
 try:
     for task in ('short', 'long'):
         text = 'Return only JSON: {"n":143}.'
