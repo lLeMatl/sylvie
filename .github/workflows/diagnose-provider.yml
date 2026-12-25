@@ -35,18 +35,18 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 420 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/probe_relay_upload_modes.py > "$scratch/report" 2> "$scratch/error"; then
+          if ! timeout 420 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/probe_provider_network.py > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Upload diagnostic failed; details suppressed.'; exit 1
           fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^upload_(mss1200|mss536)_(50000|120000)=(pass|incomplete|http(400|401|403|413|429|500|502|503|504|other)|(timeout|disconnected|error)_(connect|upload|response|body))_ms[0-9]+$ || "$line" =~ ^upload_probe=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^network_(infercom|kitani|ahura|relay)_(20000|50000)=(http(200|400|401|403|404|413|429|500|502|503|504|other)|timeout|disconnected|error)_ms[0-9]+$ || "$line" =~ ^network_probe=complete$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 5 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          [[ "$count" == 9 ]] || { echo '::error::Incomplete report.'; exit 1; }
           printf '::notice title=Upload modes::%s\n' "$report"
