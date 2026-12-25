@@ -39,7 +39,8 @@ def cfg_state():
         value = gateway.get(key)
         emit('media_' + key, 'on' if value is True else 'off' if value is False else 'default')
     allow = gateway.get('media_delivery_allow_dirs')
-    emit('media_allow_dirs', str(len(allow)) if isinstance(allow, (list, tuple, str)) and allow else 'none')
+    count = len(allow) if isinstance(allow, (list, tuple, str)) else 0
+    emit('media_allow_dirs', str(count) if count else 'none')
     emit('approval_mode', str(approvals.get('mode')) if isinstance(approvals.get('mode'), str) and approvals.get('mode') in ('off', 'manual', 'smart', 'yolo') else 'other')
 
 
