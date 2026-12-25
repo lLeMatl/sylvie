@@ -90,6 +90,9 @@ def make_capture_screenshot(cdp: Callable[..., Any], current_tab: Callable[[], d
             if max(img.size) > max_dim:
                 img.thumbnail((max_dim, max_dim))
                 img.save(path)
+        # browser_exec discovers screenshots from harness stdout. The documented
+        # bare capture_screenshot() call must expose its path as well as return it.
+        print(path, flush=True)
         return path
     return capture_screenshot
 

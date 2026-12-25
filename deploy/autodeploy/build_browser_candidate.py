@@ -6,6 +6,7 @@ from pathlib import Path
 root=Path(__file__).resolve().parent
 names=('probe_browser_candidate.py','configure_fast_route.py','render_fast_route.py','transaction_files.py','probe_model_stream.py')
 payload={name:base64.b64encode((root/name).read_bytes()).decode('ascii') for name in names}
+payload['candidate_screenshot.py']=base64.b64encode((root.parents[1]/'hermes-agent/tools/browser_use_shot.py').read_bytes()).decode('ascii')
 print('import base64, json, os, pathlib, subprocess, sys, tempfile')
 print('payload = '+repr(payload))
 print('''
@@ -36,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='hermes-browser-probe-',dir='/dev/shm') 
         env.update(HOME=isolated,HERMES_HOME=isolated,XDG_CONFIG_HOME=isolated,XDG_CACHE_HOME=isolated,TMPDIR=isolated)
         for key in ('BU_CDP_URL','BU_CDP_WS','BROWSER_CDP_URL','BU_AUTOSPAWN'):
             env.pop(key,None)
-        result=subprocess.run([str(executable),str(probe),'test'],env=env,cwd=isolated,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=110)
+        result=subprocess.run([str(executable),str(probe),'test',str(root/'candidate_screenshot.py')],env=env,cwd=isolated,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=110)
         sys.stdout.buffer.write(result.stdout)
         raise SystemExit(result.returncode)
 ''')

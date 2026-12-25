@@ -14,10 +14,16 @@ if len(sys.argv)==2 and sys.argv[1]=='chromium':
     except Exception: raise SystemExit(1) from None
 else:
     try:
-        from tools.browser_use_cli import browser_exec, stop_harness_daemons
+        import importlib.util
+        import tools.browser_use_cli as browser_cli
         from browser.launcher import stop_all_browsers
+        if len(sys.argv)==3:
+            spec=importlib.util.spec_from_file_location('candidate_screenshot',sys.argv[2])
+            candidate=importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(candidate)
+            browser_cli.harness_command=candidate.harness_command
         try:
-            raw=browser_exec('print(capture_screenshot())',session='hermes-synthetic-probe',timeout_s=35)
+            raw=browser_cli.browser_exec('capture_screenshot()',session='hermes-synthetic-probe',timeout_s=35)
             try: result=json.loads(raw) if isinstance(raw,str) else raw
             except (ValueError,TypeError): result={}
             if not isinstance(result,dict): result={}
@@ -50,7 +56,7 @@ else:
             }.items(): print('shot_error_'+label+'='+('yes' if any(n in text for n in needles) else 'no'),flush=True)
             print('shot_probe=complete',flush=True)
         finally:
-            stop_harness_daemons()
+            browser_cli.stop_harness_daemons()
             stop_all_browsers()
     except Exception:
         print('shot_probe=failed',flush=True)
