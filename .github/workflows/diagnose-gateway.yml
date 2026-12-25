@@ -37,7 +37,6 @@ jobs:
           if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_reported_screenshot.py > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Read-only screenshot diagnostic failed; details suppressed.'; exit 1
           fi
-          printf '::notice title=Screenshot diagnostic fields::'; sed -E 's/^(media_allow_dirs|shot_age_seconds|reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=[0-9]+$/\1=<int>/' "$scratch/report" | paste -sd, -
           report=''
           while IFS= read -r line; do
             if [[ "$line" =~ ^(media_strict|media_trust_recent_files|approval_mode|shot_exists|shot_resolved|shot_png|reported_path_in_last_day|journal_available)=(yes|no|on|off|default|expected|different|invalid|other|manual|smart|yolo)$ || "$line" =~ ^(media_allow_dirs|shot_age_seconds|reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=[0-9]+$ ]]; then
