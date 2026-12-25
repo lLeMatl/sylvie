@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Preflight model idle timeout without changing gateway
+      - name: Install model idle timeout without restarting gateway
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -38,16 +38,16 @@ jobs:
           python3 deploy/autodeploy/build_model_idle_timeout.py > "$scratch/bootstrap"
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
           result=0
-          timeout 240 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID preflight" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || result=$?
+          timeout 240 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "python3 - $GITHUB_RUN_ID install" < "$scratch/bootstrap" > "$scratch/report" 2> "$scratch/error" || result=$?
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^idle_preflight=pass$ || "$line" =~ ^idle_config=unchanged$ || "$line" =~ ^idle_change=failed$ ]]; then
+            if [[ "$line" =~ ^idle_preflight=pass$ || "$line" =~ ^idle_config=installed$ || "$line" =~ ^idle_(gateway|bridge)=active$ || "$line" =~ ^idle_(change=failed|rollback=(restored|failed))$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          printf '::notice title=Model timeout preflight::%s\n' "$report"
-          [[ "$result" == 0 && "$count" == 2 && "$report" == *idle_config=unchanged,* ]] || { echo '::error::Route change did not complete; inspect notice before retrying.'; exit 1; }
+          printf '::notice title=Model timeout change::%s\n' "$report"
+          [[ "$result" == 0 && "$count" == 4 && "$report" == *idle_config=installed,* ]] || { echo '::error::Route change did not complete; inspect notice before retrying.'; exit 1; }
