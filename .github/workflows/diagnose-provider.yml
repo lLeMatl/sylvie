@@ -1,52 +1,49 @@
-name: Inspect provider error categories
-
+name: Diagnose staged master binding
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
   group: production-deploy
   cancel-in-progress: false
-
 jobs:
-  inspect:
-    if: github.ref == 'refs/heads/main'
+  diagnose:
+    if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
+    env:
+      WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Count provider error categories without journal contents
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Test Hermes SDK with synthetic model and tool requests
+        working-directory: cloudflare/model-relay
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-        shell: bash
         run: |
           set -euo pipefail
           [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$VPS_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$ ]]
           [[ -n "$VPS_SSH_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/provider-probe.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/master-diag.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$scratch/key"
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
-          bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_provider.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Provider diagnostic failed; details suppressed.'; exit 1
-          fi
-          report=''
-          count=0
+          bash ../../deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known"
+          opts=(-T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15)
+          dest="$VPS_USER@$VPS_HOST"
+          status=0
+          timeout 60 ssh "${opts[@]}" "$dest" 'python3 -' < ../../deploy/autodeploy/inspect_model_runtime.py > "$scratch/results" 2> "$scratch/ssh-error" || status=1
+          summary=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^provider_(warmup_nonfatal|agent_turn_failed|auth|forbidden|rate_limit|server_error|not_found|timeout|connection|bad_request|provider_error_lines|other_provider_error)=[0-9]+$ ]]; then
-              report+="${line},"
-              count=$((count + 1))
+            if [[ "$line" =~ ^runtime_service=(active|inactive|failed|activating|other)$ || "$line" =~ ^runtime_command=(python|hermes|shell|other)$ || "$line" =~ ^runtime_(argv0_absolute|argv0_venv|cwd_home|virtual_env|key_reference)=(yes|no)$ || "$line" =~ ^runtime_route=(ahura|relay|other)$ || "$line" =~ ^runtime_model=(puta|kitani|other)$ || "$line" =~ ^runtime_provider=(custom|auto|openai|other)$ || "$line" =~ ^runtime_model_keys=[0-9]+$ || "$line" =~ ^runtime_fallback=(present|absent)$ || "$line" =~ ^runtime_streaming=(on|other)$ || "$line" =~ ^runtime_inspection=(complete|failed)$ ]]; then
+              summary+="${line},"
             else
-              echo '::error::Unexpected output suppressed.'; exit 1
+              echo 'Unexpected runtime output suppressed.' >&2; exit 1
             fi
-          done < "$scratch/report"
-          [[ "$count" == 12 ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Provider diagnostics (up to 3000 lines)::%s\n' "$report"
+          done < "$scratch/results"
+          echo "::notice::$summary"
+          [[ "$status" == 0 ]]
