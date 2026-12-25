@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -35,18 +35,18 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_provider.py > "$scratch/report" 2> "$scratch/error"; then
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/inspect_turn_timing_tmp.py > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Provider diagnostic failed; details suppressed.'; exit 1
           fi
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^provider_(warmup_nonfatal|agent_turn_failed|auth|forbidden|rate_limit|server_error|not_found|timeout|connection|bad_request|provider_error_lines|other_provider_error)=[0-9]+$ ]]; then
+            if [[ "$line" =~ ^timing_turn_found=yes$ || "$line" =~ ^timing_duration_seconds=[0-9]+$ || "$line" =~ ^timing_event_[0-9]+=(assistant_calls|assistant_reply|tool_browser|tool_other):[0-9]+$ || "$line" =~ ^timing_journal_(stale|superseded|retry|fallback|rate429|timeout|kitani|ahura)=[0-9]+(:[0-9]+){7}$ || "$line" =~ ^timing_journal_session_tagged=[0-9]+$ || "$line" =~ ^timing_inspection=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 12 ]] || { echo '::error::Incomplete report.'; exit 1; }
-          printf '::notice title=Provider diagnostics (up to 3000 lines)::%s\n' "$report"
+          [[ "$report" == *timing_inspection=complete,* ]] || { echo '::error::Incomplete report.'; exit 1; }
+          printf '::notice title=Turn timing categories (journal shared)::%s\n' "$report"
