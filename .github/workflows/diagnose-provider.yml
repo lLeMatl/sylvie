@@ -36,13 +36,15 @@ jobs:
           opts=(-T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known" -o ClearAllForwardings=yes -o ConnectTimeout=15)
           dest="$VPS_USER@$VPS_HOST"
           python3 build_sdk_probe.py > "$scratch/bootstrap"
-          timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < "$scratch/bootstrap" > "$scratch/results" 2> "$scratch/ssh-error" || { echo 'SDK probe failed; details suppressed.' >&2; exit 1; }
+          status=0
+          timeout 180 ssh "${opts[@]}" "$dest" 'python3 -' < "$scratch/bootstrap" > "$scratch/results" 2> "$scratch/ssh-error" || status=1
           summary=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^sdk_interpreter=(venv|system)$ || "$line" =~ ^sdk_probe=completed$ || "$line" =~ ^sdk_(groq|infercom|kitani|ahura)=(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):ms[0-9]+$ ]]; then
+            if [[ "$line" =~ ^sdk_interpreter=(venv|system|missing)$ || "$line" =~ ^sdk_probe=(completed|failed|timeout)$ || "$line" =~ ^sdk_(groq|infercom|kitani|ahura)=(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):(pass|fail|skipped|error|http(400|401|403|404|408|422|429|500|502|503|504)):ms[0-9]+$ ]]; then
               summary+="${line},"
             else
               echo 'Unexpected SDK probe output suppressed.' >&2; exit 1
             fi
           done < "$scratch/results"
           echo "::notice::$summary"
+          [[ "$status" == 0 ]] || { echo 'SDK probe failed; details suppressed.' >&2; exit 1; }
