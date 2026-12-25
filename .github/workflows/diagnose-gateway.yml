@@ -24,22 +24,13 @@ jobs:
         run: |
           set -uo pipefail
           [[ -n "$CF_TOKEN" && -n "$CF_ACCOUNT" ]] || { echo '::error::Cloudflare secrets are unavailable.'; exit 1; }
-          body=$(curl -sS --max-time 30 -H "Authorization: Bearer $CF_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts" 2>/dev/null) || true
-          python3 - "$body" > "$RUNNER_TEMP/cf.txt" <<'PY'
-          import json, re, sys
-          try:
-              data = json.loads(sys.argv[1])
-          except ValueError:
-              print("cloudflare_workers_query=failed"); raise SystemExit(0)
-          print(f"cloudflare_success={data.get('success')}")
-          for script in data.get("result") or []:
-              name = str(script.get("id", ""))
-              if re.search(r"hermes|relay|telegram", name, re.I) and not re.search(r"aop", name, re.I):
-                  print(f"cloudflare_worker={name} modified={script.get('modified_on', '')}")
-          print(f"cloudflare_worker_total={len(data.get('result') or [])}")
-          PY
-          cat "$RUNNER_TEMP/cf.txt" | sed 's/^/cloudflare: /' > "$RUNNER_TEMP/cf2.txt"; echo "::notice title=Cloudflare Worker names::$(paste -sd' ' "$RUNNER_TEMP/cf.txt" | sed 's/%/%25/g')"
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/cf-inventory.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          body=$(curl -sS --max-time 30 -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts" 2>/dev/null) || body=""
+          printf '%s' "$body" > "$scratch/cf.json"
+          python3 deploy/autodeploy/inventory_cloudflare.py "$scratch/cf.json" > "$scratch/report"
+          python3 deploy/autodeploy/annotate_report.py "$scratch/report" "Cloudflare Worker inventory"
       - name: Read-only Hermes VPS inventory
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -65,16 +56,4 @@ jobs:
             echo '::error::Hermes inventory failed; SSH details and VPS output were suppressed.'
             exit 1
           fi
-          python3 -c 'import sys
-def emit(text, n):
-    body = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-    print(f"::notice title=Hermes inventory {n}::{body}")
-text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-lines = [l for l in text.splitlines() if l.strip()]
-chunk, size, n = [], 0, 0
-for line in lines:
-    if size + len(line) > 3000 and chunk:
-        n += 1; emit("\n".join(chunk), n); chunk, size = [], 0
-    chunk.append(line); size += len(line) + 1
-if chunk:
-    n += 1; emit("\n".join(chunk), n)' "$scratch/report"
+          python3 deploy/autodeploy/annotate_report.py "$scratch/report" "Hermes VPS inventory"
