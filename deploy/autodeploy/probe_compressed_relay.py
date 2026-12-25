@@ -36,7 +36,10 @@ def probe(task, token):
         text = '\n'.join('Record %04d: account group delta has seven blue objects and three green objects, status verified.' % i for i in range(1300)) + '\n' + text
     if task == 'tool':
         text = 'برای دریافت وضعیت آب و هوای تهران از ابزار weather استفاده کن و حدس نزن.'
-    payload = {'model': 'infercom/gpt-oss-120b', 'messages': [{'role': 'user', 'content': text}], 'max_tokens': 1024, 'stream': True}
+    model = {'infercom': 'infercom/gpt-oss-120b', 'kitani35': 'kitani/qwen-35b', 'kitani27': 'kitani/qwen-27b'}.get(os.environ.get('HERMES_TEST_MODEL', 'infercom'))
+    if not model:
+        raise ValueError('Unknown probe model')
+    payload = {'model': model, 'messages': [{'role': 'user', 'content': text}], 'max_tokens': 1024, 'stream': True}
     if task == 'tool':
         payload.update(tools=TOOLS, tool_choice='auto')
     raw = json.dumps(payload, ensure_ascii=False).encode()
