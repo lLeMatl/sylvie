@@ -33,10 +33,13 @@ with tempfile.TemporaryDirectory(prefix='hermes-delivery-ready-',dir='/dev/shm')
         stage='preimage'
         change.validate_sources(home,root)
         stage='journal'
+        invocation=change.gateway.command('systemctl','--user','show','hermes-gateway.service','-p','InvocationID','--value')
+        value=invocation.stdout.strip().decode('ascii')
+        if invocation.returncode or not re.fullmatch(r'[a-f0-9]{32}',value): raise ValueError('Invocation ID')
         log=change.gateway.command('journalctl','--user','-u','hermes-gateway.service',
-                    '--since','-7 days','--no-pager','-o','cat','-n','500','_PID='+pid,timeout=20)
+                    '--since','-7 days','--no-pager','-o','cat','-n','20000','_SYSTEMD_INVOCATION_ID='+value,timeout=20)
         if log.returncode or not re.search(rb'connected to telegram \\(polling mode\\)',log.stdout,re.I):
-            raise ValueError('No process-specific polling log')
+            raise ValueError('No invocation-specific polling log')
         print('delivery_ready=pass',flush=True)
     except Exception:
         print('delivery_ready='+stage,flush=True)
