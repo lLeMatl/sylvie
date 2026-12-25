@@ -49,8 +49,8 @@ try:
             'timeout':r'timed?\s*out|timeout', 'missing_file':r'not found|no such file|does not exist|source.unavailable',
             'auth':r'auth|api.?key|credential|unauthorized', 'config':r'not configured|no.*provider|configuration|no.*client',
             'too_large':r'too large|size limit|payload', 'network':r'connect|network|unreachable',
-            'analysis_failure':r'error analyzing image|could not be analyzed', 'success_false':r'[\"\\']success[\"\\']\s*:\s*(?:false|False)',
-            'source_failed':r'source_unavailable[\"\\']?\s*:\s*(?:true|True)'}
+            'analysis_failure':r'error analyzing image|could not be analyzed', 'success_false':r"success.{0,3}:\s*(?:false|False)",
+            'source_failed':r"source_unavailable.{0,3}:\s*(?:true|True)"}
         for key,pat in vision_patterns.items(): print('timing_vision_'+key+'='+('yes' if re.search(pat,content,re.I) else 'no'))
         shot_matches=[re.search(r'''[\"']screenshot_path[\"']\s*:\s*[\"']([^\"'\r\n]{1,4096})[\"']''',str(r[3] or '')) for r in browser]
         paths=[m.group(1) for m in shot_matches if m]
