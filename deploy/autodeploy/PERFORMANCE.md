@@ -327,3 +327,29 @@ The 14 screenshot-helper integration tests also passed locally with the pinned
 `browser-harness==0.1.16` installed under Python 3.11 using an explicit
 `--ignore-requires-python` override. This unsupported test environment does not
 replace verification against the gateway's supported runtime.
+
+## One-time delivery of the reported screenshot
+
+The user explicitly approved one send to the same private Telegram chat. A
+read-only check matched the reported PNG path, capture time, latest browser
+result and private chat routing without logging image or conversation content
+([run 51772084342](https://github.com/lLeMatl/sylvie/actions/runs/51772084342)).
+The first attempt stopped before `sendPhoto`: the default Python HTTP client
+received HTTP 403 on the preceding `getChat` check. A read-only fence check
+confirmed no image-send attempt had been recorded
+([run 51773583735](https://github.com/lLeMatl/sylvie/actions/runs/51773583735)).
+A preflight with the Telegram client's user-agent succeeded, and one guarded
+`sendPhoto` request returned a Telegram message receipt in
+[run 51774034698](https://github.com/lLeMatl/sylvie/actions/runs/51774034698).
+A private digest-based fence was written before that send, so an ambiguous
+failure cannot be retried automatically. Neither the screenshot contents nor
+whether it depicts the intended page were examined. A receipt is not the
+user's confirmation of seeing the correct image.
+
+This one-time out-of-band send did **not** deploy the screenshot opt-in code to
+the gateway, prove automatic delivery in a later turn, or fix vision analysis
+or the model retry latency. The temporary send/inspection workflow and scripts
+were removed after use; no gateway service was restarted by this action.
+The user subsequently confirmed that the one-time image arrived and showed the
+intended page. This is an end-to-end confirmation of that **manual** send,
+not of automatic gateway delivery on a new screenshot request.
