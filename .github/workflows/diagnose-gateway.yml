@@ -12,7 +12,6 @@ concurrency:
 
 jobs:
   diagnose:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -35,18 +34,25 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_gateway.py > "$scratch/report" 2> "$scratch/error"; then
-            echo '::error::Read-only gateway diagnostic failed; details suppressed.'; exit 1
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_reported_screenshot.py > "$scratch/report" 2> "$scratch/error"; then
+            echo '::error::Read-only screenshot diagnostic failed; details suppressed.'; exit 1
           fi
+          printf '::notice title=Screenshot diagnostic fields::'; sed -E 's/^(media_allow_dirs|shot_age_seconds|reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=[0-9]+$/\1=<int>/' "$scratch/report" | paste -sd, -
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 - fields' < deploy/autodeploy/diagnose_reported_screenshot.py > "$scratch/types" 2> "$scratch/error"; then
+            echo '::error::Read-only screenshot field check failed; details suppressed.'; exit 1
+          fi
+          printf '::notice title=Reported screenshot type check::'; sed -E 's/^(reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=[0-9]+$/\1=<int>/' "$scratch/types" | paste -sd, -
           report=''
-          count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^(gateway_active|journal_available|project_env_present)=(yes|no)$ || "$line" =~ ^staging_disk_space=(sufficient|insufficient|unknown)$ || "$line" =~ ^modified_(adapter|sender|network|local_policy)=(yes|no|unknown)$ || "$line" =~ ^journal_(connect_attempt|connected_polling|connected_webhook|connect_failed|poll_error|poll_progress|poll_conflict|telegram_network|unauthorized|agent_failed|model_error|dependency_error)=[0-9]+$ ]]; then
+            line=${line//$'\r'/}
+              if ! [[ "$line" =~ ^(media_strict|media_trust_recent_files|approval_mode|shot_exists|shot_resolved|shot_png|reported_path_in_last_day|journal_available)=(yes|no|on|off|default|expected|different|invalid|other|manual|smart|yolo)$ || "$line" =~ ^(media_allow_dirs|shot_age_seconds|reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=([0-9]+|none)$ ]]; then
+              printf '::notice title=Rejected diagnostic key::%s\n' "${line%%=*}"
+            fi
+            if [[ "$line" =~ ^(media_strict|media_trust_recent_files|approval_mode|shot_exists|shot_resolved|shot_png|reported_path_in_last_day|journal_available)=(yes|no|on|off|default|expected|different|invalid|other|manual|smart|yolo)$ || "$line" =~ ^(media_allow_dirs|shot_age_seconds|reported_path_in_tool_results|recent_browser_calls|recent_browser_optin_calls|recent_screenshot_media_text|journal_signal_[0-8])=([0-9]+|none)$ ]]; then
               report+="${line},"
-              count=$((count + 1))
             else
               echo '::error::Unexpected diagnostic output was suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 20 ]] || { echo '::error::Incomplete diagnostic report.'; exit 1; }
-          printf '::notice title=Gateway diagnostics (up to 3000 journal lines in 24 hours)::%s\n' "$report"
+          [[ -n "$report" ]] || { echo '::error::Empty diagnostic report.'; exit 1; }
+          printf '::notice title=Reported screenshot diagnostics (no content or network send)::%s\n' "$report"
