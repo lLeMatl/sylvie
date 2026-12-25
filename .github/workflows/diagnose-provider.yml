@@ -41,7 +41,7 @@ jobs:
           fi
           report=''
           while IFS= read -r line; do
-            if [[ "$line" =~ ^speed_(json|math|tool|long)_(current|infercom)=(pass|fail)_ms[0-9]+_first[0-9]+_chunks[0-9]+$ || "$line" =~ ^speed_(json|math|tool|long)_(current|infercom)=(not_stream|timeout|network|io|format|http(400|401|403|404|408|422|429|500|502|503|504|other))$ || "$line" =~ ^speed_probe=(complete|failed|timeout)$ ]]; then
+            if [[ "$line" =~ ^speed_(json|math|tool|long)_(current|infercom)=(pass|fail)_ms[0-9]+_first[0-9]+_chunks[0-9]+$ || "$line" =~ ^speed_(json|math|tool|long)_(current|infercom)=(not_stream|timeout|network|io_(ConnectionResetError|BrokenPipeError|ConnectionAbortedError|ConnectionRefusedError|RemoteDisconnected|SSLError|TimeoutError|other)|format|http(400|401|403|404|408|422|429|500|502|503|504|other))$ || "$line" =~ ^speed_probe=(complete|failed|timeout)$ ]]; then
               report+="${line},"
             else
               echo '::error::Unexpected output suppressed.'; exit 1

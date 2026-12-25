@@ -96,8 +96,11 @@ def attempt(task, model, origin, token):
         return 'timeout'
     except urllib.error.URLError:
         return 'network'
-    except OSError:
-        return 'io'
+    except OSError as error:
+        name = type(error).__name__
+        if name in ('ConnectionResetError', 'BrokenPipeError', 'ConnectionAbortedError', 'ConnectionRefusedError', 'RemoteDisconnected', 'SSLError', 'TimeoutError'):
+            return 'io_' + name
+        return 'io_other'
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, UnicodeError):
         return 'format'
 
