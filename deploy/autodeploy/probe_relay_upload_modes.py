@@ -13,6 +13,19 @@ def test(mode, size, secret):
     contents = '\n'.join('Record %04d: account group delta has seven blue objects and three green objects, status verified.' % i for i in range(1300))[:size]
     data = json.dumps({'model': 'infercom/gpt-oss-120b', 'messages': [{'role': 'user', 'content': contents + '\nReturn the number 113 only.'}], 'max_tokens': 64, 'stream': True}).encode()
     connection = http.client.HTTPSConnection(HOST, timeout=45)
+    if mode.startswith('mss'):
+        mss = int(mode[3:])
+        def connect(address, timeout, source_address=None):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, mss)
+            sock.settimeout(timeout)
+            try:
+                sock.connect(address)
+            except BaseException:
+                sock.close()
+                raise
+            return sock
+        connection._create_connection = connect
     started = time.monotonic()
     phase = 'connect'
     status = 'unknown'
@@ -28,7 +41,7 @@ def test(mode, size, secret):
             connection.putheader('Content-Length', str(len(data)))
         connection.endheaders()
         phase = 'upload'
-        if mode == 'normal':
+        if mode == 'normal' or mode.startswith('mss'):
             connection.send(data)
         else:
             for i in range(0, len(data), 4096):
@@ -66,7 +79,7 @@ def main():
         print('upload_probe=failed')
         return
     for size in (50000, 120000):
-        for mode in ('normal', 'split', 'chunked'):
+        for mode in ('mss1200', 'mss536'):
             test(mode, size, secret)
     print('upload_probe=complete')
 

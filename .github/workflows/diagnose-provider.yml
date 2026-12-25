@@ -41,12 +41,12 @@ jobs:
           report=''
           count=0
           while IFS= read -r line; do
-            if [[ "$line" =~ ^upload_(normal|split|chunked)_(50000|120000)=(pass|incomplete|http(400|401|403|413|429|500|502|503|504|other)|(timeout|disconnected|error)_(connect|upload|response|body))_ms[0-9]+$ || "$line" =~ ^upload_probe=(complete|failed)$ ]]; then
+            if [[ "$line" =~ ^upload_(mss1200|mss536)_(50000|120000)=(pass|incomplete|http(400|401|403|413|429|500|502|503|504|other)|(timeout|disconnected|error)_(connect|upload|response|body))_ms[0-9]+$ || "$line" =~ ^upload_probe=(complete|failed)$ ]]; then
               report+="${line},"
               count=$((count + 1))
             else
               echo '::error::Unexpected output suppressed.'; exit 1
             fi
           done < "$scratch/report"
-          [[ "$count" == 7 ]] || { echo '::error::Incomplete report.'; exit 1; }
+          [[ "$count" == 5 ]] || { echo '::error::Incomplete report.'; exit 1; }
           printf '::notice title=Upload modes::%s\n' "$report"
