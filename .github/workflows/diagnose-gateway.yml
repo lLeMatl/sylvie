@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   diagnose:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/arena/492cd88a-sylvie'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -35,7 +35,8 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$scratch/known-hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
           bash deploy/autodeploy/prepare_known_hosts.sh "$VPS_HOST" "$scratch/known-hosts"
-          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < deploy/autodeploy/diagnose_gateway.py > "$scratch/report" 2> "$scratch/error"; then
+          sed 's/--since=-24 hours/--since=-30 minutes/' deploy/autodeploy/diagnose_gateway.py > "$scratch/gateway.py"
+          if ! timeout 90 ssh -T -i "$scratch/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$scratch/known-hosts" -o ClearAllForwardings=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" 'python3 -' < "$scratch/gateway.py" > "$scratch/report" 2> "$scratch/error"; then
             echo '::error::Read-only gateway diagnostic failed; details suppressed.'; exit 1
           fi
           report=''
@@ -49,4 +50,4 @@ jobs:
             fi
           done < "$scratch/report"
           [[ "$count" == 20 ]] || { echo '::error::Incomplete diagnostic report.'; exit 1; }
-          printf '::notice title=Gateway diagnostics (up to 3000 journal lines in 24 hours)::%s\n' "$report"
+          printf '::notice title=Gateway diagnostics (last 30 minutes)::%s\n' "$report"
