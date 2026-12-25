@@ -276,9 +276,9 @@ credentials. A separate mapped-runtime resolver check passed in
 [run 51769320515](https://github.com/lLeMatl/sylvie/actions/runs/51769320515).
 These checks do **not** establish that the running gateway reloaded the config,
 or that external credentials and services work. The renderer declines to
-replace existing tool restrictions or approval configuration. Its sensitive
-operations are set to ask, and unattended, cron and single-query approval modes
-to deny; the approval implementation can cache an identical invocation within
+replace existing tool restrictions or approval configuration. At that time its sensitive
+operations were set to ask, and unattended, cron and single-query approval modes
+to deny (see the later autonomous-policy change); the approval implementation can cache an identical invocation within
 a session. Existing skill compatibility checks are not bypassed: 38 of 43
 bundled skills were visible and enabled in the inspected environment.
 
@@ -383,3 +383,32 @@ intent security remain unproven. The one-time manual upload above must not be
 repeated as a substitute. The model-selected flag is not a hard authorization
 boundary. Vision HTTP 422, provider 429s and the reported long latency also
 remain unresolved; no paid Cloudflare service was enabled.
+
+## Autonomous approval policy (operator-requested)
+
+At the operator's request, an isolated gateway-runtime preflight
+([run 51779327057](https://github.com/lLeMatl/sylvie/actions/runs/51779327057))
+checked a policy with `approvals.mode: off` and no per-tool `ask` rules. The
+transactional change was installed without a restart in
+[run 51779403447](https://github.com/lLeMatl/sylvie/actions/runs/51779403447).
+An independent mapped-runtime process checked the installed config and guard
+verdicts without running a command or sending a message. The config loader is
+mtime-aware; this is not proof that an existing pending approval card was
+resolved, or that a new real Telegram turn succeeds. The private preimage is
+`~/.config/hermes-model-relay/switches/51779403447/transaction` and can contain
+credentials. The installer refuses unexpected prior policy, preserves other
+config, checks preimages and attempts rollback on failure; it cannot prevent all
+races with non-cooperating writers or recover all process crashes.
+
+This setting is global to the Hermes config, **not** proof that a request came
+from the operator. It affects every admitted user/platform using the config;
+external content or prompt injection can influence the model. In this runtime,
+`mode: off` bypasses the regular approval gate before the cron, single-query,
+and unattended deny decisions in several paths, so leaving those deny values
+in the config does not guarantee that unattended operations are blocked.
+Hardline command blocks, unreadable-scan refusals, explicitly configured deny
+rules, protected instruction files and other subsystem-specific safeguards may
+still block or prompt. This does not guarantee every integration or OS action
+will work without a prompt. Review gateway access and enabled integrations.
+Neither screenshot delivery nor the earlier latency and vision errors were
+retested by this change.
