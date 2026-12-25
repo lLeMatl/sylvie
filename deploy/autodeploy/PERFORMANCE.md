@@ -137,3 +137,40 @@ credentials and must not be published. Real Telegram behavior, session-specific
 model overrides and automatic failover remain unverified until exercised; the
 24 KB compressed limit can route longer/incompressible requests to fallback
 and may cause retries. A model switch alone does not establish answer quality.
+
+## Diagnosis of a real long turn
+
+[Run 51755647524](https://github.com/lLeMatl/sylvie/actions/runs/51755647524)
+identified Ahura as the model recorded for the most recent Telegram turn, with
+no stored per-session model override. In
+[run 51755772356](https://github.com/lLeMatl/sylvie/actions/runs/51755772356),
+journal entries in that turn's time window contained the bridge's compressed
+request limit error and a Kitani-to-Ahura fallback. The journal is shared, so
+the timing is strong evidence but not an end-to-end request trace. This explains
+why the configured faster route did not serve that long turn; neither the cause
+of all slow answers nor answer quality is established.
+
+The additive Worker with ephemeral chunk assembly was deployed in
+[run 51756387755](https://github.com/lLeMatl/sylvie/actions/runs/51756387755),
+preserving the existing bindings. The new bridge was started alongside the old
+bridge in [run 51756650727](https://github.com/lLeMatl/sylvie/actions/runs/51756650727).
+An installed-bridge synthetic request with compressed data over 24 KB returned
+the expected streamed JSON in 5.5 seconds in
+[run 51756793107](https://github.com/lLeMatl/sylvie/actions/runs/51756793107).
+The config was switched to the parallel bridge without restarting the gateway
+in [run 51756961734](https://github.com/lLeMatl/sylvie/actions/runs/51756961734);
+the old bridge remains active for in-flight requests and rollback. Private
+pre/post images containing credentials are at
+`~/.config/hermes-model-relay/switches/51756961734/transaction`.
+
+The upload object holds parts in bounded ephemeral memory, does not persist
+conversation text, and rejects uploads after 120 seconds; cleanup is best-effort
+if the runtime remains alive. A lost or expired part fails the request rather
+than silently dropping context; requests over 2 MB raw or 1,024,000 bytes
+compressed still fail. Provider outages, per-session overrides, actual
+Telegram latency and answer quality are not established by these synthetic
+checks. An actual Telegram turn after the switch is still needed.
+The installed primary configuration also resolved to the new bridge in the
+running gateway's mapped SDK environment
+([run 51757100990](https://github.com/lLeMatl/sylvie/actions/runs/51757100990));
+this is not proof of the model used for any individual live Telegram message.

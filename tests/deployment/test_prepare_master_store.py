@@ -74,6 +74,12 @@ class MasterStoreTests(unittest.TestCase):
             bound.existing_store({'result': {'bindings': [client]}})
         with self.assertRaises(ValueError):
             bound.existing_store({'result': {'bindings': [client, {**master, 'secret_name': 'OTHER'}]}})
+        upload = {'name': 'UPLOADS', 'type': 'durable_object_namespace', 'class_name': 'HermesUploadSession'}
+        self.assertEqual(bound.existing_store({'result': {'bindings': [client, master, upload]}}), STORE)
+        with self.assertRaises(ValueError):
+            bound.existing_store({'result': {'bindings': [client, master, {**upload, 'class_name': 'Other'}]}})
+        with self.assertRaises(ValueError):
+            bound.existing_store({'result': {'bindings': [client, master, {'name': 'UPLOADS', 'type': 'secret_text'}]}})
         with self.assertRaises(ValueError):
             bound.existing_store({'result': {'bindings': [client, master, {'name': 'DB', 'type': 'd1'}]}})
 
@@ -87,6 +93,8 @@ class MasterStoreTests(unittest.TestCase):
             text = config.read_text(encoding='utf-8')
             self.assertIn('keep_vars = true', text)
             self.assertIn('binding = "MASTER_ENV"', text)
+            self.assertIn('class_name = "HermesUploadSession"', text)
+            self.assertIn('new_sqlite_classes = ["HermesUploadSession"]', text)
             self.assertEqual(config.stat().st_mode & 0o777, 0o600)
             with self.assertRaises(FileExistsError):
                 mod.write_config(STORE, src, config)

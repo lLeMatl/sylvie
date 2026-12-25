@@ -5,3 +5,11 @@ workers_dev = true
 
 [observability]
 enabled = false
+
+[[durable_objects.bindings]]
+name = "UPLOADS"
+class_name = "HermesUploadSession"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HermesUploadSession"]

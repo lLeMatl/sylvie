@@ -79,11 +79,32 @@ class LocalProxyTest(unittest.TestCase):
         self.assertEqual(self.request('GET', '/v1/models?bad=1', headers={'Authorization': 'Bearer ' + SECRET})[0], 404)
         self.assertIsNone(self.upstream.requested)
 
-    def test_oversized_compressed_input_fails_without_truncating(self):
+    def test_oversized_compressed_input_is_chunked_without_truncating(self):
+        class UploadResponse(Response):
+            def __init__(self, status):
+                super().__init__()
+                self.status = status
+            def read(self, size):
+                return b''
+        class UploadUpstream(Upstream):
+            requests = []
+            def request(self, method, path, data, headers):
+                self.requested = (method, path, data, headers)
+                self.requests.append(self.requested)
+            def getresponse(self):
+                return UploadResponse(200 if self.requested[1].endswith('/commit') else 204)
+        self.patch.stop()
+        self.patch = patch.object(proxy, 'upstream_connection', side_effect=UploadUpstream)
+        self.patch.start()
         data = json.dumps({'random': os.urandom(30000).hex()}).encode()
         status, _ = self.request('POST', '/v1/chat/completions', data, {'Authorization': 'Bearer ' + SECRET, 'Content-Type': 'application/json'})
-        self.assertEqual(status, 503)
-        self.assertIsNone(self.upstream.requested)
+        self.assertEqual(status, 200)
+        requests = UploadUpstream.requests
+        self.assertGreater(len(requests), 2)
+        parts = [item[2] for item in requests[:-1]]
+        self.assertTrue(all(len(part) <= proxy.CHUNK_SIZE for part in parts))
+        self.assertEqual(gzip.decompress(b''.join(parts)), data)
+        self.assertEqual(json.loads(requests[-1][2]), {'count': len(parts), 'size': sum(map(len, parts))})
 
     def test_secret_private_file_only(self):
         with tempfile.TemporaryDirectory() as name:

@@ -14,8 +14,10 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import socket
 import stat
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import BoundedSemaphore
 
@@ -25,6 +27,8 @@ MAX_BODY = 2_000_000
 # Observed 50 KB uploads from the Iran VPS stall; bound each compressed upload.
 # This is intentionally conservative, not a guarantee against future network changes.
 MAX_WIRE = 24_000
+CHUNK_SIZE = 16_000
+MAX_CHUNKS = 64
 SEMAPHORE = BoundedSemaphore(16)
 
 
@@ -130,13 +134,40 @@ class Handler(BaseHTTPRequestHandler):
                 self.fail(400, 'Incomplete request')
                 return
             payload = gzip.compress(data, compresslevel=6, mtime=0)
-            if len(payload) > MAX_WIRE:
-                self.fail(503, 'Compressed relay request exceeds network limit')
+            if len(payload) > CHUNK_SIZE * MAX_CHUNKS:
+                self.fail(503, 'Compressed relay request exceeds upload limit')
                 return
             headers.update({'Content-Type': 'application/json', 'X-Hermes-Compression': 'gzip'})
+        path = self.path
+        if payload is not None and len(payload) > MAX_WIRE:
+            upload_id = secrets.token_hex(16)
+            count = (len(payload) + CHUNK_SIZE - 1) // CHUNK_SIZE
+            deadline = time.monotonic() + 90
+            for index in range(count):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self.fail(503, 'Relay upload timed out')
+                    return
+                part = payload[index * CHUNK_SIZE:(index + 1) * CHUNK_SIZE]
+                connection = upstream_connection()
+                connection.timeout = min(12, remaining)
+                try:
+                    connection.request('POST', f'/v1/uploads/{upload_id}/chunk/{index}', part,
+                                       {'Authorization': headers['Authorization'], 'Content-Type': 'application/octet-stream',
+                                        'User-Agent': headers['User-Agent']})
+                    result = connection.getresponse()
+                    result.read(4096)
+                    if result.status != 204:
+                        self.fail(503, 'Relay upload failed')
+                        return
+                finally:
+                    connection.close()
+            path = f'/v1/uploads/{upload_id}/commit'
+            payload = json.dumps({'count': count, 'size': len(payload)}, separators=(',', ':')).encode()
+            headers.pop('X-Hermes-Compression')
         connection = upstream_connection()
         try:
-            connection.request(method, self.path, payload, headers)
+            connection.request(method, path, payload, headers)
             response = connection.getresponse()
             content_type = response.getheader('Content-Type', '').lower()
             if not (content_type.startswith('application/json') or content_type.startswith('text/event-stream')):
