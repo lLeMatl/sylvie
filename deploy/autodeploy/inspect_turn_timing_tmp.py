@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import yaml
 
 try:
     db=sqlite3.connect((Path.home()/'.hermes/state.db').resolve().as_uri()+'?mode=ro',uri=True,timeout=3)
@@ -52,6 +53,10 @@ try:
             'analysis_failure':r'error analyzing image|could not be analyzed', 'success_false':r"success.{0,3}:\s*(?:false|False)",
             'source_failed':r"source_unavailable.{0,3}:\s*(?:true|True)"}
         for key,pat in vision_patterns.items(): print('timing_vision_'+key+'='+('yes' if re.search(pat,content,re.I) else 'no'))
+        print('timing_vision_http422_explicit='+('yes' if re.search(r'(?:HTTP|status|code|error code)[^0-9]{0,20}422\b',content,re.I) else 'no'))
+        print('timing_vision_provider_request_failed='+('yes' if re.search(r'provider request failed',content,re.I) else 'no'))
+        print('timing_vision_kitani_named='+('yes' if 'kitani/qwen-27b' in content.lower() else 'no'))
+        print('timing_vision_puta_named='+('yes' if re.search(r'\bputa\b',content,re.I) else 'no'))
         for code in (400,401,402,403,404,408,413,422,429):
             print(f'timing_vision_status_{code}='+('yes' if re.search(r'\b'+str(code)+r'\b',content) else 'no'))
         for key,pat in {'no_provider':r'no.{0,40}provider', 'not_configured':r'not configured',
@@ -66,6 +71,16 @@ try:
         calls_blob=' '.join(str(r[2] or '') for r in rows if r[0]=='assistant' and r[2])
         print('timing_vision_uses_screenshot_path='+('yes' if any(p in calls_blob for p in paths) else 'no'))
     db.close()
+    config=yaml.safe_load((Path.home()/'.hermes/config.yaml').read_bytes()) or {}
+    aux=config.get('auxiliary',{}) or {}
+    vision=aux.get('vision',{}) if isinstance(aux,dict) else {}
+    vision=vision if isinstance(vision,dict) else {}
+    provider=str(vision.get('provider') or 'unset').lower()
+    if provider not in ('unset','auto','custom','openrouter','nous','deepinfra','anthropic','openai','openai-codex'): provider='other'
+    model=str(vision.get('model') or 'unset').lower()
+    if model not in ('unset','kitani/qwen-27b','puta'): model='other'
+    print('timing_vision_config_provider='+provider)
+    print('timing_vision_config_model='+({'kitani/qwen-27b':'kitani'}.get(model,model)))
     runtime='/run/user/'+str(os.getuid())
     env=dict(os.environ,XDG_RUNTIME_DIR=runtime,DBUS_SESSION_BUS_ADDRESS='unix:path='+runtime+'/bus')
     cp=subprocess.run(['journalctl','--user','--unit','hermes-gateway.service','--since=@'+str(int(stamp)), '--until=@'+str(int(end)+1), '--no-pager','--output=json','--quiet'],env=env,capture_output=True,text=True,timeout=25,check=True)
@@ -103,6 +118,6 @@ try:
     for i,offset in enumerate(fallback_offsets[:8],1): print(f'timing_fallback_{i}={offset}')
     print('timing_journal_session_tagged='+str(tagged))
     print('timing_inspection=complete')
-except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError):
+except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError,yaml.YAMLError):
     print('timing_inspection=failed')
     raise SystemExit(1) from None
