@@ -339,10 +339,23 @@ jobs:
 
           ssh_connect() {
             ssh "${port_args[@]}" -i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=25 -o BatchMode=yes \
+              -o PreferredAuthentications=publickey -o NumberOfPasswordPrompts=0 \
               "$target" 'echo SSH_OK; id -un; uname -sr'
           }
 
-          ssh_connect > "$RUNNER_TEMP/probe.txt" 2>&1
+          # Hosts behind filtering can drop or reset individual connections; a
+          # single refusal is not evidence about the key.
+          ssh_connect_retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              ssh_connect > "$RUNNER_TEMP/probe.txt" 2>&1 && return 0
+              grep -qi 'REMOTE HOST IDENTIFICATION HAS CHANGED' "$RUNNER_TEMP/probe.txt" && return 255
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 5))
+            done
+            return 255
+          }
+
+          ssh_connect_retry
           status=$?
           cat "$RUNNER_TEMP/probe.txt"
 
@@ -370,7 +383,7 @@ jobs:
             echo "::warning::Scanned host key (public, safe to store): $(tr '\n' '|' < "$RUNNER_TEMP/scanned.txt")"
             cat "$RUNNER_TEMP/scanned.txt" >> "$HOME/.ssh/known_hosts"
 
-            ssh_connect > "$RUNNER_TEMP/probe.txt" 2>&1
+            ssh_connect_retry
             status=$?
             cat "$RUNNER_TEMP/probe.txt"
           fi
@@ -378,6 +391,16 @@ jobs:
           if [ "$status" -ne 0 ]; then
             reason=$(tr -d '\r' < "$RUNNER_TEMP/probe.txt" | tr '\n' ' ' | cut -c1-400)
             echo "::error::SSH to $target failed (exit $status): $reason"
+
+            # Which key was offered, and what the server would accept. Verbose
+            # output carries fingerprints, never key material.
+            ssh "${port_args[@]}" -i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=25 -o BatchMode=yes \
+              -o PreferredAuthentications=publickey -o NumberOfPasswordPrompts=0 -v \
+              "$target" true > "$RUNNER_TEMP/verbose.txt" 2>&1 || true
+            trace=$(grep -iE 'Offering public key|Server accepts key|Authentications that can continue|Authenticated to|Permission denied' \
+              "$RUNNER_TEMP/verbose.txt" | tr -d '\r' | tr '\n' '|' | cut -c1-500)
+            echo "::error::Auth trace: ${trace:-no auth lines captured}"
+            echo "::error::Local key fingerprint: $(ssh-keygen -lf "$HOME/.ssh/id_zeroclaw" | cut -d' ' -f2)"
             exit 1
           fi
 

@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 7 - host facts before the privileged install
+rollout: 8 - probe retries and traces authentication
