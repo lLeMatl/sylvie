@@ -143,6 +143,9 @@ jobs:
           fi
           printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
           echo "Worker proxy URL: $url"
+          # Annotations stay readable through the API even when the job log
+          # bundle is not, so the URL is surfaced here as well.
+          echo "::notice title=Worker proxy URL::$url"
 
   # ---------------------------------------------------------------- agent
   agent:

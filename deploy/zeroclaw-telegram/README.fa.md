@@ -131,6 +131,10 @@ curl -fsS https://<آدرس-رله>/healthz
 | ربات جواب نمی‌دهد ولی خطای شبکه نیست | کاربر مجاز نیست | مرحله‌ی bind |
 | «no model» / خطای provider | `OPENROUTER_API_KEY` خالی است | سکرت را بگذارید و workflow را با `deploy_agent` دوباره اجرا کنید |
 | `docker compose pull` در ایران کند/خطا | دسترسی به `ghcr.io` | آینه‌ی رجیستری روی سرور تنظیم کنید یا تصویر را جای دیگر بکشید و `docker load` کنید |
+| `Permission denied (publickey,password)` | کلید `VPS_SSH_KEY` در `authorized_keys` سرور نیست | روی سرور `ssh-keygen -lf ~/.ssh/authorized_keys` و اثر انگشت گزارش‌شده در لاگ را پیدا کنید؛ یا با `ssh-copy-id` کلید را اضافه و سکرت را به‌روز کنید |
+| `needs root or passwordless sudo` | کاربر SSH نه root است نه sudo بدون رمز | یا `sudo` بدون رمز بدهید، یا کاربر را در گروه `docker` بگذارید؛ در غیر این صورت نصب در `~/zeroclaw` انجام می‌شود که همچنان به گروه docker نیاز دارد |
+| `VPS_KNOWN_HOSTS has no usable entry` | سکرت کلید میزبان آن سرور را ندارد | خط گزارش‌شده در هشدار (`ssh-keyscan -p <port> <host>`) را در سکرت `VPS_KNOWN_HOSTS` بگذارید |
+| ربات به تلگرام وصل نمی‌شود و لاگ `api_base_url` سالم است | `TELEGRAM_BOT_TOKEN` خالی است یا Worker قفل است | `curl <proxy>/healthz` باید `bot_api_configured: true` بدهد |
 
 ## امنیت (کوتاه ولی مهم)
 
