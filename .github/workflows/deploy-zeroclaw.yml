@@ -1,0 +1,336 @@
+name: Deploy ZeroClaw
+
+# Brings up ZeroClaw on the VPS and the Cloudflare Worker that relays the
+# Telegram Bot API to it. Everything runs against repository secrets, so no
+# credential value ever has to be readable by a human or an agent:
+#
+#   CLOUDFLARE_API_TOKEN     Worker deploy (Workers Scripts: Edit)
+#   CLOUDFLARE_ACCOUNT_ID    account identifier
+#   TELEGRAM_BOT_TOKEN       @BotFather token
+#   VPS_HOST / VPS_USER      SSH target
+#   VPS_SSH_KEY              private key
+#   VPS_KNOWN_HOSTS          pinned host keys
+#   OPENROUTER_API_KEY       optional, model provider
+#
+# Optional repository *variable*: ZC_TG_PROXY_URL (proxy URL override).
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_proxy:
+        description: "Deploy or refresh the Cloudflare Worker proxy"
+        type: boolean
+        default: true
+      deploy_agent:
+        description: "Deploy or refresh ZeroClaw on the VPS"
+        type: boolean
+        default: true
+      telegram_enabled:
+        description: "Enable the Telegram channel (requires TELEGRAM_BOT_TOKEN)"
+        type: boolean
+        default: false
+      custom_domain:
+        description: "Optional custom domain bound to the Worker (use when *.workers.dev is filtered)"
+        type: string
+        default: ""
+      proxy_url:
+        description: "Optional proxy URL override for this run"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-zeroclaw
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------- proxy
+  proxy:
+    name: Cloudflare Worker proxy
+    if: ${{ inputs.deploy_proxy }}
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.resolve.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check required secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID TELEGRAM_BOT_TOKEN; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Repository secret $name is empty; add it under Settings > Secrets and variables > Actions."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Deploy Worker
+        working-directory: deploy/zeroclaw-telegram/proxy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CUSTOM_DOMAIN" ]; then
+            # Prepended, not appended: a key written after [observability] would
+            # belong to that table instead of the top level.
+            { printf 'routes = [{ pattern = "%s", custom_domain = true }]\n\n' "$CUSTOM_DOMAIN"; cat wrangler.toml; } > wrangler.toml.new
+            mv wrangler.toml.new wrangler.toml
+          fi
+          npx --yes wrangler@4 deploy
+          # Secret last: until it exists the Worker rejects every Bot API call.
+          printf '%s' "$TELEGRAM_BOT_TOKEN" | npx --yes wrangler@4 secret put TELEGRAM_BOT_TOKEN
+
+      - name: Resolve proxy URL
+        id: resolve
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
+          INPUT_PROXY_URL: ${{ inputs.proxy_url }}
+          VAR_PROXY_URL: ${{ vars.ZC_TG_PROXY_URL }}
+        run: |
+          set -euo pipefail
+          url=""
+          if [ -n "$INPUT_PROXY_URL" ]; then
+            url="$INPUT_PROXY_URL"
+          elif [ -n "$CUSTOM_DOMAIN" ]; then
+            url="https://$CUSTOM_DOMAIN"
+          elif [ -n "$VAR_PROXY_URL" ]; then
+            url="$VAR_PROXY_URL"
+          else
+            subdomain=$(curl -fsS \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+              | jq -r '.result.subdomain // empty')
+            if [ -n "$subdomain" ]; then
+              url="https://zeroclaw-tg-proxy.$subdomain.workers.dev"
+            fi
+          fi
+          if [ -z "$url" ]; then
+            echo "::error::Could not work out the Worker URL. Register a workers.dev subdomain in the Cloudflare dashboard, or re-run with a custom_domain / proxy_url input."
+            exit 1
+          fi
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+          echo "Worker proxy URL: $url"
+
+  # ---------------------------------------------------------------- agent
+  agent:
+    name: ZeroClaw on the VPS
+    needs: [proxy]
+    # Runs even when the proxy job was skipped, but never after a cancellation.
+    if: ${{ !cancelled() && inputs.deploy_agent }}
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      REMOTE_DIR: /opt/zeroclaw
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Repository secret $name is empty; add it under Settings > Secrets and variables > Actions."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Resolve settings
+        id: settings
+        env:
+          INPUT_PROXY_URL: ${{ inputs.proxy_url }}
+          VAR_PROXY_URL: ${{ vars.ZC_TG_PROXY_URL }}
+          PROXY_JOB_URL: ${{ needs.proxy.outputs.url }}
+          INPUT_TELEGRAM_ENABLED: ${{ inputs.telegram_enabled }}
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          url="$INPUT_PROXY_URL"
+          [ -n "$url" ] || url="$VAR_PROXY_URL"
+          [ -n "$url" ] || url="$PROXY_JOB_URL"
+          if [ -z "$url" ]; then
+            echo "::error::No proxy URL available. Run with deploy_proxy enabled, pass proxy_url, or set the ZC_TG_PROXY_URL repository variable."
+            exit 1
+          fi
+
+          enabled="false"
+          if [ "$INPUT_TELEGRAM_ENABLED" = "true" ] && [ -n "$BOT_TOKEN" ]; then
+            enabled="true"
+          elif [ "$INPUT_TELEGRAM_ENABLED" = "true" ]; then
+            echo "::warning::telegram_enabled was requested but TELEGRAM_BOT_TOKEN is empty; deploying with the channel disabled."
+          fi
+
+          printf 'proxy_url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+          printf 'telegram_enabled=%s\n' "$enabled" >> "$GITHUB_OUTPUT"
+          echo "Proxy URL:  $url"
+          echo "Telegram:   $enabled"
+
+      - name: Verify the Worker answers from the runner
+        env:
+          PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+        run: |
+          set -euo pipefail
+          # Proves the Worker is deployed and its token gate is armed. It does
+          # NOT prove the Iranian host can reach it - check that from the VPS
+          # (`curl -fsS <proxy>/healthz`), and bind a custom domain if
+          # *.workers.dev is filtered.
+          body=$(curl -fsS --max-time 20 "$PROXY_URL/healthz")
+          echo "$body"
+          echo "$body" | jq -e '.ok == true' >/dev/null
+
+      - name: Prepare SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/id_zeroclaw"
+          chmod 600 "$HOME/.ssh/id_zeroclaw"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          printf 'StrictHostKeyChecking=yes\nUserKnownHostsFile=%s/.ssh/known_hosts\n' "$HOME" > "$HOME/.ssh/config"
+
+      - name: Write .env for the host
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TG_PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+          TELEGRAM_ENABLED: ${{ steps.settings.outputs.telegram_enabled }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/zeroclaw.env" <<EOF
+          TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+          TELEGRAM_ENABLED=${TELEGRAM_ENABLED}
+          TG_PROXY_URL=${TG_PROXY_URL}
+          OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+          ZEROCLAW_IMAGE_TAG=v0.9.1
+          EOF
+
+      - name: Upload deployment files
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+        run: |
+          set -euo pipefail
+          target="$VPS_USER@$VPS_HOST"
+          ssh_opts=(-i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=30 -o BatchMode=yes)
+
+          ssh "${ssh_opts[@]}" "$target" 'mkdir -p ~/zeroclaw-upload && chmod 700 ~/zeroclaw-upload'
+          scp -q "${ssh_opts[@]}" \
+            deploy/zeroclaw-telegram/docker-compose.yml \
+            deploy/zeroclaw-telegram/config.toml \
+            "$RUNNER_TEMP/zeroclaw.env" \
+            "$target:~/zeroclaw-upload/"
+
+          ssh "${ssh_opts[@]}" "$target" "REMOTE_DIR='$REMOTE_DIR' PROXY_URL='$PROXY_URL' bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+            :
+          else
+            echo "ERROR: docker with the compose plugin is required on this host." >&2
+            exit 1
+          fi
+
+          if [ "$(id -u)" -eq 0 ]; then
+            SUDO=""
+          elif sudo -n true 2>/dev/null; then
+            SUDO="sudo"
+          else
+            echo "ERROR: the deploy user needs root or passwordless sudo to write $REMOTE_DIR." >&2
+            exit 1
+          fi
+
+          $SUDO mkdir -p "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace"
+          $SUDO install -m 600 ~/zeroclaw-upload/zeroclaw.env         "$REMOTE_DIR/.env"
+          $SUDO install -m 644 ~/zeroclaw-upload/docker-compose.yml   "$REMOTE_DIR/docker-compose.yml"
+          $SUDO install -m 644 ~/zeroclaw-upload/config.toml          "$REMOTE_DIR/data/.zeroclaw/config.toml"
+          # The release image runs unprivileged as 65534 and must own its state.
+          $SUDO chown -R 65534:65534 "$REMOTE_DIR/data"
+          rm -rf ~/zeroclaw-upload
+
+          cd "$REMOTE_DIR"
+          $SUDO docker compose pull --quiet
+          $SUDO docker compose up -d --remove-orphans
+          $SUDO docker compose ps
+          REMOTE
+
+      - name: Check container health
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(-i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=30 -o BatchMode=yes)
+          target="$VPS_USER@$VPS_HOST"
+
+          sleep 20
+          # A rejected config shows up as a restart loop here, with the log tail
+          # that explains it; exit 3 makes the step fail through pipefail.
+          ssh "${ssh_opts[@]}" "$target" 'bash -s' <<'REMOTE' | tee "$RUNNER_TEMP/status.txt"
+          set -uo pipefail
+          if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
+          cd /opt/zeroclaw
+          $SUDO docker compose ps || true
+          echo "--- logs (tail) ---"
+          $SUDO docker logs --tail 60 zeroclaw 2>&1 || true
+          state=$($SUDO docker inspect -f '{{.State.Status}}' zeroclaw 2>/dev/null || echo missing)
+          restarts=$($SUDO docker inspect -f '{{.RestartCount}}' zeroclaw 2>/dev/null || echo 0)
+          echo "state=$state restarts=$restarts"
+          [ "$state" = "running" ] || exit 3
+          REMOTE
+
+      - name: Deployment summary
+        env:
+          TG_ENABLED: ${{ steps.settings.outputs.telegram_enabled }}
+          PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          {
+            echo "## ZeroClaw deployed"
+            echo ""
+            echo "| item | value |"
+            echo "| --- | --- |"
+            echo "| Host | \`${VPS_USER}@${VPS_HOST}\` |"
+            echo "| Worker proxy | \`${PROXY_URL}\` |"
+            echo "| Telegram channel | ${TG_ENABLED} |"
+            echo ""
+            echo "Next steps:"
+            echo ""
+            echo "1. Message the bot once; it replies with your numeric Telegram user ID."
+            echo "2. Authorize yourself on the host:"
+            echo "   \`sudo docker exec -it zeroclaw zeroclaw channel bind-telegram <id> --alias home\`"
+            echo "3. Dashboard over an SSH tunnel: \`ssh -L 42617:127.0.0.1:42617 ${VPS_USER}@${VPS_HOST}\` then http://127.0.0.1:42617"
+            if [ "$TG_ENABLED" != "true" ]; then
+              echo ""
+              echo "> The Telegram channel is **disabled**. Add \`TELEGRAM_BOT_TOKEN\` as a repository"
+              echo "> secret, then re-run this workflow with \`telegram_enabled\` checked."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

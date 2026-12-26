@@ -1,0 +1,154 @@
+# استقرار ZeroClaw روی VPS ایران با رله‌ی کلودفلر برای تلگرام
+
+این پوشه ZeroClaw را روی VPS شما بالا می‌آورد و کانال تلگرامش را از طریق یک
+Cloudflare Worker به تلگرام وصل می‌کند، چون هاست ایران به `api.telegram.org`
+دسترسی ندارد.
+
+```
+        Telegram  (api.telegram.org)
+             ▲
+             │  خروجی از لبه‌ی کلودفلر
+   ┌─────────┴──────────┐
+   │ Cloudflare Worker  │  zeroclaw-tg-proxy  (این پوشه، proxy/)
+   │ - فقط توکن ربات خودتان را می‌پذیرد
+   │ - long-poll را به ۲۰ ثانیه محدود می‌کند
+   └─────────▲──────────┘
+             │  HTTPS به یک دامنه‌ی فیلترنشده
+   ┌─────────┴──────────┐
+   │ VPS ایران          │  docker compose، تصویر رسمی ZeroClaw
+   │  zeroclaw daemon   │  کانفیگ در /opt/zeroclaw/data/.zeroclaw/config.toml
+   └────────────────────┘
+```
+
+## چرا این شکل؟
+
+- ZeroClaw یک باینری Rust برای ماشین همیشه‌روشن است (فایل‌سیستم، shell، سرویس).
+  روی Cloudflare Workers اجرا نمی‌شود؛ پس خودش روی VPS می‌نشیند.
+- ZeroClaw برای Bot API یک فیلد `api_base_url` دارد
+  (`[channels.telegram.home]`). با ست‌کردن آن به آدرس Worker، همه‌ی فراخوانی‌ها
+  از مسیر زیر می‌روند و به تلگرام نمی‌رسند مگر از لبه‌ی کلودفلر:
+  - `POST {api_base}/bot<token>/<method>`
+  - `GET {api_base}/file/bot<token>/<path>` (دانلود عکس/ویس)
+- Worker توکن ربات را با secret خودش مقایسه می‌کند؛ بدون آن، هر کسی با هر توکنی
+  می‌توانست از Worker شما به‌عنوان رله استفاده کند.
+
+## پیش‌نیازها
+
+### ۱. سکرت‌های ریپو
+
+در `Settings → Secrets and variables → Actions` (همان‌هایی که در تصویر بود، به‌علاوه‌ی توکن ربات):
+
+| نام | لازم؟ | کاربرد |
+| --- | --- | --- |
+| `CLOUDFLARE_API_TOKEN` | ✅ | دیپلوی Worker (مجوز *Workers Scripts: Edit*) |
+| `CLOUDFLARE_ACCOUNT_ID` | ✅ | شناسه‌ی اکانت کلودفلر |
+| `TELEGRAM_BOT_TOKEN` | ✅ برای تلگرام | توکن ربات از [@BotFather](https://t.me/BotFather) |
+| `VPS_HOST` | ✅ | IP یا دامنه‌ی سرور |
+| `VPS_USER` | ✅ | کاربر SSH (root یا کاربری با `sudo` بدون رمز) |
+| `VPS_SSH_KEY` | ✅ | کلید خصوصی SSH |
+| `VPS_KNOWN_HOSTS` | ✅ | خروجی `ssh-keyscan -H <host>` |
+| `OPENROUTER_API_KEY` | اختیاری | کلید مدل زبانی؛ تا وقتی نگذارید ایجنت مدلی برای صدا زدن ندارد |
+
+سکرت‌ها فقط داخل رانر GitHub تزریق می‌شوند؛ نه من و نه هیچ‌کس دیگری مقدارشان را
+نمی‌بیند — GitHub از اساس مقادیر را برنمی‌گرداند.
+
+### ۲. سمت سرور
+
+- `docker` + افزونه‌ی `docker compose`
+- دسترسی `root` یا `sudo -n` برای نوشتن در `/opt/zeroclaw`
+- پورت خروجی HTTPS باز (Worker و در صورت نیاز API مدل)
+
+## اجرا
+
+`Actions → Deploy ZeroClaw → Run workflow`
+
+| ورودی | پیش‌فرض | توضیح |
+| --- | --- | --- |
+| `deploy_proxy` | ✅ | ساخت/به‌روزرسانی Worker |
+| `deploy_agent` | ✅ | استقرار ZeroClaw روی VPS |
+| `telegram_enabled` | ❌ | با تیک‌خوردن، کانال تلگرام فعال می‌شود (نیازمند توکن) |
+| `custom_domain` | خالی | دامنه‌ی اختصاصی روی Worker (بخش فیلترینگ را ببینید) |
+| `proxy_url` | خالی | بازنویسی آدرس رله برای همین اجرا |
+
+خروجی مفید در پایین صفحه‌ی اجرا (Summary) می‌آید: آدرس Worker، وضعیت کانال تلگرام،
+و دستورهای بعدی.
+
+## بعد از استقرار: وصل‌کردن ربات
+
+1. در تلگرام به ربات پیام بدهید. چون هنوز هیچ کاربری مجاز نیست، ربات فقط یک پیام
+   «unauthorized» با **شناسه‌ی عددی شما** و دستور bind برمی‌گرداند.
+2. روی سرور:
+
+   ```bash
+   ssh <VPS_USER>@<VPS_HOST>
+   sudo docker exec -it zeroclaw zeroclaw channel bind-telegram <شناسه‌ی-عددی> --alias home
+   ```
+
+3. دوباره پیام بدهید؛ حالا جواب می‌گیرید.
+
+راه جایگزین (بدون bind): بلوک `[peer_groups.operator]` انتهای
+`config.toml` را از کامنت خارج کنید و شناسه‌ی خودتان را بگذارید. **این مقدار را
+`"*"` نگذارید** — این ایجنت ابزار shell دارد و هر کسی که به ربات پیام بدهد به
+سرور شما دسترسی اجرایی می‌گیرد.
+
+## داشبورد
+
+پورت ۴۲۶۱۷ فقط روی loopback سرور منتشر می‌شود:
+
+```bash
+ssh -L 42617:127.0.0.1:42617 <VPS_USER>@<VPS_HOST>
+# سپس http://127.0.0.1:42617  (کد pairing در لاگ‌ها: docker logs zeroclaw)
+```
+
+## نکته‌ی فیلترینگ: `workers.dev` از ایران باز نمی‌شود
+
+دامنه‌ی `*.workers.dev` معمولاً از ایران فیلتر است. اگر `curl` از VPS به Worker
+جواب نداد، یک دامنه‌ی خودتان را که روی کلودفلر است به Worker وصل کنید:
+
+1. دامنه در همان اکانت کلودفلر باشد.
+2. workflow را با `custom_domain = tg.example.com` اجرا کنید (خط `routes` با
+   `custom_domain = true` به `wrangler.toml` اضافه می‌شود و رکورد DNS خودکار ساخته می‌شود).
+3. آدرس رله همان `https://tg.example.com` می‌شود و در `.env` سرور می‌نشیند.
+
+تست سریع از سرور:
+
+```bash
+curl -fsS https://<آدرس-رله>/healthz
+```
+
+## عیب‌یابی
+
+| نشانه | علت محتمل | کار |
+| --- | --- | --- |
+| کانتینر `restarting` | خطای کانفیگ یا خالی‌بودن توکن با `enabled=true` | `sudo docker logs --tail 80 zeroclaw` |
+| لاگ: خطای شبکه در `getUpdates` | رله از هاست قابل دسترس نیست | `curl` به `/healthz`؛ در صورت فیلتر، `custom_domain` |
+| ربات جواب نمی‌دهد ولی خطای شبکه نیست | کاربر مجاز نیست | مرحله‌ی bind |
+| «no model» / خطای provider | `OPENROUTER_API_KEY` خالی است | سکرت را بگذارید و workflow را با `deploy_agent` دوباره اجرا کنید |
+| `docker compose pull` در ایران کند/خطا | دسترسی به `ghcr.io` | آینه‌ی رجیستری روی سرور تنظیم کنید یا تصویر را جای دیگر بکشید و `docker load` کنید |
+
+## امنیت (کوتاه ولی مهم)
+
+- تصویر با تگ پین‌شده (`v0.9.1`) نصب می‌شود، نه `latest`.
+- سطح اختیار ایجنت `supervised` است: عملیات پرخطر مسدود و متوسط نیازمند تأیید است.
+  `full` را فقط روی جعبه‌ای بگذارید که حاضرید به یک غریبه shell بدهید.
+- پورت داشبورد روی loopback است؛ برای دسترسی از بیرون از تونل SSH استفاده کنید.
+- `.env` روی سرور با مود `600` و مالک root نوشته می‌شود؛ در گیت نیست.
+- کلید VPS در رانر فقط در حافظه‌ی موقت همان اجرا نوشته می‌شود.
+
+## نصب دستی (بدون GitHub Actions)
+
+```bash
+sudo mkdir -p /opt/zeroclaw/data/.zeroclaw
+cd /opt/zeroclaw
+sudo cp docker-compose.yml config.toml.example data/.zeroclaw/config.toml   # نام فایل را اصلاح کنید
+sudo cp .env.example .env && sudo nano .env                                 # مقادیر را پر کنید
+sudo chown -R 65534:65534 data
+sudo docker compose pull && sudo docker compose up -d
+```
+
+فایل‌های این پوشه:
+
+- `docker-compose.yml` — سرویس ZeroClaw (تصویر پین‌شده، پورت loopback، healthcheck)
+- `config.toml` — کانفیگ v4 مینیمال: provider، agent، پروفایل‌ها، کانال تلگرام
+- `.env.example` — قالب متغیرهای محیطی (توکن ربات، آدرس رله، کلید مدل)
+- `proxy/` — Worker کلودفلر (`src/worker.js` + `wrangler.toml`)

@@ -1,0 +1,77 @@
+# ZeroClaw configuration for the container deployment in this folder.
+#
+# No secret is stored here. Every credential arrives at runtime as a
+# schema-mirror environment variable (`__` separates path segments), which the
+# compose file supplies from `.env`:
+#
+#   ZEROCLAW_channels__telegram__home__bot_token
+#   ZEROCLAW_channels__telegram__home__api_base_url
+#   ZEROCLAW_channels__telegram__home__enabled
+#   ZEROCLAW_providers__models__openrouter__default__api_key
+#
+# The file is deliberately minimal: provider entry, one agent, the risk and
+# runtime profile that agent references, and the Telegram channel. That is the
+# four-section shape a hand-written config v4 needs.
+
+schema_version = 4
+
+# ---------------------------------------------------------------- provider
+# The alias is `default`; the family (`openrouter`) decides the wire format.
+# Swap the family/alias pair here and in `model_provider` below when you pick a
+# different provider. `api_key` is injected from the environment.
+[providers.models.openrouter.default]
+model = "anthropic/claude-sonnet-4-20250514"
+
+# If the model API is filtered from the host as well, route it through the same
+# Cloudflare Worker instead (see proxy/wrangler.toml, PROVIDER_UPSTREAM):
+#
+#   uri = "https://<worker-host>/llm/api/v1/chat/completions"
+#
+#   [providers.models.openrouter.default.extra_headers]
+#   x-proxy-key = "<PROXY_SHARED_SECRET>"
+
+# ------------------------------------------------------------------- agent
+[agents.default]
+enabled = true
+model_provider = "openrouter.default"
+risk_profile = "default"
+runtime_profile = "default"
+channels = ["telegram.home"]
+
+[agents.default.workspace]
+path = "/zeroclaw-data/workspace"
+
+# ------------------------------------------------------------------ policy
+# `supervised` keeps medium-risk operations behind an approval prompt and
+# blocks high-risk ones. Raise it to `full` only on a box you would hand a
+# stranger a root shell on: this agent has a shell tool.
+[risk_profiles.default]
+level = "supervised"
+
+[runtime_profiles.default]
+
+# --------------------------------------------------------------- telegram
+# `home` is the channel alias referenced by the agent above. `enabled` and
+# `bot_token` are empty/false here so the file stays publishable; the compose
+# file turns the channel on when a bot token is present.
+[channels.telegram.home]
+enabled = false
+bot_token = ""
+# Overridden to https://<worker-host> at runtime; the official endpoint is
+# unreachable from an Iranian host.
+api_base_url = "https://api.telegram.org"
+
+# ------------------------------------------------------------------ peers
+# Who is allowed to talk to the agent. An empty peer set authorizes nobody: the
+# bot only answers with a bind notice naming the sender's Telegram user ID,
+# which you then authorize once (recommended) instead of trusting everyone.
+#
+# After the first message from your account, run on the host:
+#   docker compose exec zeroclaw zeroclaw channel bind-telegram <your-user-id> --alias home
+#
+# To authorize from config instead, uncomment and set your numeric user ID:
+#
+#   [peer_groups.operator]
+#   channel = "telegram.home"
+#   agents = ["default"]
+#   external_peers = ["123456789"]

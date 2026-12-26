@@ -1,0 +1,34 @@
+# Cloudflare Worker that relays the Telegram Bot API for the ZeroClaw agent.
+#
+# Deploy:
+#   npx --yes wrangler@4 deploy
+#   printf '%s' "$TELEGRAM_BOT_TOKEN" | npx --yes wrangler@4 secret put TELEGRAM_BOT_TOKEN
+#
+# Until the TELEGRAM_BOT_TOKEN secret exists the Worker answers 500 to every
+# Bot API path, so a half-configured deployment is never an open relay.
+
+name = "zeroclaw-tg-proxy"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+# The agent reaches this Worker over a hostname that is not filtered from Iran.
+# `*.workers.dev` itself is frequently blocked there; see README.fa.md and bind
+# a custom domain instead when that happens:
+#
+#   routes = [{ pattern = "tg.example.com", custom_domain = true }]
+#
+# The deploy workflow appends that line when you pass a `custom_domain` input.
+
+[vars]
+# Bot API passthrough needs no variables: the bot token is a secret.
+#
+# Optional model-provider passthrough (for providers that are filtered too).
+# Keep the upstream host only; paths are appended verbatim, so an OpenAI-
+# compatible endpoint is reached as https://<worker>/llm/v1/chat/completions.
+# PROVIDER_UPSTREAM = "https://openrouter.ai"
+#
+# PROXY_SHARED_SECRET is a secret, not a var:
+#   printf '%s' "$SECRET" | npx --yes wrangler@4 secret put PROXY_SHARED_SECRET
+
+[observability]
+enabled = true

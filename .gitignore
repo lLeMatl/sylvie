@@ -1,0 +1,8 @@
+# Deployment credentials and runtime state from deploy/zeroclaw-telegram
+.env
+deploy/zeroclaw-telegram/.env
+deploy/zeroclaw-telegram/data/
+
+# Node tooling for the Worker
+deploy/zeroclaw-telegram/proxy/node_modules/
+deploy/zeroclaw-telegram/proxy/.wrangler/

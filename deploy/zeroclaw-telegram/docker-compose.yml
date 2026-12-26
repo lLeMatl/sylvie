@@ -1,0 +1,62 @@
+# ZeroClaw on the VPS, reachable from Telegram through the Cloudflare Worker.
+#
+#   docker compose pull && docker compose up -d
+#   docker compose logs -f zeroclaw
+#
+# Layout on the host (the deploy workflow writes exactly this):
+#   /opt/zeroclaw/docker-compose.yml
+#   /opt/zeroclaw/.env                          (secrets, mode 600)
+#   /opt/zeroclaw/data/.zeroclaw/config.toml    (HOME=/zeroclaw-data)
+#   /opt/zeroclaw/data/workspace/...            (agent workspace, memory, state)
+
+services:
+  zeroclaw:
+    # Pin the tag: `latest` is distroless and moves under you. Use
+    # `<tag>-debian` if you want a shell inside for debugging.
+    image: ghcr.io/zeroclaw-labs/zeroclaw:${ZEROCLAW_IMAGE_TAG:-v0.9.1}
+    container_name: zeroclaw
+    restart: unless-stopped
+
+    env_file:
+      - .env
+
+    environment:
+      # The release image runs as UID 65534 with HOME=/zeroclaw-data; config is
+      # read from $HOME/.zeroclaw/config.toml.
+      HOME: /zeroclaw-data
+      # Docker bridge traffic never arrives on container loopback, so the
+      # gateway has to listen on 0.0.0.0 inside the container. Exposure is
+      # bounded by the port mapping below, which is host loopback only.
+      ZEROCLAW_gateway__host: 0.0.0.0
+      ZEROCLAW_gateway__allow_public_bind: "true"
+      # Telegram channel: the bot token and the proxy URL come from .env.
+      ZEROCLAW_channels__telegram__home__enabled: ${TELEGRAM_ENABLED:-false}
+      ZEROCLAW_channels__telegram__home__bot_token: ${TELEGRAM_BOT_TOKEN:-}
+      ZEROCLAW_channels__telegram__home__api_base_url: ${TG_PROXY_URL:-https://api.telegram.org}
+      # Model provider credential (safe to leave empty until you pick one; the
+      # agent simply has no model to call until it is set).
+      ZEROCLAW_providers__models__openrouter__default__api_key: ${OPENROUTER_API_KEY:-}
+
+    volumes:
+      # Config, workspace, memory and state all live here. The container user
+      # (65534) must be able to write it:
+      #   sudo chown -R 65534:65534 /opt/zeroclaw/data
+      - ./data:/zeroclaw-data
+
+    ports:
+      # Dashboard/gateway on host loopback only. Reach it over an SSH tunnel:
+      #   ssh -L 42617:127.0.0.1:42617 <user>@<host>
+      - "127.0.0.1:42617:42617"
+
+    healthcheck:
+      test: ["CMD", "zeroclaw", "status", "--format=exit-code"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
