@@ -104,7 +104,7 @@ npm run deploy
 npm run health -- https://YOUR-WORKER.workers.dev
 ```
 
-`wrangler.toml` برای توسعه محلی آماده است اما ID واقعی D1 را نمی‌داند؛ مقدار `REPLACE_WITH_REAL_D1_ID` فقط برای local است و workflow قبل از deploy آن را با ID واقعی جایگزین می‌کند. برای GitHub Actions، `CLOUDFLARE_ACCOUNT_ID` و `CLOUDFLARE_API_TOKEN` باید در GitHub Secrets باشند؛ توکن باید مجوز Worker/D1 مناسب داشته باشد. `deploy.yml` روی `main` یا اجرای دستی فعال می‌شود؛ در این نشست فقط شاخهٔ جاری تغییر می‌کند و push خودکار انجام نمی‌شود مگر دسترسی معتبر باشد.
+`wrangler.toml` برای توسعه محلی آماده است اما ID واقعی D1 را نمی‌داند؛ مقدار `REPLACE_WITH_REAL_D1_ID` فقط برای local است و workflow قبل از deploy آن را با ID واقعی جایگزین می‌کند. برای GitHub Actions، `CLOUDFLARE_ACCOUNT_ID` و `CLOUDFLARE_API_TOKEN` باید در GitHub Secrets باشند؛ توکن باید مجوز Worker/D1 مناسب داشته باشد. `deploy.yml` روی `main` یا اجرای دستی فعال می‌شود. پس از استقرار، workflow در صورت نبود `CONFIG_KEY` یک مقدار تصادفی می‌سازد و فقط در Cloudflare Secrets ذخیره می‌کند؛ مقدار هرگز چاپ نمی‌شود و اگر کلید موجود باشد، روی آن بازنویسی نمی‌کند.
 
 ## API
 

@@ -32,6 +32,8 @@ jobs:
       - name: Deploy Worker and static assets
         id: deploy
         run: node scripts/deploy.mjs
+      - name: Bootstrap private Cloudflare configuration
+        run: node scripts/bootstrap-cloudflare.mjs
       - name: Health check (Worker only)
         if: ${{ vars.SYLVIE_URL != '' || steps.deploy.outputs.worker_url != '' }}
         run: npm run health -- "$SYLVIE_URL"

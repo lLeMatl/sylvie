@@ -13,7 +13,7 @@
     "dev:web": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc --noEmit && vite build",
     "preview": "npm run build && wrangler dev --local --ip 0.0.0.0 --port 5173 --var ENVIRONMENT:development",
-    "test": "node scripts/ensure-dist.mjs && vitest run",
+    "test": "node scripts/ensure-dist.mjs && vitest run && node --test tests/bootstrap.node.mjs",
     "test:watch": "node scripts/ensure-dist.mjs && vitest",
     "test:integration": "tsx --test tests/xray.integration.ts",
     "test:e2e": "playwright test",
