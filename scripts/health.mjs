@@ -20,6 +20,7 @@ try {
   console.log(
     JSON.stringify({
       worker: "ok",
+      adminConfigured: Boolean(body.adminConfigured),
       upstreamConfigured: Boolean(body.configured),
       note: "Worker health does not prove VLESS egress.",
     }),
