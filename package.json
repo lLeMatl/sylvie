@@ -18,8 +18,8 @@
     "test:integration": "tsx --test tests/xray.integration.ts",
     "test:e2e": "playwright test",
     "agent": "tsx agent/server.ts",
-    "db:local": "wrangler d1 migrations apply sylvie-db --local",
-    "db:remote": "wrangler d1 migrations apply sylvie-db --remote",
+    "db:local": "wrangler d1 migrations apply sylvie-private-db --local",
+    "db:remote": "wrangler d1 migrations apply sylvie-private-db --remote",
     "deploy": "npm run build && wrangler deploy",
     "health": "node scripts/health.mjs",
     "format": "prettier --write src worker agent tests scripts .github README.md index.html package.json tsconfig.json vite.config.ts vitest.config.ts playwright.config.ts"

@@ -28,7 +28,7 @@ jobs:
       - name: Configure real D1 database
         run: node scripts/configure-d1.mjs
       - name: Apply D1 migrations
-        run: npx wrangler d1 migrations apply sylvie-db --remote
+        run: npx wrangler d1 migrations apply sylvie-private-db --remote
       - name: Deploy Worker and static assets
         run: node scripts/deploy.mjs
       - name: Health check (Worker only)

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const config = "wrangler.toml";
-const name = "sylvie-db";
+const name = "sylvie-private-db";
 const provided = process.env.D1_DATABASE_ID;
 let id = provided;
 if (!id) {

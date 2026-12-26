@@ -95,7 +95,7 @@ npx wrangler secret put XRAY_PATH
 
 ## استقرار Cloudflare و GitHub
 
-Workflowهای `ci.yml` و `deploy.yml` اضافه شده‌اند. برای استقرار واقعی، حساب Cloudflare و توکن معتبر لازم است؛ این محیط هیچ مقدار `CLOUDFLARE_API_TOKEN` یا `CLOUDFLARE_ACCOUNT_ID` ندارد و استقرار واقعی انجام نشده است.
+Workflowهای `ci.yml` و `deploy.yml` اضافه شده‌اند. برای استقرار واقعی، حساب Cloudflare و توکن معتبر لازم است؛ مقدار `CLOUDFLARE_API_TOKEN` یا `CLOUDFLARE_ACCOUNT_ID` در محیط محلی قرار داده نشده است. این پروژه با نام Worker `sylvie-private` و پایگاه `sylvie-private-db` مستقر می‌شود؛ Worker قدیمی `sylvie` که ممکن است Durable Object داشته باشد، تغییر داده نمی‌شود.
 
 ```bash
 node scripts/configure-d1.mjs   # پس از wrangler login؛ ID واقعی را پیدا/می‌سازد

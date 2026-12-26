@@ -1,4 +1,4 @@
-name = "sylvie"
+name = "sylvie-private"
 main = "worker/index.ts"
 compatibility_date = "2025-12-01"
 workers_dev = true
@@ -14,7 +14,7 @@ ENVIRONMENT = "production"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "sylvie-db"
+database_name = "sylvie-private-db"
 database_id = "REPLACE_WITH_REAL_D1_ID"
 migrations_dir = "migrations"
 
