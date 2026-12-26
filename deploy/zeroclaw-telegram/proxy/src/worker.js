@@ -56,6 +56,7 @@ export default {
       return jsonResponse({
         ok: true,
         service: "zeroclaw-tg-proxy",
+        bot_api_configured: Boolean(env.TELEGRAM_BOT_TOKEN),
         telegram_upstream: TELEGRAM_UPSTREAM,
         long_poll_cap_secs: MAX_LONG_POLL_SECS,
         llm_route: Boolean(env.PROVIDER_UPSTREAM),

@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 1 - first deploy: worker proxy + agent with the telegram channel
+rollout: 2 - worker deploys without a bot token; host roll-out runs anyway

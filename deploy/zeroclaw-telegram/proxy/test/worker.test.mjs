@@ -57,6 +57,10 @@ const health = await worker.fetch(request("/healthz"), ENV);
 const healthBody = await health.json();
 check("healthz answers 200 + ok", health.status === 200 && healthBody.ok === true);
 check("healthz reports the llm route as off", healthBody.llm_route === false);
+check("healthz reports the bot gate as armed", healthBody.bot_api_configured === true);
+
+const unarmed = await (await worker.fetch(request("/healthz"), {})).json();
+check("healthz reports an unarmed gate", unarmed.bot_api_configured === false);
 
 /* bot token gate ------------------------------------------------------ */
 captured = [];

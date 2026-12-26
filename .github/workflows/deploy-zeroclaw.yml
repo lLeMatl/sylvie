@@ -74,12 +74,18 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID TELEGRAM_BOT_TOKEN; do
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Repository secret $name is empty; add it under Settings > Secrets and variables > Actions."
               failed=1
             fi
           done
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
+            # Deploying anyway is useful: the proxy, the host and the container
+            # can all be proven before the bot exists. The gate simply stays
+            # shut (healthz reports bot_api_configured=false).
+            echo "::warning::TELEGRAM_BOT_TOKEN is empty: the proxy will reject every Bot API call until it is added and this workflow re-run."
+          fi
           exit "$failed"
 
       - name: Deploy Worker
@@ -98,8 +104,12 @@ jobs:
             mv wrangler.toml.new wrangler.toml
           fi
           npx --yes wrangler@4 deploy
-          # Secret last: until it exists the Worker rejects every Bot API call.
-          printf '%s' "$TELEGRAM_BOT_TOKEN" | npx --yes wrangler@4 secret put TELEGRAM_BOT_TOKEN
+          if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
+            # Uploaded after the script so the gate is armed the moment it is.
+            printf '%s' "$TELEGRAM_BOT_TOKEN" | npx --yes wrangler@4 secret put TELEGRAM_BOT_TOKEN
+          else
+            echo "::warning::Skipping the TELEGRAM_BOT_TOKEN secret: no token supplied, the Worker stays closed."
+          fi
 
       - name: Resolve proxy URL
         id: resolve
