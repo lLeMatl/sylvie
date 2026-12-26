@@ -30,7 +30,7 @@ jobs:
       - name: Apply D1 migrations
         run: npx wrangler d1 migrations apply sylvie-db --remote
       - name: Deploy Worker and static assets
-        run: npx wrangler deploy
+        run: node scripts/deploy.mjs
       - name: Health check (Worker only)
         if: ${{ vars.SYLVIE_URL != '' }}
         run: npm run health -- "$SYLVIE_URL"
