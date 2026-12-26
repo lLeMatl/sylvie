@@ -100,12 +100,18 @@ export async function accessCapabilities({
 
 async function main() {
   const configKey = await ensureConfigKey();
-  console.log(`CONFIG_KEY: ${configKey} (value never printed)`);
+  const keyMessage = `CONFIG_KEY: ${configKey} (value never printed)`;
+  console.log(keyMessage);
+  if (process.env.GITHUB_ACTIONS) console.log(`::notice::${keyMessage}`);
   try {
     const access = await accessCapabilities();
-    console.log(`Cloudflare Access capability: ${JSON.stringify(access)}`);
+    const message = `Cloudflare Access capability: ${JSON.stringify(access)}`;
+    console.log(message);
+    if (process.env.GITHUB_ACTIONS) console.log(`::notice::${message}`);
   } catch {
-    console.log("Cloudflare Access capability: unavailable");
+    const message = "Cloudflare Access capability: unavailable";
+    console.log(message);
+    if (process.env.GITHUB_ACTIONS) console.log(`::notice::${message}`);
   }
 }
 
