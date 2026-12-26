@@ -1,0 +1,43 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - name: Download and verify official Xray binary
+        run: |
+          curl -fsSL https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip -o xray.zip
+          printf '%s  %s\n' '70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e' 'xray.zip' | sha256sum -c -
+          mkdir -p xray-bin
+          unzip -q xray.zip xray -d xray-bin
+          chmod +x xray-bin/xray
+      - name: Real local Xray integration
+        env:
+          XRAY_BIN: ${{ github.workspace }}/xray-bin/xray
+        run: npm run test:integration
+      - name: Optional independent endpoint integration
+        if: ${{ vars.XRAY_TEST_HOST != '' }}
+        env:
+          XRAY_BIN: ${{ github.workspace }}/xray-bin/xray
+          XRAY_TEST_HOST: ${{ vars.XRAY_TEST_HOST }}
+          XRAY_TEST_PORT: ${{ vars.XRAY_TEST_PORT }}
+          XRAY_TEST_PATH: ${{ vars.XRAY_TEST_PATH }}
+          XRAY_TEST_UUID: ${{ secrets.XRAY_TEST_UUID }}
+          XRAY_TEST_TARGET: ${{ vars.XRAY_TEST_TARGET }}
+          XRAY_TEST_MARKER: ${{ vars.XRAY_TEST_MARKER }}
+        run: npm run test:integration

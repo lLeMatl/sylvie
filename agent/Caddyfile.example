@@ -1,0 +1,15 @@
+# This runs on an independent host, not on Cloudflare Workers.
+# DNS records for these names must point directly to that host (DNS only if Cloudflare DNS is used).
+edge.example.com {
+  @ws path /sylvie
+  handle @ws {
+    reverse_proxy 127.0.0.1:10080
+  }
+  handle {
+    respond 404
+  }
+}
+
+control.example.com {
+  reverse_proxy 127.0.0.1:9000
+}

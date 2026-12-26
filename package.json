@@ -1,0 +1,51 @@
+{
+  "name": "sylvie-config-control",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Private Persian RTL VLESS configuration control plane for Cloudflare Workers and independent Xray hosting.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npm run build && concurrently -k -n worker,web -c yellow,cyan \"npm:dev:worker\" \"npm:dev:web\"",
+    "dev:worker": "wrangler dev --local --ip 127.0.0.1 --port 8787 --var ENVIRONMENT:development",
+    "dev:web": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "npm run build && wrangler dev --local --ip 0.0.0.0 --port 5173 --var ENVIRONMENT:development",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:integration": "tsx --test tests/xray.integration.ts",
+    "test:e2e": "playwright test",
+    "agent": "tsx agent/server.ts",
+    "db:local": "wrangler d1 migrations apply sylvie-db --local",
+    "db:remote": "wrangler d1 migrations apply sylvie-db --remote",
+    "deploy": "npm run build && wrangler deploy",
+    "health": "node scripts/health.mjs",
+    "format": "prettier --write src worker agent tests scripts .github README.md index.html package.json tsconfig.json vite.config.ts vitest.config.ts playwright.config.ts"
+  },
+  "dependencies": {
+    "@fontsource/vazirmatn": "5.2.8",
+    "@remnawave/xtls-sdk": "0.18.0",
+    "lucide-react": "0.468.0",
+    "qrcode.react": "4.2.0",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "0.12.0",
+    "@cloudflare/workers-types": "4.20260103.0",
+    "@playwright/test": "1.55.1",
+    "@types/node": "22.20.8",
+    "@types/react": "19.1.13",
+    "@types/react-dom": "19.1.9",
+    "@vitejs/plugin-react": "4.7.0",
+    "concurrently": "9.2.1",
+    "prettier": "3.6.2",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vite": "6.4.1",
+    "vitest": "3.2.4",
+    "wrangler": "4.57.0"
+  }
+}

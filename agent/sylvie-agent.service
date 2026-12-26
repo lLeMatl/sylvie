@@ -1,0 +1,21 @@
+[Unit]
+Description=Sylvie private Xray control agent
+After=network-online.target xray.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sylvie
+WorkingDirectory=/opt/sylvie
+EnvironmentFile=/etc/sylvie/agent.env
+ExecStart=/usr/bin/node --import tsx agent/server.ts
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
