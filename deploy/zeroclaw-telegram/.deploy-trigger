@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 3 - SSH probe, key validation and per-step diagnostics
+rollout: 4 - key probe fixes its own permissions before parsing

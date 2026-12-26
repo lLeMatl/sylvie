@@ -223,21 +223,59 @@ jobs:
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+          # ssh-keygen -y refuses a key file that others can read, so every
+          # candidate has to be created private or the probe lies.
+          umask 077
           install -m 700 -d "$HOME/.ssh"
-
           key="$HOME/.ssh/id_zeroclaw"
-          printf '%s\n' "$VPS_SSH_KEY" > "$key"
-          if ! ssh-keygen -y -f "$key" >/dev/null 2>&1; then
-            # Secrets pasted from a chat or a JSON blob often carry literal
-            # backslash-n instead of newlines; recover the real key from that.
-            printf '%s' "$VPS_SSH_KEY" | sed 's/\\n/\n/g' > "$key"
-          fi
-          chmod 600 "$key"
-          if ! ssh-keygen -y -f "$key" >/dev/null 2>&1; then
-            echo "::error::VPS_SSH_KEY does not parse as a private key (OpenSSH or PEM expected). Re-paste it into the repository secret."
+
+          # Secrets arrive in several shapes: real newlines, literal \n from a
+          # chat paste, CRLF from Windows, or a base64 blob. Try them in order
+          # and accept the first candidate ssh-keygen can read with an empty
+          # passphrase (a passphrase-protected key cannot be used unattended).
+          printf '%s\n' "$VPS_SSH_KEY"                    > "$RUNNER_TEMP/key.raw"
+          tr -d '\r' < "$RUNNER_TEMP/key.raw"               > "$RUNNER_TEMP/key.nocr"
+          sed 's/\\n/\n/g' "$RUNNER_TEMP/key.raw"         > "$RUNNER_TEMP/key.expand"
+          tr -d '\r' < "$RUNNER_TEMP/key.expand"            > "$RUNNER_TEMP/key.expand.nocr"
+          base64 -d < "$RUNNER_TEMP/key.nocr" 2>/dev/null    > "$RUNNER_TEMP/key.b64"    || true
+          base64 -d < "$RUNNER_TEMP/key.expand" 2>/dev/null  > "$RUNNER_TEMP/key.b64.nocr" || true
+
+          describe() {
+            local f=$1
+            local first
+            first=$(head -1 "$f" 2>/dev/null | tr -d '\r')
+            case "$first" in
+              -----BEGIN*) echo "header='$first'" ;;
+              PuTTY-User-Key-File*|putty-key:*) echo "header='$first' (PuTTY format, not usable here)" ;;
+              ssh-*|ecdsa-*) echo "header='ssh public key, not a private key'" ;;
+              "") echo "empty" ;;
+              *) echo "no PEM header; first line starts with '${first:0:12}...'" ;;
+            esac
+            echo "bytes=$(wc -c < "$f" | tr -d ' ') lines=$(wc -l < "$f" | tr -d ' ') literal_backslash_n=$(grep -c '\\n' "$f" || true) carriage_returns=$(grep -c $'\r' "$f" || true)"
+          }
+
+          chosen=""
+          for candidate in raw nocr expand expand.nocr b64 b64.nocr; do
+            chmod 600 "$RUNNER_TEMP/key.$candidate" 2>/dev/null || true
+            if ssh-keygen -y -P '' -f "$RUNNER_TEMP/key.$candidate" >/dev/null 2>&1; then
+              chosen="$candidate"
+              cp "$RUNNER_TEMP/key.$candidate" "$key"
+              break
+            fi
+          done
+
+          if [ -z "$chosen" ]; then
+            detail=$(describe "$RUNNER_TEMP/key.raw")
+            echo "::error::VPS_SSH_KEY is not a usable private key. $detail"
+            echo "::error::Expected an unencrypted OpenSSH or PEM private key (-----BEGIN OPENSSH PRIVATE KEY----- ... -----END -----). A passphrase-protected key cannot be used from a runner."
+            for candidate in expand b64 b64.nocr; do
+              echo "candidate $candidate: $(describe "$RUNNER_TEMP/key.$candidate")"
+            done
             exit 1
           fi
-          echo "Parsed a $(ssh-keygen -y -f "$key" | cut -d' ' -f1) private key."
+
+          chmod 600 "$key"
+          echo "Parsed a $(ssh-keygen -y -f "$key" | cut -d' ' -f1) private key from the '$chosen' variant."
 
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
