@@ -15,6 +15,12 @@ name: Deploy ZeroClaw
 # Optional repository *variable*: ZC_TG_PROXY_URL (proxy URL override).
 
 on:
+  # Pushing a change to this file is the deploy button for branches (a
+  # workflow_dispatch entry only becomes clickable once the workflow is on the
+  # default branch, which is empty here). Bump it to redeploy.
+  push:
+    paths:
+      - deploy/zeroclaw-telegram/.deploy-trigger
   workflow_dispatch:
     inputs:
       deploy_proxy:
@@ -49,7 +55,7 @@ jobs:
   # ---------------------------------------------------------------- proxy
   proxy:
     name: Cloudflare Worker proxy
-    if: ${{ inputs.deploy_proxy }}
+    if: ${{ github.event_name == 'push' || inputs.deploy_proxy }}
     runs-on: ubuntu-latest
     outputs:
       url: ${{ steps.resolve.outputs.url }}
@@ -133,7 +139,7 @@ jobs:
     name: ZeroClaw on the VPS
     needs: [proxy]
     # Runs even when the proxy job was skipped, but never after a cancellation.
-    if: ${{ !cancelled() && inputs.deploy_agent }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.deploy_agent) }}
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -164,7 +170,7 @@ jobs:
           INPUT_PROXY_URL: ${{ inputs.proxy_url }}
           VAR_PROXY_URL: ${{ vars.ZC_TG_PROXY_URL }}
           PROXY_JOB_URL: ${{ needs.proxy.outputs.url }}
-          INPUT_TELEGRAM_ENABLED: ${{ inputs.telegram_enabled }}
+          INPUT_TELEGRAM_ENABLED: ${{ github.event_name == 'push' && 'true' || inputs.telegram_enabled }}
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           set -euo pipefail

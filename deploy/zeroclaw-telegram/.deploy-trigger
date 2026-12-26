@@ -1,0 +1,9 @@
+# Deploy button for the ZeroClaw rollout.
+#
+# Any push that changes this file runs .github/workflows/deploy-zeroclaw.yml on
+# the branch that was pushed (workflow_dispatch needs the workflow on the
+# default branch, and the default branch here has no files).
+#
+# Change a line below to redeploy. The file is otherwise inert.
+
+rollout: 1 - first deploy: worker proxy + agent with the telegram channel

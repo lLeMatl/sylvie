@@ -60,7 +60,13 @@ Cloudflare Worker به تلگرام وصل می‌کند، چون هاست ای�
 
 ## اجرا
 
-`Actions → Deploy ZeroClaw → Run workflow`
+دو راه:
+
+- **دکمه‌ی دیپلوی داخل ریپو:** هر پوشی که فایل `deploy/zeroclaw-telegram/.deploy-trigger`
+  را تغییر بدهد، workflow را روی همان شاخه اجرا می‌کند. یک خط در آن فایل را عوض کنید
+  و پوش کنید.
+- **دستی:** `Actions → Deploy ZeroClaw → Run workflow` (پس از اینکه این workflow روی
+  شاخه‌ی پیش‌فرض قرار گرفت).
 
 | ورودی | پیش‌فرض | توضیح |
 | --- | --- | --- |
