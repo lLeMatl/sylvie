@@ -415,6 +415,38 @@ jobs:
             "$target:~/zeroclaw-upload/" 2> "$RUNNER_TEMP/ssh-err.txt" \
             || fail "Could not upload the deployment files"
 
+      - name: Collect host facts
+        env:
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set +e
+          ssh_port=()
+          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
+
+          # Everything a privilege decision needs, on one annotation line, so a
+          # failure never has to be diagnosed blind.
+          out=$(ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" 'bash -s' <<'REMOTE' 2>&1
+          set +e
+          echo -n "user=$(id -un) groups=$(id -Gn) "
+          echo -n "home=$HOME home_writable=$([ -w "$HOME" ] && echo yes || echo no) "
+          echo -n "sudo=$([ "$(id -u)" -eq 0 ] && echo root || (sudo -n true 2>/dev/null && echo passwordless || echo none)) "
+          echo -n "docker=$(command -v docker >/dev/null 2>&1 && echo yes || echo no) "
+          if command -v docker >/dev/null 2>&1; then
+            echo -n "docker_server=$(docker info --format '{{.ServerVersion}}' 2>/dev/null || echo unreachable) "
+            echo -n "compose=$(docker compose version --short 2>/dev/null || echo missing) "
+          fi
+          echo -n "podman=$(command -v podman >/dev/null 2>&1 && echo yes || echo no) "
+          echo -n "os=$( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}" ) "
+          echo "disk=$(df -h "$HOME" | awk 'NR==2{print $4" free"}')"
+          REMOTE
+          )
+          echo "$out"
+          one_line=$(echo "$out" | tr -d '\r' | tr '\n' ' ' | cut -c1-500)
+          echo "::warning title=Host facts::$one_line"
+
       - name: Install on the host
         env:
           HOST: ${{ steps.probe.outputs.host }}

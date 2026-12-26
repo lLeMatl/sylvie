@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 6 - host key: pin-aware probe with loud keyscan fallback
+rollout: 7 - host facts before the privileged install
