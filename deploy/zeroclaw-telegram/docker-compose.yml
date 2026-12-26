@@ -17,6 +17,12 @@ services:
     container_name: zeroclaw
     restart: unless-stopped
 
+    # The release image runs unprivileged as UID 65534. Where the deploy user
+    # cannot chown the state directory (no root, no sudo), ZEROCLAW_DATA_GID is
+    # set to that user's group so 65534 can reach the directory through its
+    # group bit instead. Leave it unset on a host where the deploy chowns.
+    user: "65534:${ZEROCLAW_DATA_GID:-65534}"
+
     env_file:
       - .env
 

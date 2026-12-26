@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 8 - probe retries and traces authentication
+rollout: 9 - sudo-less install path; remote dir chosen from host facts

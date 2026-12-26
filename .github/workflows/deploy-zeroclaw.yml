@@ -152,8 +152,6 @@ jobs:
     if: ${{ !cancelled() && (github.event_name == 'push' || inputs.deploy_agent) }}
     runs-on: ubuntu-latest
     environment: production
-    env:
-      REMOTE_DIR: /opt/zeroclaw
     steps:
       - uses: actions/checkout@v4
 
@@ -276,6 +274,7 @@ jobs:
 
           chmod 600 "$key"
           echo "Parsed a $(ssh-keygen -y -f "$key" | cut -d' ' -f1) private key from the '$chosen' variant."
+          echo "Local key fingerprint: $(ssh-keygen -lf "$key" | cut -d' ' -f2)"
 
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
@@ -316,8 +315,8 @@ jobs:
           port="22"
           # `host:port` is split; a bare IPv6 literal (two or more colons and no
           # brackets) is left alone.
-          if [[ "$VPS_HOST" =~ ^\[[^]]+\]:[0-9]+$ ]]; then
-            host="${VPS_HOST%%]*}"; host="${host#[}"; port="${VPS_HOST##*:}"
+          if [[ "$VPS_HOST" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
+            host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
           elif [[ "$VPS_HOST" == *:*:* ]]; then
             :
           elif [[ "$VPS_HOST" =~ ^([^:]+):([0-9]+)$ ]]; then
@@ -330,7 +329,6 @@ jobs:
 
           lookup_host="$host"
           if [ "$port" != "22" ]; then lookup_host="[$host]:$port"; fi
-          echo "known_hosts entries: $(grep -c . "$HOME/.ssh/known_hosts" || true)"
           if ssh-keygen -F "$lookup_host" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then
             echo "Pinned host key found for $lookup_host."
           else
@@ -343,8 +341,8 @@ jobs:
               "$target" 'echo SSH_OK; id -un; uname -sr'
           }
 
-          # Hosts behind filtering can drop or reset individual connections; a
-          # single refusal is not evidence about the key.
+          # Hosts behind filtering can drop individual connections; a single
+          # refusal is not evidence about the key.
           ssh_connect_retry() {
             local attempt
             for attempt in 1 2 3; do
@@ -401,18 +399,77 @@ jobs:
               "$RUNNER_TEMP/verbose.txt" | tr -d '\r' | tr '\n' '|' | cut -c1-500)
             echo "::error::Auth trace: ${trace:-no auth lines captured}"
             echo "::error::Local key fingerprint: $(ssh-keygen -lf "$HOME/.ssh/id_zeroclaw" | cut -d' ' -f2)"
+            echo "::error::The host refused this key. Add its public half to ~/.ssh/authorized_keys for $VPS_USER, or replace VPS_SSH_KEY with a key the host accepts (unencrypted, no passphrase)."
             exit 1
           fi
 
-          # Later steps reuse this connection's trust decision.
-          cp "$HOME/.ssh/known_hosts" "$RUNNER_TEMP/known_hosts.used"
+      - name: Host facts
+        id: facts
+        env:
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          PREFERRED_DIR: ${{ vars.ZC_REMOTE_DIR }}
+        run: |
+          set -euo pipefail
+          ssh_port=()
+          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
+
+          # Everything the install has to adapt to, in one round trip. The
+          # result decides the remote directory and whether privileges exist.
+          report=$(ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" 'bash -s' <<'REMOTE'
+          set +e
+          as_root=$([ "$(id -u)" -eq 0 ] && echo yes || echo no)
+          if [ "$as_root" = yes ]; then
+            sudo_mode=root
+          elif sudo -n true 2>/dev/null; then
+            sudo_mode=passwordless
+          else
+            sudo_mode=none
+          fi
+          echo "user=$(id -un)"
+          echo "uid=$(id -u)"
+          echo "gid=$(id -g)"
+          echo "home=$HOME"
+          echo "sudo_mode=$sudo_mode"
+          echo "docker=$([ -x "$(command -v docker 2>/dev/null)" ] && echo yes || echo no)"
+          echo "docker_usable=$([ "$sudo_mode" != none ] || docker info >/dev/null 2>&1; echo $?)"
+          echo "docker_server=$(docker info --format '{{.ServerVersion}}' 2>/dev/null || echo unreachable)"
+          echo "compose=$(docker compose version --short 2>/dev/null || echo missing)"
+          echo "podman=$([ -x "$(command -v podman 2>/dev/null)" ] && echo yes || echo no)"
+          echo "os=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}")"
+          echo "disk=$(df -h "$HOME" | awk 'NR==2{print $4}')"
+          REMOTE
+          )
+          echo "$report"
+          line=$(echo "$report" | tr -d '\r' | tr '\n' ' ')
+          echo "::notice title=Host facts::$line"
+
+          sudo_mode=$(echo "$report" | sed -n 's/^sudo_mode=//p')
+          home=$(echo "$report" | sed -n 's/^home=//p')
+          gid=$(echo "$report" | sed -n 's/^gid=//p')
+
+          if [ -n "$PREFERRED_DIR" ]; then
+            remote_dir="$PREFERRED_DIR"
+          elif [ "$sudo_mode" != "none" ]; then
+            remote_dir="/opt/zeroclaw"
+          else
+            # No privileges: a home-relative root, with the group bit standing
+            # in for the chown we cannot do.
+            remote_dir="$home/zeroclaw"
+          fi
+
+          printf 'remote_dir=%s\n' "$remote_dir" >> "$GITHUB_OUTPUT"
+          printf 'sudo_mode=%s\n' "$sudo_mode" >> "$GITHUB_OUTPUT"
+          printf 'data_gid=%s\n' "$gid" >> "$GITHUB_OUTPUT"
+          echo "Remote directory: $remote_dir (sudo: $sudo_mode, data gid: $gid)"
 
       - name: Upload deployment files
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
           HOST: ${{ steps.probe.outputs.host }}
           PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           set -uo pipefail
           port_args=()
@@ -438,55 +495,25 @@ jobs:
             "$target:~/zeroclaw-upload/" 2> "$RUNNER_TEMP/ssh-err.txt" \
             || fail "Could not upload the deployment files"
 
-      - name: Collect host facts
-        env:
-          HOST: ${{ steps.probe.outputs.host }}
-          PORTS: ${{ steps.probe.outputs.port }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-        run: |
-          set +e
-          ssh_port=()
-          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
-          target="$VPS_USER@$HOST"
-
-          # Everything a privilege decision needs, on one annotation line, so a
-          # failure never has to be diagnosed blind.
-          out=$(ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" 'bash -s' <<'REMOTE' 2>&1
-          set +e
-          echo -n "user=$(id -un) groups=$(id -Gn) "
-          echo -n "home=$HOME home_writable=$([ -w "$HOME" ] && echo yes || echo no) "
-          echo -n "sudo=$([ "$(id -u)" -eq 0 ] && echo root || (sudo -n true 2>/dev/null && echo passwordless || echo none)) "
-          echo -n "docker=$(command -v docker >/dev/null 2>&1 && echo yes || echo no) "
-          if command -v docker >/dev/null 2>&1; then
-            echo -n "docker_server=$(docker info --format '{{.ServerVersion}}' 2>/dev/null || echo unreachable) "
-            echo -n "compose=$(docker compose version --short 2>/dev/null || echo missing) "
-          fi
-          echo -n "podman=$(command -v podman >/dev/null 2>&1 && echo yes || echo no) "
-          echo -n "os=$( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}" ) "
-          echo "disk=$(df -h "$HOME" | awk 'NR==2{print $4" free"}')"
-          REMOTE
-          )
-          echo "$out"
-          one_line=$(echo "$out" | tr -d '\r' | tr '\n' ' ' | cut -c1-500)
-          echo "::warning title=Host facts::$one_line"
-
       - name: Install on the host
         env:
           HOST: ${{ steps.probe.outputs.host }}
           PORTS: ${{ steps.probe.outputs.port }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          REMOTE_DIR: ${{ steps.facts.outputs.remote_dir }}
+          DATA_GID: ${{ steps.facts.outputs.data_gid }}
         run: |
           set -uo pipefail
           ssh_port=()
           [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
           target="$VPS_USER@$HOST"
 
-          # The remote script prints docker/compose diagnostics itself; its exit
-          # code decides the step, and anything it wrote to stderr is surfaced
-          # as an annotation (workflow logs are not always readable).
+          # The remote script prints its own diagnostics and uses distinct exit
+          # codes; whatever it writes to stderr becomes an annotation, because
+          # workflow logs are not always readable.
           set +e
           ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" \
-            "REMOTE_DIR='$REMOTE_DIR' bash -s" > "$RUNNER_TEMP/install.log" 2> "$RUNNER_TEMP/install.err" <<'REMOTE'
+            "REMOTE_DIR='$REMOTE_DIR' DATA_GID='$DATA_GID' bash -s" > "$RUNNER_TEMP/install.log" 2> "$RUNNER_TEMP/install.err" <<'REMOTE'
           set -uo pipefail
 
           if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
@@ -502,17 +529,41 @@ jobs:
           elif sudo -n true 2>/dev/null; then
             SUDO="sudo"
           else
-            echo "ERROR: the deploy user needs root or passwordless sudo to write $REMOTE_DIR." >&2
+            SUDO=""
+          fi
+          if [ -n "$SUDO" ] && ! $SUDO docker info >/dev/null 2>&1; then
+            echo "ERROR: docker needs sudo and sudo needs a password here." >&2
+            exit 11
+          fi
+          if [ -z "$SUDO" ] && [ "$(id -u)" -ne 0 ] && ! docker info >/dev/null 2>&1; then
+            echo "ERROR: this user cannot talk to the docker daemon (add it to the docker group) and has no passwordless sudo." >&2
             exit 5
           fi
 
           echo "installing into $REMOTE_DIR (sudo=${SUDO:-none})"
-          $SUDO mkdir -p "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace" || exit 6
-          $SUDO install -m 600 ~/zeroclaw-upload/zeroclaw.env       "$REMOTE_DIR/.env" || exit 6
-          $SUDO install -m 644 ~/zeroclaw-upload/docker-compose.yml "$REMOTE_DIR/docker-compose.yml" || exit 6
-          $SUDO install -m 644 ~/zeroclaw-upload/config.toml        "$REMOTE_DIR/data/.zeroclaw/config.toml" || exit 6
-          # The release image runs unprivileged as 65534 and must own its state.
-          $SUDO chown -R 65534:65534 "$REMOTE_DIR/data" || exit 7
+          mkdir -p "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace" 2>/dev/null \
+            || $SUDO mkdir -p "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace" || exit 6
+
+          install_file() {  # mode source dest
+            if install -m "$1" "$2" "$3" 2>/dev/null; then return 0; fi
+            $SUDO install -m "$1" "$2" "$3"
+          }
+          install_file 600 ~/zeroclaw-upload/zeroclaw.env       "$REMOTE_DIR/.env" || exit 6
+          install_file 644 ~/zeroclaw-upload/docker-compose.yml "$REMOTE_DIR/docker-compose.yml" || exit 6
+          install_file 644 ~/zeroclaw-upload/config.toml        "$REMOTE_DIR/data/.zeroclaw/config.toml" || exit 6
+
+          if [ -n "$SUDO" ] || [ "$(id -u)" -eq 0 ]; then
+            # Root is available: hand the state to the container's own UID.
+            $SUDO chown -R 65534:65534 "$REMOTE_DIR/data" || exit 7
+          else
+            # No chown rights: make the group do the work. The container joins
+            # DATA_GID, so uid 65534 reaches the directory through the group bit.
+            [ -n "$DATA_GID" ] || { echo "ERROR: no DATA_GID to share the directory with." >&2; exit 7; }
+            chmod 2770 "$REMOTE_DIR/data" "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace" || exit 7
+            grep -q '^ZEROCLAW_DATA_GID=' "$REMOTE_DIR/.env" || echo "ZEROCLAW_DATA_GID=$DATA_GID" >> "$REMOTE_DIR/.env"
+            echo "state directory shared with gid $DATA_GID"
+          fi
+
           rm -rf ~/zeroclaw-upload
 
           cd "$REMOTE_DIR" || exit 8
@@ -547,6 +598,7 @@ jobs:
           HOST: ${{ steps.probe.outputs.host }}
           PORTS: ${{ steps.probe.outputs.port }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          REMOTE_DIR: ${{ steps.facts.outputs.remote_dir }}
         run: |
           set -euo pipefail
           ssh_opts=(-i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=30 -o BatchMode=yes)
@@ -556,10 +608,10 @@ jobs:
           sleep 20
           # A rejected config shows up as a restart loop here, with the log tail
           # that explains it; exit 3 makes the step fail through pipefail.
-          ssh "${ssh_opts[@]}" "$target" 'bash -s' <<'REMOTE' | tee "$RUNNER_TEMP/status.txt"
+          ssh "${ssh_opts[@]}" "$target" "REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE' | tee "$RUNNER_TEMP/status.txt"
           set -uo pipefail
-          if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
-          cd /opt/zeroclaw
+          if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+          cd "$REMOTE_DIR" || exit 3
           $SUDO docker compose ps || true
           echo "--- logs (tail) ---"
           $SUDO docker logs --tail 60 zeroclaw 2>&1 || true
@@ -573,7 +625,9 @@ jobs:
         env:
           TG_ENABLED: ${{ steps.settings.outputs.telegram_enabled }}
           PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
+          REMOTE_DIR: ${{ steps.facts.outputs.remote_dir }}
+          SUDO_MODE: ${{ steps.facts.outputs.sudo_mode }}
+          HOST: ${{ steps.probe.outputs.host }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           {
@@ -581,7 +635,8 @@ jobs:
             echo ""
             echo "| item | value |"
             echo "| --- | --- |"
-            echo "| Host | \`${VPS_USER}@${VPS_HOST}\` |"
+            echo "| Host | \`${VPS_USER}@${HOST}\` |"
+            echo "| Install dir | \`${REMOTE_DIR}\` (sudo: ${SUDO_MODE}) |"
             echo "| Worker proxy | \`${PROXY_URL}\` |"
             echo "| Telegram channel | ${TG_ENABLED} |"
             echo ""
@@ -589,11 +644,11 @@ jobs:
             echo ""
             echo "1. Message the bot once; it replies with your numeric Telegram user ID."
             echo "2. Authorize yourself on the host:"
-            echo "   \`sudo docker exec -it zeroclaw zeroclaw channel bind-telegram <id> --alias home\`"
-            echo "3. Dashboard over an SSH tunnel: \`ssh -L 42617:127.0.0.1:42617 ${VPS_USER}@${VPS_HOST}\` then http://127.0.0.1:42617"
+            echo "   \`cd ${REMOTE_DIR} && sudo docker compose exec zeroclaw zeroclaw channel bind-telegram <id> --alias home\`"
+            echo "3. Dashboard over an SSH tunnel: \`ssh -L 42617:127.0.0.1:42617 ${VPS_USER}@${HOST}\` then http://127.0.0.1:42617"
             if [ "$TG_ENABLED" != "true" ]; then
               echo ""
               echo "> The Telegram channel is **disabled**. Add \`TELEGRAM_BOT_TOKEN\` as a repository"
-              echo "> secret, then re-run this workflow with \`telegram_enabled\` checked."
+              echo "> secret, then push a change to \`deploy/zeroclaw-telegram/.deploy-trigger\`."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
