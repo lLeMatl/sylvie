@@ -310,6 +310,7 @@ jobs:
           # step to read ssh's exit status instead of dying on it.
           set +e
           set -o pipefail
+
           port_args=()
           host="$VPS_HOST"
           port="22"
@@ -323,18 +324,65 @@ jobs:
             host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
           fi
           if [ "$port" != "22" ]; then port_args=(-p "$port"); fi
+
           target="$VPS_USER@$host"
           printf 'host=%s\nport=%s\n' "$host" "$port" >> "$GITHUB_OUTPUT"
 
-          ssh "${port_args[@]}" -i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=25 -o BatchMode=yes \
-            "$target" 'echo SSH_OK; id -un; uname -sr' > "$RUNNER_TEMP/probe.txt" 2>&1
+          lookup_host="$host"
+          if [ "$port" != "22" ]; then lookup_host="[$host]:$port"; fi
+          echo "known_hosts entries: $(grep -c . "$HOME/.ssh/known_hosts" || true)"
+          if ssh-keygen -F "$lookup_host" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then
+            echo "Pinned host key found for $lookup_host."
+          else
+            echo "No pinned host key for $lookup_host in VPS_KNOWN_HOSTS."
+          fi
+
+          ssh_connect() {
+            ssh "${port_args[@]}" -i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=25 -o BatchMode=yes \
+              "$target" 'echo SSH_OK; id -un; uname -sr'
+          }
+
+          ssh_connect > "$RUNNER_TEMP/probe.txt" 2>&1
           status=$?
           cat "$RUNNER_TEMP/probe.txt"
+
+          if [ "$status" -ne 0 ] && grep -qi 'REMOTE HOST IDENTIFICATION HAS CHANGED' "$RUNNER_TEMP/probe.txt"; then
+            # A pinned key that no longer matches is a man-in-the-middle signal,
+            # not a configuration slip. Never paper over it.
+            echo "::error::The host offered a different key than VPS_KNOWN_HOSTS pins. Refusing to connect; verify the server out of band before touching the secret."
+            exit 1
+          fi
+
+          if [ "$status" -ne 0 ] && grep -qi 'host key is known for\|Host key verification failed' "$RUNNER_TEMP/probe.txt"; then
+            if [ "${ALLOW_KEYSCAN:-true}" != "true" ]; then
+              echo "::error::No pinned host key and ZC_ALLOW_KEYSCAN is off. Add the host key to VPS_KNOWN_HOSTS."
+              exit 1
+            fi
+            echo "::warning::VPS_KNOWN_HOSTS has no usable entry for $lookup_host - trusting the key this run scans and reporting its fingerprint. Pin it by putting the line below into the VPS_KNOWN_HOSTS secret."
+            keyscan_port=()
+            [ "$port" = "22" ] || keyscan_port=(-p "$port")
+            ssh-keyscan "${keyscan_port[@]}" -T 20 "$host" > "$RUNNER_TEMP/scanned.txt" 2>/dev/null
+            if [ ! -s "$RUNNER_TEMP/scanned.txt" ]; then
+              echo "::error::ssh-keyscan could not read a host key from $host:$port (port closed or tarpitted)."
+              exit 1
+            fi
+            ssh-keygen -lf "$RUNNER_TEMP/scanned.txt" | sed 's/^/scanned fingerprint: /'
+            echo "::warning::Scanned host key (public, safe to store): $(tr '\n' '|' < "$RUNNER_TEMP/scanned.txt")"
+            cat "$RUNNER_TEMP/scanned.txt" >> "$HOME/.ssh/known_hosts"
+
+            ssh_connect > "$RUNNER_TEMP/probe.txt" 2>&1
+            status=$?
+            cat "$RUNNER_TEMP/probe.txt"
+          fi
+
           if [ "$status" -ne 0 ]; then
             reason=$(tr -d '\r' < "$RUNNER_TEMP/probe.txt" | tr '\n' ' ' | cut -c1-400)
             echo "::error::SSH to $target failed (exit $status): $reason"
             exit 1
           fi
+
+          # Later steps reuse this connection's trust decision.
+          cp "$HOME/.ssh/known_hosts" "$RUNNER_TEMP/known_hosts.used"
 
       - name: Upload deployment files
         env:

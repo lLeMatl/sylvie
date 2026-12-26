@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 5 - probe lifts errexit so ssh failures explain themselves
+rollout: 6 - host key: pin-aware probe with loud keyscan fallback
