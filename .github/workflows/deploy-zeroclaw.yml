@@ -224,11 +224,26 @@ jobs:
         run: |
           set -euo pipefail
           install -m 700 -d "$HOME/.ssh"
-          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/id_zeroclaw"
-          chmod 600 "$HOME/.ssh/id_zeroclaw"
+
+          key="$HOME/.ssh/id_zeroclaw"
+          printf '%s\n' "$VPS_SSH_KEY" > "$key"
+          if ! ssh-keygen -y -f "$key" >/dev/null 2>&1; then
+            # Secrets pasted from a chat or a JSON blob often carry literal
+            # backslash-n instead of newlines; recover the real key from that.
+            printf '%s' "$VPS_SSH_KEY" | sed 's/\\n/\n/g' > "$key"
+          fi
+          chmod 600 "$key"
+          if ! ssh-keygen -y -f "$key" >/dev/null 2>&1; then
+            echo "::error::VPS_SSH_KEY does not parse as a private key (OpenSSH or PEM expected). Re-paste it into the repository secret."
+            exit 1
+          fi
+          echo "Parsed a $(ssh-keygen -y -f "$key" | cut -d' ' -f1) private key."
+
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
-          printf 'StrictHostKeyChecking=yes\nUserKnownHostsFile=%s/.ssh/known_hosts\n' "$HOME" > "$HOME/.ssh/config"
+          echo "known_hosts entries: $(grep -c . "$HOME/.ssh/known_hosts" || true)"
+
+          printf 'StrictHostKeyChecking=yes\nUserKnownHostsFile=%s/.ssh/known_hosts\nIdentitiesOnly=yes\n' "$HOME" > "$HOME/.ssh/config"
 
       - name: Write .env for the host
         env:
@@ -247,31 +262,95 @@ jobs:
           ZEROCLAW_IMAGE_TAG=v0.9.1
           EOF
 
+      - name: Probe SSH
+        id: probe
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -uo pipefail
+          port_args=()
+          host="$VPS_HOST"
+          port="22"
+          # `host:port` is split; a bare IPv6 literal (two or more colons and no
+          # brackets) is left alone.
+          if [[ "$VPS_HOST" =~ ^\[[^]]+\]:[0-9]+$ ]]; then
+            host="${VPS_HOST%%]*}"; host="${host#[}"; port="${VPS_HOST##*:}"
+          elif [[ "$VPS_HOST" == *:*:* ]]; then
+            :
+          elif [[ "$VPS_HOST" =~ ^([^:]+):([0-9]+)$ ]]; then
+            host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
+          fi
+          if [ "$port" != "22" ]; then port_args=(-p "$port"); fi
+          target="$VPS_USER@$host"
+          printf 'host=%s\nport=%s\n' "$host" "$port" >> "$GITHUB_OUTPUT"
+
+          ssh "${port_args[@]}" -i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=25 -o BatchMode=yes \
+            "$target" 'echo SSH_OK; id -un; uname -sr' > "$RUNNER_TEMP/probe.txt" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/probe.txt"
+          if [ "$status" -ne 0 ]; then
+            reason=$(tr -d '\r' < "$RUNNER_TEMP/probe.txt" | tr '\n' ' ' | cut -c1-400)
+            echo "::error::SSH to $target failed (exit $status): $reason"
+            exit 1
+          fi
+
       - name: Upload deployment files
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
-          PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
         run: |
-          set -euo pipefail
-          target="$VPS_USER@$VPS_HOST"
-          ssh_opts=(-i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=30 -o BatchMode=yes)
+          set -uo pipefail
+          port_args=()
+          [ "$PORTS" = "22" ] || port_args=(-P "$PORTS")
+          ssh_port=()
+          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
 
-          ssh "${ssh_opts[@]}" "$target" 'mkdir -p ~/zeroclaw-upload && chmod 700 ~/zeroclaw-upload'
-          scp -q "${ssh_opts[@]}" \
+          fail() {
+            echo "::error::$1"
+            [ -s "$RUNNER_TEMP/ssh-err.txt" ] && echo "::error::$(tr -d '\r' < "$RUNNER_TEMP/ssh-err.txt" | tr '\n' ' ' | cut -c1-400)"
+            exit 1
+          }
+
+          ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" \
+            'rm -rf ~/zeroclaw-upload && mkdir -p ~/zeroclaw-upload && chmod 700 ~/zeroclaw-upload' 2> "$RUNNER_TEMP/ssh-err.txt" \
+            || fail "Could not prepare ~/zeroclaw-upload on the host"
+
+          scp -q "${port_args[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes \
             deploy/zeroclaw-telegram/docker-compose.yml \
             deploy/zeroclaw-telegram/config.toml \
             "$RUNNER_TEMP/zeroclaw.env" \
-            "$target:~/zeroclaw-upload/"
+            "$target:~/zeroclaw-upload/" 2> "$RUNNER_TEMP/ssh-err.txt" \
+            || fail "Could not upload the deployment files"
 
-          ssh "${ssh_opts[@]}" "$target" "REMOTE_DIR='$REMOTE_DIR' PROXY_URL='$PROXY_URL' bash -s" <<'REMOTE'
-          set -euo pipefail
+      - name: Install on the host
+        env:
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -uo pipefail
+          ssh_port=()
+          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
+
+          # The remote script prints docker/compose diagnostics itself; its exit
+          # code decides the step, and anything it wrote to stderr is surfaced
+          # as an annotation (workflow logs are not always readable).
+          set +e
+          ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" \
+            "REMOTE_DIR='$REMOTE_DIR' bash -s" > "$RUNNER_TEMP/install.log" 2> "$RUNNER_TEMP/install.err" <<'REMOTE'
+          set -uo pipefail
 
           if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-            :
+            echo "docker: $(docker --version)"
+            echo "compose: $(docker compose version --short 2>/dev/null || echo unknown)"
           else
             echo "ERROR: docker with the compose plugin is required on this host." >&2
-            exit 1
+            exit 4
           fi
 
           if [ "$(id -u)" -eq 0 ]; then
@@ -280,31 +359,55 @@ jobs:
             SUDO="sudo"
           else
             echo "ERROR: the deploy user needs root or passwordless sudo to write $REMOTE_DIR." >&2
-            exit 1
+            exit 5
           fi
 
-          $SUDO mkdir -p "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace"
-          $SUDO install -m 600 ~/zeroclaw-upload/zeroclaw.env         "$REMOTE_DIR/.env"
-          $SUDO install -m 644 ~/zeroclaw-upload/docker-compose.yml   "$REMOTE_DIR/docker-compose.yml"
-          $SUDO install -m 644 ~/zeroclaw-upload/config.toml          "$REMOTE_DIR/data/.zeroclaw/config.toml"
+          echo "installing into $REMOTE_DIR (sudo=${SUDO:-none})"
+          $SUDO mkdir -p "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace" || exit 6
+          $SUDO install -m 600 ~/zeroclaw-upload/zeroclaw.env       "$REMOTE_DIR/.env" || exit 6
+          $SUDO install -m 644 ~/zeroclaw-upload/docker-compose.yml "$REMOTE_DIR/docker-compose.yml" || exit 6
+          $SUDO install -m 644 ~/zeroclaw-upload/config.toml        "$REMOTE_DIR/data/.zeroclaw/config.toml" || exit 6
           # The release image runs unprivileged as 65534 and must own its state.
-          $SUDO chown -R 65534:65534 "$REMOTE_DIR/data"
+          $SUDO chown -R 65534:65534 "$REMOTE_DIR/data" || exit 7
           rm -rf ~/zeroclaw-upload
 
-          cd "$REMOTE_DIR"
-          $SUDO docker compose pull --quiet
-          $SUDO docker compose up -d --remove-orphans
-          $SUDO docker compose ps
+          cd "$REMOTE_DIR" || exit 8
+          echo "--- docker compose pull ---"
+          if ! $SUDO docker compose pull --quiet; then
+            echo "ERROR: pulling ghcr.io/zeroclaw-labs/zeroclaw failed (registry blocked, DNS, or credentials)." >&2
+            exit 9
+          fi
+          echo "--- docker compose up ---"
+          $SUDO docker compose up -d --remove-orphans || exit 10
+          $SUDO docker compose ps || true
           REMOTE
+          status=$?
+          set -e
+
+          echo "--- remote output ---"
+          cat "$RUNNER_TEMP/install.log" || true
+          if [ -s "$RUNNER_TEMP/install.err" ]; then
+            echo "--- remote stderr ---"
+            cat "$RUNNER_TEMP/install.err"
+          fi
+
+          if [ "$status" -ne 0 ]; then
+            reason=$(tr -d '\r' < "$RUNNER_TEMP/install.err" | tr '\n' ' ' | cut -c1-400)
+            [ -n "$reason" ] || reason=$(tail -3 "$RUNNER_TEMP/install.log" | tr '\n' ' ')
+            echo "::error::Remote install failed (exit $status): $reason"
+            exit "$status"
+          fi
 
       - name: Check container health
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           set -euo pipefail
           ssh_opts=(-i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=30 -o BatchMode=yes)
-          target="$VPS_USER@$VPS_HOST"
+          [ "$PORTS" = "22" ] || ssh_opts+=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
 
           sleep 20
           # A rejected config shows up as a restart loop here, with the log tail
