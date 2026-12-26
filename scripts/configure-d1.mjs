@@ -14,14 +14,21 @@ if (!id) {
   const existing = listed.find((database) => database.name === name);
   if (existing) id = existing.uuid;
   else {
-    const created = JSON.parse(
+    execFileSync(
+      "npx",
+      ["--no-install", "wrangler", "d1", "create", name, "--location", "weur"],
+      { stdio: "inherit" },
+    );
+    const after = JSON.parse(
       execFileSync(
         "npx",
-        ["--no-install", "wrangler", "d1", "create", name, "--json"],
-        { encoding: "utf8" },
+        ["--no-install", "wrangler", "d1", "list", "--json"],
+        {
+          encoding: "utf8",
+        },
       ),
     );
-    id = created.uuid ?? created.database_id;
+    id = after.find((database) => database.name === name)?.uuid;
   }
 }
 if (
