@@ -306,7 +306,10 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          set -uo pipefail
+          # GitHub runs `run:` under `bash -e`; errexit has to be lifted for the
+          # step to read ssh's exit status instead of dying on it.
+          set +e
+          set -o pipefail
           port_args=()
           host="$VPS_HOST"
           port="22"
