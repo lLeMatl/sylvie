@@ -36,6 +36,8 @@ def py_terms(text: str) -> list[str]:
 
 
 def py_cosine(a, b) -> float:
+    if len(a) != len(b):  # match the Rust backend: mismatched vectors score 0.0, never a truncated-prefix score
+        return 0.0
     dot = sum(x * y for x, y in zip(a, b))
     norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
     return dot / norm if norm else 0.0

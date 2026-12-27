@@ -126,13 +126,13 @@ class ModelRouter:
 
     def transcribe(self, audio: bytes, filename: str, response_format: str = "json") -> str | dict:
         for p in self.providers.values():
-            if getattr(p, "transcribe_model", ""):
+            if getattr(p, "transcribe_model", "") and hasattr(p, "transcribe"):
                 return p.transcribe(audio, filename, response_format)
         raise NoProviderAvailable("Speech-to-text needs OPENAI_API_KEY and SYLVIE_TRANSCRIBE_MODEL")
 
     def speech(self, text: str, voice: str | None = None, fmt: str = "mp3") -> bytes:
         for p in self.providers.values():
-            if p.supports_speech:
+            if p.supports_speech and hasattr(p, "speech"):
                 return p.speech(text, voice or "alloy", fmt)
         raise NoProviderAvailable("Text-to-speech needs OPENAI_API_KEY and SYLVIE_TTS_MODEL")
 

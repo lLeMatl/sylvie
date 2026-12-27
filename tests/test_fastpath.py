@@ -35,8 +35,10 @@ class FastPathTests(unittest.TestCase):
         self.assertAlmostEqual(fastpath.cosine([1.0, 2.0], [2.0, 4.0]), 1.0)
         self.assertAlmostEqual(fastpath.cosine([1.0, 0.0], [0.0, 1.0]), 0.0)
         self.assertAlmostEqual(fastpath.cosine([], []), 0.0)
-        # Length mismatch yields 1.0 on identical prefix comparison if shorter, or normalized dot product
-        self.assertIsInstance(fastpath.cosine([1.0, 0.0], [1.0]), float)
+        # Length mismatch scores 0.0 on BOTH backends (the Python fallback used to
+        # truncate via zip and return a prefix score, diverging from Rust).
+        self.assertEqual(fastpath.cosine([1.0, 0.0], [1.0]), 0.0)
+        self.assertEqual(fastpath.cosine([1.0, 2.0], [1.0, 2.0, 3.0]), 0.0)
 
     def test_memory_manager_uses_fastpath(self):
         self.assertEqual(memory_terms("سلام دنیا SSOUser"), fastpath.terms("سلام دنیا SSOUser"))

@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import secrets
+import time
 import urllib.parse
 
 from ..core.http import HttpClient, HttpError
@@ -52,7 +53,7 @@ class OAuthFlow:
             raise OAuthError(f"SYLVIE_OAUTH_{PROVIDERS[provider]['env']}_CLIENT_ID is not set")
         state = secrets.token_urlsafe(24)
         self.db.execute("INSERT OR REPLACE INTO kv(key,value) VALUES(?,?)",
-                        (f"oauth_state_{state}", provider))
+                        (f"oauth_state_{state}", f"{provider}:{int(time.time())}"))
         cfg = PROVIDERS[provider]
         query = urllib.parse.urlencode({"client_id": client_id(provider), "redirect_uri": redirect_uri,
                                         "response_type": "code", "scope": cfg["scope"],
@@ -64,7 +65,19 @@ class OAuthFlow:
         if not row:
             return None
         self.db.execute("DELETE FROM kv WHERE key=?", (f"oauth_state_{state}",))
-        return row["value"]
+        # Value is "provider:issued_unix_ts" (see begin). Legacy rows without a
+        # timestamp, unknown providers and expired states are rejected (fail closed):
+        # STATE_TTL was previously defined but never enforced, so states never expired.
+        provider, sep, issued = row["value"].rpartition(":")
+        if not sep or provider not in PROVIDERS:
+            return None
+        try:
+            age = time.time() - int(issued)
+        except ValueError:
+            return None
+        if age < 0 or age > STATE_TTL:
+            return None
+        return provider
 
     def exchange(self, provider: str, code: str, redirect_uri: str) -> dict:
         import os
