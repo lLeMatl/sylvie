@@ -13,8 +13,6 @@ import secrets
 import time
 from pathlib import Path
 
-from ..core.http import HttpError
-
 SYSTEM_PROMPT = ("You are Sylvie, an autonomous AI agent. Answer precisely, in the user's language, "
                  "and never claim success without evidence.")
 

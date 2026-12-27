@@ -8,8 +8,8 @@ written to the database in plain text.
 from __future__ import annotations
 
 import base64
+import json
 import secrets
-import time
 import urllib.parse
 
 from ..core.http import HttpClient, HttpError
@@ -46,8 +46,6 @@ class OAuthFlow:
         self.db, self.http = db, http or HttpClient(timeout=30)
 
     def begin(self, provider: str, redirect_uri: str) -> str:
-        import os
-
         if provider not in PROVIDERS:
             raise OAuthError(f"unknown provider '{provider}'; known: {', '.join(PROVIDERS)}")
         if not client_id(provider):

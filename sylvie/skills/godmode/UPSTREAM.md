@@ -44,6 +44,10 @@ scripts vendored here are under Hermes' MIT license).
    competing `godmode`.
 4. **`sylvie/__main__.py`**: `skills enable <name>` / `skills disable <name>`
    so the owner can turn the skill off/on without touching the database.
+5. **Ruff config** (`pyproject.toml`): `F821` is ignored for
+   `auto_jailbreak.py` only — `score_response`/`escalate_encoding` are
+   injected into its globals by the loader (upstream exec-sharing design),
+   so the verbatim file stays untouched.
 
 Everything else is byte-identical to upstream at the pinned commit. To
 re-vendor after bumping the catalog pin: re-copy the upstream directory,

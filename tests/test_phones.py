@@ -3,7 +3,7 @@ import os
 import unittest
 
 from sylvie.accounts import vault
-from sylvie.accounts.phones import PhoneBook, PhoneError
+from sylvie.accounts.phones import PhoneError
 
 from .helpers import make_app
 
