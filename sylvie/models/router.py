@@ -18,6 +18,7 @@ COMPATIBLE = {
     "huggingface": "https://router.huggingface.co/v1",
     "openrouter": "https://openrouter.ai/api/v1",
     "custom": "",
+    "ai": "",
 }
 
 
@@ -32,7 +33,8 @@ def build_providers(http: HttpClient) -> list[Provider]:
     for name, default_url in COMPATIBLE.items():
         upper = name.upper()
         keys = [k.strip() for k in env(f"{upper}_API_KEY", "").split(",") if k.strip()]
-        model, url = env(f"SYLVIE_MODEL_{upper}", ""), env(f"{upper}_BASE_URL", default_url)
+        model = env(f"SYLVIE_MODEL_{upper}", "") or (env(f"{upper}_MODEL", "") if name in ("custom", "ai") else "")
+        url = env(f"{upper}_BASE_URL", default_url)
         if keys and model and url:
             is_openai = name == "openai"
             providers.append(OpenAICompatible(
