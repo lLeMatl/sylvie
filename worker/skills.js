@@ -131,12 +131,14 @@ export const TOOL_CATALOG = [
 ];
 
 let capabilitiesCache = null;
+let capabilitiesCacheDate = "";
 
 // Build the capability block appended to every system prompt. Generated
 // from SKILL_PRESETS + TOOL_CATALOG, so a newly added skill/tool is
 // announced to the model automatically — no prompt edits needed.
 export function buildCapabilitiesPrompt() {
-  if (capabilitiesCache) return capabilitiesCache;
+  const today = new Date().toISOString().slice(0, 10);
+  if (capabilitiesCache && capabilitiesCacheDate === today) return capabilitiesCache;
   const skillLines = Object.values(SKILL_PRESETS)
     .map((sk) => `- ${sk.id}: ${sk.description}`)
     .join("\n");
@@ -148,6 +150,7 @@ export function buildCapabilitiesPrompt() {
     .join("\n");
   capabilitiesCache = `[Your capabilities as Sylvie in Telegram (always true \u2014 never contradict them):
 - You HAVE live web search and a deterministic local toolbelt (listed below). Tools run for real inside this bot when the user invokes them (commands or natural phrases). Never say you have no internet access, cannot browse, or cannot search.
+- Today is ${today} (UTC). For "latest/today" questions, treat the live web findings as the current state of the world and date your summary accordingly.
 - When the user message contains a "\u06cc\u0627\u0641\u062a\u0647\u200c\u0647\u0627\u06cc \u0632\u0646\u062f\u0647 \u0648\u0628" (live web findings) block, base your answer on it and mention the named sources.
 - If asked about breaking news and no live findings are attached this turn, briefly say live data is not attached this time and point to the best sources \u2014 but never claim you entirely lack internet/search tools; this bot has them.
 - Skills (${Object.keys(SKILL_PRESETS).length} specialist modes; the active one is already reflected in your instructions above):
@@ -155,6 +158,7 @@ ${skillLines}
 - Tools (${TOOL_CATALOG.length} available in this bot, invoke-by-user-text; results are computed for real):
 ${toolLines}
 - Always reply in exactly the user's language (Persian message -> Persian reply, English message -> English reply). Never switch languages mid-conversation.]`;
+  capabilitiesCacheDate = today;
   return capabilitiesCache;
 }
 // Buttons for switchable skills (presets carrying a buttonLabel), in
