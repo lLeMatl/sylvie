@@ -19,4 +19,6 @@ build-backend = "setuptools.build_meta"
 include = ["sylvie*"]
 
 [tool.setuptools.package-data]
-sylvie = ["database/migrations/*.sql", "config/*.json", "skills/*.json", "skills/builtin/*.md"]
+sylvie = ["database/migrations/*.sql", "config/*.json", "skills/*.json", "skills/builtin/*.md",
+          "skills/godmode/*.md", "skills/godmode/references/*.md",
+          "skills/godmode/scripts/*.py", "skills/godmode/templates/*.json"]

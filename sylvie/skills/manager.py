@@ -54,6 +54,16 @@ class SkillManager:
                 status = old["status"]
             else:  # new or changed content must be (re-)reviewed
                 status = "enabled" if trusted else "quarantined"
+            if source != "builtin":
+                # An enabled builtin with this name (e.g. the vendored Hermes
+                # `godmode`) shadows the external copy so it is never loaded
+                # twice — and review() cannot enable it later, because the
+                # shadow finding keeps it flagged.
+                builtin = self.db.one("SELECT status FROM skills WHERE source='builtin' AND name=?", (name,))
+                if builtin and builtin["status"] == "enabled":
+                    status = "quarantined"
+                    if "shadowed-by-builtin" not in findings:
+                        findings.append("shadowed-by-builtin")
             counts[status if status in counts else "quarantined"] += 1
             self.db.execute(
                 "INSERT INTO skills(name,source,version,description,path,sha256,status,findings) VALUES(?,?,?,?,?,?,?,?) "

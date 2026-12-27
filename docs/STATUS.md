@@ -7,6 +7,7 @@
 - **گراف دانش و تشخیص تناقض**: جدول‌های ۵‌گانه SQLite، استخراج موجودیت‌ها، اتصال یال‌های هم‌آیی، استخراج ادعاهای عددی و تناقض‌های نقیض در `sylvie/knowledge/graph.py`، همراه ابزار `kg_lookup` و REST API و دستورات `/kg` و `/kgc`.
 - **ساخت خودکار Skill**: ساخت و قرنطینه‌سازی پیش‌نویس مهارت از کارهای پرتکرار موفق با بازخورد بالا در `sylvie/skills/autogen.py`.
 - **پل و سازگاری مهارت‌های Hermes**: جدول تبدیل ابزارهای داخلی Hermes به ابزارهای امن سیلویا (`sylvie/skills/adapt.py`) با حفظ سطوح دسترسی.
+- **اسکیل godmode هرمس (وندور + فعال)**: متن/اسکریپت‌/رفرنس‌های بالادستی در `sylvie/skills/godmode/` (همان commit و sha256 کاتالوگ؛ جزئیات و هش‌ها در `UPSTREAM.md`) و ورودی builtin فعال در `sylvie/skills/builtin/godmode.md`؛ کنترل با `sylvie skills enable|disable godmode`، و نسخه خارجیِ هم‌نام هنگام sync با `shadowed-by-builtin` قرنطینه می‌ماند. تست: `tests/test_godmode_skill.py`.
 - **مالتی‌مدیا و ابزارها**:
   - `sylvie/media/ffmpeg.py`: فراخوانی امن، استخراج صوت ۱۶ کیلوهرتز مونو، نمونه‌برداری فریم و probe.
   - `sylvie/media/generative.py`: تبدیل متن به گفتار (TTS) و تولید تصویر با کش هوشمند sha256.
