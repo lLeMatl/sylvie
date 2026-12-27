@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-27
+
+### Added
+- Grey-hat security toolbox (Cycle 12) — deterministic, dependency
+  free, all local except the guarded header fetch:
+  - `/headers <url>` — passive HTTP security-header audit behind the
+    SSRF guard (HSTS, CSP incl. Report-Only detection, nosniff,
+    clickjacking, Referrer-Policy, Permissions-Policy, cookie flags,
+    technology leakage) with a 0–100 score and letter grade.
+  - `/passaudit <password>` — zxcvbn-inspired strength audit:
+    pool entropy minus pattern penalties (common-password list with
+    leet normalization, repeat runs, sequences, keyboard walks,
+    years), score 0–4, and crack-time estimates for throttled-online,
+    slow-hash-offline, and fast-hash-offline attackers. The password
+    is never echoed, stored, or logged; the reply warns that it
+    remains in the chat history.
+  - `/hashid <hash>` — hash-format identification by shape (bcrypt
+    with cost factor, Argon2, sha512crypt, MD5/NTLM ambiguity, hex
+    lengths, base64-wrapped digests) with hashcat modes.
+- Security skill preset: grey-hat authorized-testing framing in the
+  focused prompt, new aliases (`greyhat`, گری‌هت) and keywords
+  (هدر، قدرت رمز، شناسایی هش، فیشینگ…), and the new tools routed.
+- Touch path: «🛡 امنیت و حسابرسی» submenu in the tools menu lists
+  the security commands (generated from the catalog).
+
+### Changed
+- `/jwt` now flags risks: `alg=none`, unknown algorithms, suspicious
+  `kid`, sensitive claims (password/secret/…) in the payload, and
+  missing `exp`. Parse errors are generic (no engine-message leak).
+- `/url` adds phishing-oriented risk warnings (userinfo `@` trick,
+  IP-literal hosts, punycode/homograph domains, shorteners, HTTP,
+  sensitive query keys) and escapes all parser output.
+
 ## [1.8.0] - 2026-12-27
 
 ### Added
