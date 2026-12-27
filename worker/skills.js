@@ -574,6 +574,28 @@ export function parseAndAnalyzeUrl(urlString) {
   }
 }
 
+/**
+ * Text Statistics & Reading Time Estimator (NLP & Writer Tool)
+ */
+export function analyzeTextStatistics(text) {
+  const clean = text.replace(/^(آمار متن|تحلیل کلمات|text stats|word count)\s*[:=]?\s*/i, "").trim();
+  const words = clean.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
+  const charCountWithSpaces = clean.length;
+  const charCountWithoutSpaces = clean.replace(/\s+/g, "").length;
+  const paragraphCount = clean.split(/\n+/).filter(p => p.trim().length > 0).length;
+  const estimatedReadingMinutes = Math.max(1, Math.round(wordCount / 200));
+
+  return {
+    wordCount,
+    charCountWithSpaces,
+    charCountWithoutSpaces,
+    paragraphCount,
+    estimatedReadingMinutes
+  };
+}
+
+
 
 
 

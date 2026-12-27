@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -122,6 +122,7 @@ export default {
             `• <code>/hash متن یا عبارت</code> : محاسبه چکیده‌پیام رمزارزی SHA-256\n` +
             `• <code>/password یا /pass</code> : تولید گذرواژه تصادفی امن و پیچیده\n` +
             `• <code>/url آدرس وب</code> : کالبدشکافی پروتکل، هاست، مسیر و کوئری‌پارامترهای URL\n` +
+            `• <code>/stats یا /wc متن</code> : شمارش کلمات، حروف، پاراگراف و زمان تخمینی مطالعه\n` +
             `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -357,6 +358,20 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${urlInfo.error}`));
           }
+          return new Response("OK", { status: 200 });
+        }
+
+        // Text Statistics Trigger (/stats, /wc, "آمار متن", "شمارش کلمات")
+        if (text.startsWith("/stats ") || text.startsWith("/wc ") || text.startsWith("آمار متن ") || text.startsWith("شمارش کلمات ")) {
+          const rawText = text.replace(/^(\/stats|\/wc|آمار متن|شمارش کلمات)\s+/i, "").trim();
+          const stats = analyzeTextStatistics(rawText);
+          const statsMsg = `📊 <b>آمار و سنجش ابعاد متن (Text Statistics):</b>\n\n` +
+            `• <b>تعداد کلمات:</b> <code>${stats.wordCount}</code>\n` +
+            `• <b>حروف با فاصله:</b> <code>${stats.charCountWithSpaces}</code>\n` +
+            `• <b>حروف بدون فاصله:</b> <code>${stats.charCountWithoutSpaces}</code>\n` +
+            `• <b>تعداد پاراگراف‌ها:</b> <code>${stats.paragraphCount}</code>\n` +
+            `• <b>زمان تخمینی مطالعه:</b> <b>~${stats.estimatedReadingMinutes} دقیقه</b>`;
+          ctx.waitUntil(sendMessage(token, chatId, statsMsg));
           return new Response("OK", { status: 200 });
         }
 
