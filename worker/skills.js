@@ -421,6 +421,39 @@ export function processEncodingDecoding(input) {
   }
 }
 
+/**
+ * Intelligent Unix Timestamp Converter & Human Date Explainer (Dev & SysAdmin Tool)
+ */
+export function processTimestampConversion(input) {
+  const clean = input.replace(/^(تایم‌استمپ|زمان|timestamp|unix time|time)\s*[:=]?\s*/i, "").trim();
+  let dateObj;
+
+  if (/^\d{9,13}$/.test(clean)) {
+    const ts = parseInt(clean, 10);
+    const ms = clean.length === 10 ? ts * 1000 : ts;
+    dateObj = new Date(ms);
+  } else if (!clean || clean === "now" || clean === "اکنون") {
+    dateObj = new Date();
+  } else {
+    dateObj = new Date(clean);
+  }
+
+  if (isNaN(dateObj.getTime())) {
+    return {
+      success: false,
+      error: "فرمت تاریخ یا تایم‌استمپ نامعتبر است."
+    };
+  }
+
+  return {
+    success: true,
+    unixSeconds: Math.floor(dateObj.getTime() / 1000),
+    unixMillis: dateObj.getTime(),
+    isoUtc: dateObj.toISOString(),
+    utcString: dateObj.toUTCString()
+  };
+}
+
 
 
 

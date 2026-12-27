@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -249,6 +249,23 @@ export default {
               `• <b>نتیجه:</b>\n<code>${escapeHtml(codecResult.result)}</code>`;
           }
           ctx.waitUntil(sendMessage(token, chatId, codecMsg));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Unix Timestamp Converter Trigger (/time, /timestamp, "تایم‌استمپ", "زمان")
+        if (text.startsWith("/time") || text.startsWith("/timestamp") || text.startsWith("تایم‌استمپ") || text.startsWith("زمان ")) {
+          const rawTime = text.replace(/^(\/time|\/timestamp|تایم‌استمپ|زمان)\s*/i, "").trim();
+          const timeResult = processTimestampConversion(rawTime);
+          if (timeResult.success) {
+            const timeMsg = `🕒 <b>تبدیل و تحلیل تایم‌استمپ یونیکس:</b>\n\n` +
+              `• <b>ثانیه یونیکس (Epoch):</b> <code>${timeResult.unixSeconds}</code>\n` +
+              `• <b>میلی‌ثانیه:</b> <code>${timeResult.unixMillis}</code>\n` +
+              `• <b>فرمت استاندارد ISO:</b> <code>${timeResult.isoUtc}</code>\n` +
+              `• <b>فرمت جهانی UTC:</b> <code>${timeResult.utcString}</code>`;
+            ctx.waitUntil(sendMessage(token, chatId, timeMsg));
+          } else {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا در تبدیل زمان:</b>\n${escapeHtml(timeResult.error)}`));
+          }
           return new Response("OK", { status: 200 });
         }
 
