@@ -198,6 +198,40 @@ const searchCache = new Map();
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEARCH_CACHE_MAX = 100;
 
+// Parse DuckDuckGo Lite HTML results (result-link anchors + snippet
+// cells) into a compact text block for the model. Redirect URLs
+// (//duckduckgo.com/l/?uddg=...) are unwrapped to the real target.
+// Returns null when nothing usable was parsed.
+function parseDuckDuckGoLite(html) {
+  const clean = (t) => t.replace(/<[^>]*>/g, "")
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#x27;/gi, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ").trim();
+  const cleanUrl = (u) => {
+    const absolute = u.startsWith("//") ? `https:${u}` : u;
+    try {
+      return new URL(absolute).searchParams.get("uddg") || absolute;
+    } catch {
+      return absolute;
+    }
+  };
+  const snippets = [...html.matchAll(/<td[^>]*class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/g)].map((m) => clean(m[1]));
+  const lines = [];
+  let idx = 0;
+  for (const match of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)) {
+    if (lines.length >= 5) break;
+    const attrs = match[1];
+    if (!/class=['"][^'"]*result-link/.test(attrs)) continue;
+    const hrefMatch = attrs.match(/href=['"]([^'"]+)['"]/);
+    if (!hrefMatch) continue;
+    const title = clean(match[2]);
+    const snippet = snippets[idx] || "";
+    idx += 1;
+    if (title) lines.push(`• ${title}${snippet ? ` — ${snippet}` : ""} (${cleanUrl(hrefMatch[1])})`);
+  }
+  return lines.length ? lines.join("\n") : null;
+}
+
 export async function searchWeb(query) {
   const cacheKey = String(query || "").trim().toLowerCase();
   const cachedHit = cacheKey ? searchCache.get(cacheKey) : null;
@@ -244,7 +278,17 @@ export async function searchWeb(query) {
     }
   } catch {}
 
-  // 2. Wikipedia Summary Fallback (Try Persian first, then English)
+  // 2. DuckDuckGo Lite (HTML) — much broader coverage than Instant
+  // Answers, especially for news-style queries with no abstract.
+  try {
+    const liteRes = await fetchWithTimeout(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`);
+    if (liteRes.ok) {
+      const liteResults = parseDuckDuckGoLite(await liteRes.text());
+      if (liteResults) return rememberResult(liteResults);
+    }
+  } catch {}
+
+  // 3. Wikipedia Summary Fallback (Try Persian first, then English)
   try {
     const wikiLang = /[\u0600-\u06FF]/.test(query) ? "fa" : "en";
     const wikiRes = await fetchWithTimeout(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`);

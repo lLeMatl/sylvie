@@ -92,6 +92,34 @@ assert(typeof searchWeb === "function", "searchWeb must be an async function");
   }
   console.log("✓ searchWeb result cache!");
 }
+{
+  // DuckDuckGo Lite fallback: when Instant Answers has no abstract,
+  // the HTML lite results are parsed (title + snippet + real URL).
+  const realFetch = globalThis.fetch;
+  const liteHtml = `<table>
+<tr><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fnews">تیتر خبر نمونه</a></td></tr>
+<tr><td class="result-snippet">خلاصه نمونه خبر برای آزمایش</td></tr>
+</table>`;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("api.duckduckgo.com")) {
+      return new Response(JSON.stringify({ AbstractText: "", RelatedTopics: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("lite.duckduckgo.com")) {
+      return new Response(liteHtml, { status: 200, headers: { "Content-Type": "text/html" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const liteResult = await searchWeb("lite parse probe");
+    assert.ok(liteResult && liteResult.includes("تیتر خبر نمونه"), "DDG Lite title must be parsed");
+    assert.ok(liteResult.includes("خلاصه نمونه خبر"), "DDG Lite snippet must be parsed");
+    assert.ok(liteResult.includes("https://example.com/news"), "DDG redirect URL must be unwrapped");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log("✓ searchWeb DuckDuckGo Lite parsing!");
+}
 
 // Test 8: Empty & Boundary Edge cases
 const emptyHistoryExport = exportChatHistoryAsMarkdown("99999", []);

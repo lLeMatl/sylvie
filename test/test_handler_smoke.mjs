@@ -44,6 +44,11 @@ globalThis.fetch = async (url, init = {}) => {
     });
     return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
   }
+  if (u.includes("duckduckgo.com")) {
+    return new Response(JSON.stringify({ AbstractText: "آخرین خبر تست: بازار امروز رشد کرد.", RelatedTopics: [] }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   return new Response("not found", { status: 404 });
 };
 
@@ -169,5 +174,26 @@ await send("/start");
 const sendAttempts = calls.filter((c) => c.url.includes("/sendMessage"));
 assert.ok(sendAttempts.length >= 2, "429 on sendMessage must be retried once");
 console.log("✓ Telegram 429 retry honors retry_after!");
+
+// News intent without /search ("چخبر") must route to live web search:
+// the model receives the live-findings block and the capability
+// instruction, instead of claiming it has no internet access.
+calls.length = 0;
+providerBodies.length = 0;
+await send("چخبر");
+assert.ok(calls.some((c) => c.url.includes("duckduckgo.com")), "چخبر must trigger a web search");
+const newsBody = providerBodies.join("\n");
+assert.ok(newsBody.includes("یافته") && newsBody.includes("زنده وب"), "live findings must be passed to the model");
+assert.ok(newsBody.includes("آخرین خبر تست"), "live finding text must reach the model");
+assert.ok(newsBody.includes("live web search"), "system prompt must state the bot has web search");
+console.log("✓ news intent (چخبر) routes to live search with findings!");
+
+// Bare "سرچ کن" without a topic searches default headlines (served
+// from the search cache populated above — routing is proven by the
+// findings block reaching the model).
+providerBodies.length = 0;
+await send("سرچ کن");
+assert.ok(providerBodies.join("\n").includes("آخرین خبر تست"), "bare سرچ کن must route to live search");
+console.log("✓ bare سرچ کن searches default headlines!");
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");
