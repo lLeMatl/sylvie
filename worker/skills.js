@@ -77,6 +77,83 @@ export function getSkillPrompt(skillId) {
 /**
  * Sandboxed math & unit calculator (ReAct Tool pattern)
  */
+// Safe arithmetic evaluator — no eval / new Function (dynamic code
+// generation is an unnecessary risk and is unavailable in some
+// Workers configurations). Grammar:
+//   expr    := term (('+' | '-') term)*
+//   term    := factor (('*' | '/' | '%') factor)*
+//   factor  := ('-' | '+') factor | power
+//   power   := primary ('**' factor)?
+//   primary := NUMBER | '(' expr ')'
+// Commas are treated as thousand separators and skipped.
+function evaluateArithmetic(source) {
+  const tokens = [];
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === " " || ch === "\t" || ch === ",") { i++; continue; }
+    if ("+-*/%()".includes(ch)) {
+      if (ch === "*" && source[i + 1] === "*") { tokens.push("**"); i += 2; }
+      else { tokens.push(ch); i++; }
+      continue;
+    }
+    const m = /^(?:\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)/.exec(source.slice(i));
+    if (!m) throw new Error("invalid token");
+    tokens.push(Number(m[0]));
+    i += m[0].length;
+  }
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const next = () => tokens[pos++];
+  function parseExpr() {
+    let v = parseTerm();
+    while (peek() === "+" || peek() === "-") {
+      const op = next();
+      const r = parseTerm();
+      v = op === "+" ? v + r : v - r;
+    }
+    return v;
+  }
+  function parseTerm() {
+    let v = parseFactor();
+    while (peek() === "*" || peek() === "/" || peek() === "%") {
+      const op = next();
+      const r = parseFactor();
+      v = op === "*" ? v * r : op === "/" ? v / r : v % r;
+    }
+    return v;
+  }
+  function parseFactor() {
+    if (peek() === "-" || peek() === "+") {
+      const op = next();
+      const v = parseFactor();
+      return op === "-" ? -v : v;
+    }
+    return parsePower();
+  }
+  function parsePower() {
+    const base = parsePrimary();
+    if (peek() === "**") {
+      next();
+      return Math.pow(base, parseFactor());
+    }
+    return base;
+  }
+  function parsePrimary() {
+    const t = next();
+    if (t === "(") {
+      const v = parseExpr();
+      if (next() !== ")") throw new Error("missing closing parenthesis");
+      return v;
+    }
+    if (typeof t !== "number" || Number.isNaN(t)) throw new Error("expected number");
+    return t;
+  }
+  const result = parseExpr();
+  if (pos !== tokens.length) throw new Error("trailing tokens");
+  return result;
+}
+
 export function trySolveCalculation(query) {
   const originalExpr = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "").trim();
   const clean = originalExpr
@@ -92,8 +169,7 @@ export function trySolveCalculation(query) {
     return null;
   }
   try {
-    const fn = new Function(`"use strict"; return (${clean});`);
-    const val = fn();
+    const val = evaluateArithmetic(clean);
     if (typeof val === "number" && !isNaN(val) && isFinite(val)) {
       // Format expression for beautiful human-friendly display (using ×, ÷, +, - with clean spacing)
       const displayExpr = clean
@@ -404,7 +480,11 @@ export function processEncodingDecoding(input) {
   try {
     // Check if input looks like base64 to decode
     if (/^[A-Za-z0-9+/=]{4,}$/.test(clean) && clean.length % 4 === 0) {
-      const decoded = decodeURIComponent(escape(atob(clean)));
+      const binary = atob(clean);
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      // fatal: invalid UTF-8 throws (caught below) instead of silently
+      // producing replacement characters — same contract as before.
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       return {
         action: "decode",
         original: clean,
@@ -412,12 +492,18 @@ export function processEncodingDecoding(input) {
         format: "Base64 to UTF-8"
       };
     } else {
-      // Encode to Base64 with full Unicode support
-      const encoded = btoa(unescape(encodeURIComponent(clean)));
+      // Encode to Base64 with full Unicode support (TextEncoder
+      // instead of the deprecated escape/unescape pair).
+      const bytes = new TextEncoder().encode(clean);
+      let binary = "";
+      const CHUNK = 0x8000;
+      for (let i = 0; i < bytes.length; i += CHUNK) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+      }
       return {
         action: "encode",
         original: clean,
-        result: encoded,
+        result: btoa(binary),
         format: "UTF-8 to Base64"
       };
     }
@@ -548,9 +634,21 @@ export function generateStrongPassword(length = 16) {
   const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+~|}{[]:;?><,.-=";
   const numLen = typeof length === "number" && !isNaN(length) ? length : 16;
   const targetLen = Math.min(64, Math.max(8, numLen));
-  const array = new Uint8Array(targetLen);
-  crypto.getRandomValues(array);
-  return Array.from(array).map(x => chars[x % chars.length]).join("");
+  // Rejection sampling: 256 is not a multiple of chars.length, so a
+  // plain `x % chars.length` would bias the first characters.
+  const limit = Math.floor(256 / chars.length) * chars.length;
+  const out = [];
+  while (out.length < targetLen) {
+    const buf = new Uint8Array(targetLen * 2);
+    crypto.getRandomValues(buf);
+    for (const x of buf) {
+      if (x < limit) {
+        out.push(chars[x % chars.length]);
+        if (out.length === targetLen) break;
+      }
+    }
+  }
+  return out.join("");
 }
 
 /**

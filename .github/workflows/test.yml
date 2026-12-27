@@ -15,5 +15,7 @@ jobs:
         run: node test/test_pipeline.mjs
       - name: Sylvie core (merged Worker) tests
         run: node test/test_sylvie_core.mjs
+      - name: Handler smoke tests (mocked Telegram + providers)
+        run: node test/test_handler_smoke.mjs
       - name: Syntax check (Worker entry and Sylvie modules)
         run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
