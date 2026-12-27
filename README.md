@@ -1,3 +1,4 @@
-# Sylvie Repository Retired
+# Simple Telegram Bot
 
-This repository and all associated deployments (Cloudflare Workers, VPS backend services, and Telegram webhooks) have been torn down and permanently retired.
+ربات ساده تلگرام مستقر روی Cloudflare Worker که در پاسخ به `/start` پیام «سلام» ارسال می‌کند.
+توکن ربات به طور کامل از طریق GitHub Secrets (`TELEGRAM_BOT_TOKEN`) تزریق می‌شود.

@@ -1,0 +1,45 @@
+name: deploy-bot
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy Telegram Bot to Cloudflare Worker
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Deploy Worker and Register Webhook
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          cd worker
+          npm install -g wrangler@3
+
+          # Inject bot token secret into Cloudflare Worker
+          echo "$TELEGRAM_BOT_TOKEN" | wrangler secret put TELEGRAM_BOT_TOKEN
+
+          # Deploy worker
+          DEPLOY_OUTPUT=$(wrangler deploy)
+          echo "$DEPLOY_OUTPUT"
+
+          # Extract worker domain
+          WORKER_URL=$(echo "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)
+          if [ -z "$WORKER_URL" ]; then
+            WORKER_URL="https://telegram-bot.${CLOUDFLARE_ACCOUNT_ID}.workers.dev"
+          fi
+          echo "Worker URL: $WORKER_URL"
+
+          # Set Telegram Webhook
+          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+            -H "Content-Type: application/json" \
+            -d "{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true}"
