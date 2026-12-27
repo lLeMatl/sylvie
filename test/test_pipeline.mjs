@@ -83,6 +83,14 @@ assert(codeInjectionMath2 === null, "Process code injection must be rejected");
 const validScientificMath = trySolveCalculation("1e3 + 200");
 assert(validScientificMath !== null && validScientificMath.result === 1200, "Scientific notation math failed");
 
+// Test 9: Text Summarizer Prompt Builder
+import { buildSummarizerPrompt } from "../worker/skills.js";
+const testArticle = "هوش مصنوعی و یادگیری ماشین تحول شگرفی در پردازش زبان‌های طبیعی و اتوماسیون وظایف پیچیده ایجاد کرده‌اند.";
+const summarizerPrompt = buildSummarizerPrompt(testArticle);
+assert(summarizerPrompt.includes("چکیده اجرایی (TL;DR)"), "Summarizer prompt missing TL;DR section");
+assert(summarizerPrompt.includes("نکات کلیدی"), "Summarizer prompt missing Key Takeaways section");
+console.log("✓ Summarizer prompt generator passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

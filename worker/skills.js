@@ -192,3 +192,19 @@ export function exportChatHistoryAsMarkdown(chatId, history) {
   }
   return md;
 }
+
+/**
+ * Intelligent Map-Reduce Text Summarizer & Key Points Extractor (LangChain inspired)
+ */
+export function buildSummarizerPrompt(text) {
+  return `به عنوان یک تحلیل‌گر ارشد هوش مصنوعی، متن یا مقاله زیر را با دقت بالا تحلیل کن و یک خروجی تمیز، ساختاریافته و حرفه‌ای شامل موارد زیر ارائه بده:
+1. 📌 **چکیده اجرایی (TL;DR):** در ۲ الی ۳ جمله پرمغز و دقیق.
+2. 🎯 **نکات کلیدی و یافته‌های اصلی (Key Takeaways):** به صورت بالت‌پوینت‌های تفکیک‌شده و منظم.
+3. 💡 **اقدامات یا نتیجه‌گیری نهایی (Action Items / Conclusion):** خلاصه نتیجه حاصل از متن.
+
+متن ورودی جهت خلاصه‌سازی:
+"""
+${text.trim()}
+"""`;
+}
+
