@@ -154,6 +154,16 @@ assert(sqlPrompt.includes("تحلیل ایندکس‌ها و هزینه اجرا
 assert(sqlPrompt.includes("ایندکس‌گذاری ترکیبی"), "SQL prompt missing index recommendation section");
 console.log("✓ SQL query optimizer prompt builder passed!");
 
+// Test 17: Cron Schedule Explainer Tool
+import { explainCronExpression } from "../worker/skills.js";
+const midnightCron = explainCronExpression("0 0 * * *");
+assert(midnightCron.isValidLength === true, "Cron length validation failed");
+assert(midnightCron.description.includes("نیمه‌شب"), "Midnight cron human explanation failed");
+
+const everyMinuteCron = explainCronExpression("* * * * *");
+assert(everyMinuteCron.description.includes("یک دقیقه"), "Every minute cron human explanation failed");
+console.log("✓ Cron schedule explainer passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
