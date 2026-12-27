@@ -18,7 +18,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("chat"); p.add_argument("message")
     p = sub.add_parser("learn"); p.add_argument("source"); p.add_argument("--project", default="global")
     p = sub.add_parser("search"); p.add_argument("query"); p.add_argument("--project", default="global")
-    p = sub.add_parser("skills"); p.add_argument("action", choices=["list", "sync"])
+    p = sub.add_parser("skills"); p.add_argument("action", choices=["list", "sync", "enable", "disable"])
+    p.add_argument("name", nargs="?", default="", help="skill name for enable/disable, e.g. godmode")
     sub.add_parser("bench", help="run offline benchmarks")
     sub.add_parser("backup")
     p = sub.add_parser("restore"); p.add_argument("file"); p.add_argument("destination")
@@ -52,7 +53,21 @@ def main(argv=None) -> int:
     elif args.cmd == "search":
         show(app.memory.search(args.query, args.project))
     elif args.cmd == "skills":
-        show(app.skills.sync_external() if args.action == "sync" else app.skills.list())
+        if args.action in ("enable", "disable"):
+            if not args.name:
+                show({"error": "usage: sylvie skills enable|disable <name> (e.g. godmode)"})
+                return 2
+            matches = sorted((s for s in app.skills.list() if s["name"] == args.name),
+                             key=lambda s: s["source"] != "builtin")
+            if not matches:
+                show({"error": f"unknown skill: {args.name}", "known": [s["name"] for s in app.skills.list()]})
+                return 1
+            target, status = matches[0], "enabled" if args.action == "enable" else "disabled"
+            ok = app.skills.set_status(target["source"], target["name"], status)
+            app.audit.record("cli", "skills.set_status", f"{target['source']}:{target['name']} -> {status}")
+            show({"name": target["name"], "source": target["source"], "status": status, "ok": ok})
+        else:
+            show(app.skills.sync_external() if args.action == "sync" else app.skills.list())
     elif args.cmd == "backup":
         from .storage import backup
         print(backup.create(app.db, settings.data_dir))
