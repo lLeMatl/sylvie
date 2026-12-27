@@ -549,9 +549,7 @@ export default {
         if (calcResult !== null) {
           const calcMsg = `🧮 <b>محاسبه دقیق ریاضی:</b>\n` +
             `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-            `▫️ عبارت: <code>\u200E${escapeHtml(calcResult.expression)}</code>\n` +
-            `▫️ پاسخ قطعی: <b><code>\u200E${calcResult.result}</code></b>\n\n` +
-            `▫️ فرمول: <code>\u200E${escapeHtml(calcResult.expression)} = ${calcResult.result}</code>`;
+            `<pre><code class="language-math">${escapeHtml(calcResult.expression)} = ${calcResult.result}</code></pre>`;
           ctx.waitUntil(sendMessage(token, chatId, calcMsg));
           return new Response("OK", { status: 200 });
         }
@@ -981,7 +979,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
             title: `محاسبه: ${calc.result}`,
             description: `${calc.expression} = ${calc.result}`,
             input_message_content: {
-              message_text: `🧮 <code>\u200E${escapeHtml(calc.expression)} = ${calc.result}</code>`,
+              message_text: `🧮 <b>محاسبه ریاضی:</b>\n<pre><code class="language-math">${escapeHtml(calc.expression)} = ${calc.result}</code></pre>`,
               parse_mode: "HTML"
             }
           }
