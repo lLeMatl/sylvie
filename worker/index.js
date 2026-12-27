@@ -784,7 +784,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
         recordStats(provider.id, Date.now() - startTime, true);
         chatMemory[chatId].push({ role: "assistant", content: accumulatedText.trim() });
         if (messageId) {
-          await editMessage(token, chatId, messageId, accumulatedText.trim());
+          const editRes = await editMessage(token, chatId, messageId, accumulatedText.trim());
+          if (!editRes.ok) {
+            await deliverFinalResponse(token, chatId, accumulatedText.trim());
+          }
         } else {
           await deliverFinalResponse(token, chatId, accumulatedText.trim());
         }
