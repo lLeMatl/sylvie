@@ -274,6 +274,10 @@ const tempConv = convertUnits("100 c to f");
 assert(tempConv.success === true, "Temp conversion failed");
 assert(tempConv.convertedValue === 212, "Celsius to Fahrenheit conversion incorrect");
 
+const negTempConv = convertUnits("-40 c to f");
+assert(negTempConv.success === true, "Negative temp conversion failed");
+assert(negTempConv.convertedValue === -40, "-40 C should equal -40 F");
+
 const dataConv = convertUnits("2 gb to mb");
 assert(dataConv.success === true, "Data storage conversion failed");
 assert(dataConv.convertedValue === 2048, "GB to MB conversion incorrect");
@@ -281,6 +285,14 @@ assert(dataConv.convertedValue === 2048, "GB to MB conversion incorrect");
 const invalidConv = convertUnits("invalid expression");
 assert(invalidConv.success === false, "Invalid unit conversion should fail");
 console.log("✓ Universal unit converter tool passed!");
+
+// Test 29: Text Diff and Comparator Tool
+import { compareTextDiff } from "../worker/skills.js";
+const diffOutput = compareTextDiff("Hello World\nLine 2", "Hello World\nLine 2 modified\nLine 3");
+assert(diffOutput.success === true, "Text diff execution failed");
+assert(diffOutput.addedCount >= 1, "Should identify added lines");
+assert(diffOutput.diffText.includes("+ Line 3"), "Diff output missing added line");
+console.log("✓ Text diff comparator tool passed!");
 
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
