@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-27
+
+### Changed
+- Professional skill engine in `worker/skills.js`: every preset now
+  carries routing metadata (Persian/English aliases, trigger keywords,
+  examples, relevant tools) and a machine-readable skill manifest
+  (`buildSkillManifest`) alongside the existing tool manifest.
+- Per-message skill routing with explicit precedence: one-shot
+  `/<skill> ...` prefix > sticky user skill > automatic intent
+  detection (when the sticky skill is general/unset) > general
+  default. Ambiguous messages stay safely on the default skill.
+- New `/skill` command (also in the native Telegram menu):
+  `/skill` shows the active state, `/skill <name>` pins a skill
+  (ids and aliases accepted), `/skill auto` returns to automatic
+  routing. All seven presets are now selectable via buttons.
+- Skill selection persists per chat in the memory store (KV when
+  bound, bounded in-isolate map otherwise), with a negative cache so
+  auto-mode users do not trigger a KV read on every turn.
+- Progressive disclosure for prompts: each turn now sends a compact
+  skill-focused capability block (~1k chars) with the core rules and
+  only the active skill's relevant tools, instead of the full
+  ~3.8k catalog prompt. The full catalog remains available via
+  `/help` and `/skills` (now with per-skill examples).
+- Skill names in menus come from the registry only (removed the
+  drifted hard-coded name map in the callback menu).
+- Routing decisions are logged as structured `skill_routed` events
+  (skill + source only, never user text).
+
+### Fixed
+- The `/fetch` error shown to users is now generic; details stay in
+  logs (last remaining raw error string).
+
+
 ## [1.3.0] - 2026-12-27
 
 ### Security

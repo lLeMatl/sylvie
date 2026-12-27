@@ -1,4 +1,4 @@
-import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, detectSearchIntent, buildCapabilitiesPrompt, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, detectSearchIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
@@ -79,6 +79,37 @@ function tryAcquireAiSlot(key, now = Date.now()) {
     aiRequestLog.delete(oldest);
   }
   return true;
+}
+
+function normalizeSkillTextArg(value) {
+  return String(value || "").trim().toLowerCase().replace(/[\u200c\u200d]/g, "");
+}
+
+const skillPrefMiss = new Map();
+const SKILL_PREF_MISS_MS = 5 * 60 * 1000;
+async function persistSkill(env, chatId, skillId) {
+  skillPrefMiss.delete(String(chatId));
+  try { await createMemoryStore(env).setSkill(chatId, skillId); } catch {}
+}
+async function clearPersistedSkill(env, chatId) {
+  skillPrefMiss.set(String(chatId), Date.now());
+  try { await createMemoryStore(env).clearSkill(chatId); } catch {}
+}
+async function loadPersistedSkill(env, chatId) {
+  if (userSkills[chatId]) return userSkills[chatId];
+  const missAt = skillPrefMiss.get(String(chatId));
+  if (missAt && Date.now() - missAt < SKILL_PREF_MISS_MS) return null;
+  try {
+    const saved = await createMemoryStore(env).getSkill(chatId);
+    const skillId = normalizeSkillId(saved);
+    if (skillId) {
+      userSkills[chatId] = skillId;
+      skillPrefMiss.delete(String(chatId));
+    } else {
+      skillPrefMiss.set(String(chatId), Date.now());
+    }
+    return skillId;
+  } catch { return null; }
 }
 
 function isDuplicateUpdate(updateId, now = Date.now()) {
@@ -261,6 +292,7 @@ export default {
         const text = message.text.trim();
 
         if (text === "/start") {
+          await loadPersistedSkill(env, chatId);
           const activeSkill = userSkills[chatId] || "general";
           const modeNames = {
             auto: "هوشمند و خودکار",
@@ -309,6 +341,36 @@ export default {
         // Skills & Tools Catalog Trigger (/skills, "مهارت‌ها")
         if (text === "/skills" || text === "مهارت‌ها" || text === "چه مهارت‌هایی داری") {
           ctx.waitUntil(sendMessage(token, chatId, buildSkillsText()));
+          return okResponse();
+        }
+
+        // Skill selection: /skill shows, /skill <id|alias> pins a
+        // sticky skill, /skill auto returns to per-message routing.
+        if (text === "/skill" || text.startsWith("/skill ")) {
+          const arg = text.slice(6).trim();
+          const skillIds = Object.keys(SKILL_PRESETS).join(", ");
+          if (!arg) {
+            await loadPersistedSkill(env, chatId);
+            const current = userSkills[chatId] ? getSkillPreset(userSkills[chatId]) : null;
+            const msg = current
+              ? `🎯 <b>مهارت ثابت فعلی:</b> ${current.name} (<code>${current.id}</code>)\n${current.description}\n\n<i>برای خودکارشدن: <code>/skill auto</code> — همهٔ مهارت‌ها: <code>${skillIds}</code></i>`
+              : `🎯 <b>حالت مهارت: خودکار</b>\nسیلوی برای هر پیام بر اساس نیت، مهارت مناسب را انتخاب می‌کند.\n\n<i>مهارت ثابت: <code>/skill &lt;نام&gt;</code> — همهٔ مهارت‌ها: <code>${skillIds}</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code></i>`;
+            ctx.waitUntil(sendMessage(token, chatId, msg));
+          } else if (normalizeSkillTextArg(arg) === "auto") {
+            delete userSkills[chatId];
+            await clearPersistedSkill(env, chatId);
+            ctx.waitUntil(sendMessage(token, chatId, "🎯 <b>حالت مهارت: خودکار</b>\nاز این پیام به بعد مهارت بر اساس نیت پیام انتخاب می‌شود."));
+          } else {
+            const skillId = normalizeSkillId(arg);
+            if (skillId) {
+              userSkills[chatId] = skillId;
+              await persistSkill(env, chatId, skillId);
+              const preset = getSkillPreset(skillId);
+              ctx.waitUntil(sendMessage(token, chatId, `🎯 <b>مهارت ثابت فعال شد: ${preset.name}</b>\n${preset.description}\n\n<i>مثال: ${preset.examples?.[0] || ""}</i>`));
+            } else {
+              ctx.waitUntil(sendMessage(token, chatId, `⚠️ مهارت <code>${escapeHtml(arg)}</code> پیدا نشد.\nمهارت‌های موجود: <code>${skillIds}</code>`));
+            }
+          }
           return okResponse();
         }
 
@@ -756,7 +818,7 @@ export default {
               const body = await fetchPublicText(fetchUrl, { maxChars: 3500 });
               await sendMessage(token, chatId, `🌐 <b>محتوای صفحه:</b>\n<pre><code>${escapeHtml(body)}</code></pre>`);
             } catch (err) {
-              await sendMessage(token, chatId, `⚠️ <b>خطا در دریافت صفحه:</b>\n<code>${escapeHtml(err.message)}</code>`);
+              await sendMessage(token, chatId, "⚠️ <b>خطا در دریافت صفحه:</b> صفحه قابل خواندن نبود. دوباره تلاش کنید یا لینک دیگری بفرستید.");
             }
           })());
           return okResponse();
@@ -872,6 +934,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     const skillId = data.slice(6);
     const preset = SKILL_PRESETS[skillId];
     userSkills[chatId] = skillId;
+    await persistSkill(env, chatId, skillId);
     const emoji = preset.buttonLabel ? preset.buttonLabel.split(" ")[0] : "🎯";
     await sendMessage(token, chatId, `${emoji} <b>مهارت فعال: ${preset.name}</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${preset.description}`);
     await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
@@ -906,22 +969,15 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     };
     await sendMessageWithKeyboard(token, chatId, toolsMenuMsg, toolsKeyboard);
   } else if (data === "cmd_main_menu") {
+    await loadPersistedSkill(env, chatId);
     const activeSkill = userSkills[chatId] || "general";
-    const skillNames = {
-      general: "دستیار عمومی",
-      code: "مهندسی نرم‌افزار",
-      security: "امنیت و DevSecOps",
-      writer: "نویسندگی خلاق",
-      research: "پژوهش و تحلیل",
-      translator: "ترجمه تخصصی"
-    };
     const modeNames = {
       auto: "هوشمند و خودکار",
       fast: "سرعت توربو (Groq)",
       uncensored: "بدون سانسور"
     };
     const currentMode = modeNames[userModes[chatId] || "auto"];
-    const currentSkill = skillNames[activeSkill] || "دستیار عمومی";
+    const currentSkill = getSkillName(activeSkill);
     const currentSkillKey = userSkills[chatId] || "general";
     const currentModeKey = userModes[chatId] || "auto";
 
@@ -1251,22 +1307,30 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
     body: JSON.stringify({ chat_id: chatId, action: "typing" })
   }).catch(() => {});
 
+  await loadPersistedSkill(env, chatId);
+  const resolvedSkill = resolveSkill({ selectedSkillId: userSkills[chatId] || null, text: userText });
+  const turnText = resolvedSkill.text || userText;
+  const activeSkill = resolvedSkill.skillId;
+  logEvent("info", "skill_routed", { skill: activeSkill, source: resolvedSkill.source });
+
   if (!chatMemory[chatId]) chatMemory[chatId] = [];
-  chatMemory[chatId].push({ role: "user", content: userText });
+  chatMemory[chatId].push({ role: "user", content: turnText });
   if (chatMemory[chatId].length > 8) chatMemory[chatId] = chatMemory[chatId].slice(-8);
 
-  const activeSkill = userSkills[chatId] || "general";
   let systemPrompt = getSkillPrompt(activeSkill);
-  systemPrompt += "\n\n" + buildCapabilitiesPrompt();
+  systemPrompt += "\n\n" + buildFocusedCapabilitiesPrompt(activeSkill);
+  if (resolvedSkill.source === "one-shot" || resolvedSkill.source === "auto") {
+    systemPrompt += `\n\n[Skill routing: ${activeSkill} selected by ${resolvedSkill.source} for this turn.]`;
+  }
 
   // Sylvie long-term memory: recall relevant context, then store this turn.
   const memoryStore = createMemoryStore(env);
-  const recalled = await memoryStore.recall(chatId, userText, 4).catch(() => []);
+  const recalled = await memoryStore.recall(chatId, turnText, 4).catch(() => []);
   if (recalled.length) {
     systemPrompt += "\n\n[یادآوری از حافظه بلندمدت همین کاربر:\n" + recalled.map((m) => `- ${m.text}`).join("\n") + "\n]";
   }
   if (isGodmodeEnabled(env)) systemPrompt += "\n\n" + GODMODE_GUIDANCE;
-  await memoryStore.remember(chatId, "user", userText).catch(() => {});
+  await memoryStore.remember(chatId, "user", turnText).catch(() => {});
 
   const history = [
     { role: "system", content: systemPrompt },

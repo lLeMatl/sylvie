@@ -20,6 +20,12 @@ const MAX_LOCAL_SCOPES = 1000;
 // the Map lives as long as the isolate does).
 const local = new Map();
 
+// Per-chat skill preference (the sticky skill chosen via buttons or
+// /skill). Same storage rule as memory entries: KV when bound,
+// otherwise the isolate-local map (bounded like the memory scopes).
+const localSkills = new Map();
+const MAX_LOCAL_SKILLS = 1000;
+
 export function createMemoryStore(env = {}) {
   const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
   const keyOf = (scope) => `sylvie:mem:${scope}`;
@@ -89,6 +95,43 @@ export function createMemoryStore(env = {}) {
     async list(scope, limit = 20) {
       const entries = await load(scope);
       return entries.slice(-limit);
+    },
+
+    async getSkill(scope) {
+      const key = String(scope);
+      if (kv) {
+        try {
+          const saved = await kv.get(`sylvie:pref:${key}:skill`);
+          if (saved) return saved;
+        } catch {
+          // fall through to the in-isolate copy
+        }
+      }
+      return localSkills.get(key) || null;
+    },
+
+    async setSkill(scope, skillId) {
+      const key = String(scope);
+      const value = String(skillId || "").trim().slice(0, 32);
+      if (!value) return;
+      localSkills.delete(key);
+      localSkills.set(key, value);
+      while (localSkills.size > MAX_LOCAL_SKILLS) {
+        const oldest = localSkills.keys().next().value;
+        if (oldest === key) break;
+        localSkills.delete(oldest);
+      }
+      if (kv) {
+        try { await kv.put(`sylvie:pref:${key}:skill`, value); } catch {}
+      }
+    },
+
+    async clearSkill(scope) {
+      const key = String(scope);
+      localSkills.delete(key);
+      if (kv) {
+        try { await kv.delete(`sylvie:pref:${key}:skill`); } catch {}
+      }
     },
 
     async clear(scope) {

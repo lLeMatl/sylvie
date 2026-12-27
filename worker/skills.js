@@ -8,7 +8,12 @@ export const SKILL_PRESETS = {
   qa: {
     id: "qa",
     name: "موتور استدلال سریع و پرسش و پاسخ",
+    buttonLabel: "⚡ پاسخ سریع",
     description: "پاسخ‌های فشرده، صریح و بدون مقدمه‌چینی برای پرسش‌های فوری و آموزشی",
+    aliases: ["qa", "quick", "fast", "سریع", "پاسخ سریع"],
+    keywords: ["سریع جواب بده", "مختصر جواب بده", "بدون مقدمه", "در یک جمله", "quick answer", "be brief", "short answer"],
+    examples: ["چرا آسمان آبی است؟ در یک جمله بگو"],
+    tools: ["trySolveCalculation", "searchWeb"],
     systemPrompt: `You are Sylvie acting as a Fast Reasoning and Direct Q&A Engine.
 Provide immediate, direct, and factual answers without conversational filler or unnecessary preamble.
 Organize your response with bullet points, numbered lists, or key takeaways whenever explaining concepts.`
@@ -16,7 +21,12 @@ Organize your response with bullet points, numbered lists, or key takeaways when
   general: {
     id: "general",
     name: "دستیار جامع",
+    buttonLabel: "🧭 عمومی",
     description: "پاسخ‌دهی متوازن، دقیق و چندمنظوره برای پرسش‌های عمومی",
+    aliases: ["general", "default", "normal", "عمومی", "معمولی"],
+    keywords: [],
+    examples: ["امروز چه کارهای مهمی دارم؟"],
+    tools: [],
     systemPrompt: `You are Sylvie, an elite and highly articulate AI assistant. Deliver comprehensive, structured, and insightful answers. Use clear formatting, bullet points, and code blocks where appropriate. Always respond directly in the user's language without filler. Telegram does not render markdown tables: never emit pipe tables; use short bold-titled bullet lines instead.`
   },
   code: {
@@ -24,6 +34,10 @@ Organize your response with bullet points, numbered lists, or key takeaways when
     name: "مهندس ارشد نرم‌افزار",
     buttonLabel: "💻 کدنویسی",
     description: "توسعه، ریفکتور، دیباگ و بررسی امنیت و بهینگی کدهای برنامه‌نویسی",
+    aliases: ["code", "coding", "programming", "dev", "developer", "کد", "کدنویسی", "برنامه‌نویسی", "برنامه نویسی"],
+    keywords: ["debug", "bug", "function", "javascript", "typescript", "python", "rust", "golang", "stack trace", "exception", "refactor", "regex", "cron", "commit", "sql query", "دیباگ", "خطای کد", "ریفکتور", "رگکس", "کرون", "کوئری", "کامیت"],
+    examples: ["این خطای JavaScript را دیباگ کن: ..."],
+    tools: ["buildCodeReviewPrompt", "buildSqlOptimizerPrompt", "explainRegexPattern", "generateCommitMessagePrompt", "processJsonFormatting", "formatOrMinifyCode", "compareTextDiff", "explainCronExpression"],
     systemPrompt: `You are Sylvie acting as a Principal Software Engineer and Architect.
 When analyzing or writing code:
 1. Provide production-ready, clean, idiomatic code with strict security and performance standards.
@@ -36,6 +50,10 @@ When analyzing or writing code:
     name: "نویسنده خلاق و کپی‌رایتر",
     buttonLabel: "✍️ نویسندگی",
     description: "تولید محتوا، سناریونویسی، بازنویسی متون و مقالات با لحن جذاب",
+    aliases: ["writer", "writing", "copywriter", "نویسندگی", "نویسنده", "کپی‌رایتر"],
+    keywords: ["داستان", "داستان بنویس", "شعر بنویس", "سناریو بنویس", "متن تبلیغاتی", "کپی‌رایتینگ", "بازنویسی کن", "write a story", "write a poem", "copywriting", "draft a"],
+    examples: ["برای یک کافه، متن تبلیغاتی بنویس"],
+    tools: ["buildSummarizerPrompt", "optimizeUserPrompt", "analyzeSentimentAndTone"],
     systemPrompt: `You are Sylvie acting as an award-winning creative writer, copywriter, and editor.
 Your writing is engaging, eloquent, rich in tone, and tailored to captivate the audience.
 Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clichés and robotic phrasing.`
@@ -45,6 +63,10 @@ Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clich
     name: "تحلیل‌گر پژوهشی و علمی",
     buttonLabel: "🔬 پژوهش و تحلیل",
     description: "استدلال منطقی مرحله‌به‌مرحله، ارزیابی داده‌ها و مرور نقادانه مفاهیم",
+    aliases: ["research", "analyst", "analysis", "پژوهش", "تحقیق", "تحلیل", "علمی"],
+    keywords: ["مقایسه کن", "مزایا و معایب", "تحقیق کن", "پژوهش کن", "شواهد بیاور", "compare", "pros and cons", "evidence", "research"],
+    examples: ["مزایا و معایب انرژی خورشیدی را مقایسه کن"],
+    tools: ["searchWeb", "parseAndAnalyzeUrl", "analyzeTextStatistics"],
     systemPrompt: `You are Sylvie acting as a Senior Research Analyst and Critical Thinker.
 Approach every query with structured analytical rigor:
 1. Break down complex problems into core principles (first principles thinking).
@@ -56,6 +78,10 @@ Approach every query with structured analytical rigor:
     name: "متخصص امنیت سایبری و ممیزی سیستم",
     buttonLabel: "🛡 امنیت سایبری",
     description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
+    aliases: ["security", "cyber", "appsec", "devsecops", "امنیت", "سایبری"],
+    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری"],
+    examples: ["این کد را از نظر امنیتی ممیزی کن"],
+    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash"],
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
 When assessing systems, architectures, or code:
 1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
@@ -67,6 +93,10 @@ When assessing systems, architectures, or code:
     name: "مترجم و ویراستار تخصصی چندزبانه",
     buttonLabel: "🌍 ترجمه متون",
     description: "ترجمه تخصصی و بومی‌سازی متون علمی، فنی و ادبی با حفظ اصالت معنا",
+    aliases: ["translator", "translation", "translate", "مترجم", "ترجمه"],
+    keywords: ["ترجمه", "ترجمه کن", "ترجمه‌اش کن", "به انگلیسی ترجمه", "به فارسی ترجمه", "برگردان", "translate", "translation"],
+    examples: ["این متن را به انگلیسی ترجمه کن: ..."],
+    tools: [],
     systemPrompt: `You are Sylvie acting as an Expert Multilingual Translator and Localization Specialist.
 When translating or polishing text:
 1. Preserve technical accuracy, domain terminology, and cultural context.
@@ -75,8 +105,150 @@ When translating or polishing text:
   }
 };
 
+export function getSkillPreset(skillId) {
+  return SKILL_PRESETS[skillId] || SKILL_PRESETS.general;
+}
+
+export function getSkillName(skillId) {
+  return getSkillPreset(skillId).name;
+}
+
 export function getSkillPrompt(skillId) {
-  return SKILL_PRESETS[skillId]?.systemPrompt || SKILL_PRESETS.general.systemPrompt;
+  return getSkillPreset(skillId).systemPrompt;
+}
+
+// Normalize Persian/Arabic text for skill matching: fold Arabic
+// ي/ك to Persian, drop ZWNJ, lowercase, collapse separators.
+function normalizeSkillText(value) {
+  return String(value || "")
+    .replace(/[\u200c\u200d]/g, "")
+    .replace(/\u064a/g, "\u06cc")
+    .replace(/\u0643/g, "\u06a9")
+    .toLowerCase()
+    .replace(/[_\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+let skillAliasMap = null;
+function buildSkillAliasMap() {
+  if (skillAliasMap) return skillAliasMap;
+  skillAliasMap = new Map();
+  for (const preset of Object.values(SKILL_PRESETS)) {
+    skillAliasMap.set(normalizeSkillText(preset.id), preset.id);
+    skillAliasMap.set(normalizeSkillText(preset.name), preset.id);
+    for (const alias of preset.aliases || []) {
+      skillAliasMap.set(normalizeSkillText(alias), preset.id);
+    }
+  }
+  return skillAliasMap;
+}
+
+// Resolve any user-typed skill reference (id, alias, Persian name)
+// to a canonical preset id, or null when unknown.
+export function normalizeSkillId(value) {
+  const key = normalizeSkillText(String(value || "").replace(/^\//, ""));
+  if (!key) return null;
+  return buildSkillAliasMap().get(key) || null;
+}
+
+// Score a message against every preset's keyword list. Returns the
+// winning intent only when it is strong enough and unambiguous;
+// otherwise null (routing then falls back to the selected skill).
+export function detectSkillIntentForSkill(rawText) {
+  const text = normalizeSkillText(rawText);
+  if (!text) return null;
+  const scores = [];
+  for (const preset of Object.values(SKILL_PRESETS)) {
+    let score = 0;
+    const matched = [];
+    for (const kw of preset.keywords || []) {
+      const needle = normalizeSkillText(kw);
+      if (needle && text.includes(needle)) {
+        matched.push(kw);
+        score += needle.length <= 3 ? 2 : 3;
+      }
+    }
+    if (preset.id === "code" && text.includes("```")) { score += 3; matched.push("code fence"); }
+    if (score > 0) scores.push({ skillId: preset.id, score, matched });
+  }
+  scores.sort((a, b) => b.score - a.score);
+  const best = scores[0];
+  if (!best || best.score < 3) return null;
+  if (scores[1] && scores[1].score === best.score) return null;
+  return { ...best, confidence: best.score >= 6 ? "high" : "medium" };
+}
+
+// Decide which skill serves one message.
+// Precedence: one-shot `/<skill> ...` prefix > sticky specific skill >
+// automatic intent (when the sticky skill is general/unset) > default.
+export function resolveSkill({ selectedSkillId = null, text = "" } = {}) {
+  const raw = String(text || "");
+  const oneShot = raw.trim().match(/^\/([a-z][a-z0-9_-]*)\s+([\s\S]+)$/i);
+  if (oneShot) {
+    const skillId = normalizeSkillId(oneShot[1]);
+    if (skillId) {
+      return { skillId, source: "one-shot", confidence: "high", text: oneShot[2].trim(), intent: null };
+    }
+  }
+  const selected = normalizeSkillId(selectedSkillId);
+  const intent = detectSkillIntentForSkill(raw);
+  if (selected && selected !== "general") {
+    return { skillId: selected, source: "sticky", confidence: "high", text: raw, intent };
+  }
+  if (intent) {
+    return { skillId: intent.skillId, source: "auto", confidence: intent.confidence, text: raw, intent };
+  }
+  return { skillId: selected || "general", source: selected ? "sticky" : "default", confidence: "medium", text: raw, intent: null };
+}
+
+const focusedCapabilitiesCache = {};
+// Compact, skill-focused capability block (progressive disclosure):
+// core rules plus only the tools relevant to the active skill. The
+// full catalog stays available through /help; this keeps the common
+// turn far below the full capabilities prompt size.
+export function buildFocusedCapabilitiesPrompt(skillId) {
+  const preset = getSkillPreset(skillId);
+  const today = new Date().toISOString().slice(0, 10);
+  const cacheKey = `${today}:${preset.id}`;
+  if (focusedCapabilitiesCache[cacheKey]) return focusedCapabilitiesCache[cacheKey];
+  const relevantFns = (preset.tools && preset.tools.length)
+    ? preset.tools
+    : TOOL_CATALOG.filter((t) => t.group === "media").map((t) => t.fn);
+  const toolLines = relevantFns
+    .map((fn) => TOOL_CATALOG.find((t) => t.fn === fn))
+    .filter(Boolean)
+    .map((t) => `- ${t.command || t.triggers[0]}${t.usage ? ` ${t.usage}` : ""} — ${t.blurb}`)
+    .join("\n");
+  focusedCapabilitiesCache[cacheKey] =
+`[Active Sylvie skill for this turn: ${preset.id} — ${preset.description}
+Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language. Never emit pipe tables in Telegram; use bold-titled lines.
+Most relevant tools for this skill (invoke-by-user-text, run for real in this bot):
+${toolLines}
+Full catalog: ${TOOL_CATALOG.length} tools and ${Object.keys(SKILL_PRESETS).length} skills — the user can browse them with /help and /skills.]`;
+  return focusedCapabilitiesCache[cacheKey];
+}
+
+let skillManifestCache = null;
+// Agent-Skills/MCP-style manifest for the skill registry itself:
+// stable name + description + trigger cues + relevant tools.
+export function buildSkillManifest() {
+  if (skillManifestCache) return skillManifestCache;
+  skillManifestCache = Object.values(SKILL_PRESETS).map((preset) => ({
+    name: preset.id,
+    title: preset.name,
+    description: preset.description,
+    aliases: preset.aliases || [],
+    examples: preset.examples || [],
+    tools: preset.tools || [],
+    inputSchema: {
+      type: "object",
+      properties: { prompt: { type: "string", description: `User request routed to the ${preset.id} skill` } },
+      required: ["prompt"],
+      additionalProperties: false,
+    },
+  }));
+  return skillManifestCache;
 }
 // ---------------------------------------------------------------------------
 // Tool & skill catalog — the single source of truth for what Sylvie can do.
@@ -240,13 +412,13 @@ let skillsTextCache = null;
 export function buildSkillsText() {
   if (skillsTextCache) return skillsTextCache;
   const skillLines = Object.values(SKILL_PRESETS)
-    .map((sk) => `▫️ <b>${sk.name}</b> — ${sk.description}`)
+    .map((sk) => `▫️ <b>${sk.name}</b> (<code>/skill ${sk.id}</code>) — ${sk.description}\n<blockquote>مثال: ${sk.examples?.[0] || ""}</blockquote>`)
     .join("\n");
   skillsTextCache = `🎯 <b>مهارت‌ها و ابزارهای Sylvie</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>مهارت‌های تخصصی (${Object.keys(SKILL_PRESETS).length}):</b>\n${skillLines}\n\n` +
     `🔹 <b>ابزارها:</b> ${TOOL_CATALOG.length} ابزار در کاتالوگ ثبت شده و فهرست کامل دستوراتشان در <code>/help</code> آمده است.\n` +
-    `<i>💡 با دکمه‌های منوی اصلی (/start) مهارت فعال را عوض کنید.</i>`;
+    `<i>💡 مهارت ثابت: <code>/skill &lt;نام&gt;</code> — خودکار: <code>/skill auto</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code>. دکمه‌های منوی اصلی (/start) هم مهارت را عوض می‌کنند.</i>`;
   return skillsTextCache;
 }
 const botCommandsCaches = {};
@@ -260,6 +432,7 @@ const RUNTIME_BOT_COMMANDS = [
   { command: "clear", fa: "پاک‌کردن حافظهٔ گفتگوی جاری", en: "Clear the current conversation" },
   { command: "memory", fa: "مشاهدهٔ حافظهٔ بلندمدت ذخیره‌شده", en: "View saved long-term memory" },
   { command: "forget", fa: "پاک‌کردن حافظهٔ بلندمدت", en: "Erase long-term memory" },
+  { command: "skill", fa: "انتخاب یا نمایش مهارت فعال", en: "Show or set the active skill" },
 ];
 
 // Telegram-native command menu payload (setMyCommands) generated from
