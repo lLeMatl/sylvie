@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -160,6 +160,14 @@ export default {
           const rawCode = text.replace(/^(\/review|\/audit|بررسی کد|ممیزی کد)\s+/i, "").trim();
           const reviewPrompt = buildCodeReviewPrompt(rawCode);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, reviewPrompt, env));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Prompt Optimizer Trigger (/prompt, "بهبود پرامپت", "پرامپت بساز")
+        if (text.startsWith("/prompt ") || text.startsWith("بهبود پرامپت ") || text.startsWith("پرامپت بساز ")) {
+          const rawPrompt = text.replace(/^(\/prompt|بهبود پرامپت|پرامپت بساز)\s+/i, "").trim();
+          const optimized = optimizeUserPrompt(rawPrompt);
+          ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, optimized, env));
           return new Response("OK", { status: 200 });
         }
 

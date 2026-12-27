@@ -122,6 +122,14 @@ assert(reviewPrompt.includes("بررسی آسیب‌پذیری‌ها و امن�
 assert(reviewPrompt.includes("پیچیدگی زمانی/فضایی"), "Code review prompt missing performance section");
 console.log("✓ Code review prompt builder passed!");
 
+// Test 13: Prompt Optimizer Tool
+import { optimizeUserPrompt } from "../worker/skills.js";
+const rawPrompt = "یک متن در مورد بازاریابی محتوا بنویس";
+const optimizedPrompt = optimizeUserPrompt(rawPrompt);
+assert(optimizedPrompt.includes("نقش و هویت تخصصی"), "Prompt optimizer missing persona section");
+assert(optimizedPrompt.includes("پرامپت نهایی بهینه‌شده"), "Prompt optimizer missing final prompt section");
+console.log("✓ Prompt optimizer passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
