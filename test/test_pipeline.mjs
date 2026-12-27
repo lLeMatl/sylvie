@@ -182,6 +182,11 @@ assert(persianDecoding.result === "هوش مصنوعی", "Persian decoding misma
 
 console.log("✓ Base64 codec tool passed with Unicode support!");
 
+// Test 19: Codec Error Handling
+const brokenCodec = processEncodingDecoding("A===");
+assert(brokenCodec.action === "error", "Invalid base64 should report error action");
+console.log("✓ Codec error handling verified!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
