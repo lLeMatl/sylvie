@@ -1,1 +1,1 @@
-rollout: 19 - build workflow, custom image rollout, CI and failure alerts
+rollout: 20 - report the running image, CI and build workflow on main

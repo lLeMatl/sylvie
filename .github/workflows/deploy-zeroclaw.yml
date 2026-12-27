@@ -815,7 +815,11 @@ jobs:
           $SUDO docker logs --tail 60 zeroclaw 2>&1 || true
           state=$($SUDO docker inspect -f '{{.State.Status}}' zeroclaw 2>/dev/null || echo missing)
           restarts=$($SUDO docker inspect -f '{{.RestartCount}}' zeroclaw 2>/dev/null || echo 0)
-          echo "state=$state restarts=$restarts"
+          # Which image is actually running, not which one was requested: the
+          # difference is the whole point of building from source/zeroclaw.
+          running=$($SUDO docker inspect -f '{{.Config.Image}}' zeroclaw 2>/dev/null || echo unknown)
+          echo "::notice title=Running image::$running (state=$state restarts=$restarts)"
+          echo "state=$state restarts=$restarts image=$running"
           [ "$state" = "running" ] || exit 3
           REMOTE
 
