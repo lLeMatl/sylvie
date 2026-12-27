@@ -78,7 +78,8 @@ export function getSkillPrompt(skillId) {
  * Sandboxed math & unit calculator (ReAct Tool pattern)
  */
 export function trySolveCalculation(query) {
-  const clean = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "")
+  const originalExpr = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "").trim();
+  const clean = originalExpr
     .replace(/[×✕]/g, "*")
     .replace(/[÷]/g, "/")
     .replace(/[\^]/g, "**")
@@ -94,8 +95,10 @@ export function trySolveCalculation(query) {
     const fn = new Function(`"use strict"; return (${clean});`);
     const val = fn();
     if (typeof val === "number" && !isNaN(val) && isFinite(val)) {
+      // Format expression for beautiful human-friendly display (using × and ÷)
+      const displayExpr = clean.replace(/\*/g, " × ").replace(/\//g, " ÷ ").replace(/\s+/g, " ").trim();
       return {
-        expression: clean,
+        expression: displayExpr,
         result: val
       };
     }
