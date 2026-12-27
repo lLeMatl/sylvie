@@ -771,7 +771,11 @@ jobs:
           fi
           $SUDO docker logout ghcr.io >/dev/null 2>&1 || true
           echo "--- docker compose up ---"
-          $SUDO docker compose up -d --remove-orphans || exit 10
+          # --force-recreate: config.toml is a mounted file, not part of the
+          # container spec, so compose would otherwise leave a running container
+          # untouched and the new config would sit on disk unused. A restart is
+          # what applies stream_mode, provider settings and peer groups.
+          $SUDO docker compose up -d --remove-orphans --force-recreate || exit 10
           $SUDO docker compose ps || true
           REMOTE
           status=$?

@@ -1,1 +1,1 @@
-rollout: 21 - running image in the summary, quieter annotations, checkout v5
+rollout: 23 - apply config changes with a real restart
