@@ -500,17 +500,48 @@ export function formatOrMinifyCode(codeSnippet, mode = "format") {
  */
 export function generateMarkdownTable(headers, rows) {
   if (!Array.isArray(headers) || headers.length === 0) return "";
-  let md = `| ${headers.join(" | ")} |\n`;
-  md += `| ${headers.map(() => "---").join(" | ")} |\n`;
+  const cleanHeaders = headers.map(h => String(h).replace(/\|/g, "\\|").trim());
+  let md = `| ${cleanHeaders.join(" | ")} |\n`;
+  md += `| ${cleanHeaders.map(() => "---").join(" | ")} |\n`;
   if (Array.isArray(rows)) {
     for (const row of rows) {
       if (Array.isArray(row)) {
-        md += `| ${row.join(" | ")} |\n`;
+        const cleanRow = row.map(cell => String(cell).replace(/\|/g, "\\|").trim());
+        md += `| ${cleanRow.join(" | ")} |\n`;
       }
     }
   }
   return md;
 }
+
+/**
+ * Hash and Message Digest Calculator Tool (Crypto & Security Tool)
+ */
+export async function calculateStringHash(text, algorithm = "SHA-256") {
+  const clean = text.replace(/^(هش|هش بساز|hash|sha256|md5)\s*[:=]?\s*/i, "").trim();
+  const encoder = new TextEncoder();
+  const data = encoder.encode(clean);
+  const hashBuffer = await crypto.subtle.digest(algorithm, data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  const hashHex = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+  return {
+    algorithm,
+    original: clean,
+    hash: hashHex
+  };
+}
+
+/**
+ * Intelligent Secure Password & Token Generator Tool (Security Tool)
+ */
+export function generateStrongPassword(length = 16) {
+  const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+~|}{[]:;?><,.-=";
+  const array = new Uint8Array(Math.min(64, Math.max(8, length)));
+  crypto.getRandomValues(array);
+  return Array.from(array).map(x => chars[x % chars.length]).join("");
+}
+
+
 
 
 

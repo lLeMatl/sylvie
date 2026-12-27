@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -119,6 +119,8 @@ export default {
             `• <code>/uuid</code> : تولید شناسه تصادفی امن رمزارزی (UUIDv4)\n` +
             `• <code>/minify کد</code> : فشرده‌سازی و حذف فضای خالی و کامنت‌های کد\n` +
             `• <code>/table هدرها و داده‌ها</code> : تبدیل ورودی به جدول مارک‌داون\n` +
+            `• <code>/hash متن یا عبارت</code> : محاسبه چکیده‌پیام رمزارزی SHA-256\n` +
+            `• <code>/password یا /pass</code> : تولید گذرواژه تصادفی امن و پیچیده\n` +
             `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -300,13 +302,36 @@ export default {
           const rawTable = text.replace(/^(\/table|جدول بساز)\s+/i, "").trim();
           const lines = rawTable.split("\n").filter(Boolean);
           if (lines.length >= 2) {
-            const headers = lines[0].split(",").map(h => h.trim());
-            const rows = lines.slice(1).map(line => line.split(",").map(c => c.trim()));
+            const separator = lines[0].includes(";") ? ";" : (lines[0].includes("\t") ? "\t" : ",");
+            const headers = lines[0].split(separator).map(h => h.trim());
+            const rows = lines.slice(1).map(line => line.split(separator).map(c => c.trim()));
             const tableMd = generateMarkdownTable(headers, rows);
             ctx.waitUntil(sendMessage(token, chatId, `📊 <b>جدول ساختاریافته مارک‌داون:</b>\n\n<pre><code>${escapeHtml(tableMd)}</code></pre>`));
           } else {
-            ctx.waitUntil(sendMessage(token, chatId, "⚠️ لطفاً سطر اول را هدرها و سطرهای بعد را مقادیر با ویرگول (CSV) جدا کنید.\nمثال:\n<code>/table نام, سن, شغل\nعلی, ۲۵, مهندس\nسارا, ۲۸, مدیر</code>"));
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ لطفاً سطر اول را هدرها و سطرهای بعد را مقادیر با ویرگول (CSV) یا سمی‌کالن جدا کنید.\nمثال:\n<code>/table نام, سن, شغل\nعلی, ۲۵, مهندس\nسارا, ۲۸, مدیر</code>"));
           }
+          return new Response("OK", { status: 200 });
+        }
+
+        // Cryptographic Hash Calculator Trigger (/hash, /sha256, "هش", "هش بساز")
+        if (text.startsWith("/hash ") || text.startsWith("/sha256 ") || text.startsWith("هش ") || text.startsWith("هش بساز ")) {
+          const rawText = text.replace(/^(\/hash|\/sha256|هش|هش بساز)\s+/i, "").trim();
+          ctx.waitUntil((async () => {
+            const hashRes = await calculateStringHash(rawText, "SHA-256");
+            const hashMsg = `🔐 <b>محاسبه چکیده‌پیام رمزارزی (SHA-256):</b>\n\n` +
+              `• <b>الگوریتم:</b> <code>${hashRes.algorithm}</code>\n` +
+              `• <b>طول کلید خروجی:</b> <code>256 bits (64 hex chars)</code>\n\n` +
+              `• <b>مقدار هش:</b>\n<code>${hashRes.hash}</code>`;
+            await sendMessage(token, chatId, hashMsg);
+          })());
+          return new Response("OK", { status: 200 });
+        }
+
+        // Strong Password / Token Generator Trigger (/password, /pass, "رمز بساز", "پسورد")
+        if (text === "/password" || text === "/pass" || text === "رمز بساز" || text === "پسورد") {
+          const pass = generateStrongPassword(18);
+          const passMsg = `🔑 <b>تولید گذرواژه تصادفی امن و پیچیده:</b>\n\n<code>${escapeHtml(pass)}</code>\n\n<i>تولید شده با ۱۸ کاراکتر ترکیبی و استانداردهای CSPRNG.</i>`;
+          ctx.waitUntil(sendMessage(token, chatId, passMsg));
           return new Response("OK", { status: 200 });
         }
 
