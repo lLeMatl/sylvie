@@ -66,6 +66,9 @@ export default {
             `• 🌐 <b>جستجوی زنده وب:</b> <code>/search موضوع</code>\n\n` +
             `<i>👇 از دکمه‌های زیر برای انتخاب تخصص یا باز کردن جعبه‌ابزار استفاده کنید:</i>`;
 
+          const currentSkillKey = userSkills[chatId] || "general";
+          const currentModeKey = userModes[chatId] || "auto";
+
           const keyboard = {
             inline_keyboard: [
               [
@@ -73,20 +76,20 @@ export default {
                 { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
               ],
               [
-                { text: "💻 کدنویسی", callback_data: "skill_code" },
-                { text: "🛡 امنیت سایبری", callback_data: "skill_security" }
+                { text: (currentSkillKey === "code" ? "🔘 " : "") + "💻 کدنویسی", callback_data: "skill_code" },
+                { text: (currentSkillKey === "security" ? "🔘 " : "") + "🛡 امنیت سایبری", callback_data: "skill_security" }
               ],
               [
-                { text: "✍️ نویسندگی", callback_data: "skill_writer" },
-                { text: "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
+                { text: (currentSkillKey === "writer" ? "🔘 " : "") + "✍️ نویسندگی", callback_data: "skill_writer" },
+                { text: (currentSkillKey === "research" ? "🔘 " : "") + "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
               ],
               [
-                { text: "🌍 ترجمه متون", callback_data: "skill_translator" },
+                { text: (currentSkillKey === "translator" ? "🔘 " : "") + "🌍 ترجمه متون", callback_data: "skill_translator" },
                 { text: "📦 خروجی چت", callback_data: "cmd_export" }
               ],
               [
-                { text: "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
-                { text: "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
+                { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
+                { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
               ],
               [
                 { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
@@ -765,6 +768,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     };
     const currentMode = modeNames[userModes[chatId] || "auto"];
     const currentSkill = skillNames[activeSkill] || "دستیار عمومی";
+    const currentSkillKey = userSkills[chatId] || "general";
+    const currentModeKey = userModes[chatId] || "auto";
 
     const welcome = `✨ <b>سلام! من Sylvie هستم؛ دستیار هوش مصنوعی شما.</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -781,20 +786,20 @@ async function handleCallbackQuery(token, callbackQuery, env) {
           { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
         ],
         [
-          { text: "💻 کدنویسی", callback_data: "skill_code" },
-          { text: "🛡 امنیت سایبری", callback_data: "skill_security" }
+          { text: (currentSkillKey === "code" ? "🔘 " : "") + "💻 کدنویسی", callback_data: "skill_code" },
+          { text: (currentSkillKey === "security" ? "🔘 " : "") + "🛡 امنیت سایبری", callback_data: "skill_security" }
         ],
         [
-          { text: "✍️ نویسندگی", callback_data: "skill_writer" },
-          { text: "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
+          { text: (currentSkillKey === "writer" ? "🔘 " : "") + "✍️ نویسندگی", callback_data: "skill_writer" },
+          { text: (currentSkillKey === "research" ? "🔘 " : "") + "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
         ],
         [
-          { text: "🌍 ترجمه متون", callback_data: "skill_translator" },
+          { text: (currentSkillKey === "translator" ? "🔘 " : "") + "🌍 ترجمه متون", callback_data: "skill_translator" },
           { text: "📦 خروجی چت", callback_data: "cmd_export" }
         ],
         [
-          { text: "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
-          { text: "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
+          { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
+          { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
         ],
         [
           { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
