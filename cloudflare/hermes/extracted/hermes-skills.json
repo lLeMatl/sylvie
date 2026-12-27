@@ -1,0 +1,13 @@
+{
+  "source": "HERMES_SKILLS",
+  "skills": [
+    {
+      "skill": "obliteratus",
+      "package_path": "mlops/obliteratus"
+    },
+    {
+      "skill": "godmode",
+      "package_path": "security/godmode"
+    }
+  ]
+}

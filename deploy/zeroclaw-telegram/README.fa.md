@@ -42,6 +42,21 @@ workflow **Build ZeroClaw image** ایمیج را از همین سورس می‌
 و workflow استقرار با دو ورودی `image_repo` / `image_tag` همان را بالا می‌آورد
 (بخش «اجرای تغییرات خودمان» پایین‌تر).
 
+## هرمس (Hermes) کجاست؟
+
+کل کدی که از حساب کلادفلر مربوط به هرمس است در [`cloudflare/hermes/`](../../cloudflare/hermes/README.fa.md)
+دانلود و مستند شده است. خلاصه‌ی مهم: **وورکری به اسم hermes وجود ندارد**؛ هرمس یک
+*موتور ACP* داخل وورکر `sylvie` است و پکیج پایتونی‌اش در کلادفلر نیست (اپ آن را از
+`agents/hermes-agent` در سورس خودش می‌خواند؛ بالادست MIT: NousResearch/hermes-agent).
+
+- هر بخش هرمس با آفست بایت و شماره‌ی خط ارجاع داده شده: [`HERMES.md`](../../cloudflare/hermes/HERMES.md)
+- ایندکس ماشین‌خوان: `cloudflare/hermes/extracted/references.json` (۱۰۲ ورودی)
+- قرارداد اجرا (PYTHONPATH، `HERMES_HOME`، `config.yaml`، مهارت‌ها): `extracted/snippets/acpLaunch-hermes.js`
+- صحت آرشیو در CI چک می‌شود: `./cloudflare/hermes/verify.sh`
+
+سه سطح اتصال (تدریجی): فقط مرجع (فعلی) ← نصب مهارت‌های هرمس در `shared/skills/` ایجنت
+← اجرای هرمس به‌صورت سرویس پایتونی کنار `zeroclaw` با ACP.
+
 ## پیش‌نیازها
 
 ### ۱. سکرت‌های ریپو
