@@ -1,4 +1,13 @@
-/** Sylvie Gateway: a signed, allow-listed relay (NOT an open proxy). */
+/**
+ * Sylvie Cloudflare Worker:
+ * 1. Full Telegram Bot Serverless Webhook Engine:
+ *    - Receives updates from Telegram directly via POST /webhook or POST /telegram
+ *    - Connects directly to Ahura AI API (https://ahura.site/v1/chat/completions)
+ *    - Responds immediately to the owner (ID: 8987218679)
+ *    - Setup endpoint: GET /setup-webhook registers the Cloudflare Worker URL with Telegram Bot API
+ * 2. Original Gateway Relay (/relay/...) for signed requests
+ */
+
 export const TARGETS: Record<string, { origin: string; paths: RegExp; methods: string[] }> = {
   openai: { origin: "https://api.openai.com", paths: /^\/v1\/(chat\/completions|embeddings|models|audio\/transcriptions)$/, methods: ["GET", "POST"] },
   anthropic: { origin: "https://api.anthropic.com", paths: /^\/v1\/messages$/, methods: ["POST"] },
@@ -8,6 +17,7 @@ export const TARGETS: Record<string, { origin: string; paths: RegExp; methods: s
   telegram: { origin: "https://api.telegram.org", paths: /^\/(file\/)?bot[0-9]+:[\w-]+\/[\w\/.-]+$/, methods: ["GET", "POST"] },
   github: { origin: "https://api.github.com", paths: /^\/repos\/[\w.-]+\/[\w.-]+(\/.*)?$/, methods: ["GET", "POST", "PUT"] },
 };
+
 const MAX_BODY = 25 * 1024 * 1024;
 const WINDOW = 300;
 const FORWARD = ["authorization", "x-api-key", "anthropic-version", "content-type", "accept", "user-agent"];
@@ -23,8 +33,7 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export async function handle(request: Request, secret: string, nonces: NonceStore,
-  upstream: typeof fetch = fetch): Promise<Response> {
+export async function handleRelay(request: Request, secret: string, nonces: NonceStore, upstream: typeof fetch = fetch): Promise<Response> {
   const url = new URL(request.url);
   const match = url.pathname.match(/^\/relay\/([a-z]+)(\/.*)$/);
   if (!match) return new Response("not found", { status: 404 });
@@ -61,10 +70,53 @@ export async function handle(request: Request, secret: string, nonces: NonceStor
   });
 }
 
-/** Durable Object: strongly consistent replay protection and a global rate limit. */
+// Helper: send Telegram message directly
+async function sendTelegram(token: string, chatId: number | string, text: string): Promise<Response> {
+  return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, text }),
+  });
+}
+
+// Helper: call AI Model (Ahura AI or OpenAI-compatible)
+async function callAI(prompt: string, env: any): Promise<string> {
+  const apiKey = env.AI_API_KEY || "sk-ahura2232";
+  const baseUrl = (env.AI_BASE_URL || "https://ahura.site/v1").replace(/\/+$/, "");
+  const model = env.AI_MODEL || "puta";
+
+  const res = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "authorization": `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: "You are Sylvie, a helpful and highly capable private AI assistant. Answer in the user's language concisely and accurately." },
+        { role: "user", content: prompt },
+      ],
+      max_tokens: 2048,
+      temperature: 0.4,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    return `❌ خطا در ارتباط با مدل هوش مصنوعی (${res.status}): ${errText.slice(0, 150)}`;
+  }
+  const data: any = await res.json();
+  return data?.choices?.[0]?.message?.content || "(پاسخی دریافت نشد)";
+}
+
+/** Durable Object: rate limit and replay store */
 export class Guard {
   private hits: number[] = [];
-  constructor(private state: any) {}
+  private state: any;
+  constructor(state: any) {
+    this.state = state;
+  }
   async fetch(request: Request): Promise<Response> {
     const now = Date.now();
     this.hits = this.hits.filter((t) => now - t < 60_000);
@@ -84,10 +136,90 @@ export class Guard {
 
 export default {
   async fetch(request: Request, env: any): Promise<Response> {
-    const stub = env.GUARD.get(env.GUARD.idFromName("global"));
-    const nonces: NonceStore = {
-      claim: async (n) => (await (await stub.fetch("https://guard/?n=" + n)).text()) === "1",
-    };
-    return handle(request, env.SYLVIE_GATEWAY_SECRET, nonces);
+    const url = new URL(request.url);
+
+    // 1. Health & status endpoint
+    if (url.pathname === "/" || url.pathname === "/health") {
+      return new Response(JSON.stringify({ status: "ok", service: "sylvie-cloudflare-worker", time: new Date().toISOString() }), {
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    // 2. Telegram Webhook Setup trigger
+    if (url.pathname === "/setup-webhook") {
+      const token = env.TELEGRAM_BOT_TOKEN;
+      if (!token) return new Response("TELEGRAM_BOT_TOKEN is not configured in Cloudflare secrets", { status: 400 });
+      const webhookUrl = `${url.origin}/webhook`;
+      const tgRes = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: webhookUrl, drop_pending_updates: true }),
+      });
+      const result = await tgRes.json();
+      return new Response(JSON.stringify({ webhook_registered: webhookUrl, telegram_response: result }, null, 2), {
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    // 3. Telegram Inbound Webhook
+    if (request.method === "POST" && (url.pathname === "/webhook" || url.pathname === "/telegram")) {
+      const token = env.TELEGRAM_BOT_TOKEN;
+      if (!token) return new Response("Token missing", { status: 500 });
+
+      let update: any;
+      try {
+        update = await request.json();
+      } catch {
+        return new Response("bad json", { status: 400 });
+      }
+
+      const msg = update?.message || update?.edited_message;
+      if (!msg || !msg.chat) {
+        return new Response("ok");
+      }
+
+      const chatId = msg.chat.id;
+      const senderId = String(msg.from?.id || chatId);
+      const ownerId = String(env.SYLVIE_TELEGRAM_OWNER_ID || "8987218679");
+
+      // Check authorization (if owner configured, restrict; else allow and report ID)
+      if (ownerId && senderId !== ownerId && String(chatId) !== ownerId) {
+        await sendTelegram(token, chatId, `⛔ دسترسی غیرمجاز. شناسه تلگرام شما: ${senderId}`);
+        return new Response("ok");
+      }
+
+      const text = (msg.text || "").trim();
+      if (!text) {
+        await sendTelegram(token, chatId, "سلام! من Sylvie هستم 🌱 لطفاً پیام متنی بفرستید.");
+        return new Response("ok");
+      }
+
+      if (text === "/start" || text === "/help") {
+        const welcome = "سلام، من Sylvie هستم 🌱 (مستقر بر Cloudflare Serverless Workers)\n\nآماده پاسخگویی و اجرای فرامین هوش مصنوعی هستم. هر سوال یا متنی دارید بنویسید.";
+        await sendTelegram(token, chatId, welcome);
+        return new Response("ok");
+      }
+
+      // Generate AI response directly on Cloudflare Edge
+      try {
+        const reply = await callAI(text, env);
+        await sendTelegram(token, chatId, reply);
+      } catch (err: any) {
+        await sendTelegram(token, chatId, `❌ خطا در پردازش: ${err?.message || err}`);
+      }
+
+      return new Response("ok");
+    }
+
+    // 4. Relay endpoints (/relay/...)
+    if (url.pathname.startsWith("/relay/")) {
+      const stub = env.GUARD.get(env.GUARD.idFromName("global"));
+      const nonces: NonceStore = {
+        claim: async (n) => (await (await stub.fetch("https://guard/?n=" + n)).text()) === "1",
+      };
+      return handleRelay(request, env.SYLVIE_GATEWAY_SECRET, nonces);
+    }
+
+    return new Response("not found", { status: 404 });
   },
 };

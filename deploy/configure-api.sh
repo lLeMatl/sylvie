@@ -1,21 +1,13 @@
 #!/usr/bin/env bash
-# Injects the custom AI endpoint and Telegram configuration into /etc/sylvie/sylvie.env and restarts the service.
+# Injects configuration into /etc/sylvie/sylvie.env and restarts the service.
 set -euo pipefail
 
 TARGET="/etc/sylvie/sylvie.env"
 if [ ! -f "$TARGET" ]; then
-  if [ -f "./data/.env" ]; then
-    TARGET="./data/.env"
-  elif [ -f "./.env" ]; then
-    TARGET="./.env"
-  else
-    echo "Notice: /etc/sylvie/sylvie.env not found yet, creating /etc/sylvie/sylvie.env"
-    mkdir -p /etc/sylvie
-    touch "$TARGET"
-  fi
+  mkdir -p /etc/sylvie
+  touch "$TARGET"
 fi
 
-# Function to upsert variable
 upsert_env() {
   local key="$1"
   local val="$2"
@@ -26,22 +18,53 @@ upsert_env() {
   fi
 }
 
-echo "Configuring custom AI API endpoint in $TARGET..."
-upsert_env "AI_API_KEY" "sk-ahura2232"
-upsert_env "AI_BASE_URL" "https://ahura.site/v1"
-upsert_env "AI_MODEL" "puta"
-upsert_env "AI_AUTH_SCHEME" "bearer"
+echo "Configuring environment in $TARGET..."
 
-echo "Configuring Telegram token and restrictions in $TARGET..."
-upsert_env "SYLVIE_TELEGRAM_TOKEN" "8636643812:AAEkEqVmnMDq6uG7gKBelZhPayb4pupRuPs"
+# AI Provider Settings
+upsert_env "AI_API_KEY" "${AI_API_KEY:-sk-ahura2232}"
+upsert_env "AI_BASE_URL" "${AI_BASE_URL:-https://ahura.site/v1}"
+upsert_env "AI_MODEL" "${AI_MODEL:-puta}"
+upsert_env "AI_AUTH_SCHEME" "${AI_AUTH_SCHEME:-bearer}"
+
+# Telegram Settings
+if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
+  upsert_env "SYLVIE_TELEGRAM_TOKEN" "$TELEGRAM_BOT_TOKEN"
+  echo "Calling Telegram API to reset bot description and drop any rogue webhooks..."
+  python3 -c "
+import json, urllib.request, os
+token = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+if token:
+    for method, payload in [
+        ('deleteWebhook', {'drop_pending_updates': True}),
+        ('setMyDescription', {'description': 'سلام! من Sylvie هستم 🌱 دستیار هوش مصنوعی شخصی شما.'}),
+        ('setMyShortDescription', {'short_description': 'دستیار هوش مصنوعی شخصی Sylvie 🌱'}),
+    ]:
+        try:
+            req = urllib.request.Request(
+                f'https://api.telegram.org/bot{token}/{method}',
+                data=json.dumps(payload).encode(),
+                headers={'content-type': 'application/json', 'user-agent': 'Sylvie/0.2'}
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                print(f'Telegram {method}:', resp.status, resp.read().decode()[:100])
+        except Exception as e:
+            print(f'Telegram {method} error:', e)
+" || true
+else
+  echo "WARNING: TELEGRAM_BOT_TOKEN environment variable is EMPTY in GitHub Actions runner!"
+fi
+
 upsert_env "SYLVIE_TELEGRAM_OWNER_ID" "8987218679"
 upsert_env "SYLVIE_TELEGRAM_USERS" "8987218679:owner"
 
-echo "Starting / restarting sylvie service..."
+echo "Setting file permissions..."
+mkdir -p /var/lib/sylvie /opt/sylvie /etc/sylvie
+chmod -R 755 /opt/sylvie
+chmod 600 /etc/sylvie/sylvie.env || true
+
+echo "Starting/Restarting Sylvie service..."
 systemctl daemon-reload || true
 systemctl enable sylvie || true
 systemctl restart sylvie || systemctl start sylvie || true
-sleep 2
+sleep 3
 systemctl status sylvie --no-pager || true
-echo "--- Recent journal logs for sylvie ---"
-journalctl -u sylvie -n 30 --no-pager || true

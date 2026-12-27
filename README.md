@@ -42,3 +42,11 @@ sylvie/   core orchestrator agents models providers memory learning machine_lear
           projects media intelligence self_evolution evaluation monitoring storage database config
 tests/  gateway/  deploy/  docs/  scripts/  .github/workflows/
 ```
+
+---
+
+## ربات تلگرام — Cloudflare Worker (`worker/`)
+
+در کنار Sylvie، یک ربات ساده تلگرام روی Cloudflare Worker در پوشه `worker/` قرار دارد که در پاسخ به `/start` پیام «سلام» ارسال می‌کند و قابلیت‌های محاسباتی فارسی/انگلیسی دارد.
+توکن ربات به طور کامل از طریق GitHub Secrets (`TELEGRAM_BOT_TOKEN`) تزریق می‌شود.
+استقرار خودکار با `.github/workflows/deploy.yml` هنگام push به `main` انجام می‌شود و تست‌های آن در `test/test_pipeline.mjs` هستند.
