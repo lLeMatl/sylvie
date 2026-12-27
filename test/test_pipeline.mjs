@@ -220,7 +220,24 @@ const sampleRows = [["سارا", "توسعه‌دهنده"], ["علی", "طرا�
 const mdTable = generateMarkdownTable(sampleHeaders, sampleRows);
 assert(mdTable.includes("| نام | نقش |"), "Table header generation failed");
 assert(mdTable.includes("| سارا | توسعه‌دهنده |"), "Table row generation failed");
-console.log("✓ Markdown table generator passed!");
+
+// Test pipe character escaping
+const pipeEscapedTable = generateMarkdownTable(["Title | Subtitle"], [["A | B"]]);
+assert(pipeEscapedTable.includes("Title \\| Subtitle"), "Pipe character should be escaped");
+console.log("✓ Markdown table generator passed with pipe escaping!");
+
+// Test 24: SHA-256 Hash Calculator Tool
+import { calculateStringHash } from "../worker/skills.js";
+const testHash = await calculateStringHash("hello world");
+assert(testHash.hash === "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9", "SHA-256 hash calculation failed");
+console.log("✓ Cryptographic SHA-256 hash calculator passed!");
+
+// Test 25: Strong Password & Token Generator Tool
+import { generateStrongPassword } from "../worker/skills.js";
+const samplePass = generateStrongPassword(20);
+assert(samplePass.length === 20, "Password length mismatch");
+assert(typeof samplePass === "string", "Password must be string");
+console.log("✓ Strong password generator passed!");
 
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
