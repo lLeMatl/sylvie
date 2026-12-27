@@ -151,6 +151,8 @@ jobs:
           echo "disk=$(df -h / | awk 'NR==2{print $4" free of "$2}')"
           echo "container_image=$($SUDO docker inspect -f '{{.Config.Image}}' zeroclaw 2>/dev/null || echo unknown)"
           echo "container_state=$($SUDO docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' zeroclaw 2>/dev/null || echo unknown)"
+          echo "container_started_at=$($SUDO docker inspect -f '{{.State.StartedAt}}' zeroclaw 2>/dev/null || echo unknown)"
+          echo "config_mtime=$(date -u -r "$cfg" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
           echo "container_stats=$($SUDO docker stats --no-stream --format '{{.CPUPerc}} cpu {{.MemUsage}}' zeroclaw 2>/dev/null | tr -d '\n' || echo unknown)"
 
           # ---- relay (Cloudflare Worker) ----
@@ -339,7 +341,18 @@ jobs:
           echo "::notice title=Relay vs direct::relay getMe ${relay_g}s | direct getMe ${direct_getme}s (http ${direct_http}) | healthz ${relay_h}s"
           echo "::notice title=Provider variants::reasoning-off http $nothink_http ttfb ${nothink_ttfb}s | reasoning_effort=none http $noeffort_http ttfb ${noeffort_ttfb}s | native tools http $tools_http tool_calls=$tools_calls | models http $models_http list=$models_list"
           echo "::notice title=Relay and host::relay healthz ${relay_h}s getMe ${relay_g}s | telegram direct $tg_direct | image $image | $state | $stats | load $loadavg | mem ${mem_avail}/${mem_total} MB"
-          echo "::notice title=Reply delivery::stream_mode=$stream_mode draft_update_interval_ms=$draft_ms native_tools=$native_tools"
+          started_at=$(get container_started_at); started_at=${started_at:-unknown}
+          cfg_mtime=$(get config_mtime); cfg_mtime=${cfg_mtime:-unknown}
+          started_epoch=$(date -u -d "$started_at" +%s 2>/dev/null || echo "")
+          mtime_epoch=$(date -u -d "$cfg_mtime" +%s 2>/dev/null || echo "")
+          if [ -z "$started_epoch" ] || [ -z "$mtime_epoch" ]; then
+            config_applied=unknown
+          elif [ "$started_epoch" -ge "$mtime_epoch" ]; then
+            config_applied=yes
+          else
+            config_applied=NO
+          fi
+          echo "::notice title=Reply delivery::stream_mode=$stream_mode draft_interval=${draft_ms}ms native_tools=$native_tools | config applied: $config_applied (container started $started_at, config written $cfg_mtime)"
 
           sweep=$(grep -E '^sweep_.*_ttfb_s=' "$f" | sed 's/^sweep_//; s/_ttfb_s=/ /' | awk '{printf "%s %ss; ", $1, $2}')
           echo "::notice title=Model sweep, first token::${sweep:-n/a}"
