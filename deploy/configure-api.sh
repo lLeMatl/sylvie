@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Injects the custom AI endpoint and Telegram configuration into /etc/sylvie/sylvie.env and restarts the service.
+# Injects configuration into /etc/sylvie/sylvie.env and restarts the service.
+# NOTE: Secrets must be passed via environment variables (e.g. from GitHub Secrets), NEVER hardcoded!
 set -euo pipefail
 
 TARGET="/etc/sylvie/sylvie.env"
@@ -26,21 +27,34 @@ upsert_env() {
   fi
 }
 
-echo "Configuring custom AI API endpoint in $TARGET..."
-upsert_env "AI_API_KEY" "sk-ahura2232"
-upsert_env "AI_BASE_URL" "https://ahura.site/v1"
-upsert_env "AI_MODEL" "puta"
-upsert_env "AI_AUTH_SCHEME" "bearer"
+echo "Configuring environment in $TARGET from secure runtime variables..."
 
-echo "Configuring Telegram token and restrictions in $TARGET..."
-upsert_env "SYLVIE_TELEGRAM_TOKEN" "8636643812:AAEkEqVmnMDq6uG7gKBelZhPayb4pupRuPs"
-upsert_env "SYLVIE_TELEGRAM_OWNER_ID" "8987218679"
-upsert_env "SYLVIE_TELEGRAM_USERS" "8987218679:owner"
+if [ -n "${AI_API_KEY:-}" ]; then
+  upsert_env "AI_API_KEY" "$AI_API_KEY"
+fi
+if [ -n "${AI_BASE_URL:-}" ]; then
+  upsert_env "AI_BASE_URL" "$AI_BASE_URL"
+fi
+if [ -n "${AI_MODEL:-}" ]; then
+  upsert_env "AI_MODEL" "$AI_MODEL"
+fi
+if [ -n "${AI_AUTH_SCHEME:-}" ]; then
+  upsert_env "AI_AUTH_SCHEME" "$AI_AUTH_SCHEME"
+fi
+
+if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
+  upsert_env "SYLVIE_TELEGRAM_TOKEN" "$TELEGRAM_BOT_TOKEN"
+fi
+
+if [ -n "${TELEGRAM_OWNER_ID:-}" ]; then
+  upsert_env "SYLVIE_TELEGRAM_OWNER_ID" "$TELEGRAM_OWNER_ID"
+  upsert_env "SYLVIE_TELEGRAM_USERS" "${TELEGRAM_OWNER_ID}:owner"
+fi
 
 echo "Setting permissions and verifying installation..."
 mkdir -p /var/lib/sylvie /opt/sylvie /etc/sylvie
 chmod -R 755 /opt/sylvie
-chmod 644 /etc/sylvie/sylvie.env || true
+chmod 600 /etc/sylvie/sylvie.env || true
 
 echo "Starting / restarting sylvie service..."
 systemctl daemon-reload || true
@@ -48,5 +62,3 @@ systemctl enable sylvie || true
 systemctl restart sylvie || systemctl start sylvie || true
 sleep 3
 systemctl status sylvie --no-pager || true
-echo "--- Recent journal logs for sylvie ---"
-journalctl -u sylvie -n 50 --no-pager || true
