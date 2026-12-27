@@ -1,4 +1,4 @@
-import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, detectSearchIntent, buildCapabilitiesPrompt, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, detectSearchIntent, buildCapabilitiesPrompt, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
@@ -26,6 +26,50 @@ function logEvent(level, event, fields = {}) {
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else console.log(line);
+}
+
+// Telegram updates are small JSON objects (text/caption limits are a
+// few KiB). Cap the webhook body well above any legitimate update but
+// far below the platform request limit so a bogus huge POST cannot make
+// the isolate buffer it all before JSON parsing.
+const MAX_WEBHOOK_BODY_CHARS = 1024 * 1024;
+const PROCESSED_UPDATE_TTL_MS = 15 * 60 * 1000;
+const MAX_PROCESSED_UPDATES = 5000;
+const processedUpdateIds = new Map();
+
+// Best-effort in-isolate deduplication: Telegram may redeliver the same
+// update_id until it sees a 2xx. Remember recently accepted ids (after
+// webhook-secret validation) and acknowledge duplicates without running
+// their side effects again. This is intentionally bounded/LRU-like; it
+// complements, rather than replaces, durable storage where available.
+function isDuplicateUpdate(updateId, now = Date.now()) {
+  if (!Number.isSafeInteger(updateId) || updateId < 0) return false;
+  const seenAt = processedUpdateIds.get(updateId);
+  if (seenAt !== undefined && now - seenAt <= PROCESSED_UPDATE_TTL_MS) return true;
+  processedUpdateIds.delete(updateId);
+  processedUpdateIds.set(updateId, now);
+  if (processedUpdateIds.size > MAX_PROCESSED_UPDATES) {
+    for (const [id, ts] of processedUpdateIds) {
+      if (processedUpdateIds.size <= MAX_PROCESSED_UPDATES) break;
+      if (now - ts > PROCESSED_UPDATE_TTL_MS) processedUpdateIds.delete(id);
+    }
+    while (processedUpdateIds.size > MAX_PROCESSED_UPDATES) {
+      processedUpdateIds.delete(processedUpdateIds.keys().next().value);
+    }
+  }
+  return false;
+}
+
+// Small public endpoints should never be cached by browsers/proxies and
+// should not be sniffed as a different content type.
+function jsonResponse(data, status = 200) {
+  return Response.json(data, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }
 
 // Main-menu keyboard shared by /start and the callback menu. Skill
@@ -62,20 +106,30 @@ export default {
     if (request.method !== "POST") {
       const pathname = new URL(request.url).pathname;
       if (pathname === "/health/live") {
-        return Response.json({ status: "pass" });
+        return jsonResponse({ status: "pass" });
       }
       if (pathname === "/health") {
         const circuits = getCircuitStatus();
-        return Response.json({
+        return jsonResponse({
           status: "ok",
           tools: TOOL_CATALOG.length,
+          commands: buildBotCommands().length,
           skills: Object.keys(SKILL_PRESETS).length,
           providers: buildProviders(env).length,
           circuitsOpen: Object.values(circuits).filter((c) => c.open).length,
           ts: new Date().toISOString(),
         });
       }
-      return new Response("Sylvie Pro Enterprise Multi-Engine AI Gateway is active", { status: 200 });
+      if (pathname !== "/") {
+        return new Response("Not Found", {
+          status: 404,
+          headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+        });
+      }
+      return new Response("Sylvie Pro Enterprise Multi-Engine AI Gateway is active", {
+        status: 200,
+        headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+      });
     }
 
     // Optional Telegram webhook authentication: when the owner sets
@@ -92,7 +146,21 @@ export default {
     }
 
     try {
-      const update = await request.json();
+      const declaredLength = Number(request.headers.get("content-length") || 0);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_WEBHOOK_BODY_CHARS) {
+        logEvent("warn", "webhook_body_too_large", { declaredLength });
+        return new Response("Payload Too Large", { status: 413 });
+      }
+      const bodyText = await readTextCapped(request, MAX_WEBHOOK_BODY_CHARS);
+      if (bodyText.length >= MAX_WEBHOOK_BODY_CHARS) {
+        logEvent("warn", "webhook_body_too_large", {});
+        return new Response("Payload Too Large", { status: 413 });
+      }
+      const update = JSON.parse(bodyText);
+      if (isDuplicateUpdate(update?.update_id)) {
+        logEvent("info", "duplicate_update_ignored", { update_id: update.update_id });
+        return new Response("OK", { status: 200 });
+      }
 
       // 1. Inline Queries
       if (update.inline_query) {
@@ -112,6 +180,7 @@ export default {
       }
 
       const chatId = message.chat.id;
+      pruneTrackedChats(chatId);
       const token = env.TELEGRAM_BOT_TOKEN;
       if (!token) return new Response("OK", { status: 200 });
 
@@ -121,21 +190,13 @@ export default {
 
         if (text === "/start") {
           const activeSkill = userSkills[chatId] || "general";
-          const skillNames = {
-            general: "دستیار عمومی",
-            code: "مهندسی نرم‌افزار",
-            security: "امنیت و DevSecOps",
-            writer: "نویسندگی خلاق",
-            research: "پژوهش و تحلیل",
-            translator: "ترجمه تخصصی"
-          };
           const modeNames = {
             auto: "هوشمند و خودکار",
             fast: "سرعت توربو (Groq)",
             uncensored: "بدون سانسور"
           };
           const currentMode = modeNames[userModes[chatId] || "auto"];
-          const currentSkill = skillNames[activeSkill] || "دستیار عمومی";
+          const currentSkill = SKILL_PRESETS[activeSkill]?.name || SKILL_PRESETS.general.name;
 
           const welcomeExamples = ["buildTtsAudioUrl", "buildImageGenerationUrl", "buildSummarizerPrompt", "trySolveCalculation", "searchWeb"]
             .map((fn) => TOOL_CATALOG.find((t) => t.fn === fn))
@@ -663,7 +724,10 @@ export default {
       }
 
       return new Response("OK", { status: 200 });
-    } catch {
+    } catch (err) {
+      logEvent("error", "webhook_handler_error", {
+        error: String(err?.message || err).slice(0, 200),
+      });
       return new Response("OK", { status: 200 });
     }
   }
@@ -672,6 +736,28 @@ export default {
 const chatMemory = {};
 const userModes = {};
 const userSkills = {};
+
+// Per-isolate maps keyed by chat id must not grow without bound for the
+// lifetime of a warm isolate. Telegram chat ids are broadly increasing,
+// and the current chat is always preserved; oldest entries are dropped
+// first. Long-term memory itself lives in memory.js (KV or its own
+// bounded Map), so pruning this ephemeral state only loses short-lived
+// conversation context/mode selections for long-idle chats.
+const MAX_TRACKED_CHATS = 1000;
+function pruneTrackedChats(currentChatId) {
+  const current = String(currentChatId);
+  for (const store of [chatMemory, userModes, userSkills]) {
+    const keys = Object.keys(store);
+    if (keys.length <= MAX_TRACKED_CHATS) continue;
+    let excess = keys.length - MAX_TRACKED_CHATS;
+    for (const key of keys) {
+      if (excess <= 0) break;
+      if (key === current) continue;
+      delete store[key];
+      excess--;
+    }
+  }
+}
 
 async function handleCallbackQuery(token, callbackQuery, env) {
   const data = callbackQuery.data;
@@ -685,6 +771,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   }).catch(() => {});
 
   if (!chatId) return;
+  pruneTrackedChats(chatId);
 
   if (data === "cmd_status") {
     await sendStatusReport(token, chatId);
@@ -884,6 +971,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
       const startedAt = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 6000);
+      let failure = { kind: "empty" };
       try {
         if (provider.type === "gemini") {
           const resp = await fetch(provider.url, {
@@ -896,6 +984,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
             }),
             signal: controller.signal
           });
+          failure = resp.ok ? { kind: "empty" } : resp.status;
           if (resp.ok) {
             const data = await resp.json();
             const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -913,6 +1002,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
             body: JSON.stringify({ model: provider.model, messages, temperature: 0.6, max_tokens: 400 }),
             signal: controller.signal
           });
+          failure = resp.ok ? { kind: "empty" } : resp.status;
           if (resp.ok) {
             const data = await resp.json();
             const text = data?.choices?.[0]?.message?.content;
@@ -922,12 +1012,12 @@ async function handleInlineQuery(token, inlineQuery, env) {
             }
           }
         }
-      } catch {
-        // fall through to the next provider
+      } catch (err) {
+        failure = err;
       } finally {
         clearTimeout(timer);
       }
-      recordStats(provider.id, Date.now() - startedAt, false);
+      recordStats(provider.id, Date.now() - startedAt, false, failure);
     }
     return null;
   };
@@ -1120,17 +1210,21 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
 
         const geminiController = new AbortController();
         const geminiTimeoutId = setTimeout(() => geminiController.abort(), 11000);
-        const resp = await fetch(provider.url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: geminiContents.length > 0 ? geminiContents : [{ role: "user", parts: [{ text: userText }] }],
-            generationConfig: { temperature: 0.7 }
-          }),
-          signal: geminiController.signal
-        });
-        clearTimeout(geminiTimeoutId);
+        let resp;
+        try {
+          resp = await fetch(provider.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: geminiContents.length > 0 ? geminiContents : [{ role: "user", parts: [{ text: userText }] }],
+              generationConfig: { temperature: 0.7 }
+            }),
+            signal: geminiController.signal
+          });
+        } finally {
+          clearTimeout(geminiTimeoutId);
+        }
 
         if (resp.ok) {
           const data = await resp.json();
@@ -1149,7 +1243,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
             return;
           }
         }
-        recordStats(provider.id, Date.now() - startTime, false);
+        recordStats(provider.id, Date.now() - startTime, false, resp.ok ? { kind: "empty" } : resp.status);
         continue;
       }
 
@@ -1159,23 +1253,26 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 11000);
 
-      const resp = await fetch(provider.url, {
-        method: "POST",
-        headers: headers,
-        body: JSON.stringify({
-          model: provider.model,
-          messages: history,
-          temperature: 0.7,
-          stream: true
-        }),
-        signal: controller.signal
-      });
-
-      clearTimeout(timeoutId);
+      let resp;
+      try {
+        resp = await fetch(provider.url, {
+          method: "POST",
+          headers: headers,
+          body: JSON.stringify({
+            model: provider.model,
+            messages: history,
+            temperature: 0.7,
+            stream: true
+          }),
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
       const streamDeadline = Date.now() + 30000;
 
       if (!resp.ok) {
-        recordStats(provider.id, Date.now() - startTime, false);
+        recordStats(provider.id, Date.now() - startTime, false, resp.status);
         continue;
       }
 
@@ -1237,10 +1334,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
         }
         return;
       } else {
-        recordStats(provider.id, Date.now() - startTime, false);
+        recordStats(provider.id, Date.now() - startTime, false, { kind: "empty" });
       }
-    } catch {
-      recordStats(provider.id, Date.now() - startTime, false);
+    } catch (err) {
+      recordStats(provider.id, Date.now() - startTime, false, err);
     }
   }
 
@@ -1425,11 +1522,11 @@ async function sendStatusReport(token, chatId) {
 }
 
 function arrayBufferToBase64(buffer) {
-  let binary = "";
   const bytes = new Uint8Array(buffer);
-  const len = bytes.byteLength;
-  for (let i = 0; i < len; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
   return btoa(binary);
 }
@@ -1556,8 +1653,10 @@ function markdownToTelegramHtml(md) {
 }
 
 // POST to the Telegram Bot API with one bounded retry on HTTP 429:
-// Telegram reports the flood-control wait in parameters.retry_after;
-// we honor it (capped at 15s) plus a small jitter, then repeat once.
+// Telegram reports the flood-control wait in parameters.retry_after.
+// Treat it as a minimum wait (capped at 15s) and add a small jitter so
+// concurrent sends do not retry in lockstep; without a usable value,
+// fall back to a 1s base wait with the same jitter.
 async function telegramPost(token, method, payload) {
   const url = `https://api.telegram.org/bot${token}/${method}`;
   const init = {
@@ -1568,8 +1667,11 @@ async function telegramPost(token, method, payload) {
   let res = await fetch(url, init);
   if (res.status === 429) {
     const data = await res.json().catch(() => null);
-    const waitSec = Math.min(Math.max(Number(data?.parameters?.retry_after) || 1, 0), 15);
-    await new Promise((resolve) => setTimeout(resolve, waitSec * 1000 + Math.floor(Math.random() * 250)));
+    const retryAfterSec = Number(data?.parameters?.retry_after);
+    const baseMs = Number.isFinite(retryAfterSec) && retryAfterSec >= 0
+      ? Math.min(retryAfterSec, 15) * 1000
+      : 1000;
+    await new Promise((resolve) => setTimeout(resolve, baseMs + Math.floor(Math.random() * 250)));
     res = await fetch(url, init);
   }
   return res;

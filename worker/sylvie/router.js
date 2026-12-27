@@ -68,20 +68,55 @@ export function getCircuitStatus() {
   return status;
 }
 
-export function recordStats(id, latency, isSuccess) {
+// Classify a provider failure before it touches stats/circuit state.
+// Transient failures (408/409/425/429/529/5xx, network errors, timeouts
+// and empty responses) are worth failing over from and count toward the
+// circuit breaker. Other 4xx failures are permanent for this request
+// shape (bad payload, bad key, wrong model): still fail over for this
+// request, but do not trip the breaker — retrying the same provider
+// with the same request cannot fix them.
+export function classifyProviderFailure(failure) {
+  const statusValue = typeof failure === "number"
+    ? failure
+    : (failure?.status ?? failure?.statusCode ?? null);
+  const numericStatus = typeof statusValue === "string" && statusValue.trim() !== ""
+    ? Number(statusValue)
+    : statusValue;
+  const status = Number.isFinite(numericStatus) ? numericStatus : null;
+  if (failure === "empty" || failure?.kind === "empty" || status === 200) {
+    return { kind: "empty", status: null, retryable: true, countsTowardCircuit: true };
+  }
+  if (
+    status === 408 || status === 409 || status === 425 || status === 429 || status === 529 ||
+    (typeof status === "number" && status >= 500 && status <= 599) ||
+    typeof status !== "number"
+  ) {
+    return { kind: "transient", status, retryable: true, countsTowardCircuit: true };
+  }
+  if (status >= 400 && status < 500) {
+    return { kind: "permanent", status, retryable: false, countsTowardCircuit: false };
+  }
+  return { kind: "transient", status, retryable: true, countsTowardCircuit: true };
+}
+
+export function recordStats(id, latency, isSuccess, failure) {
   const p = providerRegistry[id];
   if (!p) return;
   const b = breakerFor(id);
   if (isSuccess) {
     p.ok++;
+    p.lastFailureKind = "success";
     p.latency = Math.round((p.latency * 0.7) + (latency * 0.3));
     p.score = Math.min(160, p.score + 2 + (latency < 900 ? 1 : 0));
     b.consecFail = 0;
     b.trips = 0;
     b.openUntil = 0;
   } else {
+    const classified = classifyProviderFailure(failure);
     p.fail++;
-    p.score = Math.max(10, p.score - 15);
+    p.lastFailureKind = classified.kind;
+    p.score = Math.max(10, p.score - (classified.kind === "permanent" ? 5 : 15));
+    if (!classified.countsTowardCircuit) return;
     b.consecFail++;
     if (b.consecFail >= CIRCUIT_FAIL_THRESHOLD) {
       b.trips++;

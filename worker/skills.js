@@ -249,21 +249,47 @@ export function buildSkillsText() {
     `<i>💡 با دکمه‌های منوی اصلی (/start) مهارت فعال را عوض کنید.</i>`;
   return skillsTextCache;
 }
-let botCommandsCache = null;
+const botCommandsCaches = {};
+
+// Runtime commands implemented directly by the webhook (worker/index.js)
+// rather than by catalog tool functions. They still belong in the native
+// Telegram menu: /start first, then every catalog command, then the
+// conversation/memory lifecycle commands.
+const RUNTIME_BOT_COMMANDS = [
+  { command: "start", fa: "شروع گفتگو و نمایش منوی اصلی", en: "Start and open the main menu" },
+  { command: "clear", fa: "پاک‌کردن حافظهٔ گفتگوی جاری", en: "Clear the current conversation" },
+  { command: "memory", fa: "مشاهدهٔ حافظهٔ بلندمدت ذخیره‌شده", en: "View saved long-term memory" },
+  { command: "forget", fa: "پاک‌کردن حافظهٔ بلندمدت", en: "Erase long-term memory" },
+];
 
 // Telegram-native command menu payload (setMyCommands) generated from
-// the catalog: every entry with a /command becomes a BotCommand.
-// Telegram requires command names of 1-32 chars from [a-z0-9_] and
-// descriptions of 1-256 chars; at most 100 commands per list.
-export function buildBotCommands() {
-  if (botCommandsCache) return botCommandsCache;
-  botCommandsCache = TOOL_CATALOG
+// the catalog plus the runtime commands above. Command names are the
+// same in every language; only descriptions localize: Persian uses the
+// catalog title, English uses the catalog blurb. Telegram requires
+// names of 1-32 chars from [a-z0-9_], descriptions of 1-256 chars, and
+// at most 100 commands per scope+language list.
+export function buildBotCommands(language = "fa") {
+  const lang = language === "en" ? "en" : "fa";
+  if (botCommandsCaches[lang]) return botCommandsCaches[lang];
+  const catalogCommands = TOOL_CATALOG
     .filter((t) => t.command)
     .map((t) => ({
       command: t.command.replace(/^\//, ""),
-      description: t.title.slice(0, 256),
+      description: lang === "en" ? t.blurb : t.title,
     }));
-  return botCommandsCache;
+  const runtimeCommands = RUNTIME_BOT_COMMANDS.map((c) => ({
+    command: c.command,
+    description: c[lang],
+  }));
+  const seen = new Set();
+  botCommandsCaches[lang] = [...runtimeCommands.slice(0, 1), ...catalogCommands, ...runtimeCommands.slice(1)]
+    .filter((c) => {
+      if (seen.has(c.command)) return false;
+      seen.add(c.command);
+      return true;
+    })
+    .map((c) => ({ command: c.command, description: String(c.description || c.command).slice(0, 256) }));
+  return botCommandsCaches[lang];
 }
 
 
@@ -451,7 +477,12 @@ export function detectSearchIntent(rawText) {
 export async function searchWeb(query) {
   const cacheKey = String(query || "").trim().toLowerCase();
   const cachedHit = cacheKey ? searchCache.get(cacheKey) : null;
-  if (cachedHit && cachedHit.expires > Date.now()) return cachedHit.text;
+  if (cachedHit && cachedHit.expires > Date.now()) {
+    // Refresh recency so frequently used queries survive eviction.
+    searchCache.delete(cacheKey);
+    searchCache.set(cacheKey, cachedHit);
+    return cachedHit.text;
+  }
   const rememberResult = (text) => {
     if (cacheKey && text) {
       searchCache.set(cacheKey, { text, expires: Date.now() + SEARCH_CACHE_TTL_MS });

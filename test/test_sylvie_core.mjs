@@ -2,7 +2,7 @@ import assert from "assert";
 import { normalize, terms, cosine, cosineCounts, termCounts } from "../worker/sylvie/fastpath.js";
 import { assertPublicUrl, fetchPublicText } from "../worker/sylvie/netguard.js";
 import { createMemoryStore } from "../worker/sylvie/memory.js";
-import { buildProviders, getOrderedProviders, providerRegistry, recordStats, isCircuitOpen, getCircuitStatus } from "../worker/sylvie/router.js";
+import { buildProviders, getOrderedProviders, providerRegistry, recordStats, classifyProviderFailure, isCircuitOpen, getCircuitStatus } from "../worker/sylvie/router.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "../worker/sylvie/godmode.js";
 
 console.log("--- Running Sylvie Core (merged Worker) Tests ---");
@@ -159,5 +159,38 @@ recordStats("groq-gptoss", 300, true);
 assert.strictEqual(isCircuitOpen("groq-gptoss"), false, "a success must close the circuit");
 assert.ok(getOrderedProviders(allEnv, "fast").some((p) => p.id === "groq-gptoss"), "recovered provider returns to rotation");
 console.log("✓ circuit breaker trips, skips, and resets on success!");
+
+// --- provider failure classification: permanent 4xx must not trip the
+// breaker; transient failures still do ---
+{
+  assert.deepStrictEqual(
+    classifyProviderFailure(400),
+    { kind: "permanent", status: 400, retryable: false, countsTowardCircuit: false }
+  );
+  assert.strictEqual(classifyProviderFailure(503).kind, "transient");
+  assert.strictEqual(classifyProviderFailure({ kind: "empty" }).kind, "empty");
+  assert.strictEqual(classifyProviderFailure(new Error("fetch failed")).kind, "transient");
+
+  for (let i = 0; i < 3; i++) recordStats("gemini-flash", 120, false, 400);
+  assert.strictEqual(isCircuitOpen("gemini-flash"), false, "permanent 400s must not open the circuit");
+  assert.strictEqual(providerRegistry["gemini-flash"].lastFailureKind, "permanent");
+
+  for (let i = 0; i < 3; i++) recordStats("crowllm-nemotron", 120, false, 503);
+  assert.strictEqual(isCircuitOpen("crowllm-nemotron"), true, "transient 503s must open the circuit");
+  recordStats("crowllm-nemotron", 120, true);
+  assert.strictEqual(isCircuitOpen("crowllm-nemotron"), false, "success after transient failures closes the circuit");
+  console.log("✓ provider failure classification (transient vs permanent)!");
+}
+
+// --- in-isolate memory scopes are bounded (oldest evicted past the cap) ---
+{
+  const boundedStore = createMemoryStore({});
+  for (let i = 0; i < 1005; i++) {
+    await boundedStore.remember(`bound-${i}`, "user", `fact number ${i}`);
+  }
+  assert.deepStrictEqual(await boundedStore.list("bound-0"), [], "oldest local scope must be evicted past the cap");
+  assert.strictEqual((await boundedStore.list("bound-1004")).length, 1, "newest local scope must survive eviction");
+  console.log("✓ local memory scopes are bounded!");
+}
 
 console.log("🎉 ALL SYLVIE CORE (MERGED WORKER) TESTS COMPLETED AND FULLY VERIFIED!");
