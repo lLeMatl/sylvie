@@ -1,0 +1,121 @@
+name: vps-advanced-hardening
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vps_advanced_hardening.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  advanced-hardening:
+    name: Advanced Safe VPS Hardening
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check VPS Secrets
+        id: check_vps
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -n "$VPS_HOST" ] && [ -n "$VPS_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "VPS secrets missing"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Setup SSH
+        if: steps.check_vps.outputs.configured == 'true'
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          if [ -n "${{ secrets.VPS_KNOWN_HOSTS }}" ]; then
+            echo "${{ secrets.VPS_KNOWN_HOSTS }}" >> ~/.ssh/known_hosts
+          else
+            ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts
+          fi
+      - name: Apply Deep Safe Hardening
+        if: steps.check_vps.outputs.configured == 'true'
+        run: |
+          USER="${{ secrets.VPS_USER }}"
+          [ -z "$USER" ] && USER="root"
+          HOST="${{ secrets.VPS_HOST }}"
+
+          echo "[1/6] Installing and configuring Fail2ban (Brute-force attack prevention)..."
+          ssh "$USER@$HOST" "
+            if ! command -v fail2ban-server >/dev/null 2>&1; then
+              sudo apt-get update -y && sudo apt-get install -y fail2ban
+            fi
+            sudo cp /etc/fail2ban/jail.conf /etc/fail2ban/jail.local 2>/dev/null || true
+            sudo systemctl enable fail2ban || true
+            sudo systemctl restart fail2ban || true
+            echo 'Fail2ban status:'
+            sudo fail2ban-client status sshd || true
+          "
+
+          echo "[2/6] Hardening SSH daemon safely (keep port, disable empty passwords, strict modes)..."
+          ssh "$USER@$HOST" "
+            sudo sed -i 's/^#*PermitEmptyPasswords.*/PermitEmptyPasswords no/' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true
+            sudo sed -i 's/^#*MaxAuthTries.*/MaxAuthTries 5/' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true
+            sudo sed -i 's/^#*LoginGraceTime.*/LoginGraceTime 30/' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true
+            sudo sed -i 's/^#*ClientAliveInterval.*/ClientAliveInterval 300/' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true
+            sudo sed -i 's/^#*ClientAliveCountMax.*/ClientAliveCountMax 2/' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null || true
+            sudo sshd -t && sudo systemctl reload ssh || sudo systemctl reload sshd || true
+          "
+
+          echo "[3/6] Hardening Linux Kernel memory & filesystem security (/etc/sysctl.d/99-security-hardening.conf)..."
+          ssh "$USER@$HOST" "
+            cat << 'SYSEOF' | sudo tee /etc/sysctl.d/99-security-hardening.conf
+# Enable Address Space Layout Randomization (ASLR)
+kernel.randomize_va_space = 2
+
+# Restrict dmesg access to root only
+kernel.dmesg_restrict = 1
+
+# Restrict ptrace (process snooping)
+kernel.yama.ptrace_scope = 1
+
+# Prevent hardlink and symlink TOCTOU attacks in /tmp
+fs.protected_hardlinks = 1
+fs.protected_symlinks = 1
+fs.protected_fifos = 2
+fs.protected_regular = 2
+
+# Network TCP/IP hardening
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv4.conf.all.log_martians = 1
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.tcp_syncookies = 1
+SYSEOF
+            sudo sysctl --system || true
+          "
+
+          echo "[4/6] Setting safe secure umask in profile..."
+          ssh "$USER@$HOST" "
+            if ! grep -q 'umask 027' /etc/profile; then
+              echo 'umask 027' | sudo tee -a /etc/profile >/dev/null
+            fi
+          "
+
+          echo "[5/6] Securing shared memory (/run/shm or /dev/shm)..."
+          ssh "$USER@$HOST" "
+            if ! grep -q '/dev/shm' /etc/fstab; then
+              echo 'tmpfs /dev/shm tmpfs defaults,noexec,nosuid,nodev 0 0' | sudo tee -a /etc/fstab >/dev/null || true
+            fi
+            sudo mount -o remount,noexec,nosuid,nodev /dev/shm 2>/dev/null || true
+          "
+
+          echo "[6/6] Verifying system services and operational stability..."
+          ssh "$USER@$HOST" "
+            echo 'Uptime & Load:' && uptime
+            echo 'SSH Service:' && sudo systemctl is-active ssh || sudo systemctl is-active sshd
+            echo 'Fail2ban Service:' && sudo systemctl is-active fail2ban
+          "
