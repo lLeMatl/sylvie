@@ -2,7 +2,7 @@ import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
-import { fetchPublicText, readTextCapped } from "./sylvie/netguard.js";
+import { fetchPublicText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 
 // Constant-time secret comparison: hash both values with SHA-256 and
 // XOR-fold the digests, so neither length nor content leaks via timing.
@@ -42,6 +42,45 @@ const processedUpdateIds = new Map();
 // webhook-secret validation) and acknowledge duplicates without running
 // their side effects again. This is intentionally bounded/LRU-like; it
 // complements, rather than replaces, durable storage where available.
+// Optional owner allowlist: when SYLVIE_ALLOWED_CHAT_IDS is set
+// (comma/space separated Telegram chat ids; a user's private chat id
+// equals their user id), only those chats may use the bot. Unset keeps
+// the historical open behavior. This is a cost/abuse fuse for a bot
+// whose username may be discoverable, independent of the (optional)
+// webhook secret that authenticates Telegram itself.
+function isAllowedChat(env, chatId) {
+  const raw = env?.SYLVIE_ALLOWED_CHAT_IDS;
+  if (raw == null || String(raw).trim() === "") return true;
+  const allowed = new Set(String(raw).split(/[\s,;]+/).map((v) => v.trim()).filter(Boolean));
+  return allowed.size === 0 || allowed.has(String(chatId));
+}
+
+// Per-key AI budget: sliding-window log of provider-consuming calls
+// (60/minute per chat). Deterministic commands never touch this. State
+// is in-isolate, so across many warm isolates the effective ceiling is
+// a multiple of the configured value — a fuse against runaway cost,
+// not a globally exact quota (that would need durable shared storage).
+const AI_RATE_LIMIT = 60;
+const AI_RATE_WINDOW_MS = 60 * 1000;
+const MAX_RATE_TRACKED_KEYS = 1000;
+const aiRequestLog = new Map();
+function tryAcquireAiSlot(key, now = Date.now()) {
+  const k = String(key);
+  const stamps = (aiRequestLog.get(k) || []).filter((ts) => now - ts < AI_RATE_WINDOW_MS);
+  if (stamps.length >= AI_RATE_LIMIT) {
+    aiRequestLog.set(k, stamps);
+    return false;
+  }
+  stamps.push(now);
+  aiRequestLog.set(k, stamps);
+  while (aiRequestLog.size > MAX_RATE_TRACKED_KEYS) {
+    const oldest = aiRequestLog.keys().next().value;
+    if (oldest === k) break;
+    aiRequestLog.delete(oldest);
+  }
+  return true;
+}
+
 function isDuplicateUpdate(updateId, now = Date.now()) {
   if (!Number.isSafeInteger(updateId) || updateId < 0) return false;
   const seenAt = processedUpdateIds.get(updateId);
@@ -62,6 +101,29 @@ function isDuplicateUpdate(updateId, now = Date.now()) {
 
 // Small public endpoints should never be cached by browsers/proxies and
 // should not be sniffed as a different content type.
+// FNV-1a fingerprint of the tool catalog (names/titles): lets health
+// consumers detect a changed catalog without exposing any internals.
+const CATALOG_HASH = (() => {
+  const material = TOOL_CATALOG.map((t) => `${t.fn || ""}|${t.command || ""}|${t.title}`).join("\n");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < material.length; i++) {
+    h ^= material.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+})();
+const PROCESS_STARTED_AT = Date.now();
+
+function plainResponse(text, status = 200) {
+  return new Response(text, {
+    status,
+    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+  });
+}
+function okResponse() {
+  return plainResponse("OK", 200);
+}
+
 function jsonResponse(data, status = 200) {
   return Response.json(data, {
     status,
@@ -117,6 +179,8 @@ export default {
           skills: Object.keys(SKILL_PRESETS).length,
           providers: buildProviders(env).length,
           circuitsOpen: Object.values(circuits).filter((c) => c.open).length,
+          catalogHash: CATALOG_HASH,
+          uptimeMs: Date.now() - PROCESS_STARTED_AT,
           ts: new Date().toISOString(),
         });
       }
@@ -141,7 +205,7 @@ export default {
       const valid = await secretTokenMatches(provided, env.TELEGRAM_WEBHOOK_SECRET);
       if (!valid) {
         logEvent("warn", "webhook_secret_rejected");
-        return new Response("Unauthorized", { status: 401 });
+        return plainResponse("Unauthorized", 401);
       }
     }
 
@@ -149,40 +213,48 @@ export default {
       const declaredLength = Number(request.headers.get("content-length") || 0);
       if (Number.isFinite(declaredLength) && declaredLength > MAX_WEBHOOK_BODY_CHARS) {
         logEvent("warn", "webhook_body_too_large", { declaredLength });
-        return new Response("Payload Too Large", { status: 413 });
+        return plainResponse("Payload Too Large", 413);
       }
       const bodyText = await readTextCapped(request, MAX_WEBHOOK_BODY_CHARS);
       if (bodyText.length >= MAX_WEBHOOK_BODY_CHARS) {
         logEvent("warn", "webhook_body_too_large", {});
-        return new Response("Payload Too Large", { status: 413 });
+        return plainResponse("Payload Too Large", 413);
       }
       const update = JSON.parse(bodyText);
       if (isDuplicateUpdate(update?.update_id)) {
         logEvent("info", "duplicate_update_ignored", { update_id: update.update_id });
-        return new Response("OK", { status: 200 });
+        return okResponse();
       }
 
       // 1. Inline Queries
+      if (update.inline_query && !isAllowedChat(env, update.inline_query.from?.id)) {
+        logEvent("warn", "chat_not_allowed", { kind: "inline" });
+        return okResponse();
+      }
       if (update.inline_query) {
         ctx.waitUntil(handleInlineQuery(env.TELEGRAM_BOT_TOKEN, update.inline_query, env));
-        return new Response("OK", { status: 200 });
+        return okResponse();
       }
 
       // 2. Interactive Callback Queries
       if (update.callback_query) {
         ctx.waitUntil(handleCallbackQuery(env.TELEGRAM_BOT_TOKEN, update.callback_query, env));
-        return new Response("OK", { status: 200 });
+        return okResponse();
       }
 
       const message = update?.message || update?.edited_message;
       if (!message || !message.chat?.id) {
-        return new Response("OK", { status: 200 });
+        return okResponse();
       }
 
       const chatId = message.chat.id;
       pruneTrackedChats(chatId);
+      if (!isAllowedChat(env, chatId)) {
+        logEvent("warn", "chat_not_allowed", { kind: "message", chat_id: chatId });
+        return okResponse();
+      }
       const token = env.TELEGRAM_BOT_TOKEN;
-      if (!token) return new Response("OK", { status: 200 });
+      if (!token) return okResponse();
 
       // 3. Text & Commands
       if (message.text) {
@@ -220,51 +292,51 @@ export default {
           const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey);
 
           ctx.waitUntil(sendMessageWithKeyboard(token, chatId, welcome, keyboard));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         if (text === "/status") {
           ctx.waitUntil(sendStatusReport(token, chatId));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         if (text === "/clear") {
           chatMemory[chatId] = [];
           ctx.waitUntil(sendMessage(token, chatId, "✨ <b>حافظه گفتگو با موفقیت پاکسازی شد.</b>\nاکنون می‌توانید موضوع جدیدی را آغاز کنید."));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Skills & Tools Catalog Trigger (/skills, "مهارت‌ها")
         if (text === "/skills" || text === "مهارت‌ها" || text === "چه مهارت‌هایی داری") {
           ctx.waitUntil(sendMessage(token, chatId, buildSkillsText()));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Help / Documentation Trigger
         if (text === "/help" || text === "راهنما") {
           const helpMsg = buildHelpText();
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Chat Export Trigger (/export or "خروجی چت")
         if (text === "/export" || text === "خروجی چت" || text === "دانلود چت") {
           ctx.waitUntil(handleExportChatPipeline(token, chatId, env));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Text-to-Speech (TTS) Trigger (/tts, "بخوان", "تلفظ کن", "صدا بساز")
         if (text.startsWith("/tts ") || text.startsWith("بخوان ") || text.startsWith("تلفظ کن ") || text.startsWith("صدا بساز ")) {
           const ttsText = text.replace(/^(\/tts|بخوان|تلفظ کن|صدا بساز)\s+/i, "").trim();
           ctx.waitUntil(handleTtsPipeline(token, chatId, ttsText));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Image Generation Trigger (/draw, /image, "نقاشی کن", "عکس بساز", "تصویر بساز")
         if (text.startsWith("/draw ") || text.startsWith("/image ") || text.startsWith("نقاشی کن ") || text.startsWith("عکس بساز ") || text.startsWith("تصویر بساز ")) {
           const prompt = text.replace(/^(\/draw|\/image|نقاشی کن|عکس بساز|تصویر بساز)\s+/i, "").trim();
           ctx.waitUntil(handleImageGenerationPipeline(token, chatId, prompt));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Web Search Trigger (shared detector: explicit topic, bare
@@ -272,7 +344,7 @@ export default {
         const searchQuery = detectSearchIntent(text);
         if (searchQuery !== null) {
           ctx.waitUntil(handleWebSearchPipeline(token, chatId, searchQuery, env));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Text Summarizer Trigger (/summarize, /sum, "خلاصه کن", "چکیده بساز")
@@ -280,7 +352,7 @@ export default {
           const contentToSummarize = text.replace(/^(\/summarize|\/sum|خلاصه کن|چکیده بساز)\s+/i, "").trim();
           const summaryPrompt = buildSummarizerPrompt(contentToSummarize);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, summaryPrompt, env));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Developer JSON Formatter & Linter Trigger (/json, "فرمت کن", "جیسون کن")
@@ -300,7 +372,7 @@ export default {
               `<i>لطفاً از صحت علامت‌های نقل‌قول دوتایی، آکولادها و ویرگول‌ها اطمینان حاصل فرمایید.</i>`;
             ctx.waitUntil(sendMessage(token, chatId, errorMsg));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Sentiment & Tone Analyzer Trigger (/sentiment, "تحلیل لحن", "تحلیل حس")
@@ -314,7 +386,7 @@ export default {
             `▫️ <b>تعداد کلمات:</b> <code>${analysis.wordCount}</code>\n` +
             `▫️ <b>طول متن:</b> <code>${analysis.textLength} کاراکتر</code>`;
           ctx.waitUntil(sendMessage(token, chatId, sentimentMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Code Review & DevSecOps Auditor Trigger (/review, /audit, "بررسی کد", "ممیزی کد")
@@ -322,7 +394,7 @@ export default {
           const rawCode = text.replace(/^(\/review|\/audit|بررسی کد|ممیزی کد)\s+/i, "").trim();
           const reviewPrompt = buildCodeReviewPrompt(rawCode);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, reviewPrompt, env));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Prompt Optimizer Trigger (/prompt, "بهبود پرامپت", "پرامپت بساز")
@@ -330,7 +402,7 @@ export default {
           const rawPrompt = text.replace(/^(\/prompt|بهبود پرامپت|پرامپت بساز)\s+/i, "").trim();
           const optimized = optimizeUserPrompt(rawPrompt);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, optimized, env));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Regex Explainer Trigger (/regex, "ریجکس", "تحلیل ریجکس")
@@ -338,7 +410,7 @@ export default {
           const rawRegex = text.replace(/^(\/regex|ریجکس|تحلیل ریجکس)\s+/i, "").trim();
           const regexPrompt = explainRegexPattern(rawRegex);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, regexPrompt, env));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Conventional Commit Generator Trigger (/commit, "کامیت بساز", "پیام کامیت")
@@ -346,7 +418,7 @@ export default {
           const summaryOrDiff = text.replace(/^(\/commit|کامیت بساز|پیام کامیت)\s+/i, "").trim();
           const commitPrompt = generateCommitMessagePrompt(summaryOrDiff);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, commitPrompt, env));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // SQL Query Optimizer Trigger (/sql, "اس‌کیوال", "بهبود کوئری")
@@ -354,7 +426,7 @@ export default {
           const rawSql = text.replace(/^(\/sql|اس‌کیوال|بهبود کوئری)\s+/i, "").trim();
           const sqlPrompt = buildSqlOptimizerPrompt(rawSql);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, sqlPrompt, env));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Cron Schedule Explainer Trigger (/cron, "کران", "زمان‌بندی")
@@ -367,7 +439,7 @@ export default {
             `▫️ <b>توضیح زمان‌بندی:</b> ${cronInfo.description}\n` +
             `▫️ <b>وضعیت فرمت:</b> ${cronInfo.isValidLength ? "✅ معتبر (Standard 5/6 fields)" : "⚠️ نیازمند بررسی ساختار ۵ فیلدی"}`;
           ctx.waitUntil(sendMessage(token, chatId, cronMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Base64 Encoder / Decoder Trigger (/base64, /b64, "انکود", "دیکود")
@@ -385,7 +457,7 @@ export default {
               `▫️ <b>نتیجه:</b>\n<code>${escapeHtml(codecResult.result)}</code>`;
           }
           ctx.waitUntil(sendMessage(token, chatId, codecMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Unix Timestamp Converter Trigger (/time, /timestamp, "تایم‌استمپ", "زمان")
@@ -404,7 +476,7 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا در تبدیل زمان:</b>\n${escapeHtml(timeResult.error)}`));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // UUIDv4 Generator Trigger (/uuid, "شناسه بساز", "یویید")
@@ -415,7 +487,7 @@ export default {
             `<code>${uuid}</code>\n\n` +
             `<i>🔒 تولید شده توسط مولد تصادفی امن رمزارزی (CSPRNG).</i>`;
           ctx.waitUntil(sendMessage(token, chatId, uuidMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Code Minifier Trigger (/minify, "فشرده کن")
@@ -429,7 +501,7 @@ export default {
             `▫️ <b>میزان بهینه‌سازی حجم:</b> <b>${minResult.savingsPercent}%</b>\n\n` +
             `<pre><code>${escapeHtml(minResult.result)}</code></pre>`;
           ctx.waitUntil(sendMessage(token, chatId, minMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Markdown Table Generator Trigger (/table, "جدول بساز")
@@ -445,7 +517,7 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, "⚠️ <b>فرمت نامعتبر جدول:</b>\n━━━━━━━━━━━━━━━━━━━━━━\nلطفاً سطر اول را هدرها و سطرهای بعد را مقادیر با ویرگول (CSV) یا سمی‌کالن جدا کنید.\n\n<b>مثال:</b>\n<code>/table نام, سن, شغل\nعلی, ۲۵, مهندس\nسارا, ۲۸, مدیر</code>"));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Cryptographic Hash Calculator Trigger (/hash, /sha256, "هش", "هش بساز")
@@ -460,7 +532,7 @@ export default {
               `▫️ <b>مقدار هش:</b>\n<code>${hashRes.hash}</code>`;
             await sendMessage(token, chatId, hashMsg);
           })());
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Strong Password / Token Generator Trigger (/password, /pass, "رمز بساز", "پسورد")
@@ -471,7 +543,7 @@ export default {
             `<code>${escapeHtml(pass)}</code>\n\n` +
             `<i>🔒 تولید شده با ۱۸ کاراکتر ترکیبی و استانداردهای CSPRNG.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, passMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // URL Parser / Analyzer Trigger (/url, "تحلیل لینک", "آنالیز لینک")
@@ -496,7 +568,7 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${urlInfo.error}`));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Text Statistics Trigger (/stats, /wc, "آمار متن", "شمارش کلمات")
@@ -511,7 +583,7 @@ export default {
             `▫️ <b>تعداد پاراگراف‌ها:</b> <code>${stats.paragraphCount}</code>\n` +
             `▫️ <b>زمان تخمینی مطالعه:</b> <b>~${stats.estimatedReadingMinutes} دقیقه</b>`;
           ctx.waitUntil(sendMessage(token, chatId, statsMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Unit Converter Trigger (/convert, /unit, "تبدیل واحد")
@@ -526,7 +598,7 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${conv.error}`));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Text Diff Tool (/diff, "مقایسه متن", "تفاوت متن")
@@ -543,7 +615,7 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, "⚠️ لطفا دو متن را با علامت <code>---</code> در خط جدید یا کلمه <code>VS</code> از هم تفکیک کنید."));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // IP / Subnet CIDR Calculator (/ip, "تحلیل آی پی", "بررسی آی پی")
@@ -563,7 +635,7 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${ipData.error}`));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // QR Code Generator (/qr, /qrcode, "تولید کیو آر", "بارکد")
@@ -578,7 +650,7 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${qrRes.error}`));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Color Code Converter (/color, /hex, /rgb, "کد رنگ", "تحلیل رنگ")
@@ -597,7 +669,7 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${escapeHtml(colorData.error)}`));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // JWT Token Decoder Trigger (/jwt, "توکن", "دیکود توکن")
@@ -616,7 +688,7 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا در پردازش توکن:</b>\n${escapeHtml(jwtInfo.error)}`));
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Quote & Wisdom Trigger (/quote, "سخن روز", "جمله انگیزشی")
@@ -635,7 +707,7 @@ export default {
             `<blockquote>«${selected.quote}»</blockquote>\n` +
             `✍️ <b>${selected.author}</b>`;
           ctx.waitUntil(sendMessage(token, chatId, quoteMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Deterministic Math Solver
@@ -645,7 +717,7 @@ export default {
             `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
             `<pre><code class="language-math">${escapeHtml(calcResult.expression)} = ${calcResult.result}</code></pre>`;
           ctx.waitUntil(sendMessage(token, chatId, calcMsg));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Sylvie long-term memory triggers (/remember, /memory, /forget)
@@ -657,7 +729,7 @@ export default {
               await sendMessage(token, chatId, "🧠 <b>در حافظه بلندمدت ثبت شد:</b>\n" + escapeHtml(memText));
             })());
           }
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
         if (text === "/memory" || text === "حافظه من") {
           ctx.waitUntil((async () => {
@@ -665,7 +737,7 @@ export default {
             const body = items.length ? items.map((m, i) => `${i + 1}. ${escapeHtml(m.text)}`).join("\n") : "حافظه شما خالی است.";
             await sendMessage(token, chatId, `🧠 <b>حافظه بلندمدت شما:</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${body}`);
           })());
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
         if (text === "/forget" || text === "فراموش کن") {
           ctx.waitUntil((async () => {
@@ -673,7 +745,7 @@ export default {
             chatMemory[chatId] = [];
             await sendMessage(token, chatId, "🧹 حافظه بلندمدت شما پاک شد.");
           })());
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         // Sylvie web fetch tool (SSRF-guarded) (/fetch <url>)
@@ -687,11 +759,11 @@ export default {
               await sendMessage(token, chatId, `⚠️ <b>خطا در دریافت صفحه:</b>\n<code>${escapeHtml(err.message)}</code>`);
             }
           })());
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
 
         ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, text, env));
-        return new Response("OK", { status: 200 });
+        return okResponse();
       }
 
       // 4. Documents / Code files
@@ -701,11 +773,11 @@ export default {
         const fileSize = message.document.file_size || 0;
         if (fileSize > 20 * 1024 * 1024) {
           ctx.waitUntil(sendMessage(token, chatId, "⚠️ حجم فایل بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است."));
-          return new Response("OK", { status: 200 });
+          return okResponse();
         }
         const caption = message.caption || "محتوای این فایل را بررسی، تحلیل و نکات مهم آن را تشریح کن.";
         ctx.waitUntil(handleDocumentPipeline(token, chatId, fileId, fileName, caption, env));
-        return new Response("OK", { status: 200 });
+        return okResponse();
       }
 
       // 5. Photos / Vision
@@ -713,22 +785,22 @@ export default {
         const highestResPhoto = message.photo[message.photo.length - 1];
         const caption = message.caption || "این تصویر را با جزییات کامل، استدلال دقیق و ساختاربندی تمیز تحلیل کن.";
         ctx.waitUntil(handleVisionPipeline(token, chatId, highestResPhoto.file_id, caption, env));
-        return new Response("OK", { status: 200 });
+        return okResponse();
       }
 
       // 6. Voice / Audio (STT)
       if (message.voice || message.audio) {
         const fileId = message.voice?.file_id || message.audio?.file_id;
         ctx.waitUntil(handleVoicePipeline(token, chatId, fileId, env));
-        return new Response("OK", { status: 200 });
+        return okResponse();
       }
 
-      return new Response("OK", { status: 200 });
+      return okResponse();
     } catch (err) {
       logEvent("error", "webhook_handler_error", {
         error: String(err?.message || err).slice(0, 200),
       });
-      return new Response("OK", { status: 200 });
+      return okResponse();
     }
   }
 };
@@ -766,12 +838,17 @@ async function handleCallbackQuery(token, callbackQuery, env) {
 
   fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
     method: "POST",
+    signal: AbortSignal.timeout(10000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ callback_query_id: queryId })
   }).catch(() => {});
 
   if (!chatId) return;
   pruneTrackedChats(chatId);
+  if (!isAllowedChat(env, chatId)) {
+    logEvent("warn", "chat_not_allowed", { kind: "callback", chat_id: chatId });
+    return;
+  }
 
   if (data === "cmd_status") {
     await sendStatusReport(token, chatId);
@@ -910,9 +987,10 @@ async function handleInlineQuery(token, inlineQuery, env) {
 
   const answerInline = (payload) => fetch(`https://api.telegram.org/bot${token}/answerInlineQuery`, {
     method: "POST",
+    signal: AbortSignal.timeout(10000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
-  }).catch((err) => logEvent("warn", "inline_answer_failed", { error: String(err?.message || err) }));
+  }).catch((err) => logEvent("warn", "inline_answer_failed", { error: String(err?.message || err).slice(0, 200) }));
 
   if (!query) {
     await answerInline({
@@ -955,6 +1033,26 @@ async function handleInlineQuery(token, inlineQuery, env) {
     return;
   }
 
+  if (!tryAcquireAiSlot(`inline:${inlineQuery.from?.id ?? "unknown"}`)) {
+    await answerInline({
+      inline_query_id: inlineId,
+      results: [
+        {
+          type: "article",
+          id: "rate_limited",
+          title: "Sylvie",
+          description: "محدودیت موقت نرخ درخواست",
+          input_message_content: {
+            message_text: "⏳ <b>محدودیت موقت نرخ درخواست:</b> کمی صبر کنید و دوباره تلاش کنید.",
+            parse_mode: "HTML"
+          }
+        }
+      ],
+      cache_time: 0
+    });
+    return;
+  }
+
   const inlineSearchQuery = detectSearchIntent(query);
   const inlineFindings = inlineSearchQuery ? (await searchWeb(inlineSearchQuery).catch(() => null)) : null;
   const inlineUserText = inlineFindings
@@ -976,7 +1074,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
         if (provider.type === "gemini") {
           const resp = await fetch(provider.url, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...(provider.key ? { "x-goog-api-key": provider.key } : {}) },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: messages[0].content }] },
               contents: [{ role: "user", parts: [{ text: inlineUserText }] }],
@@ -1042,7 +1140,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
       cache_time: 5
     });
   } catch (err) {
-    logEvent("warn", "inline_query_failed", { error: String(err?.message || err) });
+    logEvent("warn", "inline_query_failed", { error: String(err?.message || err).slice(0, 200) });
   }
 }
 
@@ -1061,7 +1159,7 @@ async function handleExportChatPipeline(token, chatId, env) {
     formData.append("caption", "📦 <b>فایل تاریخچه کامل گفتگو آماده شد.</b>");
     formData.append("parse_mode", "HTML");
 
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+    const res = await fetchWithTimeout(`https://api.telegram.org/bot${token}/sendDocument`, {
       method: "POST",
       body: formData
     });
@@ -1070,7 +1168,7 @@ async function handleExportChatPipeline(token, chatId, env) {
       await sendMessage(token, chatId, "⚠️ خطا در ارسال فایل تاریخچه گفتگو.");
     }
   } catch (err) {
-    logEvent("warn", "export_failed", { error: String(err?.message || err) });
+    logEvent("warn", "export_failed", { error: String(err?.message || err).slice(0, 200) });
     await sendMessage(token, chatId, "⚠️ خطا در ساخت فایل تاریخچه گفتگو.").catch(() => {});
   }
 }
@@ -1086,7 +1184,7 @@ async function handleTtsPipeline(token, chatId, text) {
 
   const audioUrl = buildTtsAudioUrl(text);
 
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendVoice`, {
+  const res = await fetchWithTimeout(`https://api.telegram.org/bot${token}/sendVoice`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -1113,7 +1211,7 @@ async function handleImageGenerationPipeline(token, chatId, prompt) {
 
   const imageUrl = buildImageGenerationUrl(prompt);
 
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+  const res = await fetchWithTimeout(`https://api.telegram.org/bot${token}/sendPhoto`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -1143,6 +1241,10 @@ async function handleWebSearchPipeline(token, chatId, query, env) {
 // Capability prompt is generated from the skills.js catalog (buildCapabilitiesPrompt).
 
 async function handleUnifiedAiPipeline(token, chatId, userText, env) {
+  if (!tryAcquireAiSlot(chatId)) {
+    await sendMessage(token, chatId, "⏳ <b>محدودیت موقت نرخ درخواست:</b> کمی صبر کنید و دوباره تلاش کنید.");
+    return;
+  }
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1214,7 +1316,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
         try {
           resp = await fetch(provider.url, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...(provider.key ? { "x-goog-api-key": provider.key } : {}) },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents: geminiContents.length > 0 ? geminiContents : [{ role: "user", parts: [{ text: userText }] }],
@@ -1377,14 +1479,19 @@ async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, 
   await sendMessage(token, chatId, `📄 <i>فایل "${escapeHtml(fileName)}" دریافت شد؛ در حال بررسی...</i>`);
 
   try {
-    const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`).then(r => r.json());
+    const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
     const filePath = fileInfo?.result?.file_path;
     if (!filePath) {
       await sendMessage(token, chatId, "خطا در دریافت فایل از سرور تلگرام.");
       return;
     }
 
-    const fileResp = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
+    if (Number(fileInfo?.result?.file_size || 0) > 20 * 1024 * 1024) {
+      await sendMessage(token, chatId, "⚠️ حجم فایل بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است.");
+      return;
+    }
+
+    const fileResp = await fetchWithTimeout(`https://api.telegram.org/file/bot${token}/${filePath}`, {}, 30000);
     if (!fileResp.ok) {
       await sendMessage(token, chatId, "خطا در دریافت فایل از سرور تلگرام.");
       return;
@@ -1394,7 +1501,8 @@ async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, 
     const prompt = `این فایل با نام "${fileName}" برای شما ارسال شده است.\n\nتوضیحات کاربر: ${caption}\n\nمحتوای فایل:\n\`\`\`\n${truncatedContent}\n\`\`\``;
     await handleUnifiedAiPipeline(token, chatId, prompt, env);
   } catch (err) {
-    await sendMessage(token, chatId, "خطا در خواندن فایل: " + err.message);
+    logEvent("warn", "document_failed", { error: String(err?.message || err).slice(0, 200) });
+    await sendMessage(token, chatId, "خطا در خواندن فایل. لطفاً دوباره تلاش کنید.");
   }
 }
 
@@ -1402,26 +1510,36 @@ async function handleVisionPipeline(token, chatId, fileId, caption, env) {
   await sendMessage(token, chatId, "👁 <i>تصویر دریافت شد؛ در حال پردازش بینایی ماشین...</i>");
 
   try {
-    const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`).then(r => r.json());
+    const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
     const filePath = fileInfo?.result?.file_path;
     if (!filePath) {
       await sendMessage(token, chatId, "خطا در دریافت تصویر از تلگرام.");
       return;
     }
 
-    const imageBuffer = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`).then(r => r.arrayBuffer());
-    const base64Image = arrayBufferToBase64(imageBuffer);
+    if (Number(fileInfo?.result?.file_size || 0) > 20 * 1024 * 1024) {
+      await sendMessage(token, chatId, "⚠️ حجم تصویر بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است.");
+      return;
+    }
+    const imageResp = await fetchWithTimeout(`https://api.telegram.org/file/bot${token}/${filePath}`, {}, 30000);
+    if (!imageResp.ok) {
+      await sendMessage(token, chatId, "خطا در دریافت تصویر از تلگرام.");
+      return;
+    }
+    const imageBytes = await readBytesCapped(imageResp, 20 * 1024 * 1024);
+    const base64Image = arrayBufferToBase64(imageBytes.buffer);
 
     const geminiKey = env.GEMINI_API_KEY;
     if (!geminiKey) {
       await sendMessage(token, chatId, "سرویس بینایی ماشین پیکربندی نشده است (GEMINI_API_KEY).");
       return;
     }
-    const visionUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`;
+    const visionUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
 
     const resp = await fetch(visionUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(30000),
+      headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey },
       body: JSON.stringify({
         contents: [
           {
@@ -1446,7 +1564,8 @@ async function handleVisionPipeline(token, chatId, fileId, caption, env) {
 
     await sendMessage(token, chatId, "سرویس بینایی ماشین در این لحظه پاسخگو نبود.");
   } catch (err) {
-    await sendMessage(token, chatId, "خطا در پردازش تصویر: " + err.message);
+    logEvent("warn", "vision_failed", { error: String(err?.message || err).slice(0, 200) });
+    await sendMessage(token, chatId, "خطا در پردازش تصویر. لطفاً دوباره تلاش کنید.");
   }
 }
 
@@ -1454,14 +1573,23 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
   await sendMessage(token, chatId, "🎙 <i>صوت دریافت شد؛ در حال پیاده‌سازی متن...</i>");
 
   try {
-    const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`).then(r => r.json());
+    const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
     const filePath = fileInfo?.result?.file_path;
     if (!filePath) {
       await sendMessage(token, chatId, "خطا در دریافت فایل صوتی.");
       return;
     }
 
-    const audioBytes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`).then(r => r.arrayBuffer());
+    if (Number(fileInfo?.result?.file_size || 0) > 20 * 1024 * 1024) {
+      await sendMessage(token, chatId, "⚠️ حجم فایل صوتی بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است.");
+      return;
+    }
+    const audioResp = await fetchWithTimeout(`https://api.telegram.org/file/bot${token}/${filePath}`, {}, 30000);
+    if (!audioResp.ok) {
+      await sendMessage(token, chatId, "خطا در دریافت فایل صوتی.");
+      return;
+    }
+    const audioBytes = await readBytesCapped(audioResp, 20 * 1024 * 1024);
     const groqKey = env.GROQ_API_KEY;
     if (!groqKey) {
       await sendMessage(token, chatId, "سرویس تبدیل گفتار به متن پیکربندی نشده است (GROQ_API_KEY).");
@@ -1474,6 +1602,7 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
 
     const sttResp = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
       method: "POST",
+      signal: AbortSignal.timeout(30000),
       headers: { "Authorization": `Bearer ${groqKey}` },
       body: formData
     });
@@ -1494,7 +1623,8 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
     await sendMessage(token, chatId, `🗣 <b>متن گفتار شما:</b>\n<i>"${escapeHtml(transcript)}"</i>\n\n🤖 <i>در حال تولید پاسخ...</i>`);
     await handleUnifiedAiPipeline(token, chatId, transcript, env);
   } catch (err) {
-    await sendMessage(token, chatId, "خطا در پردازش گفتار: " + err.message);
+    logEvent("warn", "voice_failed", { error: String(err?.message || err).slice(0, 200) });
+    await sendMessage(token, chatId, "خطا در پردازش گفتار. لطفاً دوباره تلاش کنید.");
   }
 }
 
@@ -1511,10 +1641,13 @@ async function sendStatusReport(token, chatId) {
     const circuitLine = circuitOpen
       ? `   ⛔ مدار باز است — تلاش مجدد تا <code>${Math.ceil(circuit.retryInMs / 1000)}s</code> دیگر\n`
       : "";
+    const failureLine = data.lastFailureKind && data.lastFailureKind !== "success"
+      ? `   ⚠️ آخرین نوع خطا: <code>${data.lastFailureKind}</code>\n`
+      : "";
     report += `${healthIcon} <b>${data.name}</b> · <code>${data.tier}</code>\n` +
       `   ⚡️ تاخیر: <b>${data.latency}ms</b>  |  🎯 امتیاز: <code>${data.score}</code>\n` +
       `   ✅ موفق: <code>${data.ok}</code>  |  ❌ خطا: <code>${data.fail}</code>\n` +
-      circuitLine + `\n`;
+      circuitLine + failureLine + `\n`;
   }
 
   report += `<i>💡 چیدمان و هدایت درخواست‌ها به‌صورت بلادرنگ بر اساس سلامت و کمترین تاخیر انجام می‌گیرد.</i>`;
@@ -1657,6 +1790,19 @@ function markdownToTelegramHtml(md) {
 // Treat it as a minimum wait (capped at 15s) and add a small jitter so
 // concurrent sends do not retry in lockstep; without a usable value,
 // fall back to a 1s base wait with the same jitter.
+// Bounded fetch: a hung Telegram/provider socket must not hold the
+// pipeline (and its waitUntil slot) forever. The timer is always
+// cleared, including on rejection.
+async function fetchWithTimeout(url, init = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function telegramPost(token, method, payload) {
   const url = `https://api.telegram.org/bot${token}/${method}`;
   const init = {
@@ -1664,7 +1810,7 @@ async function telegramPost(token, method, payload) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   };
-  let res = await fetch(url, init);
+  let res = await fetchWithTimeout(url, init);
   if (res.status === 429) {
     const data = await res.json().catch(() => null);
     const retryAfterSec = Number(data?.parameters?.retry_after);
@@ -1672,7 +1818,7 @@ async function telegramPost(token, method, payload) {
       ? Math.min(retryAfterSec, 15) * 1000
       : 1000;
     await new Promise((resolve) => setTimeout(resolve, baseMs + Math.floor(Math.random() * 250)));
-    res = await fetch(url, init);
+    res = await fetchWithTimeout(url, init);
   }
   return res;
 }

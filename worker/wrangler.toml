@@ -1,6 +1,11 @@
 name = "telegram-bot"
 main = "index.js"
-compatibility_date = "2024-01-01"
+# Pinned after reviewing every compatibility flag from 2024-01-01 to
+# this date (2026-12-27): none changes an API this Worker depends on in
+# a breaking way (no TransformStream/RPC/Queues/DO bindings/require();
+# standard URL/fetch behavior already default). Bump deliberately in a
+# tested release rather than chasing "latest" blindly.
+compatibility_date = "2025-01-01"
 
 # Non-secret defaults. Credentials are NEVER committed: set them with
 # `wrangler secret put <NAME>` (or via GitHub Actions secrets, see

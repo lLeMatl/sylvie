@@ -175,7 +175,9 @@ export function buildProviders(env = {}) {
     const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     providers.push({
       id: "gemini-flash", tier: "smart", type: "gemini",
-      url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`,
+      // The key travels in the x-goog-api-key header (see index.js),
+      // never in the URL, so it cannot leak into logs or error strings.
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       key: env.GEMINI_API_KEY, model,
     });
   }

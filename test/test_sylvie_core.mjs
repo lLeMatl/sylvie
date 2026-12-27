@@ -1,6 +1,6 @@
 import assert from "assert";
 import { normalize, terms, cosine, cosineCounts, termCounts } from "../worker/sylvie/fastpath.js";
-import { assertPublicUrl, fetchPublicText } from "../worker/sylvie/netguard.js";
+import { assertPublicUrl, fetchPublicText, readBytesCapped } from "../worker/sylvie/netguard.js";
 import { createMemoryStore } from "../worker/sylvie/memory.js";
 import { buildProviders, getOrderedProviders, providerRegistry, recordStats, classifyProviderFailure, isCircuitOpen, getCircuitStatus } from "../worker/sylvie/router.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "../worker/sylvie/godmode.js";
@@ -103,6 +103,15 @@ console.log("✓ SSRF guard blocks private/loopback/mapped-private, allows publi
   console.log("✓ fetchPublicText caps streamed reads!");
 }
 
+{
+  // Binary downloads are capped too: over-limit bodies are cancelled
+  // and rejected instead of being buffered whole.
+  const small = await readBytesCapped(new Response("abc"), 10);
+  assert.strictEqual(new TextDecoder().decode(small), "abc");
+  await assert.rejects(readBytesCapped(new Response("x".repeat(100000)), 1024), /بیش از حد مجاز/);
+  console.log("✓ readBytesCapped rejects over-limit bodies!");
+}
+
 // --- provider router: env-only keys, keyless backups, mode ordering ---
 const noKeys = buildProviders({});
 assert.ok(noKeys.length >= 4, "keyless/anonymous lanes must always be present");
@@ -170,6 +179,11 @@ console.log("✓ circuit breaker trips, skips, and resets on success!");
   assert.strictEqual(classifyProviderFailure(503).kind, "transient");
   assert.strictEqual(classifyProviderFailure({ kind: "empty" }).kind, "empty");
   assert.strictEqual(classifyProviderFailure(new Error("fetch failed")).kind, "transient");
+
+  const geminiOnly = buildProviders({ GEMINI_API_KEY: "k-gem-secret" }).find((p) => p.id === "gemini-flash");
+  assert.ok(geminiOnly, "gemini provider must exist when key is set");
+  assert.ok(!geminiOnly.url.includes("k-gem-secret") && !geminiOnly.url.includes("key="), "Gemini key must not live in the URL");
+  assert.strictEqual(geminiOnly.key, "k-gem-secret", "Gemini key stays available for the x-goog-api-key header");
 
   for (let i = 0; i < 3; i++) recordStats("gemini-flash", 120, false, 400);
   assert.strictEqual(isCircuitOpen("gemini-flash"), false, "permanent 400s must not open the circuit");
