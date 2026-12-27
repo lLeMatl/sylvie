@@ -360,6 +360,21 @@ const sampleQuotes = [
 assert(sampleQuotes.length > 0 && sampleQuotes[0].author === "استیو جابز", "Quote generator payload mismatch");
 console.log("✓ Quote and wisdom tool verified!");
 
+// Test 36: JWT Token Decoder & Inspector
+import { decodeJwtToken } from "../worker/skills.js";
+const testHeader = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+const testPayload = btoa(JSON.stringify({ sub: "user123", role: "admin", exp: Math.floor(Date.now() / 1000) + 3600 }));
+const validJwt = `${testHeader}.${testPayload}.signature`;
+const decoded = decodeJwtToken(validJwt);
+assert(decoded.success === true, "Valid JWT should decode successfully");
+assert(decoded.algorithm === "HS256", "Algorithm mismatch in JWT decode");
+assert(decoded.payload.role === "admin", "Payload content mismatch in JWT decode");
+assert(decoded.isExpired === false, "Unexpired token flagged as expired");
+
+const invalidJwt = decodeJwtToken("invalid.token");
+assert(invalidJwt.success === false, "Invalid JWT format must fail safely");
+console.log("✓ JWT decoder and security inspector passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

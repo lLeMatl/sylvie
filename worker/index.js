@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -144,6 +144,7 @@ export default {
             `▫️ <code>/convert</code> : مبدل واحدهای فیزیکی و داده\n` +
             `▫️ <code>/diff</code> : مقایسه سطر به سطر دو متن\n` +
             `▫️ <code>/ip</code> : محاسبه شبکه، ساب‌نت و CIDR\n` +
+            `▫️ <code>/jwt</code> : کالبدشکافی و آنالیز توکن JWT\n` +
             `▫️ <code>/qr</code> : ساخت بارکد تصویری QR Code\n` +
             `▫️ <code>/color</code> : تبدیل کدهای رنگ و کنتراست\n` +
             `▫️ <code>/quote</code> : سخن و اندیشه روز بزرگان\n` +
@@ -505,6 +506,25 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
+        // JWT Token Decoder Trigger (/jwt, "توکن", "دیکود توکن")
+        if (text.startsWith("/jwt ") || text.startsWith("توکن ") || text.startsWith("دیکود توکن ")) {
+          const rawJwt = text.replace(/^(\/jwt|توکن|دیکود توکن)\s+/i, "").trim();
+          const jwtInfo = decodeJwtToken(rawJwt);
+          if (jwtInfo.success) {
+            const expStatus = jwtInfo.expDate ? (jwtInfo.isExpired ? `🔴 منقضی شده (${jwtInfo.expDate})` : `🟢 معتبر (${jwtInfo.expDate})`) : "<i>ندارد</i>";
+            const jwtMsg = `🛡 <b>کالبدشکافی و اعتبارسنجی JWT:</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              `▫️ <b>الگوریتم:</b> <code>${jwtInfo.algorithm}</code> | <b>نوع:</b> <code>${jwtInfo.type}</code>\n` +
+              `▫️ <b>وضعیت انقضا:</b> ${expStatus}\n\n` +
+              `📦 <b>محتوای پی‌لود (Payload):</b>\n` +
+              `<pre><code class="language-json">${escapeHtml(JSON.stringify(jwtInfo.payload, null, 2))}</code></pre>`;
+            ctx.waitUntil(sendMessage(token, chatId, jwtMsg));
+          } else {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا در پردازش توکن:</b>\n${escapeHtml(jwtInfo.error)}`));
+          }
+          return new Response("OK", { status: 200 });
+        }
+
         // Quote & Wisdom Trigger (/quote, "سخن روز", "جمله انگیزشی")
         if (text === "/quote" || text === "سخن روز" || text === "جمله انگیزشی") {
           const quotes = [
@@ -736,6 +756,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `▫️ <code>/convert</code> : مبدل واحدهای فیزیکی و داده\n` +
       `▫️ <code>/diff</code> : مقایسه سطر به سطر دو متن\n` +
       `▫️ <code>/ip</code> : محاسبه شبکه، ساب‌نت و CIDR\n` +
+      `▫️ <code>/jwt</code> : کالبدشکافی و آنالیز توکن JWT\n` +
       `▫️ <code>/qr</code> : ساخت بارکد تصویری QR Code\n` +
       `▫️ <code>/color</code> : تبدیل کدهای رنگ و کنتراست\n` +
       `▫️ <code>/quote</code> : سخن و اندیشه روز بزرگان\n` +
@@ -783,6 +804,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
       `برای استفاده سریع، روی هر دستور زیر کلیک کنید یا دکمه‌های شیشه‌ای را بزنید:\n\n` +
       `▫️ 🖥 <b>تحلیل شبکه و آی‌پی:</b> <code>/ip 1.1.1.1</code>\n` +
+      `▫️ 🛡 <b>کالبدشکافی توکن:</b> <code>/jwt eyJhbGci...</code>\n` +
       `▫️ 📱 <b>ساخت بارکد کیو‌آر:</b> <code>/qr https://google.com</code>\n` +
       `▫️ 🎨 <b>تحلیل رنگ و کنتراست:</b> <code>/color #3498db</code>\n` +
       `▫️ 🔐 <b>تولید گذرواژه امن:</b> <code>/password 20</code>\n` +
