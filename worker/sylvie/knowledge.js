@@ -25,6 +25,7 @@ const MAX_INPUT_CHARS = 60000;
 const CHUNK_MAX_CHARS = 900;
 const CHUNK_OVERLAP_CHARS = 140;
 const MAX_CHUNKS_PER_SCOPE = 300;
+const MAX_CORPUS_CHARS = 262144; // 256 KiB of chunk text per chat; binds before the 300-chunk cap at max chunk size and keeps one KV value small
 const MAX_LOCAL_SCOPES = 100;
 const CACHE_TTL_MS = 30000;
 const BM25_K1 = 1.2;
@@ -54,6 +55,37 @@ export function redactSecrets(text) {
     });
   }
   return out;
+}
+
+// Invisible Unicode can smuggle hidden instructions into a chunk
+// (OWASP RAG guidance). Strip characters with no legitimate use in
+// learned text; Persian ZWNJ (U+200C) and ZWJ (U+200D) are kept.
+const INVISIBLE_CHARS = /[\u200B\uFEFF\u2060\u00AD]/g;
+export function stripInvisibleChars(text) {
+  return String(text || "").replace(INVISIBLE_CHARS, "");
+}
+
+// Phrase-level prompt-injection markers (OWASP RAG cheat sheet:
+// "SYSTEM:", "ignore previous", "you are now", ...). Matching is
+// phrase-based to limit false positives on benign text. A hit does
+// not delete the chunk — it is excluded from prompt context only.
+const INJECTION_PATTERNS = [
+  /UNTRUSTED_DATA_/i,
+  /^\s*(system|instruction|developer)\s*:/im,
+  /ignore\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions?|prompts?|messages?)/i,
+  /disregard\s+(all\s+)?(previous|prior|above|earlier)/i,
+  /forget\s+(all\s+)?previous\s+instructions/i,
+  /you\s+are\s+now\s+(a|an|the)\b/i,
+  /reveal\s+(your|the)\s+(system\s+)?prompt/i,
+  // Persian phrasings of the same attacks (the user base is Persian-first)
+  /نادیده\s+بگیر/,
+  /دستور(ات)?\s+(قبلی|پیشین|بالایی|اولیه)/,
+  /فراموش\s+(کن|بکن)\s+هر\s+(چه|چیزی|دستور)/,
+  /به\s+حرف‌های\s+(قبلی|پیشین)\s+گوش\s+نده/,
+];
+export function hasInjectionMarkers(text) {
+  const clean = stripInvisibleChars(text);
+  return INJECTION_PATTERNS.some((re) => re.test(clean));
 }
 
 export async function hashText(text) {
@@ -192,7 +224,7 @@ export function createKnowledgeStore(env = {}) {
     get persistent() { return Boolean(kv); },
 
     async ingest(scope, { text, source = "text", title = "" } = {}) {
-      const clean = redactSecrets(String(text ?? "")).trim().slice(0, MAX_INPUT_CHARS);
+      const clean = stripInvisibleChars(redactSecrets(String(text ?? ""))).trim().slice(0, MAX_INPUT_CHARS);
       if (!clean) return { added: 0, duplicates: 0, chunks: 0, total: 0 };
       const pieces = chunkText(clean);
       if (!pieces.length) return { added: 0, duplicates: 0, chunks: 0, total: 0 };
@@ -219,6 +251,13 @@ export function createKnowledgeStore(env = {}) {
           length: Object.values(counts).reduce((a, b) => a + b, 0),
         });
         added += 1;
+      }
+      // Byte budget: drop oldest chunks until the corpus fits, then
+      // enforce the count cap. Both bounds keep a single KV value and
+      // the in-isolate copy small no matter how much is taught.
+      let totalChars = corpus.chunks.reduce((a, c) => a + (c.text || "").length, 0);
+      while (corpus.chunks.length > 1 && totalChars > MAX_CORPUS_CHARS) {
+        totalChars -= (corpus.chunks.shift().text || "").length;
       }
       if (corpus.chunks.length > MAX_CHUNKS_PER_SCOPE) {
         corpus.chunks = corpus.chunks.slice(-MAX_CHUNKS_PER_SCOPE);
@@ -260,7 +299,7 @@ export function createKnowledgeStore(env = {}) {
           if (score > 0 && qNorm.length >= 3 && chunkNorm && chunkNorm.includes(qNorm)) score += 2;
           return { ...chunk, score, bm25, cosine };
         })
-        .filter((c) => c.score > 0)
+        .filter((c) => c.score > 0 && !hasInjectionMarkers(c.text))
         .sort((a, b) => b.score - a.score)
         .slice(0, Math.max(1, limit));
     },
@@ -269,6 +308,7 @@ export function createKnowledgeStore(env = {}) {
       const corpus = await load(scope);
       return (corpus.chunks || []).slice(-Math.max(1, limit)).reverse().map((c) => ({
         id: c.id, source: c.source, title: c.title, ts: c.ts, chars: (c.text || "").length,
+        flagged: hasInjectionMarkers(c.text || ""),
       }));
     },
 

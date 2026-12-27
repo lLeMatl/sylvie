@@ -22,8 +22,27 @@ async function secretTokenMatches(received, expected) {
 
 // Structured JSON logging for Workers Logs / Observability: one JSON
 // object per line so dashboard queries can filter by event + fields.
+// Error strings from fetch failures can embed request URLs — and a
+// Telegram bot URL embeds the bot token itself. Scrub token-shaped
+// substrings from every log field before it leaves the isolate.
+const LOG_SCRUB_PATTERNS = [
+  /bot\d+:[\w-]{20,}/g,
+  /(?:ghp|gho|ghu|ghs|ghr)_\S+/g,
+  /github_pat_\S+/g,
+  /sk-[A-Za-z0-9_-]{10,}/g,
+  /Bearer\s+\S+/gi,
+  /\b\d{6,}:[\w-]{30,}\b/g,
+];
+function scrubLogValue(value) {
+  if (typeof value !== "string") return value;
+  let out = value;
+  for (const pattern of LOG_SCRUB_PATTERNS) out = out.replace(pattern, "[REDACTED]");
+  return out;
+}
 function logEvent(level, event, fields = {}) {
-  const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...fields });
+  const cleanFields = {};
+  for (const [k, v] of Object.entries(fields)) cleanFields[k] = scrubLogValue(v);
+  const line = JSON.stringify({ ts: new Date().toISOString(), level, event: scrubLogValue(event), ...cleanFields });
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else console.log(line);
@@ -162,12 +181,15 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.7.0";
+const RELEASE_VERSION = "1.8.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
     status,
-    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...extraHeaders },
+    headers: {
+      "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", ...extraHeaders,
+    },
   });
 }
 function methodNotAllowedResponse(allowedMethods) {
@@ -183,6 +205,8 @@ function jsonResponse(data, status = 200) {
     headers: {
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
     },
   });
 }
@@ -886,10 +910,14 @@ export default {
           return okResponse();
         }
         if (text === "/forgetknowledge" || text === "دانش را فراموش کن") {
-          ctx.waitUntil((async () => {
-            await knowledgeStore.clear(chatId).catch(() => {});
-            await sendMessage(token, chatId, "🧹 دانش یادگرفته‌شده (بخش‌های اسناد و وب) پاک شد. حافظهٔ کوتاه /remember دست نخورده ماند.");
-          })());
+          ctx.waitUntil(sendMessageWithKeyboard(token, chatId,
+            "🧹 همهٔ دانش یادگرفته‌شده پاک شود؟\nاین کار <b>برگشت‌ناپذیر</b> است. حافظهٔ /remember دست نخورده می‌ماند.",
+            {
+              inline_keyboard: [[
+                { text: "لغو", callback_data: "know_forget_no" },
+                { text: "✅ بله، پاک کن", callback_data: "know_forget_yes" },
+              ]],
+            }));
           return okResponse();
         }
 
@@ -913,11 +941,14 @@ export default {
           return okResponse();
         }
         if (text === "/forget" || text === "فراموش کن") {
-          ctx.waitUntil((async () => {
-            await createMemoryStore(env).clear(chatId).catch(() => {});
-            chatMemory[chatId] = [];
-            await sendMessage(token, chatId, "🧹 حافظه بلندمدت شما پاک شد.");
-          })());
+          ctx.waitUntil(sendMessageWithKeyboard(token, chatId,
+            "🧹 همهٔ حافظهٔ بلندمدت شما پاک شود؟\nاین کار <b>برگشت‌ناپذیر</b> است.",
+            {
+              inline_keyboard: [[
+                { text: "لغو", callback_data: "mem_forget_no" },
+                { text: "✅ بله، پاک کن", callback_data: "mem_forget_yes" },
+              ]],
+            }));
           return okResponse();
         }
 
@@ -1041,6 +1072,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu",
     "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored",
     "tool_uuid", "tool_password", "tool_time", "tool_quote", "know_view",
+    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no",
   ]);
   const toastText = knownSkill
     ? `مهارت فعال شد: ${knownSkill.buttonLabel || knownSkillId}`
@@ -1098,6 +1130,27 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `<i>🖼 تصویر با وضوح بالا (۱۰۲۴ × ۱۰۲۴) مستقیماً در چت برایتان ارسال می‌شود.</i>`;
     await editMessageWithKeyboard(token, chatId, messageId, drawHelp, {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
+    });
+  } else if (data === "know_forget_yes" || data === "know_forget_no") {
+    if (data === "know_forget_yes") {
+      await createKnowledgeStore(env).clear(chatId).catch(() => {});
+    }
+    const text = data === "know_forget_yes"
+      ? "🧹 دانش یادگرفته‌شده پاک شد. حافظهٔ /remember دست نخورده ماند."
+      : "لغو شد؛ دانش دست نخورده باقی ماند.";
+    await editMessageWithKeyboard(token, chatId, messageId, text, {
+      inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
+    });
+  } else if (data === "mem_forget_yes" || data === "mem_forget_no") {
+    if (data === "mem_forget_yes") {
+      await createMemoryStore(env).clear(chatId).catch(() => {});
+      chatMemory[chatId] = [];
+    }
+    const text = data === "mem_forget_yes"
+      ? "🧹 حافظه بلندمدت شما پاک شد."
+      : "لغو شد؛ حافظه دست نخورده باقی ماند.";
+    await editMessageWithKeyboard(token, chatId, messageId, text, {
+      inline_keyboard: [[{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]]
     });
   } else if (data === "know_view") {
     const body = await renderKnowledgeText(env, chatId).catch(() => "📚 دانشی ثبت نشده است.");
@@ -1939,7 +1992,11 @@ async function renderKnowledgeText(env, chatId) {
       .map((src) => `- ${escapeHtml(src.label)}: ${src.count} بخش`).join("\n");
   }
   if (recent.length) {
-    body += "\nتازه‌ترین‌ها:\n" + recent.map((c, i) => `${i + 1}. ${escapeHtml(c.title || c.source || "متن")} — ${c.chars} حرف`).join("\n");
+    body += "\nتازه‌ترین‌ها:\n" + recent.map((c, i) =>
+      `${i + 1}. ${escapeHtml(c.title || c.source || "متن")} — ${c.chars} حرف${c.flagged ? " ⚠️" : ""}`).join("\n");
+    if (recent.some((c) => c.flagged)) {
+      body += "\n⚠️ بخش‌های علامت‌دار الگوی تزریق دارند و در پاسخ‌ها استفاده نمی‌شوند (فقط برای مشاهده اینجایند).";
+    }
   }
   body += `\n${modeLine}\nبرای فراموش‌کردن همه: /forgetknowledge`;
   return body;
