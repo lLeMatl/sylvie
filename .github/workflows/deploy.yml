@@ -87,4 +87,4 @@ jobs:
           # Stage to a user-writable directory first
           ssh "$USER@$HOST" "mkdir -p ~/sylvie-deploy"
           rsync -avz --delete --exclude='.git' --exclude='.venv' ./ "$USER@$HOST:~/sylvie-deploy/"
-          ssh "$USER@$HOST" "cd ~/sylvie-deploy && (sudo bash deploy/install.sh || bash deploy/install.sh) && (sudo bash deploy/configure-api.sh || bash deploy/configure-api.sh || true)"
+          ssh "$USER@$HOST" "cd ~/sylvie-deploy && (sudo bash deploy/install.sh || bash deploy/install.sh) && (TELEGRAM_BOT_TOKEN='${{ secrets.TELEGRAM_BOT_TOKEN }}' sudo -E bash deploy/configure-api.sh || sudo bash deploy/configure-api.sh || bash deploy/configure-api.sh || true)"
