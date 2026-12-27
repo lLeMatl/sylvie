@@ -20,6 +20,7 @@
 // as untrusted data before they reach a model.
 
 import { terms, termCounts, cosineCounts, normalize } from "./fastpath.js";
+import { quarantineValue } from "./memory.js";
 
 const MAX_INPUT_CHARS = 60000;
 const CHUNK_MAX_CHARS = 900;
@@ -175,11 +176,14 @@ export function createKnowledgeStore(env = {}) {
       try {
         const raw = await kv.get(keyOf(key));
         if (raw) {
-          const parsed = JSON.parse(raw);
+          let parsed = null;
+          try { parsed = JSON.parse(raw); } catch { parsed = null; }
           if (parsed && Array.isArray(parsed.chunks)) {
             corpusCache.set(key, { corpus: parsed, loadedAt: Date.now() });
             return parsed;
           }
+          // Corrupt/wrong-shape corpus: quarantine + clean slate.
+          await quarantineValue(env, keyOf(key), raw);
         }
       } catch {
         // fall through to the in-isolate copy

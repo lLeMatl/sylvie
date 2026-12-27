@@ -309,6 +309,14 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/fetch", triggers: ["/fetch"], group: "tools", title: "خواندن صفحهٔ عمومی وب", emoji: "🌍", usage: "<url>", blurb: "fetch a public web page behind an SSRF guard" },
   { fn: null, command: "/quote", triggers: ["سخن روز"], group: "tools", title: "سخن و اندیشهٔ روز", emoji: "💬", usage: "", blurb: "daily quote" },
   { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", emoji: "🟢", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
+  { fn: null, command: "/doctor", triggers: ["تشخیص بات", "سلامت بات"], group: "tools", title: "تشخیص سلامت و آمادگی سیلوی", emoji: "🩺", usage: "", blurb: "self-diagnostics: capability matrix, state health, quarantine count, remediation hints" },
+  { fn: "runTermCommand", command: "/term", triggers: ["ترمینال"], group: "tools", title: "ترمینال سندباکسی مالک", emoji: "⌨️", usage: "<دستور>", blurb: "owner-only sandboxed utility terminal (echo/hash/base64/json/uuid; no network, no filesystem)" },
+  { fn: null, command: "/selfrule", triggers: ["قانون مالک"], group: "tools", title: "قانون رفتاری دائمی مالک", emoji: "🧠", usage: "<متن قانون>", blurb: "owner-only persistent behavior rule injected into every system prompt" },
+  { fn: null, command: "/selfrules", triggers: ["قوانین مالک"], group: "tools", title: "فهرست قوانین مالک", emoji: "🧠", usage: "", blurb: "list owner standing rules" },
+  { fn: null, command: "/clearselfrules", triggers: [], group: "tools", title: "پاک‌کردن قوانین مالک", emoji: "🧠", usage: "", blurb: "clear all owner standing rules (two-step confirm)" },
+  { fn: null, command: "/propose", triggers: ["پیشنهاد بهبود"], group: "tools", title: "ثبت پیشنهاد بهبود سیلوی", emoji: "💡", usage: "<متن پیشنهاد>", blurb: "owner-only self-improvement proposal queue (persisted in KV)" },
+  { fn: null, command: "/proposals", triggers: ["پیشنهادها"], group: "tools", title: "فهرست پیشنهادهای بهبود", emoji: "💡", usage: "", blurb: "list queued self-improvement proposals" },
+  { fn: null, command: "/delpropose", triggers: [], group: "tools", title: "حذف پیشنهاد بهبود", emoji: "💡", usage: "<شماره>", blurb: "remove a queued proposal by number" },
   { fn: null, command: "/skills", triggers: ["مهارت‌ها"], group: "tools", title: "فهرست مهارت‌ها و ابزارها", emoji: "🎯", usage: "", blurb: "deterministic catalog listing of all skills and tools" },
   { fn: null, command: "/help", triggers: ["راهنما"], group: "tools", title: "راهنمای دستورات", emoji: "📖", usage: "", blurb: "this catalog rendered as the bot guide" },
 ];
@@ -2224,4 +2232,82 @@ export function mapAttackTechniques(raw) {
   }
   scored.sort((a, b) => b.score - a.score);
   return { success: true, matches: scored.slice(0, 3) };
+}
+
+/**
+ * Sandboxed utility terminal (Cycle 14) — a curated, deterministic
+ * command allowlist for the owner. No network, no filesystem, no
+ * eval: by construction this interpreter cannot reach anywhere.
+ * Input/output are hard-capped. Async only because SHA-256 needs
+ * crypto.subtle.
+ */
+const TERM_HELP = [
+  "echo <text> · date · hash <text> · b64e/b64d <text> · len <text>",
+  "upper/lower/rev <text> · json <text> · uuid · rand [n] · ver · help",
+].join("\n");
+
+function termOk(output) {
+  const s = String(output);
+  return { success: true, output: s.length > 2000 ? s.slice(0, 2000) + "\n…(truncated)" : s };
+}
+function termErr(error) { return { success: false, error }; }
+
+export async function runTermCommand(raw, ctx = {}) {
+  const input = String(raw ?? "").trim();
+  if (!input) return termErr("دستوری داده نشد. راهنما: help");
+  if (input.length > 1000) return termErr("ورودی ترمینال بیش از ۱۰۰۰ نویسه است.");
+  const sp = input.indexOf(" ");
+  const cmd = (sp === -1 ? input : input.slice(0, sp)).toLowerCase();
+  const arg = sp === -1 ? "" : input.slice(sp + 1);
+  const now = ctx.now instanceof Date ? ctx.now : new Date();
+  switch (cmd) {
+    case "echo": return termOk(arg);
+    case "date": case "utc": case "now": return termOk(now.toISOString());
+    case "ver": case "version": return termOk(ctx.version || "unknown");
+    case "help": return termOk(TERM_HELP);
+    case "len": return termOk(String([...arg].length));
+    case "upper": return termOk(arg.toUpperCase());
+    case "lower": return termOk(arg.toLowerCase());
+    case "rev": return termOk([...arg].reverse().join(""));
+    case "hash": case "sha256": {
+      if (!arg) return termErr("متن بدهید: hash <text>");
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(arg));
+      return termOk([...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join(""));
+    }
+    case "b64e": {
+      const bytes = new TextEncoder().encode(arg);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      return termOk(btoa(bin));
+    }
+    case "b64d": {
+      try {
+        const bin = atob(arg.trim());
+        const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        return termOk(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      } catch {
+        return termErr("base64 نامعتبر است.");
+      }
+    }
+    case "json": {
+      try {
+        return termOk(JSON.stringify(JSON.parse(arg), null, 2));
+      } catch {
+        return termErr("JSON نامعتبر است.");
+      }
+    }
+    case "uuid": {
+      return termOk(crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""));
+    }
+    case "rand": {
+      const parsed = parseInt(arg || "32", 10);
+      const n = Number.isFinite(parsed) ? Math.min(128, Math.max(8, parsed)) : 32;
+      const bytes = crypto.getRandomValues(new Uint8Array(Math.ceil(n / 2)));
+      return termOk([...bytes].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, n));
+    }
+    default:
+      return termErr(`دستور ناشناخته: ${cmd} — «help» را ببینید.`);
+  }
 }
