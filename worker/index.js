@@ -1428,6 +1428,53 @@ function stripTelegramHtml(text) {
   return String(text).replace(/<\/?(b|strong|i|em|u|s|strike|code|pre|a|blockquote|span|sub|sup|tg-spoiler)\b[^>]*>/gi, "");
 }
 
+// Telegram has no table rendering: pipe tables arrive as raw
+// "| --- |" noise (especially garbled in RTL). Convert each markdown
+// table into titled lines: <b>first cell</b> — remaining cells joined
+// with " · ". Placeholder-only cells (empty or a lone dash, e.g. a
+// missing link column) are dropped. Pure-Latin/number cells are
+// wrapped in <code> so they keep stable LTR ordering inside RTL text.
+// Runs after HTML escaping, so cell contents are already safe to embed.
+function convertMarkdownTables(text) {
+  const isSeparator = (l) => /^\s*\|?[\s:|-]+\|?\s*$/.test(l) && l.includes("---");
+  const isPipeRow = (l) => l.includes("|") && l.trim() !== "";
+  const cellsOf = (l) => {
+    let t = l.trim();
+    if (t.startsWith("|")) t = t.slice(1);
+    if (t.endsWith("|")) t = t.slice(0, -1);
+    return t.split("|").map((c) => c.trim());
+  };
+  const fmtCell = (c) =>
+    /[A-Za-z0-9]/.test(c) && !/[\u0600-\u06FF]/.test(c) ? `<code>${c}</code>` : c;
+  const lines = text.split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (isPipeRow(lines[i]) && i + 1 < lines.length && isSeparator(lines[i + 1])) {
+      i += 2; // header row + separator row consumed
+      const rows = [];
+      while (i < lines.length && isPipeRow(lines[i]) && !isSeparator(lines[i])) {
+        const cells = cellsOf(lines[i]).filter((c) => c !== "" && !/^[-—–]+$/.test(c));
+        if (cells.length >= 2) {
+          rows.push(`<b>${cells[0]}</b> — ${cells.slice(1).map(fmtCell).join(" · ")}`);
+        } else if (cells.length === 1) {
+          rows.push(fmtCell(cells[0]));
+        }
+        i++;
+      }
+      if (rows.length) {
+        if (out.length && out[out.length - 1].trim() !== "") out.push("");
+        out.push(...rows);
+        if (i < lines.length) out.push("");
+      }
+      continue;
+    }
+    out.push(lines[i]);
+    i++;
+  }
+  return out.join("\n");
+}
+
 function markdownToTelegramHtml(md) {
   if (typeof md !== "string") return "";
 
@@ -1456,6 +1503,9 @@ function markdownToTelegramHtml(md) {
 
   // Step 3: Escape raw HTML entities (&, <, >) that are not protected tags
   text = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  // Step 3b: Markdown tables -> Telegram-friendly titled lines
+  text = convertMarkdownTables(text);
 
   // Step 4: Markdown link formatting
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, '<a href="$2">$1</a>');
