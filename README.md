@@ -1,52 +1,96 @@
-# Sylvie 🌱
+# Sylvie 🌱 — نسخه یکپارچه روی Cloudflare Worker
+
 > «یا باید راهی پیدا کنم یا راهی بسازم.»
 
-سیستم هوش مصنوعی چندعاملی، خودآموز و قابل‌توسعه. هسته **فقط با کتابخانه استاندارد پایتون** نوشته شده است؛ برای اجرا به `pip install` نیاز نیست.
+این ریپو حالا **یک پروژه واحد** است: ربات تلگرام + هسته هوش مصنوعی Sylvie، ادغام‌شده در یک Cloudflare Worker که به‌صورت خودکار روی هر push به `main` مستقر می‌شود.
 
-**وضعیت صادقانه: نسخه 0.1.0 (پایه عملیاتی)**، نه محصول نهایی. قبل از استفاده [docs/STATUS.md](docs/STATUS.md) را بخوانید.
+- **رابط کاربر:** بات تلگرام (دستورات، کال‌بک، اینلاین، صدا، تصویر، سند)
+- **هسته هوشمند Sylvie** در `worker/sylvie/` — پورت JavaScript همان منطق نسخه پایتون:
+  - `fastpath.js` — نرمال‌سازی فارسی/عربی، استخراج واژه و تشابه کسینوسی (parity دقیق با پیاده‌سازی Python و Rust؛ طول نابرابر = امتیاز ۰)
+  - `memory.js` — حافظه بلندمدت هر کاربر با بازیابی کسینوسی؛ روی KV اگر bind شده باشد، وگرنه در حافظه isolate
+  - `router.js` — رجیستری providerها و مسیریابی بر اساس حالت (fast/smart/uncensored)؛ کلیدها **فقط از env**
+  - `netguard.js` — گارد SSRF برای ابزار وب (`/fetch`) با اعتبارسنجی هر hop ریدایرکت
+  - `godmode.js` — راهنمای فشرده builtin ‏godmode (غیرفعال‌سازی: `SYLVIE_GODMODE=0`)
+- **مهارت‌های بات** در `worker/skills.js` — محاسبات دقیق (فارسی/انگلیسی)، ابزارهای متنی و رمز، تبدیل واحد، IP، ‏QR، ‏JWT، جدول، زمان و…
 
-## شروع سریع (بدون هیچ API Key)
-```bash
-python3 -m unittest discover -s tests -t .   # تست‌ها (برای تست sandbox: bubblewrap یا حالت weak)
-python3 -m sylvie bench                      # بنچمارک آفلاین
-python3 -m sylvie learn ./my-project --project demo
-python3 -m sylvie search "login endpoint" --project demo
+## معماری
+
+```
+Telegram ──webhook──▶ worker/index.js ──▶ skills.js      (ابزارهای قطعی محلی)
+                        ├──▶ sylvie/memory.js   بازیابی/ثبت حافظه بلندمدت (KV یا Map)
+                        ├──▶ sylvie/router.js   فراخوانی providerها (streaming) با fallback زنجیره‌ای
+                        ├──▶ sylvie/fastpath.js نرمال‌سازی/واژه/کسینوس فارسی
+                        └──▶ sylvie/godmode.js  راهنمای builtin در system prompt
 ```
 
-## اجرای کامل
-```bash
-cp .env.example .env
-python3 -m sylvie token          # نتیجه را در SYLVIE_API_TOKENS=<token>:owner:me بگذارید
-# حداقل یک API Key + نام مدل وارد کنید
-python3 -m sylvie serve
-```
-```bash
-curl -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
-  -d '{"prompt":"سلام Sylvie"}' http://127.0.0.1:8080/api/v1/tasks
-```
-نصب روی سرور Ubuntu 24.04: `sudo bash deploy/install.sh` (راهنما: [DEPLOYMENT.md](DEPLOYMENT.md))
+### دستورات مهم تلگرام
+`/start` راهنما · `/tts` خواندن متن · `/draw` تصویر · `/search` وب · `/summarize` خلاصه · `/json` فرمت JSON · `/sentiment` تحلیل لحن · `/review` بررسی کد · `/sql` بهینه‌سازی SQL · `/regex` توضیح ریجکس · `/commit` پیام کامیت · `/cron` تحلیل cron · `/base64` انکود/دیکود · `/time` تبدیل زمان · `/export` خروجی چت · `/remember <متن>` ذخیره در حافظه بلندمدت · `/memory` مشاهده حافظه · `/forget` پاک‌کردن حافظه · `/fetch <url>` دریافت صفحه (با گارد SSRF) · و محاسبات ریاضی به‌صورت خودکار.
 
-## چیزهایی که شما باید فراهم کنید
-| قابلیت | لازم است |
+## استقرار روی Cloudflare Worker
+
+استقرار خودکار با GitHub Actions (`.github/workflows/deploy.yml`) روی push به `main`: ابتدا تست‌ها اجرا می‌شوند، سپس با wrangler استقرار و ثبت webhook تلگرام انجام می‌شود.
+
+برای استقرار دستی:
+
+```bash
+cd worker
+npm i -g wrangler@3        # یا: npm install
+wrangler secret put TELEGRAM_BOT_TOKEN
+wrangler deploy
+```
+
+### Secretها و متغیرها (همه اختیاری به‌جز توکن تلگرام)
+
+| نام | کاربرد |
 |---|---|
-| گفت‌وگو و ایجنت‌ها | API Key (OpenAI / Anthropic / DeepSeek / HF / OpenRouter) — اشتراک ChatGPT کلید API نیست |
-| تلگرام | توکن BotFather + شناسه عددی شما |
-| Gateway | حساب Cloudflare |
-| GitHub | Fine-grained token |
-| مرورگر | Node 20+، agent-browser و Lightpanda (`deploy/install-browser.sh`) |
+| `TELEGRAM_BOT_TOKEN` | توکن بات (الزامی) |
+| `GROQ_API_KEY` | provider سریع ‏Groq |
+| `GEMINI_API_KEY` | ‏Gemini (هوشمند + بینایی) |
+| `CROWLLM_API_KEY` | ‏CrowLLM |
+| `KITANI_API_KEY` | ‏Kitani |
+| `INFERCOM_API_KEY` | ‏Infercom |
+| `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL` | هر endpoint سازگار با OpenAI (OpenAI، DeepSeek، OpenRouter…) |
+| `SYLVIE_GODMODE` | ‏`1`/`0` — فعال/غیرفعال بودن راهنمای godmode (پیش‌فرض فعال) |
 
-## ساختار
+بدون هیچ کلیدی هم بات کار می‌کند: providerهای بدون کلید (Pollinations و Kilo) به‌عنوان backup و مهارت‌های محلی `skills.js` در دسترس‌اند.
+
+### حافظه ماندگار (اختیاری)
+برای حفظ حافظه بلندمدت بین deployها و cold startها:
+
+```bash
+wrangler kv namespace create SYLVIE_KV
 ```
-sylvie/   core orchestrator agents models providers memory learning machine_learning skills tools
-          browser execution security permissions accounts integrations telegram api scheduler
-          projects media intelligence self_evolution evaluation monitoring storage database config
-tests/  gateway/  deploy/  docs/  scripts/  .github/workflows/
+
+سپس namespace id را در `worker/wrangler.toml` (بخش کامنت‌شده `[[kv_namespaces]]`) وارد کنید. بدون KV، حافظه در heap isolate می‌ماند و با cold start ریست می‌شود.
+
+## توسعه و تست محلی
+
+```bash
+node test/test_pipeline.mjs      # تست مهارت‌های بات
+node test/test_sylvie_core.mjs   # تست هسته ادغام‌شده (fastpath/memory/router/netguard/godmode)
+cd worker && wrangler dev        # اجرای محلی Worker
 ```
 
----
+## امنیت
 
-## ربات تلگرام — Cloudflare Worker (`worker/`)
+- کلیدهای API **فقط** از env/secrets خوانده می‌شوند؛ هیچ credentialای در سورس نیست.
+- ⚠️ **توجه:** نسخه‌های قبلی این ریپو شامل چند کلید hard-code شده بود که در تاریخچه git باقی مانده‌اند. آن کلیدها را در پنل providerها **باطل/چرخش (rotate)** کنید.
+- ابزار `/fetch` با `netguard.js` از SSRF جلوگیری می‌کند (فقط http/https عمومی؛ IPهای خصوصی/loopback/link-local/CGNAT و فرم mapped آن‌ها مسدودند و هر ریدایرکت دوباره بررسی می‌شود).
+- راهنمای godmode صرفاً سبک/قاب‌بندی پاسخ است و هیچ سطح دسترسی یا ابزاری اعطا نمی‌کند.
 
-در کنار Sylvie، یک ربات ساده تلگرام روی Cloudflare Worker در پوشه `worker/` قرار دارد که در پاسخ به `/start` پیام «سلام» ارسال می‌کند و قابلیت‌های محاسباتی فارسی/انگلیسی دارد.
-توکن ربات به طور کامل از طریق GitHub Secrets (`TELEGRAM_BOT_TOKEN`) تزریق می‌شود.
-استقرار خودکار با `.github/workflows/deploy.yml` هنگام push به `main` انجام می‌شود و تست‌های آن در `test/test_pipeline.mjs` هستند.
+## محدودیت‌های صادقانه رانتایم Worker
+
+Cloudflare Worker ‏sandbox پایتون ندارد: subprocess (مثل bubblewrap و ffmpeg)، فایل‌سیستم و SQLite در دسترس نیستند. معادل‌های edge آن‌ها: ابزارها با `fetch`، حافظه با KV/Map، و محاسبات با Web APIها پیاده شده‌اند. پیاده‌سازی کامل پایتون Sylvie در تاریخچه git حفظ شده است (commit ‏`f755d59`) و هر زمان قابل بازیابی است.
+
+## ساختار پروژه
+
+```
+worker/                  اپلیکیشن واحد Cloudflare Worker
+  index.js               هندلر تلگرام و پایپ‌لاین یکپارچه AI
+  skills.js              مهارت‌های قطعی بات
+  sylvie/                هسته Sylvie (fastpath, memory, router, netguard, godmode)
+  wrangler.toml
+  package.json
+test/                    تست‌های Node (بات + هسته)
+.github/workflows/       test.yml (CI) و deploy.yml (استقرار + تست‌گیـت)
+```

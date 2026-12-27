@@ -1,0 +1,128 @@
+// SSRF guard for the Worker web-fetch tool.
+//
+// Port of Sylvie's Python guard (sylvie/learning/netguard.py: check_url)
+// adapted to the Workers runtime, which has no socket/DNS API: we block
+// non-http(s) schemes, credential-bearing URLs, local hostnames and any
+// literal IP that is not global (loopback, private, link-local, CGNAT,
+// documentation, benchmarking, multicast, reserved, IPv4-mapped forms
+// classified by the embedded IPv4). Hostnames that resolve via DNS are
+// fetched through Cloudflare's resolver; every redirect hop is
+// re-validated with the same rules before following it.
+
+function isGlobalIpv4(host) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null; // not an IPv4 literal
+  const [a, b, c, d] = m.slice(1).map(Number);
+  if ([a, b, c, d].some((v) => v > 255)) return false;
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return false; // link-local (incl. cloud metadata)
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 0 && c === 0) return false; // 192.0.0.0/24 special
+  if (a === 192 && b === 0 && c === 2) return false; // TEST-NET-1
+  if (a === 192 && b === 88 && c === 99) return false; // 6to4 relay (deprecated)
+  if (a === 192 && b === 168) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false; // benchmarking 198.18.0.0/15
+  if (a === 198 && b === 51 && c === 100) return false; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return false; // TEST-NET-3
+  if (a >= 224) return false; // multicast, reserved, broadcast
+  return true;
+}
+
+function isGlobalIpv6(host) {
+  // IPv4-mapped ::ffff:a.b.c.d — classify by the embedded IPv4.
+  // URL parsers canonicalize the dotted form to hex groups
+  // (::ffff:8c52:7906), so accept both representations.
+  if (host.startsWith("::ffff:")) {
+    const rest = host.slice(7);
+    const dotted = isGlobalIpv4(rest);
+    if (dotted !== null) return dotted;
+    const m = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(rest);
+    if (m) {
+      const hi = parseInt(m[1], 16);
+      const lo = parseInt(m[2], 16);
+      return isGlobalIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`) ?? false;
+    }
+    return false;
+  }
+  if (host === "::1" || host === "::") return false;
+  const groups = host.split(":");
+  const first = groups[0] || "";
+  if (/^f[cd]/.test(first)) return false; // fc00::/7 unique-local
+  if (/^fe[89ab]/.test(first)) return false; // fe80::/10 link-local
+  if (/^ff/.test(first)) return false; // multicast
+  if (first === "2001" && groups[1] === "db8") return false; // documentation
+  if (first === "2001" && groups[1] === "0") return false; // Teredo embeds an IPv4
+  if (first === "2002" && groups.length >= 3) {
+    // 6to4 embeds the IPv4 in the next two 16-bit groups (hex).
+    const hi = parseInt(groups[1], 16);
+    const lo = parseInt(groups[2], 16);
+    const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+    return isGlobalIpv4(v4) ?? false;
+  }
+  return true;
+}
+
+export function assertPublicUrl(raw) {
+  let u;
+  try {
+    u = new URL(String(raw ?? ""));
+  } catch {
+    throw new Error("URL نامعتبر است");
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error("فقط URLهای http/https مجاز هستند");
+  }
+  if (u.username || u.password) {
+    throw new Error("URL نباید شامل نام کاربری/رمز عبور باشد");
+  }
+  let host = u.hostname.toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  if (host.endsWith(".")) host = host.slice(0, -1);
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".lan")
+  ) {
+    throw new Error("آدرس‌های محلی و خصوصی مسدود هستند");
+  }
+  const v4 = isGlobalIpv4(host);
+  if (v4 !== null && !v4) {
+    throw new Error("آدرس‌های خصوصی، لوپ‌بک و لینک‌لوکال مسدود هستند");
+  }
+  if (host.includes(":") && !isGlobalIpv6(host)) {
+    throw new Error("آدرس‌های خصوصی، لوپ‌بک و لینک‌لوکال مسدود هستند");
+  }
+  return u.href;
+}
+
+// Fetch a public URL's text with the SSRF guard re-applied on every
+// redirect hop. Returns at most maxChars characters.
+export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000, maxRedirects = 3 } = {}) {
+  let url = assertPublicUrl(raw);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        redirect: "manual",
+        headers: { "User-Agent": "Sylvie-Worker/1.0" },
+      });
+      if ([301, 302, 303, 307, 308].includes(resp.status)) {
+        const location = resp.headers.get("location");
+        if (!location || hop === maxRedirects) throw new Error(`HTTP ${resp.status}`);
+        url = assertPublicUrl(new URL(location, url).href);
+        continue;
+      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const text = await resp.text();
+      return text.slice(0, maxChars);
+    }
+    throw new Error("تعداد ریدایرکت بیش از حد مجاز است");
+  } finally {
+    clearTimeout(timer);
+  }
+}

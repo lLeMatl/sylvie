@@ -1,0 +1,19 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Bot skill tests
+        run: node test/test_pipeline.mjs
+      - name: Sylvie core (merged Worker) tests
+        run: node test/test_sylvie_core.mjs
+      - name: Syntax check (Worker entry and Sylvie modules)
+        run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done

@@ -1,0 +1,116 @@
+import assert from "assert";
+import { normalize, terms, cosine, cosineCounts, termCounts } from "../worker/sylvie/fastpath.js";
+import { assertPublicUrl } from "../worker/sylvie/netguard.js";
+import { createMemoryStore } from "../worker/sylvie/memory.js";
+import { buildProviders, getOrderedProviders, providerRegistry } from "../worker/sylvie/router.js";
+import { GODMODE_GUIDANCE, isGodmodeEnabled } from "../worker/sylvie/godmode.js";
+
+console.log("--- Running Sylvie Core (merged Worker) Tests ---");
+
+// --- fastpath parity with the Python reference (tests/test_fastpath.py) ---
+const normCases = {
+  "كتابُة": "کتاب ه",
+  "۱۲۳": "123",
+  "سلامـ": "سلام",
+  "روی\u200cخط": "روی خط",
+  "HelloWorld_x": "hello world x",
+  "GETUser2ID": "getuser2 id",
+  "سلام": "سلام",
+};
+for (const [raw, expected] of Object.entries(normCases)) {
+  assert.strictEqual(normalize(raw), expected, `normalize(${raw})`);
+}
+console.log("✓ normalize matches Python reference (Persian/Arabic/camelCase)!");
+
+assert.deepStrictEqual(terms("the Quick-brown_fox ۱۲ از تو"), ["quick", "brown", "fox", "12", "تو"]);
+assert.deepStrictEqual(terms("a of the"), []);
+assert.deepStrictEqual(terms("PaymentService timeout=30s"), ["payment", "service", "timeout", "30s"]);
+console.log("✓ terms matches Python reference (stopwords + length filter)!");
+
+assert.ok(Math.abs(cosine([1.0, 2.0], [2.0, 4.0]) - 1.0) < 1e-9);
+assert.strictEqual(cosine([1.0, 0.0], [0.0, 1.0]), 0.0);
+assert.strictEqual(cosine([], []), 0.0);
+assert.strictEqual(cosine([1.0, 0.0], [1.0]), 0.0);
+assert.strictEqual(cosine([1.0, 2.0], [1.0, 2.0, 3.0]), 0.0);
+console.log("✓ cosine matches both backends (incl. length-mismatch 0.0)!");
+
+// cosineCounts must equal aligned-vector cosine.
+const ca = termCounts(["a", "b", "b", "c"]);
+const cb = termCounts(["b", "c", "c"]);
+const vocab = [...new Set([...Object.keys(ca), ...Object.keys(cb)])];
+const aligned = cosine(vocab.map((k) => ca[k] || 0), vocab.map((k) => cb[k] || 0));
+assert.ok(Math.abs(cosineCounts(ca, cb) - aligned) < 1e-12);
+console.log("✓ cosineCounts equals aligned cosine!");
+
+// --- long-term memory (in-isolate fallback) ---
+const store = createMemoryStore({});
+await store.remember(42, "user", "نام من علی است و عاشق برنامه‌نویسی پایتون هستم");
+await store.remember(42, "user", "امروز هوا آفتابی بود و به پارک رفتیم");
+const hits = await store.recall(42, "برنامه‌نویسی پایتون", 4);
+assert.ok(hits.length >= 1 && hits[0].text.includes("پایتون"), "recall should rank the Python entry first");
+assert.strictEqual((await store.recall(7, "برنامه‌نویسی پایتون", 4)).length, 0, "scopes must be isolated");
+assert.strictEqual((await store.list(42)).length, 2);
+await store.clear(42);
+assert.strictEqual((await store.list(42)).length, 0);
+console.log("✓ memory remember/recall/list/clear with scope isolation!");
+
+// --- long-term memory (KV-backed) ---
+const backing = new Map();
+const fakeKv = {
+  async get(k) { return backing.has(k) ? backing.get(k) : null; },
+  async put(k, v) { backing.set(k, v); },
+  async delete(k) { backing.delete(k); },
+};
+const kvStore = createMemoryStore({ SYLVIE_KV: fakeKv });
+await kvStore.remember("chat-1", "user", "کلید پروژه در فایل تنظیمات محیطی است");
+assert.ok(backing.size > 0, "KV must be written when bound");
+const kvHits = await kvStore.recall("chat-1", "فایل تنظیمات", 4);
+assert.ok(kvHits.length >= 1);
+await kvStore.clear("chat-1");
+assert.strictEqual((await kvStore.recall("chat-1", "تنظیمات", 4)).length, 0);
+console.log("✓ memory persists through KV when SYLVIE_KV is bound!");
+
+// --- SSRF guard ---
+for (const bad of [
+  "http://127.0.0.1/",
+  "http://10.0.0.1/x",
+  "http://169.254.169.254/latest/meta-data/",
+  "http://[::1]/",
+  "http://[::ffff:10.0.0.1]/",
+  "http://192.168.1.1/admin",
+  "http://localhost:8787/",
+  "file:///etc/passwd",
+  "https://user:pw@example.com/",
+]) {
+  assert.throws(() => assertPublicUrl(bad), Error, bad);
+}
+assert.ok(assertPublicUrl("https://api.github.com/zen").startsWith("https://api.github.com/zen"));
+assert.ok(assertPublicUrl("http://[::ffff:140.82.121.6]/").includes("::ffff:"), "mapped public IPv4 must be allowed");
+console.log("✓ SSRF guard blocks private/loopback/mapped-private, allows public!");
+
+// --- provider router: env-only keys, keyless backups, mode ordering ---
+const noKeys = buildProviders({});
+assert.ok(noKeys.length >= 2 && noKeys.every((p) => !p.key), "with no env keys only keyless backups remain");
+assert.ok(!JSON.stringify(noKeys).includes("gsk_"), "no hard-coded credentials may leak into providers");
+
+const allEnv = {
+  GROQ_API_KEY: "k-groq", CROWLLM_API_KEY: "k-crow", GEMINI_API_KEY: "k-gem",
+  KITANI_API_KEY: "k-kit", INFERCOM_API_KEY: "k-inf",
+  OPENAI_API_KEY: "k-oai", OPENAI_BASE_URL: "https://api.deepseek.com/v1/", OPENAI_MODEL: "deepseek-chat",
+};
+const allProviders = buildProviders(allEnv);
+for (const p of allProviders) assert.ok(providerRegistry[p.id], `registry entry for ${p.id}`);
+const generic = allProviders.find((p) => p.id === "openai-env");
+assert.strictEqual(generic.url, "https://api.deepseek.com/v1/chat/completions");
+assert.strictEqual(generic.model, "deepseek-chat");
+assert.strictEqual(getOrderedProviders(allEnv, "fast")[0].tier, "fast");
+assert.strictEqual(getOrderedProviders(allEnv, "smart")[0].tier, "smart");
+console.log("✓ router builds env-only providers (incl. OpenAI-compatible) and orders by mode!");
+
+// --- godmode builtin guidance ---
+assert.strictEqual(isGodmodeEnabled({}), true);
+assert.strictEqual(isGodmodeEnabled({ SYLVIE_GODMODE: "0" }), false);
+assert.ok(GODMODE_GUIDANCE.includes("godmode") && GODMODE_GUIDANCE.length < 2000);
+console.log("✓ godmode guidance present, condensed, and env-switchable!");
+
+console.log("🎉 ALL SYLVIE CORE (MERGED WORKER) TESTS COMPLETED AND FULLY VERIFIED!");
