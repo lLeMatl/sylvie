@@ -437,8 +437,9 @@ async function handleExportChatPipeline(token, chatId) {
 
   const formData = new FormData();
   formData.append("chat_id", chatId.toString());
-  formData.append("document", new Blob([mdContent], { type: "text/markdown" }), `chat_history_${chatId}.md`);
-  formData.append("caption", "📦 <b>فایل تاریخچه کامل گفتگو آماده شد.</b>", "HTML");
+  formData.append("document", new Blob([mdContent], { type: "text/markdown; charset=utf-8" }), `chat_history_${chatId}.md`);
+  formData.append("caption", "📦 <b>فایل تاریخچه کامل گفتگو آماده شد.</b>");
+  formData.append("parse_mode", "HTML");
 
   await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
     method: "POST",
