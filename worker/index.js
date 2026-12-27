@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -36,13 +36,14 @@ export default {
 
         if (text === "/start") {
           const welcome = `<b>سلام! به Sylvie AI Pro Suite خوش آمدید ⚡️</b>\n\n` +
-            `🔹 <b>موتورهای تحلیلی و ابزارهای فعال:</b>\n` +
+            `🔹 <b>موتورهای تحلیلی، مهارتی و ابزارهای فعال:</b>\n` +
             `• سوئیچ هوشمند بین مدل‌های بدون سانسور (Nemotron 550B)، پرسرعت (Groq LPU) و تحلیلی (Gemini 3.5 Flash)\n` +
-            `• موتور جستجوی آنلاین وب: بنویسید <code>/search موضوع</code> یا «جستجو کن درباره...»\n` +
-            `• موتور مهارت‌های تخصصی (برنامه‌نویسی، امنیت سایبری، نویسندگی، پژوهش منطقی، ترجمه تخصصی)\n` +
-            `• ابزار محاسبات دقیق ریاضی بدون خطا (Deterministic Math Engine)\n` +
-            `• پردازش چندرسانه‌ای: متن، تصویر (Vision)، وویس (Whisper) و سورس‌کد (Documents)\n\n` +
-            `مهارت یا حالت مورد نظرتان را انتخاب کنید یا پیامتان را بفرستید:`;
+            `• 🎨 <b>تولید تصویر با هوش مصنوعی</b>: بنویسید <code>/draw توصیف تصویر</code> یا «عکس بساز از...»\n` +
+            `• 🌐 <b>موتور جستجوی آنلاین وب</b>: بنویسید <code>/search موضوع</code> یا «جستجو کن درباره...»\n` +
+            `• 🧠 <b>موتور مهارت‌های تخصصی</b> (برنامه‌نویسی، امنیت، نویسندگی، پژوهش، ترجمه)\n` +
+            `• 🧮 <b>ابزار محاسبات دقیق ریاضی</b> بدون خطا (Deterministic Math Engine)\n` +
+            `• 🎙 <b>چندرسانه‌ای جامع</b>: متن، تصویر (Vision)، وویس (Whisper) و کد (Documents)\n\n` +
+            `مهارت یا حالت مورد نظرتان را انتخاب کنید یا پیامتان را بنویسید:`;
 
           const keyboard = {
             inline_keyboard: [
@@ -56,13 +57,14 @@ export default {
               ],
               [
                 { text: "🌍 ترجمه و بومی‌سازی", callback_data: "skill_translator" },
-                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" }
+                { text: "🎨 راهنمای نقاشی و عکس", callback_data: "cmd_draw_help" }
               ],
               [
-                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" },
-                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" }
+                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
+                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
               ],
               [
+                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
                 { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
@@ -80,6 +82,13 @@ export default {
         if (text === "/clear") {
           chatMemory[chatId] = [];
           ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه با موفقیت پاکسازی شد."));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Image Generation Trigger (/draw, /image, "نقاشی کن", "عکس بساز", "تصویر بساز")
+        if (text.startsWith("/draw ") || text.startsWith("/image ") || text.startsWith("نقاشی کن ") || text.startsWith("عکس بساز ") || text.startsWith("تصویر بساز ")) {
+          const prompt = text.replace(/^(\/draw|\/image|نقاشی کن|عکس بساز|تصویر بساز)\s+/i, "").trim();
+          ctx.waitUntil(handleImageGenerationPipeline(token, chatId, prompt));
           return new Response("OK", { status: 200 });
         }
 
@@ -283,6 +292,13 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "skill_translator") {
     userSkills[chatId] = "translator";
     await sendMessage(token, chatId, "🌍 <b>مهارت فعال: مترجم و ویراستار تخصصی</b>\nترجمه طبیعی و اصولی متون با درک معانی و اصطلاحات بومی.");
+  } else if (data === "cmd_draw_help") {
+    const drawHelp = `🎨 <b>راهنمای تولید تصویر هوش مصنوعی:</b>\n\n` +
+      `کافیست پیام خود را با یکی از عبارات زیر آغاز کنید:\n` +
+      `• <code>/draw منظره غروب خورشید در کوهستان سایبرپانک</code>\n` +
+      `• <code>عکس بساز از فضانوردی که روی مریخ چای می‌نوشد</code>\n\n` +
+      `تصویر با وضوح بالا (1024x1024) و جدیدترین متدهای انتشار تولید و برایتان ارسال می‌گردد.`;
+    await sendMessage(token, chatId, drawHelp);
   }
 }
 
@@ -385,6 +401,33 @@ async function handleInlineQuery(token, inlineQuery, env) {
       })
     });
   } catch {}
+}
+
+async function handleImageGenerationPipeline(token, chatId, prompt) {
+  fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, action: "upload_photo" })
+  }).catch(() => {});
+
+  await sendMessage(token, chatId, `🎨 <i>در حال خلق تصویر هوش مصنوعی برای: "${escapeHtml(prompt)}"...</i>`);
+
+  const imageUrl = buildImageGenerationUrl(prompt);
+
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      photo: imageUrl,
+      caption: `✨ <b>تصویر ساخته‌شده با هوش مصنوعی:</b>\n<i>"${escapeHtml(prompt)}"</i>`,
+      parse_mode: "HTML"
+    })
+  });
+
+  if (!res.ok) {
+    await sendMessage(token, chatId, `⚠️ خطا در ارسال تصویر. می‌توانید مستقیماً از لینک مشاهده فرمایید:\n${imageUrl}`);
+  }
 }
 
 async function handleWebSearchPipeline(token, chatId, query, env) {
@@ -731,7 +774,6 @@ function escapeHtml(str) {
 function markdownToTelegramHtml(md) {
   let text = escapeHtml(md);
 
-  // Preserve pre/code blocks safely
   const codeBlocks = [];
   text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (m, l, code) => {
     const placeholder = `__CODE_BLOCK_${codeBlocks.length}__`;
@@ -746,12 +788,10 @@ function markdownToTelegramHtml(md) {
     return placeholder;
   });
 
-  // Apply typography
   text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
   text = text.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<i>$2</i>$3");
 
-  // Restore codes
   inlineCodes.forEach((c, idx) => {
     text = text.replace(`__INLINE_CODE_${idx}__`, c);
   });

@@ -22,3 +22,9 @@ assert(getSkillPrompt("security").includes("Cybersecurity"), "Security prompt in
 
 console.log("✓ Skills presets verified!");
 console.log("All tests passed successfully!");
+
+// Test 3: Image Generation URL Builder
+import { buildImageGenerationUrl } from "../worker/skills.js";
+const imgUrl = buildImageGenerationUrl("عکس بساز از یک شیر کوهستان");
+assert(imgUrl.includes("image.pollinations.ai/prompt/"), "Image URL generation failed");
+console.log("✓ Image generation URL builder passed!");
