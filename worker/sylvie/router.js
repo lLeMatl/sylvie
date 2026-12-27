@@ -3,21 +3,32 @@
 // Moved out of the Telegram pipeline (index.js) so provider selection
 // lives in one auditable place. All credentials come exclusively from
 // environment secrets — never hard-code API keys in source. Providers
-// whose key is not configured are omitted; the keyless backup providers
-// are always available so the bot keeps answering with zero config,
-// and local skills (see ../skills.js) cover the deterministic commands.
+// whose key is not configured are omitted; keyless/anonymous lanes are
+// always available so the bot keeps answering with zero config, and
+// local skills (see ../skills.js) cover the deterministic commands.
+//
+// Env naming follows the owner's MASTER ENV file (sections 1-4):
+// <PROVIDER>_API_KEY / _BASE_URL / _MODEL, with CROWLLM_API_KEY_2..4 as
+// a key pool and AI_* as the generic OpenAI-compatible slot. The
+// GitHub deploy workflow can inject the whole file from a single
+// SYLVIE_MASTER_ENV secret (allow-listed keys only).
 
 export const providerRegistry = {
   "groq-gptoss":      { name: "Groq LPU (GPT-OSS 20B)", tier: "fast", score: 115, latency: 380, ok: 0, fail: 0 },
   "crowllm-nemotron": { name: "CrowLLM Nemotron 550B", tier: "uncensored", score: 108, latency: 700, ok: 0, fail: 0 },
   "gemini-flash":     { name: "Google Gemini 3.5 Flash", tier: "smart", score: 105, latency: 490, ok: 0, fail: 0 },
   "crowllm-particle": { name: "CrowLLM Particle 1",    tier: "uncensored", score: 100, latency: 780, ok: 0, fail: 0 },
+  "crowllm-lightning": { name: "CrowLLM Lightning 30B", tier: "uncensored", score: 104, latency: 760, ok: 0, fail: 0 },
   "kitani-qwen4":     { name: "Kitani Qwen4 35B",      tier: "uncensored", score: 96, latency: 820, ok: 0, fail: 0 },
   "kitani-qwen38":    { name: "Kitani Qwen3.8 27B",    tier: "uncensored", score: 92, latency: 850, ok: 0, fail: 0 },
   "infercom-gptoss":  { name: "Infercom GPT-OSS 120B", tier: "smart", score: 86, latency: 740, ok: 0, fail: 0 },
+  "ahura-env":        { name: "Ahura (env AI_*)",      tier: "smart", score: 98, latency: 650, ok: 0, fail: 0 },
   "openai-env":       { name: "OpenAI-compatible (env)", tier: "smart", score: 102, latency: 550, ok: 0, fail: 0 },
+  "ovh-free":         { name: "OVHcloud (free, no key)", tier: "backup", score: 74, latency: 900, ok: 0, fail: 0 },
   "pollinations":     { name: "Pollinations AI",       tier: "backup", score: 72, latency: 1020, ok: 0, fail: 0 },
+  "llm7-free":        { name: "LLM7 (anonymous)",      tier: "backup", score: 70, latency: 950, ok: 0, fail: 0 },
   "kilo-free":        { name: "Kilo Gateway",          tier: "backup", score: 68, latency: 1180, ok: 0, fail: 0 },
+  "aihorde":          { name: "AI Horde (anonymous)",  tier: "backup", score: 58, latency: 2500, ok: 0, fail: 0 },
 };
 
 export function recordStats(id, latency, isSuccess) {
@@ -33,72 +44,125 @@ export function recordStats(id, latency, isSuccess) {
   }
 }
 
+function baseUrl(value, fallback) {
+  return String(value || fallback).replace(/\/+$/, "");
+}
+
+function chatCompletionsUrl(value, fallback) {
+  return `${baseUrl(value, fallback)}/chat/completions`;
+}
+
 export function buildProviders(env = {}) {
   const providers = [];
+
   if (env.GROQ_API_KEY) {
     providers.push({
       id: "groq-gptoss", tier: "fast", type: "openai",
-      url: "https://api.groq.com/openai/v1/chat/completions",
-      key: env.GROQ_API_KEY, model: "openai/gpt-oss-20b",
+      url: chatCompletionsUrl(env.GROQ_BASE_URL, "https://api.groq.com/openai/v1"),
+      key: env.GROQ_API_KEY, model: env.GROQ_MODEL || "openai/gpt-oss-20b",
     });
   }
-  if (env.CROWLLM_API_KEY) {
+
+  // CrowLLM key pool: CROWLLM_API_KEY plus _2/_3/_4 rotations.
+  const crowKeys = [
+    env.CROWLLM_API_KEY, env.CROWLLM_API_KEY_2, env.CROWLLM_API_KEY_3, env.CROWLLM_API_KEY_4,
+  ].filter(Boolean);
+  if (crowKeys.length) {
+    const activeCrowKey = crowKeys[Math.floor(Math.random() * crowKeys.length)];
+    const crowBase = env.CROWLLM_BASE_URL;
     providers.push({
       id: "crowllm-nemotron", tier: "uncensored", type: "openai",
-      url: "https://crowllm.com/v1/chat/completions",
-      key: env.CROWLLM_API_KEY, model: "nemotron-3-ultra-550b-a55b-uncensored:free",
+      url: chatCompletionsUrl(crowBase, "https://crowllm.com/v1"),
+      key: activeCrowKey, model: env.CROWLLM_MODEL_2 || "nemotron-3-ultra-550b-a55b-uncensored:free",
     });
     providers.push({
       id: "crowllm-particle", tier: "uncensored", type: "openai",
-      url: "https://crowllm.com/v1/chat/completions",
-      key: env.CROWLLM_API_KEY, model: "particle-1-uncensored:free",
+      url: chatCompletionsUrl(crowBase, "https://crowllm.com/v1"),
+      key: activeCrowKey, model: env.CROWLLM_MODEL || "particle-1-uncensored:free",
+    });
+    providers.push({
+      id: "crowllm-lightning", tier: "uncensored", type: "openai",
+      url: chatCompletionsUrl(crowBase, "https://crowllm.com/v1"),
+      key: activeCrowKey, model: env.CROWLLM_MODEL_3 || "nemotron-3.5-lightning-30b-a3b-uncensored:free",
     });
   }
+
   if (env.GEMINI_API_KEY) {
+    const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     providers.push({
       id: "gemini-flash", tier: "smart", type: "gemini",
-      url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${env.GEMINI_API_KEY}`,
-      key: env.GEMINI_API_KEY, model: "gemini-3.5-flash-lite",
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`,
+      key: env.GEMINI_API_KEY, model,
     });
   }
+
   if (env.KITANI_API_KEY) {
     providers.push({
-      id: "kitani-qwen4", tier: "uncensored", type: "openai",
-      url: "https://api.kitani.ai/v1/chat/completions",
-      key: env.KITANI_API_KEY, model: "qwen/qwen4-35b-a3b-uncensored",
+      id: "kitani-qwen38", tier: "uncensored", type: "openai",
+      url: chatCompletionsUrl(env.KITANI_BASE_URL, "https://api.kitani.ai/v1"),
+      key: env.KITANI_API_KEY, model: env.KITANI_MODEL || "qwen/qwen3.8-27b-uncensored",
     });
     providers.push({
-      id: "kitani-qwen38", tier: "uncensored", type: "openai",
-      url: "https://api.kitani.ai/v1/chat/completions",
-      key: env.KITANI_API_KEY, model: "qwen/qwen3.8-27b-uncensored",
+      id: "kitani-qwen4", tier: "uncensored", type: "openai",
+      url: chatCompletionsUrl(env.KITANI_BASE_URL, "https://api.kitani.ai/v1"),
+      key: env.KITANI_API_KEY, model: env.KITANI_MODEL_2 || "qwen/qwen4-35b-a3b-uncensored",
     });
   }
+
   if (env.INFERCOM_API_KEY) {
     providers.push({
       id: "infercom-gptoss", tier: "smart", type: "openai",
-      url: "https://api.infercom.ai/v1/chat/completions",
-      key: env.INFERCOM_API_KEY, model: "gpt-oss-120b",
+      url: chatCompletionsUrl(env.INFERCOM_BASE_URL, "https://api.infercom.ai/v1"),
+      key: env.INFERCOM_API_KEY, model: env.INFERCOM_MODEL || "gpt-oss-120b",
     });
   }
+
+  // Generic owner gateway slot (MASTER ENV: AI_API_KEY/AI_BASE_URL/AI_MODEL).
+  if (env.AI_API_KEY) {
+    providers.push({
+      id: "ahura-env", tier: "smart", type: "openai",
+      url: chatCompletionsUrl(env.AI_BASE_URL, "https://ahura.site/v1"),
+      key: env.AI_API_KEY, model: env.AI_MODEL || "puta",
+    });
+  }
+
   if (env.OPENAI_API_KEY) {
-    const base = String(env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
     providers.push({
       id: "openai-env", tier: "smart", type: "openai",
-      url: `${base}/chat/completions`,
+      url: chatCompletionsUrl(env.OPENAI_BASE_URL, "https://api.openai.com/v1"),
       key: env.OPENAI_API_KEY, model: env.OPENAI_MODEL || "gpt-4o-mini",
     });
   }
-  // Keyless backups: always available so the bot works with zero config.
+
+  // Keyless / anonymous lanes (always available, zero config).
+  providers.push({
+    id: "ovh-free", tier: "backup", type: "openai",
+    url: chatCompletionsUrl(env.OVH_BASE_URL, "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"),
+    key: null, model: env.OVH_MODEL || "gpt-oss-120b",
+  });
+  providers.push({
+    id: "llm7-free", tier: "backup", type: "openai",
+    url: chatCompletionsUrl(env.LLM7_BASE_URL, "https://api.llm7.io/v1"),
+    // Anonymous tier must send NO Authorization header (key stays null
+    // unless the owner configured a free token).
+    key: env.LLM7_API_KEY || null, model: env.LLM7_MODEL || "gpt-oss:20b",
+  });
   providers.push({
     id: "pollinations", tier: "backup", type: "openai",
-    url: "https://text.pollinations.ai/openai/chat/completions",
-    key: null, model: "gpt-oss-20b",
+    url: chatCompletionsUrl(env.POLLINATIONS_BASE_URL, "https://text.pollinations.ai/openai"),
+    key: null, model: env.POLLINATIONS_MODEL || "gpt-oss-20b",
   });
   providers.push({
     id: "kilo-free", tier: "backup", type: "openai",
-    url: "https://ai-gateway.kilo.ai/api/v1/chat/completions",
-    key: null, model: "kilo-auto/free",
+    url: chatCompletionsUrl(env.KILO_BASE_URL, "https://ai-gateway.kilo.ai/api/v1"),
+    key: null, model: env.KILO_MODEL || "kilo-auto/free",
   });
+  providers.push({
+    id: "aihorde", tier: "backup", type: "openai",
+    url: chatCompletionsUrl(env.AIHORDE_BASE_URL, "https://oai.aihorde.net/v1"),
+    key: env.AIHORDE_API_KEY || "0000000000", model: env.AIHORDE_MODEL || "koboldcpp/Apertus-v1.5-8B",
+  });
+
   return providers;
 }
 
