@@ -198,6 +198,12 @@ const invalidTs = processTimestampConversion("not_a_date_at_all");
 assert(invalidTs.success === false, "Invalid date should fail");
 console.log("✓ Timestamp converter tool passed!");
 
+// Test 21: Secure UUIDv4 Generator Tool
+import { generateSecureUuid } from "../worker/skills.js";
+const sampleUuid = generateSecureUuid();
+assert(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sampleUuid), "UUIDv4 regex validation failed");
+console.log("✓ Secure UUIDv4 generator tool passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
