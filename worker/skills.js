@@ -1,7 +1,8 @@
 /**
- * Sylvie Pro Skills, Memory & Agentic Tools Engine
- * Inspired by LangChain, AutoGPT, ReAct, Open-WebSearch, and Claude Code paradigms.
- * Includes domain prompts, math solver, multi-source web intelligence, and multi-step reasoning.
+ * Sylvie Pro Skills, Memory, Agentic Tools & Media Synthesis Engine
+ * Inspired by LangChain, AutoGPT, ReAct, Open-WebSearch, and Pollinations OSS.
+ * Includes domain prompts, sandboxed math solver, multi-source web intelligence,
+ * and high-fidelity generative AI image synthesis.
  */
 
 export const SKILL_PRESETS = {
@@ -138,4 +139,15 @@ export async function searchWeb(query) {
 
   clearTimeout(timeoutId);
   return null;
+}
+
+/**
+ * Generative AI Image Synthesis URL Constructor
+ * Leverages Pollinations open-source AI image gateway (Flux / SDXL architecture).
+ */
+export function buildImageGenerationUrl(prompt) {
+  const cleanPrompt = prompt.replace(/^(نقاشی کن|عکس بساز|تصویر بساز|generate image|draw|image of)\s*[:=]?\s*/i, "").trim();
+  const encoded = encodeURIComponent(cleanPrompt);
+  const seed = Math.floor(Math.random() * 1000000);
+  return `https://image.pollinations.ai/prompt/${encoded}?width=1024&height=1024&seed=${seed}&nologo=true`;
 }
