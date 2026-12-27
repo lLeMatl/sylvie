@@ -92,10 +92,10 @@ jobs:
       - name: Provenance files are present
         run: |
           set -euo pipefail
-          for f in source/UPSTREAM.md source/MANIFEST.sha256 source/verify.sh README.fa.md; do
-            path="source/$f"
+          for path in source/UPSTREAM.md source/MANIFEST.sha256 source/verify.sh source/README.fa.md; do
             [ -s "$path" ] || { echo "::error::$path is missing or empty"; exit 1; }
           done
+          [ -x source/verify.sh ] || { echo "::error::source/verify.sh is not executable"; exit 1; }
           grep -q '3dfe4a2932fcca1ba14b29137ecfdab5639ba048' source/UPSTREAM.md
           echo "provenance record present"
 
