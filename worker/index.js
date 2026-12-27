@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -36,8 +36,9 @@ export default {
 
         if (text === "/start") {
           const welcome = `<b>سلام! به Sylvie AI Pro Suite خوش آمدید ⚡️</b>\n\n` +
-            `🔹 <b>موتورهای تحلیلی، مهارتی و ابزارهای فعال:</b>\n` +
+            `🔹 <b>موتورهای تحلیلی، مهارتی و چندرسانه‌ای فعال:</b>\n` +
             `• سوئیچ هوشمند بین مدل‌های بدون سانسور (Nemotron 550B)، پرسرعت (Groq LPU) و تحلیلی (Gemini 3.5 Flash)\n` +
+            `• 🗣 <b>تبدیل متن به گفتار (TTS)</b>: بنویسید <code>/tts متن دلخواه</code> یا «بخوان متن»\n` +
             `• 🎨 <b>تولید تصویر با هوش مصنوعی</b>: بنویسید <code>/draw توصیف تصویر</code> یا «عکس بساز از...»\n` +
             `• 🌐 <b>موتور جستجوی آنلاین وب</b>: بنویسید <code>/search موضوع</code> یا «جستجو کن درباره...»\n` +
             `• 🧠 <b>موتور مهارت‌های تخصصی</b> (برنامه‌نویسی، امنیت، نویسندگی، پژوهش، ترجمه)\n` +
@@ -57,14 +58,17 @@ export default {
               ],
               [
                 { text: "🌍 ترجمه و بومی‌سازی", callback_data: "skill_translator" },
-                { text: "🎨 راهنمای نقاشی و عکس", callback_data: "cmd_draw_help" }
+                { text: "🗣 راهنمای صوت (TTS)", callback_data: "cmd_tts_help" }
               ],
               [
-                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
-                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
+                { text: "🎨 راهنمای نقاشی و عکس", callback_data: "cmd_draw_help" },
+                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" }
               ],
               [
-                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
+                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" },
+                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" }
+              ],
+              [
                 { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
@@ -82,6 +86,13 @@ export default {
         if (text === "/clear") {
           chatMemory[chatId] = [];
           ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه با موفقیت پاکسازی شد."));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Text-to-Speech (TTS) Trigger (/tts, "بخوان", "تلفظ کن", "صدا بساز")
+        if (text.startsWith("/tts ") || text.startsWith("بخوان ") || text.startsWith("تلفظ کن ") || text.startsWith("صدا بساز ")) {
+          const ttsText = text.replace(/^(\/tts|بخوان|تلفظ کن|صدا بساز)\s+/i, "").trim();
+          ctx.waitUntil(handleTtsPipeline(token, chatId, ttsText));
           return new Response("OK", { status: 200 });
         }
 
@@ -299,6 +310,13 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `• <code>عکس بساز از فضانوردی که روی مریخ چای می‌نوشد</code>\n\n` +
       `تصویر با وضوح بالا (1024x1024) و جدیدترین متدهای انتشار تولید و برایتان ارسال می‌گردد.`;
     await sendMessage(token, chatId, drawHelp);
+  } else if (data === "cmd_tts_help") {
+    const ttsHelp = `🗣 <b>راهنمای تبدیل متن به گفتار صوتی (TTS):</b>\n\n` +
+      `کافیست پیام خود را با یکی از عبارات زیر بنویسید:\n` +
+      `• <code>/tts سلام به ربات هوش مصنوعی خوش آمدید</code>\n` +
+      `• <code>بخوان این متن را به صورت صوت برای من</code>\n\n` +
+      `صوت تلفظ‌شده به شکل وویس برایتان ارسال خواهد شد.`;
+    await sendMessage(token, chatId, ttsHelp);
   }
 }
 
@@ -401,6 +419,33 @@ async function handleInlineQuery(token, inlineQuery, env) {
       })
     });
   } catch {}
+}
+
+async function handleTtsPipeline(token, chatId, text) {
+  fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, action: "record_voice" })
+  }).catch(() => {});
+
+  await sendMessage(token, chatId, `🗣 <i>در حال تبدیل متن به گفتار صوتی...</i>`);
+
+  const audioUrl = buildTtsAudioUrl(text);
+
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendVoice`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      voice: audioUrl,
+      caption: `🗣 <i>"${escapeHtml(text)}"</i>`,
+      parse_mode: "HTML"
+    })
+  });
+
+  if (!res.ok) {
+    await sendMessage(token, chatId, `⚠️ خطا در ارسال فایل صوتی. می‌توانید صوت را از اینجا گوش دهید:\n${audioUrl}`);
+  }
 }
 
 async function handleImageGenerationPipeline(token, chatId, prompt) {
