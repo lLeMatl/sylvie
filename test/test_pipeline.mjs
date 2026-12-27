@@ -146,6 +146,14 @@ assert(commitPrompt.includes("Conventional Commits"), "Commit prompt missing Con
 assert(commitPrompt.includes("پیشنهاد اول"), "Commit prompt missing detailed option");
 console.log("✓ Conventional commit generator passed!");
 
+// Test 16: SQL Query Optimizer Tool
+import { buildSqlOptimizerPrompt } from "../worker/skills.js";
+const sampleSql = "SELECT * FROM orders JOIN customers ON orders.user_id = customers.id WHERE orders.created_at > '2026-01-01'";
+const sqlPrompt = buildSqlOptimizerPrompt(sampleSql);
+assert(sqlPrompt.includes("تحلیل ایندکس‌ها و هزینه اجرای کوئری"), "SQL prompt missing execution plan section");
+assert(sqlPrompt.includes("ایندکس‌گذاری ترکیبی"), "SQL prompt missing index recommendation section");
+console.log("✓ SQL query optimizer prompt builder passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

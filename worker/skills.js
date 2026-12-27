@@ -338,6 +338,23 @@ type(scope): alternative concise title
 \`\`\``;
 }
 
+/**
+ * Intelligent SQL Query Optimizer & Explain Plan Builder (DBA / Data Engineering Tool)
+ */
+export function buildSqlOptimizerPrompt(rawSql) {
+  const clean = rawSql.replace(/^(اس‌کیوال|sql|optimize sql|بهبود کوئری)\s*[:=]?\s*/i, "").trim();
+  return `به عنوان یک مهندس ارشد پایگاه داده و معمار داده (Senior Database Architect & DBA)، کوئری SQL زیر را تحلیل، بهینه‌سازی و کالبدشکافی کن:
+1. ⚡️ **تحلیل ایندکس‌ها و هزینه اجرای کوئری (Execution Plan & Indexing):** شناسایی اسکن‌های کامل جدول (Full Table Scan)، گلوگاه‌های JOIN و شروط WHERE غیرایندکس‌پذیر.
+2. 🛡 **پیشنهاد ایندکس‌گذاری ترکیبی مناسب (Covering / Composite Indexes).**
+3. 💻 **کوئری بهینه‌سازی‌شده و استاندارد (Optimized SQL Query):** نسخه تمیز، خوانا و با کمترین I/O ممکن.
+
+کوئری ورودی:
+\`\`\`sql
+${clean}
+\`\`\``;
+}
+
+
 
 
 

@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -184,6 +184,14 @@ export default {
           const summaryOrDiff = text.replace(/^(\/commit|کامیت بساز|پیام کامیت)\s+/i, "").trim();
           const commitPrompt = generateCommitMessagePrompt(summaryOrDiff);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, commitPrompt, env));
+          return new Response("OK", { status: 200 });
+        }
+
+        // SQL Query Optimizer Trigger (/sql, "اس‌کیوال", "بهبود کوئری")
+        if (text.startsWith("/sql ") || text.startsWith("اس‌کیوال ") || text.startsWith("بهبود کوئری ")) {
+          const rawSql = text.replace(/^(\/sql|اس‌کیوال|بهبود کوئری)\s+/i, "").trim();
+          const sqlPrompt = buildSqlOptimizerPrompt(rawSql);
+          ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, sqlPrompt, env));
           return new Response("OK", { status: 200 });
         }
 
@@ -938,6 +946,9 @@ function markdownToTelegramHtml(md) {
 
   // Convert blockquotes (> quote)
   text = text.replace(/^>\s+(.+)$/gm, "<blockquote>$1</blockquote>");
+
+  // Convert bullet points (- or *) to clean Unicode bullet characters
+  text = text.replace(/^[*-]\s+(.+)$/gm, "• $1");
 
   // Convert bold, italic and strikethrough
   text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
