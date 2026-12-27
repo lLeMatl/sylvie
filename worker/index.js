@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -121,6 +121,7 @@ export default {
             `• <code>/table هدرها و داده‌ها</code> : تبدیل ورودی به جدول مارک‌داون\n` +
             `• <code>/hash متن یا عبارت</code> : محاسبه چکیده‌پیام رمزارزی SHA-256\n` +
             `• <code>/password یا /pass</code> : تولید گذرواژه تصادفی امن و پیچیده\n` +
+            `• <code>/url آدرس وب</code> : کالبدشکافی پروتکل، هاست، مسیر و کوئری‌پارامترهای URL\n` +
             `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -332,6 +333,30 @@ export default {
           const pass = generateStrongPassword(18);
           const passMsg = `🔑 <b>تولید گذرواژه تصادفی امن و پیچیده:</b>\n\n<code>${escapeHtml(pass)}</code>\n\n<i>تولید شده با ۱۸ کاراکتر ترکیبی و استانداردهای CSPRNG.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, passMsg));
+          return new Response("OK", { status: 200 });
+        }
+
+        // URL Parser / Analyzer Trigger (/url, "تحلیل لینک", "آنالیز لینک")
+        if (text.startsWith("/url ") || text.startsWith("تحلیل لینک ") || text.startsWith("آنالیز لینک ")) {
+          const rawUrl = text.replace(/^(\/url|تحلیل لینک|آنالیز لینک)\s+/i, "").trim();
+          const urlInfo = parseAndAnalyzeUrl(rawUrl);
+          if (urlInfo.success) {
+            const queryKeys = Object.keys(urlInfo.queryParams);
+            let paramsText = "<i>(پارامتری ندارد)</i>";
+            if (queryKeys.length > 0) {
+              paramsText = queryKeys.map(k => `• <code>${escapeHtml(k)}</code>: <code>${escapeHtml(urlInfo.queryParams[k])}</code>`).join("\n");
+            }
+            const urlMsg = `🌐 <b>کالبدشکافی و آنالیز آدرس وب (URL Breakdown):</b>\n\n` +
+              `• <b>پروتکل:</b> <code>${urlInfo.protocol}</code>\n` +
+              `• <b>هاست و دامنه:</b> <code>${urlInfo.host}</code>\n` +
+              `• <b>پورت:</b> <code>${urlInfo.port}</code>\n` +
+              `• <b>مسیر (Path):</b> <code>${urlInfo.pathname}</code>\n` +
+              `• <b>قطعه هش (Anchor):</b> <code>${urlInfo.hash}</code>\n\n` +
+              `📦 <b>پارامترهای جستجو (Query Params):</b>\n${paramsText}`;
+            ctx.waitUntil(sendMessage(token, chatId, urlMsg));
+          } else {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${urlInfo.error}`));
+          }
           return new Response("OK", { status: 200 });
         }
 

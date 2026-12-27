@@ -536,10 +536,45 @@ export async function calculateStringHash(text, algorithm = "SHA-256") {
  */
 export function generateStrongPassword(length = 16) {
   const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+~|}{[]:;?><,.-=";
-  const array = new Uint8Array(Math.min(64, Math.max(8, length)));
+  const numLen = typeof length === "number" && !isNaN(length) ? length : 16;
+  const targetLen = Math.min(64, Math.max(8, numLen));
+  const array = new Uint8Array(targetLen);
   crypto.getRandomValues(array);
   return Array.from(array).map(x => chars[x % chars.length]).join("");
 }
+
+/**
+ * URL Parser & Query Parameter Analyzer (Web Dev Tool)
+ */
+export function parseAndAnalyzeUrl(urlString) {
+  const clean = urlString.replace(/^(url|تحلیل لینک|آنالیز یو‌آر‌ال|parse url)\s*[:=]?\s*/i, "").trim();
+  try {
+    const parsed = new URL(clean);
+    const params = {};
+    parsed.searchParams.forEach((val, key) => {
+      params[key] = val;
+    });
+
+    return {
+      success: true,
+      protocol: parsed.protocol,
+      host: parsed.host,
+      hostname: parsed.hostname,
+      port: parsed.port || "(پیش‌فرض)",
+      pathname: parsed.pathname,
+      search: parsed.search || "(ندارد)",
+      queryParams: params,
+      hash: parsed.hash || "(ندارد)"
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: "آدرس URL معتبر نیست (لطفاً http:// یا https:// را وارد کنید)."
+    };
+  }
+}
+
+
 
 
 
