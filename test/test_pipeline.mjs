@@ -130,6 +130,14 @@ assert(optimizedPrompt.includes("نقش و هویت تخصصی"), "Prompt optimi
 assert(optimizedPrompt.includes("پرامپت نهایی بهینه‌شده"), "Prompt optimizer missing final prompt section");
 console.log("✓ Prompt optimizer passed!");
 
+// Test 14: Regex Explainer Tool
+import { explainRegexPattern } from "../worker/skills.js";
+const sampleRegex = "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$";
+const regexPrompt = explainRegexPattern(sampleRegex);
+assert(regexPrompt.includes("تحلیل جزءبه‌جزء ساختار الگو"), "Regex prompt missing breakdown section");
+assert(regexPrompt.includes("فاجعه بازگشتی"), "Regex prompt missing ReDoS section");
+console.log("✓ Regex explainer prompt builder passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
