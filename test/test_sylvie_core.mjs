@@ -207,4 +207,30 @@ console.log("✓ circuit breaker trips, skips, and resets on success!");
   console.log("✓ local memory scopes are bounded!");
 }
 
+// --- persisted skill preference: local fallback and KV-backed ---
+{
+  const localStore = createMemoryStore({});
+  assert.strictEqual(await localStore.getSkill("pref-local"), null);
+  await localStore.setSkill("pref-local", "code");
+  assert.strictEqual(await localStore.getSkill("pref-local"), "code");
+  await localStore.clearSkill("pref-local");
+  assert.strictEqual(await localStore.getSkill("pref-local"), null);
+  console.log("✓ skill preference persists (local fallback)!");
+}
+{
+  const backing = new Map();
+  const fakeKv = {
+    get: async (k) => backing.get(k) ?? null,
+    put: async (k, v) => { backing.set(k, v); },
+    delete: async (k) => { backing.delete(k); },
+  };
+  const kvStore = createMemoryStore({ SYLVIE_KV: fakeKv });
+  await kvStore.setSkill("pref-kv", "security");
+  assert.strictEqual(backing.get("sylvie:pref:pref-kv:skill"), "security", "skill must be stored under the pref key");
+  assert.strictEqual(await kvStore.getSkill("pref-kv"), "security");
+  await kvStore.clearSkill("pref-kv");
+  assert.strictEqual(backing.size, 0, "clearSkill must remove the KV entry");
+  console.log("✓ skill preference persists (KV-backed)!");
+}
+
 console.log("🎉 ALL SYLVIE CORE (MERGED WORKER) TESTS COMPLETED AND FULLY VERIFIED!");

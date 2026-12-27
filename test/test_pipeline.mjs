@@ -433,7 +433,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "buildBotCommands"]);
+  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "buildBotCommands"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {
@@ -533,6 +533,71 @@ console.log("✓ Edge cases and security tests passed!");
   assert.ok(englishCommands.find((c) => c.command === "search").description.startsWith("live web search"), "English descriptions must come from catalog blurbs");
   assert.strictEqual(englishCommands[0].description, "Start and open the main menu");
   console.log("✓ BotCommands generated from the catalog!");
+}
+
+{
+  // Skill registry integrity: ids match keys, aliases resolve
+  // uniquely (fa + en), examples exist, declared tools are real
+  // catalog entries, and the machine-readable manifest covers all.
+  const m = await import("../worker/skills.js");
+  const catalogFns = new Set(m.TOOL_CATALOG.map((t) => t.fn).filter(Boolean));
+  for (const [key, preset] of Object.entries(m.SKILL_PRESETS)) {
+    assert.strictEqual(preset.id, key, `preset key ${key} must equal its id`);
+    assert.strictEqual(m.getSkillName(key), preset.name);
+    assert.strictEqual(m.normalizeSkillId(key), key);
+    assert.ok(Array.isArray(preset.examples) && preset.examples.length >= 1 && preset.examples[0].length > 3, `${key} needs a usable example`);
+    for (const alias of preset.aliases || []) {
+      assert.strictEqual(m.normalizeSkillId(alias), key, `alias ${alias} must resolve to ${key}`);
+    }
+    for (const fn of preset.tools || []) {
+      assert.ok(catalogFns.has(fn), `${key} declares unknown tool ${fn}`);
+    }
+  }
+  const manifest = m.buildSkillManifest();
+  assert.strictEqual(manifest.length, Object.keys(m.SKILL_PRESETS).length, "skill manifest must cover every preset");
+  for (const entry of manifest) {
+    assert.deepStrictEqual(entry.inputSchema.required, ["prompt"]);
+    assert.ok(entry.examples.length >= 1 && entry.description.length >= 10);
+  }
+  assert.strictEqual(m.normalizeSkillId("/CODING"), "code");
+  assert.strictEqual(m.normalizeSkillId("برنامه‌نویسی"), "code");
+  assert.strictEqual(m.normalizeSkillId("ناموجود"), null);
+  console.log("✓ skill registry integrity + manifest!");
+}
+
+{
+  // Routing precedence: one-shot prefix > sticky specific skill >
+  // automatic intent > general default. Noise stays general.
+  const m = await import("../worker/skills.js");
+  const route = (selectedSkillId, text) => m.resolveSkill({ selectedSkillId, text });
+  assert.strictEqual(route(null, "این کد پایتون را دیباگ کن").skillId, "code");
+  assert.strictEqual(route(null, "این کد پایتون را دیباگ کن").source, "auto");
+  assert.strictEqual(route(null, "این متن را به انگلیسی ترجمه کن").skillId, "translator");
+  assert.strictEqual(route(null, "مزایا و معایب خودرو برقی را مقایسه کن").skillId, "research");
+  assert.strictEqual(route(null, "این سایت را از نظر امنیت سایبری بررسی کن").skillId, "security");
+  assert.strictEqual(route(null, "سلام خوبی؟").skillId, "general");
+  assert.strictEqual(route("writer", "این کد را دیباگ کن").skillId, "writer", "sticky skill must win over auto intent");
+  assert.strictEqual(route("writer", "این کد را دیباگ کن").source, "sticky");
+  const oneShot = route("writer", "/code تابع فاکتوریل در پایتون بنویس");
+  assert.strictEqual(oneShot.skillId, "code");
+  assert.strictEqual(oneShot.source, "one-shot");
+  assert.strictEqual(oneShot.text, "تابع فاکتوریل در پایتون بنویس", "one-shot prefix must be stripped");
+  assert.strictEqual(route("general", "این کد را دیباگ کن").source, "auto", "general means auto-routed");
+  console.log("✓ skill routing precedence (one-shot > sticky > auto)!");
+}
+
+{
+  // Focused prompt: far smaller than the full catalog prompt, but
+  // still carries the core rules and the skill's relevant tools.
+  const m = await import("../worker/skills.js");
+  const full = m.buildCapabilitiesPrompt();
+  const focused = m.buildFocusedCapabilitiesPrompt("code");
+  assert.ok(focused.length < full.length * 0.5, `focused prompt (${focused.length}) must be much smaller than full (${full.length})`);
+  assert.ok(focused.includes("/review"), "code-focused prompt must list its relevant tools");
+  assert.ok(focused.includes("never claim you cannot browse"), "focused prompt must keep the core honesty rules");
+  assert.ok(m.buildSkillsText().includes("/skill code"), "/skills text must advertise the /skill command");
+  assert.ok(m.buildBotCommands().some((c) => c.command === "skill"), "/skill must be in the native menu");
+  console.log("✓ focused skill prompt (progressive disclosure)!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");

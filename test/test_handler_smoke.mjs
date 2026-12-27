@@ -485,4 +485,58 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ AI rate limiter (60/min per chat)!");
 }
 
+// Skill engine end-to-end (mocked providers): /skill pinning,
+// /skill auto, automatic intent routing, and one-shot prefixes.
+{
+  const sendChat = async (chatId, text, updateId) => {
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: updateId, message: { message_id: updateId, chat: { id: chatId }, text } }),
+    });
+    const res = await worker.fetch(req, env, ctx);
+    assert.strictEqual(res.status, 200);
+    await Promise.allSettled(pending.splice(0));
+  };
+  const lastBody = () => providerBodies[providerBodies.length - 1] || "";
+
+  // Sticky: /skill code pins the code preset for later turns.
+  calls.length = 0; providerBodies.length = 0;
+  await sendChat(880001, "/skill code", 930001);
+  assert.ok(telegramTexts().some((t) => t.includes("مهارت ثابت فعال شد")), "/skill code must confirm the sticky skill");
+  await sendChat(880001, "سلام", 930002);
+  assert.ok(lastBody().includes("Principal Software Engineer"), "sticky code skill must drive the system prompt");
+  assert.ok(lastBody().includes("[Skill routing: code selected by sticky") === false, "sticky turns need no routing note");
+
+  // /skill auto clears the pin; generic chat falls back to general.
+  await sendChat(880001, "/skill auto", 930003);
+  providerBodies.length = 0;
+  await sendChat(880001, "سلام", 930004);
+  assert.ok(lastBody().includes("elite and highly articulate"), "after /skill auto, generic chat must use the general skill");
+
+  // Invalid skill names are rejected with the valid list.
+  calls.length = 0;
+  await sendChat(880001, "/skill ناموجود", 930005);
+  assert.ok(telegramTexts().some((t) => t.includes("پیدا نشد") && t.includes("code")), "invalid /skill must list valid skills");
+
+  // Auto routing: a translation request picks the translator skill
+  // on a fresh chat without any pinning.
+  providerBodies.length = 0;
+  await sendChat(880002, "این متن را به انگلیسی ترجمه کن", 930006);
+  assert.ok(lastBody().includes("Multilingual Translator"), "translation intent must auto-route to translator");
+  assert.ok(lastBody().includes("[Skill routing: translator selected by auto"), "auto routing must be noted in the prompt");
+
+  // One-shot prefix: /writer serves only this turn, prefix stripped.
+  providerBodies.length = 0;
+  await sendChat(880002, "/writer برایم یک شعار بنویس", 930007);
+  assert.ok(lastBody().includes("award-winning creative writer"), "one-shot /writer must select the writer skill");
+  assert.ok(!lastBody().includes("/writer برایم"), "one-shot prefix must not leak into the conversation text");
+
+  // Buttons still work and now cover every preset (qa included).
+  calls.length = 0;
+  await sendChat(880003, "/skill qa", 930008);
+  assert.ok(telegramTexts().some((t) => t.includes("پاسخ سریع") || t.includes("موتور استدلال")), "/skill qa must activate the qa preset");
+  console.log("✓ skill engine (/skill, sticky, auto, one-shot)!");
+}
+
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");
