@@ -43,3 +43,5 @@ systemctl enable sylvie || true
 systemctl restart sylvie || systemctl start sylvie || true
 sleep 2
 systemctl status sylvie --no-pager || true
+echo "--- Recent journal logs for sylvie ---"
+journalctl -u sylvie -n 30 --no-pager || true
