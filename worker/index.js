@@ -146,6 +146,7 @@ export default {
             `▫️ <code>/ip آدرس آی‌پی</code> : تحلیل شبکه، ساب‌نت ماسک، برودکست و کلاس IP\n` +
             `▫️ <code>/qr متن یا لینک</code> : ساخت فوری و مستقیم بارکد تصویری QR Code\n` +
             `▫️ <code>/color کد رنگ</code> : تبدیل هوشمند کدهای رنگی و محاسبه کنتراست\n` +
+            `▫️ <code>/quote</code> : دریافت سخن روز و اندیشه برگزیده بزرگان\n` +
             `▫️ <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>💡 همچنین بدون دستورات بالا، می‌توانید سوالات عادی، متن، وویس، عکس یا اسناد بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -478,6 +479,25 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
+        // Quote & Wisdom Trigger (/quote, "سخن روز", "جمله انگیزشی")
+        if (text === "/quote" || text === "سخن روز" || text === "جمله انگیزشی") {
+          const quotes = [
+            { quote: "تنها راه انجام کارهای بزرگ، عشق ورزیدن به کاری است که انجام می‌دهید.", author: "استیو جابز" },
+            { quote: "تخیل مهم‌تر از دانش است. دانش محدود است، اما تخیل جهان را در بر می‌گیرد.", author: "آلبرت اینشتین" },
+            { quote: "بهترین زمان برای کاشت یک درخت ۲۰ سال پیش بود؛ دومین زمان مناسب همین الان است.", author: "ضرب‌المثل" },
+            { quote: "سادگی نهایت پیچیدگی و کمال است.", author: "لئوناردو داوینچی" },
+            { quote: "آینده متعلق به کسانی است که به زیبایی رویاهایشان باور دارند.", author: "النور روزولت" },
+            { quote: "تغییری باش که می‌خواهی در دنیا ببینی.", author: "مهاتما گاندی" }
+          ];
+          const selected = quotes[Math.floor(Math.random() * quotes.length)];
+          const quoteMsg = `✨ <b>سخن روز و اندیشه برگزیده:</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `<blockquote>«${selected.quote}»</blockquote>\n` +
+            `✍️ <b>${selected.author}</b>`;
+          ctx.waitUntil(sendMessage(token, chatId, quoteMsg));
+          return new Response("OK", { status: 200 });
+        }
+
         // Deterministic Math Solver
         const calcResult = trySolveCalculation(text);
         if (calcResult !== null) {
@@ -740,7 +760,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `▫️ 🌐 <b>کالبدشکافی لینک وب:</b> <code>/url https://example.com/api?id=5</code>\n` +
       `▫️ 📐 <b>تبدیل واحدها:</b> <code>/convert 100 km to mi</code>\n` +
       `▫️ 📊 <b>آمار و سنجش متن:</b> <code>/stats متن مورد نظر</code>\n` +
-      `▫️ 🔍 <b>مقایسه و تفاوت متن:</b> <code>/diff متن الف --- متن ب</code>`;
+      `▫️ 🔍 <b>مقایسه و تفاوت متن:</b> <code>/diff متن الف --- متن ب</code>\n` +
+      `▫️ ✨ <b>سخن و اندیشه روز:</b> <code>/quote</code>`;
     const toolsKeyboard = {
       inline_keyboard: [
         [
