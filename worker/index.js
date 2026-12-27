@@ -35,19 +35,17 @@ export default {
         const text = message.text.trim();
 
         if (text === "/start") {
-          const welcome = `<b>سلام! به Sylvie AI Pro Suite خوش آمدید ⚡️</b>\n\n` +
-            `🔹 <b>موتورهای تحلیلی، مهارتی و ابزارهای هوشمند فعال:</b>\n` +
-            `• سوئیچ هوشمند بین مدل‌های بدون سانسور (Nemotron 550B)، پرسرعت (Groq LPU) و تحلیلی (Gemini 3.5 Flash)\n` +
-            `• 📦 <b>خروجی گرفتن از گفتگو</b>: بنویسید <code>/export</code> تا فایل کامل گفتگو را دریافت کنید\n` +
-            `• 🗣 <b>تبدیل متن به گفتار (TTS)</b>: بنویسید <code>/tts متن دلخواه</code> یا «بخوان متن»\n` +
-            `• 🎨 <b>تولید تصویر با هوش مصنوعی</b>: بنویسید <code>/draw توصیف تصویر</code> یا «عکس بساز از...»\n` +
-            `• 📝 <b>خلاصه‌ساز هوشمند مقالات</b>: بنویسید <code>/summarize متن</code> یا «خلاصه کن...»\n` +
-            `• 🔍 <b>ابزار توسعه‌دهنده JSON</b>: بنویسید <code>/json کد</code> یا «فرمت کن...»\n` +
-            `• 🌐 <b>موتور جستجوی آنلاین وب</b>: بنویسید <code>/search موضوع</code> یا «جستجو کن درباره...»\n` +
-            `• 🧠 <b>موتور مهارت‌های تخصصی</b> (برنامه‌نویسی، امنیت، نویسندگی، پژوهش، ترجمه)\n` +
-            `• 🧮 <b>ابزار محاسبات دقیق ریاضی</b> بدون خطا (Deterministic Math Engine)\n` +
-            `• 🎙 <b>چندرسانه‌ای جامع</b>: متن، تصویر (Vision)، وویس (Whisper) و کد (Documents)\n\n` +
-            `مهارت یا ابزار مورد نظرتان را برگزینید یا پیامتان را بفرستید:`;
+          const welcome = `✨ <b>به دستیار هوشمند Sylvie AI Pro خوش آمدید</b> ✨\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n` +
+            `⚡️ <b>قدرت‌گرفته از شبکه‌ عصبی چندمدلی و هوش مصنوعی پیشرفته</b>\n\n` +
+            `🔹 <b>دسترسی سریع به قابلیت‌ها:</b>\n` +
+            `▫️ 🗣 <b>صوت و گفتار:</b> <code>/tts متن دلخواه</code>\n` +
+            `▫️ 🎨 <b>طراحی و تصویر:</b> <code>/draw ایده شما</code>\n` +
+            `▫️ 📝 <b>خلاصه‌ساز هوشمند:</b> <code>/summarize متن</code>\n` +
+            `▫️ 🔍 <b>موتور جستجوی وب:</b> <code>/search موضوع</code>\n` +
+            `▫️ 🧮 <b>محاسبات ریاضیات:</b> <code>محاسبه کن: ۱۰ * ۵</code>\n` +
+            `▫️ 📦 <b>دانلود گفتگو:</b> <code>/export</code>\n\n` +
+            `<i>💡 برای دسترسی به بیش از ۲۵ ابزار تخصصی، دکمه «🧰 جعبه‌ابزار کاربردی» را لمس کنید یا سوال خود را مستقیماً بفرستید:</i>`;
 
           const keyboard = {
             inline_keyboard: [
@@ -60,12 +58,8 @@ export default {
                 { text: "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
               ],
               [
-                { text: "🌍 ترجمه و بومی‌سازی", callback_data: "skill_translator" },
-                { text: "📦 خروجی فایل چت", callback_data: "cmd_export" }
-              ],
-              [
-                { text: "🗣 راهنمای صوت (TTS)", callback_data: "cmd_tts_help" },
-                { text: "🎨 راهنمای نقاشی", callback_data: "cmd_draw_help" }
+                { text: "🌍 ترجمه تخصصی", callback_data: "skill_translator" },
+                { text: "📦 خروجی چت", callback_data: "cmd_export" }
               ],
               [
                 { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
@@ -73,10 +67,10 @@ export default {
               ],
               [
                 { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
-                { text: "📖 راهنمای دستورات", callback_data: "cmd_help" }
+                { text: "📖 راهنمای جامع", callback_data: "cmd_help" }
               ],
               [
-                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
+                { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
                 { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
@@ -93,7 +87,7 @@ export default {
 
         if (text === "/clear") {
           chatMemory[chatId] = [];
-          ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه با موفقیت پاکسازی شد."));
+          ctx.waitUntil(sendMessage(token, chatId, "✨ <b>حافظه گفتگو با موفقیت پاکسازی شد.</b>\nاکنون می‌توانید موضوع جدیدی را آغاز کنید."));
           return new Response("OK", { status: 200 });
         }
 
@@ -637,7 +631,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await sendStatusReport(token, chatId);
   } else if (data === "cmd_clear") {
     chatMemory[chatId] = [];
-    await sendMessage(token, chatId, "🧹 حافظه گفتگو پاکسازی شد.");
+    await sendMessage(token, chatId, "✨ <b>حافظه گفتگو با موفقیت پاکسازی شد.</b>\nاکنون می‌توانید موضوع جدیدی را آغاز کنید.");
   } else if (data === "cmd_export") {
     await handleExportChatPipeline(token, chatId);
   } else if (data === "cmd_help") {
@@ -676,31 +670,32 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await sendMessage(token, chatId, helpMsg);
   } else if (data === "set_mode_fast") {
     userModes[chatId] = "fast";
-    await sendMessage(token, chatId, "⚡️ حالت روی <b>سرعت توربو</b> (Groq LPU) تنظیم شد.");
+    await sendMessage(token, chatId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.");
   } else if (data === "set_mode_uncensored") {
     userModes[chatId] = "uncensored";
-    await sendMessage(token, chatId, "🔓 حالت روی <b>بدون سانسور</b> (Nemotron 550B & Qwen4) تنظیم شد.");
+    await sendMessage(token, chatId, "🔓 <b>حالت پردازش: بدون سانسور فعال شد</b>\nپاسخ‌ها با بهره‌گیری از مدل‌های نامحدود Nemotron 550B و Qwen4 تولید خواهند شد.");
   } else if (data === "skill_code") {
     userSkills[chatId] = "code";
-    await sendMessage(token, chatId, "💻 <b>مهارت فعال: مهندس ارشد نرم‌افزار</b>\nتمرکز بر معماری، امنیت کد، پیچیدگی زمانی/فضایی و تولید کدهای آماده پروداکشن.");
+    await sendMessage(token, chatId, "💻 <b>مهارت فعال: مهندسی ارشد نرم‌افزار</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتمرکز بر معماری تمیز، امنیت، پیچیدگی Big-O و کدهای آماده پروداکشن.");
   } else if (data === "skill_security") {
     userSkills[chatId] = "security";
-    await sendMessage(token, chatId, "🛡 <b>مهارت فعال: امنیت سایبری و DevSecOps</b>\nتمرکز بر ممیزی امنیتی، تحلیل OWASP، کاهش سطح حمله و ایمن‌سازی زیرساخت.");
+    await sendMessage(token, chatId, "🛡 <b>مهارت فعال: امنیت سایبری و DevSecOps</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتمرکز بر ممیزی امنیتی، استانداردهای OWASP و کاهش سطح حمله.");
   } else if (data === "skill_writer") {
     userSkills[chatId] = "writer";
-    await sendMessage(token, chatId, "✍️ <b>مهارت فعال: نویسنده خلاق</b>\nتولید متون ادبی، سناریو و کپی‌رایتینگ جذاب و روان.");
+    await sendMessage(token, chatId, "✍️ <b>مهارت فعال: نویسندگی خلاق و سناریونویسی</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتمرکز بر لحن جذاب، نگارش گیرا و ادبیات مخاطب‌پسند.");
   } else if (data === "skill_research") {
     userSkills[chatId] = "research";
-    await sendMessage(token, chatId, "🔬 <b>مهارت فعال: پژوهش و تفکر اصولی</b>\nتحلیل عمیق منطقی، شکستن مفاهیم به اصول اولیه و استدلال گام‌به‌گام.");
+    await sendMessage(token, chatId, "🔬 <b>مهارت فعال: پژوهش و تفکر اصولی</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتحلیل عمیق منطقی، استدلال از اصول اولیه و استخراج فکت‌های موثق.");
   } else if (data === "skill_translator") {
     userSkills[chatId] = "translator";
-    await sendMessage(token, chatId, "🌍 <b>مهارت فعال: مترجم و ویراستار تخصصی</b>\nترجمه طبیعی و اصولی متون با درک معانی و اصطلاحات بومی.");
+    await sendMessage(token, chatId, "🌍 <b>مهارت فعال: مترجم و ویراستار تخصصی</b>\n━━━━━━━━━━━━━━━━━━━━━━\nترجمه طبیعی، روان و تطبیق اصطلاحات بومی با حفظ لحن زبان مبدا.");
   } else if (data === "cmd_draw_help") {
-    const drawHelp = `🎨 <b>راهنمای تولید تصویر هوش مصنوعی:</b>\n\n` +
-      `کافیست پیام خود را با یکی از عبارات زیر آغاز کنید:\n` +
-      `• <code>/draw منظره غروب خورشید در کوهستان سایبرپانک</code>\n` +
-      `• <code>عکس بساز از فضانوردی که روی مریخ چای می‌نوشد</code>\n\n` +
-      `تصویر با وضوح بالا (1024x1024) و جدیدترین متدهای انتشار تولید و برایتان ارسال می‌گردد.`;
+    const drawHelp = `🎨 <b>راهنمای تولید تصویر هوش مصنوعی</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `برای تولید تصویر هنری دلخواه، پیام خود را با فرمت زیر بنویسید:\n\n` +
+      `▫️ <code>/draw منظره غروب خورشید در کوهستان سایبرپانک</code>\n` +
+      `▫️ <code>عکس بساز از فضانوردی که روی مریخ چای می‌نوشد</code>\n\n` +
+      `<i>🖼 تصویر با وضوح بالا (1024x1024) مستقیماً در چت برایتان ارسال می‌شود.</i>`;
     await sendMessage(token, chatId, drawHelp);
   } else if (data === "cmd_tools_menu") {
     const toolsMenuMsg = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie AI Pro:</b>\n\n` +
@@ -782,11 +777,12 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `• <b>فرمت استاندارد ISO:</b> <code>${timeResult.isoUtc}</code>`;
     await sendMessage(token, chatId, timeMsg);
   } else if (data === "cmd_tts_help") {
-    const ttsHelp = `🗣 <b>راهنمای تبدیل متن به گفتار صوتی (TTS):</b>\n\n` +
-      `کافیست پیام خود را با یکی از عبارات زیر بنویسید:\n` +
-      `• <code>/tts سلام به ربات هوش مصنوعی خوش آمدید</code>\n` +
-      `• <code>بخوان این متن را به صورت صوت برای من</code>\n\n` +
-      `صوت تلفظ‌شده به شکل وویس برایتان ارسال خواهد شد.`;
+    const ttsHelp = `🗣 <b>راهنمای تبدیل متن به گفتار صوتی (TTS)</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `برای تبدیل متن به وویس طبیعی، پیام خود را با یکی از عبارات زیر بنویسید:\n\n` +
+      `▫️ <code>/tts سلام به ربات هوش مصنوعی خوش آمدید</code>\n` +
+      `▫️ <code>بخوان این متن را به صورت صوت برای من</code>\n\n` +
+      `<i>🎙 فایل صوتی با لهجه استاندارد به‌صورت وویس تلگرام ارسال می‌شود.</i>`;
     await sendMessage(token, chatId, ttsHelp);
   }
 }
@@ -1269,13 +1265,17 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
 
 async function sendStatusReport(token, chatId) {
   const sorted = Object.entries(providerRegistry).sort((a, b) => b[1].score - a[1].score);
-  let report = "📊 <b>جدول پایش عملکرد و سلامت ارائه‌دهنده‌ها:</b>\n\n";
+  let report = `📊 <b>داشبورد پایش زنده و وضعیت مدل‌ها</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
   for (const [, data] of sorted) {
-    report += `• <b>${data.name}</b> [<i>${data.tier}</i>]\n   امتیاز: <code>${data.score}</code> | تاخیر: <code>${data.latency}ms</code> | موفق: ${data.ok} | خطا: ${data.fail}\n`;
+    const healthIcon = data.fail === 0 ? "🟢" : "🟡";
+    report += `${healthIcon} <b>${data.name}</b> · <code>${data.tier}</code>\n` +
+      `   ⚡️ تاخیر: <b>${data.latency}ms</b>  |  🎯 امتیاز: <code>${data.score}</code>\n` +
+      `   ✅ موفق: <code>${data.ok}</code>  |  ❌ خطا: <code>${data.fail}</code>\n\n`;
   }
 
-  report += `\n<i>سیستم بر مبنای سرعت زنده و ضریب پایداری، مدل‌ها را خودکار چیدمان می‌کند.</i>`;
+  report += `<i>💡 چیدمان و هدایت درخواست‌ها به‌صورت بلادرنگ بر اساس سلامت و کمترین تاخیر انجام می‌گیرد.</i>`;
   await sendMessage(token, chatId, report);
 }
 
