@@ -715,7 +715,61 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `• <b>تبدیل واحدها:</b> <code>/convert 100 km to mi</code>\n` +
       `• <b>آمار و سنجش متن:</b> <code>/stats متن مورد نظر</code>\n` +
       `• <b>مقایسه متن و دیف:</b> <code>/diff متن الف --- متن ب</code>`;
-    await sendMessage(token, chatId, toolsMenuMsg);
+    const toolsKeyboard = {
+      inline_keyboard: [
+        [
+          { text: "🆔 شناسه UUID", callback_data: "tool_uuid" },
+          { text: "🔐 پسورد امن", callback_data: "tool_password" }
+        ],
+        [
+          { text: "📖 راهنمای کامل", callback_data: "cmd_help" },
+          { text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }
+        ]
+      ]
+    };
+    await sendMessageWithKeyboard(token, chatId, toolsMenuMsg, toolsKeyboard);
+  } else if (data === "cmd_main_menu") {
+    const welcome = `🤖 <b>دستیار هوشمند و چندمنظوره Sylvie AI Pro فعال است.</b>\n\n` +
+      `مهارت یا ابزار مورد نظرتان را برگزینید یا پیامتان را بفرستید:`;
+    const keyboard = {
+      inline_keyboard: [
+        [
+          { text: "💻 مهندسی نرم‌افزار", callback_data: "skill_code" },
+          { text: "🛡 امنیت و DevSecOps", callback_data: "skill_security" }
+        ],
+        [
+          { text: "✍️ نویسندگی خلاق", callback_data: "skill_writer" },
+          { text: "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
+        ],
+        [
+          { text: "🌍 ترجمه و بومی‌سازی", callback_data: "skill_translator" },
+          { text: "📦 خروجی فایل چت", callback_data: "cmd_export" }
+        ],
+        [
+          { text: "🗣 راهنمای صوت (TTS)", callback_data: "cmd_tts_help" },
+          { text: "🎨 راهنمای نقاشی", callback_data: "cmd_draw_help" }
+        ],
+        [
+          { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
+          { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
+        ],
+        [
+          { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
+          { text: "📖 راهنمای دستورات", callback_data: "cmd_help" }
+        ],
+        [
+          { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
+          { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
+        ]
+      ]
+    };
+    await sendMessageWithKeyboard(token, chatId, welcome, keyboard);
+  } else if (data === "tool_uuid") {
+    const uuid = generateSecureUuid();
+    await sendMessage(token, chatId, `🆔 <b>تولید شناسه استاندارد امن (UUIDv4):</b>\n\n<code>${uuid}</code>`);
+  } else if (data === "tool_password") {
+    const pass = generateStrongPassword(18);
+    await sendMessage(token, chatId, `🔐 <b>گذرواژه تصادفی امن و پیچیده:</b>\n\n<code>${escapeHtml(pass)}</code>\n\n<i>طول: ۱۸ کاراکتر</i>`);
   } else if (data === "cmd_tts_help") {
     const ttsHelp = `🗣 <b>راهنمای تبدیل متن به گفتار صوتی (TTS):</b>\n\n` +
       `کافیست پیام خود را با یکی از عبارات زیر بنویسید:\n` +
