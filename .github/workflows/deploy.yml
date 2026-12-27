@@ -16,17 +16,31 @@ jobs:
   deploy-cloudflare-worker:
     name: Deploy Cloudflare Gateway Worker
     runs-on: ubuntu-24.04
-    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
+      - name: Check Cloudflare Secrets
+        id: check_cf
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Cloudflare secrets missing; skipping deploy"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.check_cf.outputs.configured == 'true'
       - name: Setup Node.js
+        if: steps.check_cf.outputs.configured == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 20
       - name: Deploy Worker via Wrangler
+        if: steps.check_cf.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           cd gateway/cloudflare
           npm install -g wrangler@3
@@ -38,10 +52,23 @@ jobs:
   deploy-vps:
     name: Deploy Backend to VPS
     runs-on: ubuntu-24.04
-    if: ${{ secrets.VPS_HOST != '' && secrets.VPS_SSH_KEY != '' }}
     steps:
+      - name: Check VPS Secrets
+        id: check_vps
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -n "$VPS_HOST" ] && [ -n "$VPS_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "VPS secrets missing; skipping deploy"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.check_vps.outputs.configured == 'true'
       - name: Setup SSH
+        if: steps.check_vps.outputs.configured == 'true'
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519
@@ -52,6 +79,7 @@ jobs:
             ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts
           fi
       - name: Sync and deploy via install.sh
+        if: steps.check_vps.outputs.configured == 'true'
         run: |
           USER="${{ secrets.VPS_USER }}"
           [ -z "$USER" ] && USER="root"
