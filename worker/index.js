@@ -1,7 +1,7 @@
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
-      return new Response("Sylvie Pro Elite Multi-Model Gateway is operational", { status: 200 });
+      return new Response("Sylvie Master Edition AI is operational", { status: 200 });
     }
 
     try {
@@ -16,21 +16,21 @@ export default {
       const token = env.TELEGRAM_BOT_TOKEN;
       if (!token) return new Response("OK", { status: 200 });
 
-      // Handle commands
+      // 1. Text message handling
       if (message.text) {
         const text = message.text.trim();
 
         if (text === "/start") {
-          const welcome = `<b>سلام! به ربات هوش مصنوعی چندمدلی فوق‌پیشرفته خوش آمدید 🚀</b>\n\n` +
-            `🔹 <b>ویژگی‌ها:</b>\n` +
-            `• سوئیچ هوشمند و بلادرنگ بین مدل‌های برتر (Nemotron 550B, Qwen4, Groq LPU, Gemini Flash)\n` +
-            `• یادگیری خودکار بر اساس سرعت و نرخ موفقیت\n` +
-            `• حافظه کوتاه‌مدت مکالمه\n` +
-            `• پشتیبانی از متن و وویس (Voice-to-Text با Groq Whisper)\n\n` +
-            `📌 <b>دستورات ویژه:</b>\n` +
-            `• <code>/status</code> : مشاهده وضعیت، تاخیر و امتیازات زنده ارائه‌دهنده‌ها\n` +
-            `• <code>/clear</code> : پاکسازی تاریخچه گفتگو\n\n` +
-            `هر پیامی متنی یا صوتی دارید بفرستید تا پاسخ داده شود:`;
+          const welcome = `<b>سلام! به نسخه پیشرفته و چندحالته Sylvie Master Edition خوش آمدید ⚡️</b>\n\n` +
+            `🔹 <b>توانایی‌ها:</b>\n` +
+            `• تحلیل متن و پاسخ بلادرنگ با بهترین مدل‌های هوش مصنوعی\n` +
+            `• بینایی ماشین (Vision): کافیست هر تصویری را بفرستید تا تحلیل و تشریح شود\n` +
+            `• پردازش صوت (Voice): وویس بفرستید تا بشنود و پاسخ دهد (Groq Whisper Turbo)\n` +
+            `• حافظه مکالمه و سوئیچ هوشمند بین ارائه‌دهنده‌ها\n\n` +
+            `📌 <b>دستورات:</b>\n` +
+            `• <code>/status</code> : جدول رتبه‌بندی و پایش زنده مدل‌ها\n` +
+            `• <code>/clear</code> : پاکسازی تاریخچه و ریست حافظه مکالمه\n\n` +
+            `می‌توانید متن بفرستید، عکس ارسال کنید، یا وویس بگیرید:`;
           ctx.waitUntil(sendMessage(token, chatId, welcome));
           return new Response("OK", { status: 200 });
         }
@@ -42,16 +42,23 @@ export default {
 
         if (text === "/clear") {
           chatMemory[chatId] = [];
-          ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه شما با موفقیت پاکسازی شد."));
+          ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه با موفقیت ریست شد."));
           return new Response("OK", { status: 200 });
         }
 
-        // Standard Text AI Generation
         ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, text, env));
         return new Response("OK", { status: 200 });
       }
 
-      // Handle Voice / Audio Messages with Groq Whisper
+      // 2. Vision handling (Photo message)
+      if (message.photo && message.photo.length > 0) {
+        const highestResPhoto = message.photo[message.photo.length - 1];
+        const caption = message.caption || "این تصویر را به طور کامل، دقیق و ساختاریافته تحلیل و شرح بده.";
+        ctx.waitUntil(handleVisionPipeline(token, chatId, highestResPhoto.file_id, caption, env));
+        return new Response("OK", { status: 200 });
+      }
+
+      // 3. Audio / Voice handling
       if (message.voice || message.audio) {
         const fileId = message.voice?.file_id || message.audio?.file_id;
         ctx.waitUntil(handleVoicePipeline(token, chatId, fileId, env));
@@ -65,15 +72,13 @@ export default {
   }
 };
 
-// In-memory Short-Term Conversation Memory (sliding window of last 6 turns)
 const chatMemory = {};
 
-// In-memory Adaptive Learning Registry
 const providerRegistry = {
   "groq-gptoss":      { name: "Groq LPU (GPT-OSS 20B)", score: 110, latency: 420, ok: 0, fail: 0 },
   "crowllm-nemotron": { name: "CrowLLM Nemotron 550B", score: 105, latency: 750, ok: 0, fail: 0 },
+  "gemini-flash":     { name: "Google Gemini 3.5 Flash",score: 102, latency: 540, ok: 0, fail: 0 },
   "crowllm-particle": { name: "CrowLLM Particle 1",    score: 100, latency: 800, ok: 0, fail: 0 },
-  "gemini-flash":     { name: "Google Gemini 3.5 Flash",score: 98, latency: 580, ok: 0, fail: 0 },
   "kitani-qwen4":     { name: "Kitani Qwen4 35B",      score: 95, latency: 850, ok: 0, fail: 0 },
   "kitani-qwen38":    { name: "Kitani Qwen3.8 27B",    score: 92, latency: 890, ok: 0, fail: 0 },
   "infercom-gptoss":  { name: "Infercom GPT-OSS 120B", score: 85, latency: 780, ok: 0, fail: 0 },
@@ -106,18 +111,18 @@ function getOrderedProviders(env) {
       model: "nemotron-3-ultra-550b-a55b-uncensored:free"
     },
     {
-      id: "crowllm-particle",
-      type: "openai",
-      url: "https://crowllm.com/v1/chat/completions",
-      key: activeCrowKey,
-      model: "particle-1-uncensored:free"
-    },
-    {
       id: "gemini-flash",
       type: "gemini",
       url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA"}`,
       key: env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA",
       model: "gemini-3.5-flash-lite"
+    },
+    {
+      id: "crowllm-particle",
+      type: "openai",
+      url: "https://crowllm.com/v1/chat/completions",
+      key: activeCrowKey,
+      model: "particle-1-uncensored:free"
     },
     {
       id: "kitani-qwen4",
@@ -221,7 +226,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
         continue;
       }
 
-      // OpenAI streaming providers
+      // OpenAI-compatible stream
       const headers = { "Content-Type": "application/json", "Accept": "text/event-stream" };
       if (provider.key) headers["Authorization"] = `Bearer ${provider.key}`;
 
@@ -304,25 +309,78 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
     }
   }
 
-  await sendMessage(token, chatId, "خطا در پردازش پیام از طریق همه ارائه‌دهنده‌ها. لطفاً مجدداً امتحان کنید.");
+  await sendMessage(token, chatId, "خطا در برقراری ارتباط با ارائه‌دهنده‌ها. لطفاً مجدداً امتحان نمایید.");
 }
 
-async function handleVoicePipeline(token, chatId, fileId, env) {
-  await sendMessage(token, chatId, "🎙 در حال پردازش فایل صوتی با هوش مصنوعی...");
+// Vision Processing Pipeline
+async function handleVisionPipeline(token, chatId, fileId, caption, env) {
+  await sendMessage(token, chatId, "👁 <i>تصویر دریافت شد؛ در حال پردازش بینایی ماشین...</i>");
 
   try {
-    const fileInfoResp = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`);
-    const fileInfo = await fileInfoResp.json();
+    const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`).then(r => r.json());
     const filePath = fileInfo?.result?.file_path;
-
     if (!filePath) {
-      await sendMessage(token, chatId, "خطا در دریافت فایل صوتی از تلگرام.");
+      await sendMessage(token, chatId, "خطا در دریافت تصویر از تلگرام.");
+      return;
+    }
+
+    const imageBuffer = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`).then(r => r.arrayBuffer());
+    const base64Image = arrayBufferToBase64(imageBuffer);
+
+    const geminiKey = env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA";
+    const visionUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`;
+
+    const resp = await fetch(visionUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: caption },
+              {
+                inline_data: {
+                  mime_type: "image/jpeg",
+                  data: base64Image
+                }
+              }
+            ]
+          }
+        ],
+        generationConfig: { temperature: 0.6 }
+      })
+    });
+
+    if (resp.ok) {
+      const data = await resp.json();
+      const analysis = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (analysis && analysis.trim()) {
+        await sendMessage(token, chatId, `🔍 <b>تحلیل تصویر:</b>\n\n${analysis.trim()}`);
+        return;
+      }
+    }
+
+    await sendMessage(token, chatId, "متاسفانه سرویس بینایی ماشین در این لحظه پاسخگو نبود.");
+  } catch (err) {
+    await sendMessage(token, chatId, "خطا در پردازش تصویر: " + err.message);
+  }
+}
+
+// Audio / Voice Processing Pipeline
+async function handleVoicePipeline(token, chatId, fileId, env) {
+  await sendMessage(token, chatId, "🎙 <i>صوت دریافت شد؛ در حال تبدیل به متن...</i>");
+
+  try {
+    const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`).then(r => r.json());
+    const filePath = fileInfo?.result?.file_path;
+    if (!filePath) {
+      await sendMessage(token, chatId, "خطا در بارگیری صوت از سرور تلگرام.");
       return;
     }
 
     const audioBytes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`).then(r => r.arrayBuffer());
-
     const groqKey = env.GROQ_API_KEY || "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";
+
     const formData = new FormData();
     formData.append("file", new Blob([audioBytes], { type: "audio/ogg" }), "voice.ogg");
     formData.append("model", "whisper-large-v3-turbo");
@@ -342,26 +400,26 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
     const transcript = sttData?.text;
 
     if (!transcript || !transcript.trim()) {
-      await sendMessage(token, chatId, "متنی از صدای ارسالی تشخیص داده نشد.");
+      await sendMessage(token, chatId, "صدایی از پیام ارسالی تشخیص داده نشد.");
       return;
     }
 
-    await sendMessage(token, chatId, `🗣 <b>متن پیام صوتی شما:</b>\n<i>"${escapeHtml(transcript)}"</i>\n\n🤖 <i>در حال تولید پاسخ هوشمند...</i>`);
+    await sendMessage(token, chatId, `🗣 <b>متن گفتار شما:</b>\n<i>"${escapeHtml(transcript)}"</i>\n\n🤖 <i>در حال تولید پاسخ...</i>`);
     await handleUnifiedAiPipeline(token, chatId, transcript, env);
   } catch (err) {
-    await sendMessage(token, chatId, "خطا در پردازش صوت: " + err.message);
+    await sendMessage(token, chatId, "خطا در پردازش گفتار: " + err.message);
   }
 }
 
 async function sendStatusReport(token, chatId) {
   const sorted = Object.entries(providerRegistry).sort((a, b) => b[1].score - a[1].score);
-  let report = "📊 <b>وضعیت زنده ارائه‌دهنده‌ها و جدول یادگیری:</b>\n\n";
+  let report = "📊 <b>جدول پایش و یادگیری زنده ارائه‌دهنده‌ها:</b>\n\n";
 
   for (const [, data] of sorted) {
     report += `• <b>${data.name}</b>\n   امتیاز: <code>${data.score}</code> | تاخیر: <code>${data.latency}ms</code> | موفق: ${data.ok} | خطا: ${data.fail}\n`;
   }
 
-  report += `\n<i>سیستم به صورت خودکار برترین و کم‌تاخیرترین مدل‌ها را اولویت‌بندی می‌کند.</i>`;
+  report += `\n<i>ربات بر اساس سرعت و نرخ پایداری، همواره بالاترین مدل را اولویت قرار می‌دهد.</i>`;
   await sendMessage(token, chatId, report);
 }
 
@@ -376,6 +434,16 @@ function recordStats(id, latency, isSuccess) {
     p.fail++;
     p.score = Math.max(10, p.score - 15);
   }
+}
+
+function arrayBufferToBase64(buffer) {
+  let binary = "";
+  const bytes = new Uint8Array(buffer);
+  const len = bytes.byteLength;
+  for (let i = 0; i < len; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
 }
 
 function escapeHtml(str) {
