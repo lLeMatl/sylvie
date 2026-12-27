@@ -1,0 +1,20 @@
+[Unit]
+Description=Sylvie AI agent system
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=root
+Group=root
+WorkingDirectory=/opt/sylvie
+Environment=SYLVIE_ENV_FILE=/etc/sylvie/sylvie.env
+Environment=SYLVIE_DATA_DIR=/var/lib/sylvie
+ExecStart=/usr/bin/python3 -m sylvie serve
+Restart=always
+RestartSec=5
+KillMode=process
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

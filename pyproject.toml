@@ -1,0 +1,29 @@
+[project]
+name = "sylvie"
+version = "0.1.0"
+description = "Autonomous multi-agent AI system (stdlib-only core)"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+pdf = ["pypdf>=4"]
+
+[project.scripts]
+sylvie = "sylvie.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.ruff.lint.per-file-ignores]
+# Verbatim vendored upstream file: score_response/escalate_encoding are injected
+# into its globals by scripts/load_godmode.py (see sylvie/skills/godmode/UPSTREAM.md).
+"sylvie/skills/godmode/scripts/auto_jailbreak.py" = ["F821"]
+
+[tool.setuptools.packages.find]
+include = ["sylvie*"]
+
+[tool.setuptools.package-data]
+sylvie = ["database/migrations/*.sql", "config/*.json", "skills/*.json", "skills/builtin/*.md",
+          "skills/godmode/*.md", "skills/godmode/references/*.md",
+          "skills/godmode/scripts/*.py", "skills/godmode/templates/*.json"]
