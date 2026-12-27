@@ -954,21 +954,52 @@ export function convertColorCode(input) {
   };
 }
 
+/**
+ * JWT Token Decoder and Inspector
+ * Safely decodes JWT header & payload without external dependencies
+ */
+export function decodeJwtToken(tokenStr) {
+  if (!tokenStr || typeof tokenStr !== "string") {
+    return { success: false, error: "توکن JWT معتبر ارائه نشده است." };
+  }
+  const cleanToken = tokenStr.trim().replace(/^Bearer\s+/i, "");
+  const parts = cleanToken.split(".");
+  if (parts.length !== 3) {
+    return { success: false, error: "فرمت JWT نامعتبر است (باید دارای سه بخش Header.Payload.Signature باشد)." };
+  }
 
+  try {
+    const base64UrlDecode = (str) => {
+      let base64 = str.replace(/-/g, "+").replace(/_/g, "/");
+      while (base64.length % 4) {
+        base64 += "=";
+      }
+      const binStr = atob(base64);
+      const bytes = Uint8Array.from(binStr, c => c.charCodeAt(0));
+      return new TextDecoder().decode(bytes);
+    };
 
+    const header = JSON.parse(base64UrlDecode(parts[0]));
+    const payload = JSON.parse(base64UrlDecode(parts[1]));
 
+    let isExpired = false;
+    let expDate = null;
+    if (payload.exp && typeof payload.exp === "number") {
+      expDate = new Date(payload.exp * 1000).toISOString();
+      isExpired = Date.now() >= payload.exp * 1000;
+    }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    return {
+      success: true,
+      header,
+      payload,
+      algorithm: header.alg || "نامشخص",
+      type: header.typ || "JWT",
+      isExpired,
+      expDate,
+      issuedAt: payload.iat ? new Date(payload.iat * 1000).toISOString() : null
+    };
+  } catch (err) {
+    return { success: false, error: `خطا در بازگشایی توکن: ${err.message}` };
+  }
+}
