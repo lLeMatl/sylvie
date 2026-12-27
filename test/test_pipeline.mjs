@@ -187,6 +187,17 @@ const brokenCodec = processEncodingDecoding("A===");
 assert(brokenCodec.action === "error", "Invalid base64 should report error action");
 console.log("✓ Codec error handling verified!");
 
+// Test 20: Unix Timestamp Converter Tool
+import { processTimestampConversion } from "../worker/skills.js";
+const sampleTs = processTimestampConversion("1700000000");
+assert(sampleTs.success === true, "Timestamp conversion failed");
+assert(sampleTs.unixSeconds === 1700000000, "Unix seconds mismatch");
+assert(sampleTs.isoUtc.startsWith("2023-11-14"), "ISO string calculation mismatch");
+
+const invalidTs = processTimestampConversion("not_a_date_at_all");
+assert(invalidTs.success === false, "Invalid date should fail");
+console.log("✓ Timestamp converter tool passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
