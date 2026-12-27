@@ -295,6 +295,7 @@ export const TOOL_CATALOG = [
   { fn: "generateQrCodeUrl", command: "/qr", triggers: ["بارکد", "کیو آر"], group: "tools", title: "ساخت QR Code", emoji: "📱", usage: "<متن یا لینک>", blurb: "QR code image URLs" },
   // Bot-level features (implemented in index.js, catalogued here for awareness)
   { fn: null, command: "/remember", triggers: ["به خاطر بسپار"], group: "tools", title: "حافظهٔ بلندمدت (/memory، /forget)", emoji: "🧠", usage: "<حقیقت>", blurb: "long-term memory: /remember stores a fact, /memory lists, /forget clears" },
+  { fn: null, command: "/learn", triggers: ["یاد بگیر"], group: "tools", title: "یادگیری عمیق از متن/فایل/وب", emoji: "📚", usage: "<متن|فایل|url>", blurb: "self-learning: /learn ingests text; documents with «یاد بگیر» caption, /fetch pages, and learn-by-reply also teach the bot; /knowledge lists, /forgetknowledge clears" },
   { fn: null, command: "/fetch", triggers: ["/fetch"], group: "tools", title: "خواندن صفحهٔ عمومی وب", emoji: "🌍", usage: "<url>", blurb: "fetch a public web page behind an SSRF guard" },
   { fn: null, command: "/quote", triggers: ["سخن روز"], group: "tools", title: "سخن و اندیشهٔ روز", emoji: "💬", usage: "", blurb: "daily quote" },
   { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", emoji: "🟢", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },

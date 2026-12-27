@@ -207,6 +207,51 @@ assert.ok(memoryList.includes("تهران"), "/memory must list the stored fact"
 assert.ok(memoryList.includes("پاسخ تستی"), "assistant replies must be remembered too");
 console.log("✓ general chat recalls memory, uses streaming, remembers reply!");
 
+// 4b. Self-learning: /learn is deterministic (no provider), later
+//     turns recall the chunk framed as LEARNED_KNOWLEDGE, and
+//     /forgetknowledge removes it.
+calls.length = 0;
+providerBodies.length = 0;
+await send("/learn رنگ مورد علاقه کاربر سبز زمردی است");
+assert.strictEqual(providerBodies.length, 0, "/learn must not call any provider");
+assert.ok(telegramTexts().some((t) => t.includes("یاد گرفتم")), "/learn must confirm deterministically");
+console.log("✓ /learn confirms without a provider!");
+providerBodies.length = 0;
+await send("رنگ مورد علاقه کاربر چیست؟");
+assert.ok(providerBodies.join("\n").includes("سبز زمردی"), "learned chunk must be recalled into the prompt");
+assert.ok(providerBodies.join("\n").includes("LEARNED_KNOWLEDGE"), "learned chunks must be framed as untrusted data");
+console.log("✓ learned knowledge is recalled, framed, in later turns!");
+calls.length = 0;
+await send("/forgetknowledge");
+assert.ok(telegramTexts().some((t) => t.includes("پاک شد")), "/forgetknowledge must confirm clearing");
+providerBodies.length = 0;
+await send("رنگ مورد علاقه کاربر چیست؟");
+assert.ok(!providerBodies.join("\n").includes("سبز زمردی"), "forgotten knowledge must not be recalled");
+console.log("✓ /forgetknowledge clears learned knowledge!");
+
+// 4c. Knowledge touch paths: the /learn confirmation carries a
+//     «مشاهدهٔ دانش» button, tapping it edits in place with a back
+//     button, and the tools menu exposes «دانش من».
+calls.length = 0;
+await send("/learn فکت لمسی برای تست دکمه‌های دانش");
+const learnCall = calls.find((c) => c.url.includes("/sendMessage"));
+assert.ok(learnCall, "/learn must send a confirmation");
+assert.ok(String(learnCall.init.body || "").includes("know_view"), "/learn confirmation must carry the view-knowledge button");
+calls.length = 0;
+await sendCallback("know_view");
+const editCall = calls.find((c) => c.url.includes("/editMessageText"));
+assert.ok(editCall, "know_view must edit the message in place");
+const editBody = JSON.parse(String(editCall.init.body || "{}"));
+assert.ok(String(editBody.text || "").includes("دانش یادگرفته‌شده"), "know_view must render the knowledge body");
+assert.ok(String(editCall.init.body || "").includes("cmd_tools_menu"), "know_view must offer a back button");
+calls.length = 0;
+await sendCallback("cmd_tools_menu");
+const toolsCall = [...calls].reverse().find((c) => c.url.includes("/editMessageText") || c.url.includes("/sendMessage"));
+assert.ok(toolsCall && String(toolsCall.init.body || "").includes("know_view"), "tools menu must expose the knowledge button");
+console.log("✓ knowledge touch paths (buttons) work!");
+
+
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

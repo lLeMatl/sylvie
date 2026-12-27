@@ -159,6 +159,36 @@ export async function readBytesCapped(resp, maxBytes) {
   return out;
 }
 
+// Reduce fetched HTML to readable plain text: drop script/style
+// bodies and comments, turn block boundaries into newlines, strip
+// remaining tags, then decode the common HTML entities (after tag
+// stripping, so an encoded "<" can never become markup again).
+export function htmlToText(html, maxChars = 3500) {
+  let text = String(html || "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6]|section|article|header|footer|main)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ");
+  text = text
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
+    })
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&");
+  return text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, Math.max(0, maxChars));
+}
+
 export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000, maxRedirects = 3 } = {}) {
   let url = assertPublicUrl(raw);
   const controller = new AbortController();

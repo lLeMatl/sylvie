@@ -10,7 +10,7 @@
 // Each scope (Telegram chat id) keeps the most recent MAX_PER_SCOPE
 // entries.
 
-import { terms, termCounts, cosineCounts } from "./fastpath.js";
+import { terms, termCounts, cosineCounts, normalize } from "./fastpath.js";
 
 const MAX_PER_SCOPE = 200;
 const MAX_TEXT_CHARS = 2000;
@@ -75,6 +75,10 @@ export function createMemoryStore(env = {}) {
         counts: termCounts(terms(clean)),
       };
       const entries = await load(scope);
+      // Refresh-in-place dedupe: re-stating the same fact updates its
+      // recency instead of storing endless identical copies.
+      const dupIdx = entries.findIndex((e) => e.role === entry.role && e.text === clean);
+      if (dupIdx >= 0) entries.splice(dupIdx, 1);
       entries.push(entry);
       await save(scope, entries.slice(-MAX_PER_SCOPE));
       return entry;
@@ -85,8 +89,18 @@ export function createMemoryStore(env = {}) {
       if (!Object.keys(qCounts).length) return [];
       const entries = await load(scope);
       if (!entries.length) return [];
+      const qNorm = normalize(query);
       return entries
-        .map((e) => ({ ...e, score: cosineCounts(qCounts, e.counts || {}) }))
+        .map((e) => {
+          let score = cosineCounts(qCounts, e.counts || {});
+          // Exact-phrase overlap (after Persian-aware normalization)
+          // is a much stronger signal than shared words alone.
+          const eNorm = normalize(e.text || "");
+          if (score > 0 && eNorm && qNorm && (qNorm.includes(eNorm) || eNorm.includes(qNorm))) {
+            score *= 1.5;
+          }
+          return { ...e, score };
+        })
         .filter((e) => e.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, limit);

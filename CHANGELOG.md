@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-27
+
+### Added
+- Self-learning knowledge engine (`worker/sylvie/knowledge.js`): every
+  chat can teach Sylvie from text, files, and the web; material is
+  chunked (~900 chars with overlap), hashed (SHA-256) for dedupe,
+  secret-redacted, and recalled in later turns by BM25 + TF-IDF cosine
+  scoring over Persian-aware terms — no embedding model or extra
+  binding required. Chunks carry source/title/hash provenance and are
+  framed as untrusted data before reaching a model.
+- `/learn <text|url>` learns deterministically (no provider call,
+  confirmation counted); documents with a «یاد بگیر» caption, pages
+  fetched via `/fetch`, and learn-by-reply («یاد بگیر» on any message,
+  including on Sylvie's own replies) also teach the bot.
+- `/knowledge` (optionally `/knowledge <query>` to search) lists
+  learned chunks per source; `/forgetknowledge` clears them without
+  touching `/remember` facts. A «📚 مشاهدهٔ دانش» button on learn
+  confirmations and a «📚 دانش من» row in the tools menu give a touch
+  path; `/status` shows the learned-chunk count.
+
+### Changed
+- Long-term memory (`/remember`) now dedupes identical facts in place
+  (refresh instead of appending) and recall boosts exact-phrase hits.
+- `/fetch` renders cleaned readable text (script/style stripped,
+  navigation noise removed) and ingests the page as knowledge.
+- Document pipeline reads once up to the 256 KB learning cap and
+  slices the prompt head — the tail is learnable without ending up
+  in the prompt unless asked.
+
+### Notes
+- Knowledge lives in KV (`sylvie:knowledge:<chat>`) when `SYLVIE_KV`
+  is bound, otherwise in a bounded in-isolate map; the mode is stated
+  honestly in `/knowledge` and `/status`. Caps: 300 chunks/chat,
+  60k chars/ingest input.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added

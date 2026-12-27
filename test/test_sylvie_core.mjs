@@ -2,6 +2,7 @@ import assert from "assert";
 import { normalize, terms, cosine, cosineCounts, termCounts } from "../worker/sylvie/fastpath.js";
 import { assertPublicUrl, fetchPublicText, readTextCapped, readBytesCapped } from "../worker/sylvie/netguard.js";
 import { createMemoryStore } from "../worker/sylvie/memory.js";
+import { createKnowledgeStore, chunkText, redactSecrets } from "../worker/sylvie/knowledge.js";
 import { buildProviders, getOrderedProviders, providerRegistry, recordStats, classifyProviderFailure, isCircuitOpen, getCircuitStatus } from "../worker/sylvie/router.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "../worker/sylvie/godmode.js";
 
@@ -245,6 +246,62 @@ console.log("✓ circuit breaker trips, skips, and resets on success!");
   await kvStore.clearSkill("pref-kv");
   assert.strictEqual(backing.size, 0, "clearSkill must remove the KV entry");
   console.log("✓ skill preference persists (KV-backed)!");
+}
+
+// --- Self-learning knowledge store (Cycle 10): chunking, redaction,
+// dedupe, Persian tail recall, KV persistence, scope isolation.
+{
+  const chunks = chunkText("بخش یک. ".repeat(80) + "\n\n" + "بخش دو. ".repeat(80));
+  assert.ok(chunks.length >= 2, "long text must split into multiple chunks");
+  assert.ok(chunks.every((c) => c.length <= 1100), "chunks stay near the size cap");
+  assert.strictEqual(chunkText("متن کوتاه").length, 1, "short text is one chunk");
+  console.log("✓ knowledge chunking splits long text with overlap!");
+}
+{
+  const fakeToken = "ghp_" + "x".repeat(36);
+  const redacted = redactSecrets(`token ${fakeToken} و api_key=supersecretvalue123`);
+  assert.ok(!redacted.includes("ghp_"), "GitHub tokens must be redacted before storage"); // fixture built at runtime
+  assert.ok(!redacted.includes("supersecretvalue123"), "named secrets must be redacted");
+  assert.ok(redacted.includes("[REDACTED]"));
+  console.log("✓ knowledge redacts secret-shaped strings!");
+}
+{
+  const store = createKnowledgeStore({});
+  const doc = "اطلاعات عمومی سند. ".repeat(300) + "نشانهٔ پنهان سند KALAMARK777 است.";
+  const first = await store.ingest("know-a", { text: doc, source: "document", title: "سند آزمون" });
+  assert.ok(first.added >= 2, "long document must produce multiple learned chunks");
+  const dup = await store.ingest("know-a", { text: doc, source: "document", title: "سند آزمون" });
+  assert.strictEqual(dup.added, 0, "re-ingesting identical text must dedupe by hash");
+  assert.strictEqual(dup.duplicates, first.chunks, "duplicates are counted");
+  const hits = await store.recall("know-a", "نشانهٔ پنهان سند چیست؟ KALAMARK777");
+  assert.ok(hits.length >= 1 && hits[0].text.includes("KALAMARK777"), "tail content must be recallable later");
+  const otherScope = await store.recall("know-b", "نشانهٔ پنهان سند چیست؟ KALAMARK777");
+  assert.strictEqual(otherScope.length, 0, "knowledge must never leak across chat scopes");
+  const stats = await store.stats("know-a");
+  assert.strictEqual(stats.persistent, false, "without KV the store reports local mode");
+  assert.ok(stats.chunks >= 2);
+  const list = await store.list("know-a", 5);
+  assert.ok(list.length >= 1 && list[0].source === "document", "provenance is listed");
+  await store.clear("know-a");
+  assert.strictEqual((await store.recall("know-a", "KALAMARK777")).length, 0, "clear removes the corpus");
+  console.log("✓ knowledge ingest/recall/dedupe/isolation/clear!");
+}
+{
+  const backing = new Map();
+  const fakeKv = {
+    get: async (k) => backing.get(k) ?? null,
+    put: async (k, v) => { backing.set(k, v); },
+    delete: async (k) => { backing.delete(k); },
+  };
+  const kvStore = createKnowledgeStore({ SYLVIE_KV: fakeKv });
+  await kvStore.ingest("know-kv", { text: "دانش ماندگار سامانه در تهران است.", source: "text" });
+  const raw = backing.get("sylvie:knowledge:know-kv");
+  assert.ok(raw, "KV-backed store must persist the corpus");
+  assert.ok(JSON.parse(raw).chunks.length >= 1, "persisted corpus keeps its chunks");
+  assert.strictEqual((await kvStore.stats("know-kv")).persistent, true);
+  await kvStore.clear("know-kv");
+  assert.strictEqual(backing.has("sylvie:knowledge:know-kv"), false, "clear deletes the KV entry");
+  console.log("✓ knowledge persists to KV when bound!");
 }
 
 console.log("🎉 ALL SYLVIE CORE (MERGED WORKER) TESTS COMPLETED AND FULLY VERIFIED!");
