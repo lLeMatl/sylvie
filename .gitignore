@@ -1,8 +1,0 @@
-.env
-data/
-__pycache__/
-*.pyc
-*.enc
-*.key
-.wrangler/
-node_modules/
