@@ -1,0 +1,4 @@
+# The vendored upstream tree is not our code: keep it out of the language
+# breakdown, but keep its diffs visible, because a diff against upstream is the
+# record of what we changed.
+source/zeroclaw/** linguist-vendored=true

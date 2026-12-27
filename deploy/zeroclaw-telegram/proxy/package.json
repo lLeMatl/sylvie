@@ -1,0 +1,11 @@
+{
+  "name": "zeroclaw-tg-proxy",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that relays the Telegram Bot API to a ZeroClaw agent in a filtered network",
+  "scripts": {
+    "test": "node test/worker.test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  }
+}

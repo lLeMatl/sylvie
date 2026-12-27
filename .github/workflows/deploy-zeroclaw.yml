@@ -1,0 +1,1028 @@
+name: Deploy ZeroClaw
+
+# Brings up ZeroClaw on the VPS and the Cloudflare Worker that relays the
+# Telegram Bot API to it. Everything runs against repository secrets, so no
+# credential value ever has to be readable by a human or an agent:
+#
+#   CLOUDFLARE_API_TOKEN     Worker deploy (Workers Scripts: Edit)
+#   CLOUDFLARE_ACCOUNT_ID    account identifier
+#   TELEGRAM_BOT_TOKEN       @BotFather token
+#   VPS_HOST / VPS_USER      SSH target
+#   VPS_SSH_KEY              private key
+#   VPS_KNOWN_HOSTS          pinned host keys
+#   OPENROUTER_API_KEY       optional, model provider
+#
+# Optional repository *variable*: ZC_TG_PROXY_URL (proxy URL override).
+#
+# Optional inputs (workflow_dispatch): image_repo / image_tag roll out an
+# image built from source/zeroclaw by the "Build ZeroClaw image" workflow
+# instead of the published upstream one. Leaving them empty always goes
+# back to upstream.
+
+on:
+  # Pushing a change to this file is the deploy button for branches (a
+  # workflow_dispatch entry only becomes clickable once the workflow is on the
+  # default branch, which is empty here). Bump it to redeploy.
+  push:
+    paths:
+      - deploy/zeroclaw-telegram/.deploy-trigger
+  workflow_dispatch:
+    inputs:
+      deploy_proxy:
+        description: "Deploy or refresh the Cloudflare Worker proxy"
+        type: boolean
+        default: true
+      deploy_agent:
+        description: "Deploy or refresh ZeroClaw on the VPS"
+        type: boolean
+        default: true
+      telegram_enabled:
+        description: "Enable the Telegram channel (requires TELEGRAM_BOT_TOKEN)"
+        type: boolean
+        default: false
+      custom_domain:
+        description: "Optional custom domain bound to the Worker (use when *.workers.dev is filtered)"
+        type: string
+        default: ""
+      proxy_url:
+        description: "Optional proxy URL override for this run"
+        type: string
+        default: ""
+      image_repo:
+        description: "Optional image repository, e.g. ghcr.io/<owner>/sylvie-zeroclaw (empty = upstream image)"
+        type: string
+        default: ""
+      image_tag:
+        description: "Optional image tag, e.g. sha-<commit> (empty = v0.9.1)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  # Pulling a custom image from GHCR on the host uses the run's own token.
+  packages: read
+
+concurrency:
+  group: deploy-zeroclaw
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------- proxy
+  proxy:
+    name: Cloudflare Worker proxy
+    if: ${{ github.event_name == 'push' || inputs.deploy_proxy }}
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.resolve.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check required secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Repository secret $name is empty; add it under Settings > Secrets and variables > Actions."
+              failed=1
+            fi
+          done
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
+            # Deploying anyway is useful: the proxy, the host and the container
+            # can all be proven before the bot exists. The gate simply stays
+            # shut (healthz reports bot_api_configured=false).
+            echo "::warning::TELEGRAM_BOT_TOKEN is empty: the proxy will reject every Bot API call until it is added and this workflow re-run."
+          fi
+          exit "$failed"
+
+      - name: Bind KV storage for key intake
+        id: kv
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: deploy/zeroclaw-telegram/proxy
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+
+          ns_id=$(curl -fsS -H "$auth" "$api?per_page=100" \
+            | jq -r '.result[]? | select(.title == "zc-intake") | .id' | head -1)
+          if [ -z "$ns_id" ] || [ "$ns_id" = "null" ]; then
+            ns_id=$(curl -fsS -X POST -H "$auth" -H 'content-type: application/json' \
+              --data '{"title":"zc-intake"}' "$api" | jq -r '.result.id')
+            echo "Created KV namespace zc-intake."
+          else
+            echo "Reusing KV namespace zc-intake."
+          fi
+          if [ -z "$ns_id" ] || [ "$ns_id" = "null" ]; then
+            echo "::error::Could not create or find the zc-intake KV namespace; the token needs Workers KV Storage: Edit."
+            exit 1
+          fi
+          printf 'id=%s\n' "$ns_id" >> "$GITHUB_OUTPUT"
+
+          # A binding only exists in the deployed script, and a key written after
+          # a table header would belong to that table, so the block goes right
+          # before the first [section].
+          awk -v id="$ns_id" '
+            !injected && /^\[/ {
+              print "[[kv_namespaces]]";
+              print "binding = \"STORAGE\"";
+              print "id = \"" id "\"";
+              print "";
+              injected = 1
+            }
+            { print }
+          ' wrangler.toml > wrangler.toml.new
+          mv wrangler.toml.new wrangler.toml
+          grep -A2 'kv_namespaces' wrangler.toml
+
+      - name: Deploy Worker
+        working-directory: deploy/zeroclaw-telegram/proxy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CUSTOM_DOMAIN" ]; then
+            # Prepended, not appended: a key written after [observability] would
+            # belong to that table instead of the top level.
+            { printf 'routes = [{ pattern = "%s", custom_domain = true }]\n\n' "$CUSTOM_DOMAIN"; cat wrangler.toml; } > wrangler.toml.new
+            mv wrangler.toml.new wrangler.toml
+          fi
+          npx --yes wrangler@4 deploy
+          if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
+            # Uploaded after the script so the gate is armed the moment it is.
+            printf '%s' "$TELEGRAM_BOT_TOKEN" | npx --yes wrangler@4 secret put TELEGRAM_BOT_TOKEN
+          else
+            echo "::warning::Skipping the TELEGRAM_BOT_TOKEN secret: no token supplied, the Worker stays closed."
+          fi
+
+      - name: Resolve proxy URL
+        id: resolve
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
+          INPUT_PROXY_URL: ${{ inputs.proxy_url }}
+          VAR_PROXY_URL: ${{ vars.ZC_TG_PROXY_URL }}
+        run: |
+          set -euo pipefail
+          url=""
+          if [ -n "$INPUT_PROXY_URL" ]; then
+            url="$INPUT_PROXY_URL"
+          elif [ -n "$CUSTOM_DOMAIN" ]; then
+            url="https://$CUSTOM_DOMAIN"
+          elif [ -n "$VAR_PROXY_URL" ]; then
+            url="$VAR_PROXY_URL"
+          else
+            subdomain=$(curl -fsS \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+              | jq -r '.result.subdomain // empty')
+            if [ -n "$subdomain" ]; then
+              url="https://zeroclaw-tg-proxy.$subdomain.workers.dev"
+            fi
+          fi
+          if [ -z "$url" ]; then
+            echo "::error::Could not work out the Worker URL. Register a workers.dev subdomain in the Cloudflare dashboard, or re-run with a custom_domain / proxy_url input."
+            exit 1
+          fi
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+          echo "Worker proxy URL: $url"
+          # Annotations stay readable through the API even when the job log
+          # bundle is not, so the URL is surfaced here as well.
+          echo "::notice title=Worker proxy URL::$url"
+
+      - name: Set up the key intake URL
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROXY_URL: ${{ steps.resolve.outputs.url }}
+          NS_ID: ${{ steps.kv.outputs.id }}
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces/$NS_ID/values"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+
+          code=$(curl -fsS -H "$auth" "$api/INTAKE_CODE" 2>/dev/null || true)
+          if [ -z "$code" ]; then
+            code=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 28)
+            curl -fsS -X PUT -H "$auth" -H 'content-type: text/plain' \
+              --data-binary "$code" "$api/INTAKE_CODE" > /dev/null
+            echo "Created the intake code."
+          else
+            echo "Reusing the existing intake code."
+          fi
+
+          # The code gates a one-shot write of a value this workflow reads and
+          # deletes, so publishing it in an annotation is the point.
+          echo "::notice title=Key intake URL::$PROXY_URL/intake?code=$code"
+
+  # ---------------------------------------------------------------- agent
+  agent:
+    name: ZeroClaw on the VPS
+    needs: [proxy]
+    # Runs even when the proxy job was skipped, but never after a cancellation.
+    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.deploy_agent) }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Repository secret $name is empty; add it under Settings > Secrets and variables > Actions."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Resolve settings
+        id: settings
+        env:
+          INPUT_PROXY_URL: ${{ inputs.proxy_url }}
+          VAR_PROXY_URL: ${{ vars.ZC_TG_PROXY_URL }}
+          PROXY_JOB_URL: ${{ needs.proxy.outputs.url }}
+          INPUT_TELEGRAM_ENABLED: ${{ github.event_name == 'push' && 'true' || inputs.telegram_enabled }}
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          url="$INPUT_PROXY_URL"
+          [ -n "$url" ] || url="$VAR_PROXY_URL"
+          [ -n "$url" ] || url="$PROXY_JOB_URL"
+          if [ -z "$url" ]; then
+            echo "::error::No proxy URL available. Run with deploy_proxy enabled, pass proxy_url, or set the ZC_TG_PROXY_URL repository variable."
+            exit 1
+          fi
+
+          enabled="false"
+          if [ "$INPUT_TELEGRAM_ENABLED" = "true" ] && [ -n "$BOT_TOKEN" ]; then
+            enabled="true"
+          elif [ "$INPUT_TELEGRAM_ENABLED" = "true" ]; then
+            echo "::warning::telegram_enabled was requested but TELEGRAM_BOT_TOKEN is empty; deploying with the channel disabled."
+          fi
+
+          printf 'proxy_url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+          printf 'telegram_enabled=%s\n' "$enabled" >> "$GITHUB_OUTPUT"
+          echo "Proxy URL:  $url"
+          echo "Telegram:   $enabled"
+
+      - name: Verify the Worker answers from the runner
+        env:
+          PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+        run: |
+          set -euo pipefail
+          # Proves the Worker is deployed and its token gate is armed. It does
+          # NOT prove the Iranian host can reach it - check that from the VPS
+          # (`curl -fsS <proxy>/healthz`), and bind a custom domain if
+          # *.workers.dev is filtered.
+          body=$(curl -fsS --max-time 20 "$PROXY_URL/healthz")
+          echo "$body"
+          echo "$body" | jq -e '.ok == true' >/dev/null
+          # Whether the token gate is armed is the one thing worth reading
+          # off a run without its log bundle.
+          echo "::notice title=Worker healthz::$body"
+          if [ "$(echo "$body" | jq -r '.bot_api_configured')" != "true" ]; then
+            echo "::warning::The Worker has no TELEGRAM_BOT_TOKEN yet, so it rejects every Bot API call."
+          fi
+
+      - name: Prepare SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          # ssh-keygen -y refuses a key file that others can read, so every
+          # candidate has to be created private or the probe lies.
+          umask 077
+          install -m 700 -d "$HOME/.ssh"
+          key="$HOME/.ssh/id_zeroclaw"
+
+          # Secrets arrive in several shapes: real newlines, literal \n from a
+          # chat paste, CRLF from Windows, or a base64 blob. Try them in order
+          # and accept the first candidate ssh-keygen can read with an empty
+          # passphrase (a passphrase-protected key cannot be used unattended).
+          printf '%s\n' "$VPS_SSH_KEY"                    > "$RUNNER_TEMP/key.raw"
+          tr -d '\r' < "$RUNNER_TEMP/key.raw"               > "$RUNNER_TEMP/key.nocr"
+          sed 's/\\n/\n/g' "$RUNNER_TEMP/key.raw"         > "$RUNNER_TEMP/key.expand"
+          tr -d '\r' < "$RUNNER_TEMP/key.expand"            > "$RUNNER_TEMP/key.expand.nocr"
+          base64 -d < "$RUNNER_TEMP/key.nocr" 2>/dev/null    > "$RUNNER_TEMP/key.b64"    || true
+          base64 -d < "$RUNNER_TEMP/key.expand" 2>/dev/null  > "$RUNNER_TEMP/key.b64.nocr" || true
+
+          describe() {
+            local f=$1
+            local first
+            first=$(head -1 "$f" 2>/dev/null | tr -d '\r')
+            case "$first" in
+              -----BEGIN*) echo "header='$first'" ;;
+              PuTTY-User-Key-File*|putty-key:*) echo "header='$first' (PuTTY format, not usable here)" ;;
+              ssh-*|ecdsa-*) echo "header='ssh public key, not a private key'" ;;
+              "") echo "empty" ;;
+              *) echo "no PEM header; first line starts with '${first:0:12}...'" ;;
+            esac
+            echo "bytes=$(wc -c < "$f" | tr -d ' ') lines=$(wc -l < "$f" | tr -d ' ') literal_backslash_n=$(grep -c '\\n' "$f" || true) carriage_returns=$(grep -c $'\r' "$f" || true)"
+          }
+
+          chosen=""
+          for candidate in raw nocr expand expand.nocr b64 b64.nocr; do
+            chmod 600 "$RUNNER_TEMP/key.$candidate" 2>/dev/null || true
+            if ssh-keygen -y -P '' -f "$RUNNER_TEMP/key.$candidate" >/dev/null 2>&1; then
+              chosen="$candidate"
+              cp "$RUNNER_TEMP/key.$candidate" "$key"
+              break
+            fi
+          done
+
+          if [ -z "$chosen" ]; then
+            detail=$(describe "$RUNNER_TEMP/key.raw")
+            echo "::error::VPS_SSH_KEY is not a usable private key. $detail"
+            echo "::error::Expected an unencrypted OpenSSH or PEM private key (-----BEGIN OPENSSH PRIVATE KEY----- ... -----END -----). A passphrase-protected key cannot be used from a runner."
+            for candidate in expand b64 b64.nocr; do
+              echo "candidate $candidate: $(describe "$RUNNER_TEMP/key.$candidate")"
+            done
+            exit 1
+          fi
+
+          chmod 600 "$key"
+          echo "Parsed a $(ssh-keygen -y -f "$key" | cut -d' ' -f1) private key from the '$chosen' variant."
+          fingerprint=$(ssh-keygen -lf "$key" | cut -d' ' -f2)
+          echo "Local key fingerprint: $fingerprint"
+          # The public half is not a secret, and having it in an annotation is
+          # what lets an operator paste the exact line this deployment uses
+          # into ~/.ssh/authorized_keys.
+          pubkey=$(ssh-keygen -y -f "$key")
+          echo "::notice title=Public half of VPS_SSH_KEY ($fingerprint)::$pubkey zeroclaw-deploy"
+
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          echo "known_hosts entries: $(grep -c . "$HOME/.ssh/known_hosts" || true)"
+
+          printf 'StrictHostKeyChecking=yes\nUserKnownHostsFile=%s/.ssh/known_hosts\nIdentitiesOnly=yes\n' "$HOME" > "$HOME/.ssh/config"
+
+      - name: Read a key left on the intake page
+        id: intake
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REPO_KEY: ${{ secrets.AI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${REPO_KEY:-}" ]; then
+            echo "AI_API_KEY secret is set; ignoring the intake page."
+            printf 'present=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          ns_id=$(curl -fsS -H "$auth" "$api?per_page=100" \
+            | jq -r '.result[]? | select(.title == "zc-intake") | .id' | head -1 || true)
+          if [ -z "$ns_id" ] || [ "$ns_id" = "null" ]; then
+            echo "::notice::No intake namespace yet; nothing to read."
+            printf 'present=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          key=$(curl -fsS -H "$auth" "$api/$ns_id/values/AI_API_KEY" 2>/dev/null || true)
+          if [ -n "$key" ]; then
+            umask 077
+            printf '%s' "$key" > "$RUNNER_TEMP/intake.key"
+            echo "::notice::Found a model API key on the intake page; installing it."
+            printf 'present=true\nns_id=%s\n' "$ns_id" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Nothing on the intake page."
+            printf 'present=false\nns_id=%s\n' "$ns_id" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write .env for the host
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          AI_AUTH_SCHEME: ${{ secrets.AI_AUTH_SCHEME }}
+          TG_PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+          TELEGRAM_ENABLED: ${{ steps.settings.outputs.telegram_enabled }}
+          INPUT_IMAGE_REPO: ${{ inputs.image_repo }}
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "${AI_API_KEY:-}" ]; then
+            echo "::warning::AI_API_KEY is empty: ZeroClaw starts, but the agent has no model to answer with. Add it under Settings > Secrets and variables > Actions."
+          fi
+          case "${AI_AUTH_SCHEME:-bearer}" in
+            bearer|"") ;;
+            *) echo "::warning::AI_AUTH_SCHEME is '${AI_AUTH_SCHEME}'; ZeroClaw sends bearer tokens, so a different scheme needs extra_headers in config.toml." ;;
+          esac
+          if [ -z "${AI_API_KEY:-}" ] && [ -s "$RUNNER_TEMP/intake.key" ]; then
+            AI_API_KEY=$(cat "$RUNNER_TEMP/intake.key")
+          fi
+          # Empty inputs keep the deployment on the published upstream image;
+          # a custom one is what "Build ZeroClaw image" publishes.
+          image_repo="${INPUT_IMAGE_REPO:-ghcr.io/zeroclaw-labs/zeroclaw}"
+          image_tag="${INPUT_IMAGE_TAG:-v0.9.1}"
+          case "$image_repo" in
+            *[A-Z]*) image_repo=$(echo "$image_repo" | tr '[:upper:]' '[:lower:]') ;;
+          esac
+          echo "::notice title=Container image::${image_repo}:${image_tag}"
+          cat > "$RUNNER_TEMP/zeroclaw.env" <<EOF
+          TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+          TELEGRAM_ENABLED=${TELEGRAM_ENABLED}
+          TG_PROXY_URL=${TG_PROXY_URL}
+          ZC_PROVIDER_API_KEY=${AI_API_KEY}
+          ZC_PROVIDER_BASE_URL=${AI_BASE_URL}
+          ZC_PROVIDER_MODEL=${AI_MODEL}
+          ZEROCLAW_IMAGE_REPO=${image_repo}
+          ZEROCLAW_IMAGE_TAG=${image_tag}
+          EOF
+
+      - name: Probe SSH
+        id: probe
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          # GitHub runs `run:` under `bash -e`; errexit has to be lifted for the
+          # step to read ssh's exit status instead of dying on it.
+          set +e
+          set -o pipefail
+
+          port_args=()
+          host="$VPS_HOST"
+          port="22"
+          # `host:port` is split; a bare IPv6 literal (two or more colons and no
+          # brackets) is left alone.
+          if [[ "$VPS_HOST" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
+            host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
+          elif [[ "$VPS_HOST" == *:*:* ]]; then
+            :
+          elif [[ "$VPS_HOST" =~ ^([^:]+):([0-9]+)$ ]]; then
+            host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
+          fi
+          if [ "$port" != "22" ]; then port_args=(-p "$port"); fi
+
+          target="$VPS_USER@$host"
+          printf 'host=%s\nport=%s\n' "$host" "$port" >> "$GITHUB_OUTPUT"
+
+          lookup_host="$host"
+          if [ "$port" != "22" ]; then lookup_host="[$host]:$port"; fi
+          if ssh-keygen -F "$lookup_host" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then
+            echo "Pinned host key found for $lookup_host."
+          else
+            echo "No pinned host key for $lookup_host in VPS_KNOWN_HOSTS."
+          fi
+
+          ssh_connect() {
+            ssh "${port_args[@]}" -i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=25 -o BatchMode=yes \
+              -o PreferredAuthentications=publickey -o NumberOfPasswordPrompts=0 \
+              "$target" 'echo SSH_OK; id -un; uname -sr'
+          }
+
+          # Hosts behind filtering can drop individual connections; a single
+          # refusal is not evidence about the key.
+          ssh_connect_retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              ssh_connect > "$RUNNER_TEMP/probe.txt" 2>&1 && return 0
+              grep -qi 'REMOTE HOST IDENTIFICATION HAS CHANGED' "$RUNNER_TEMP/probe.txt" && return 255
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 5))
+            done
+            return 255
+          }
+
+          ssh_connect_retry
+          status=$?
+          cat "$RUNNER_TEMP/probe.txt"
+
+          if [ "$status" -ne 0 ] && grep -qi 'REMOTE HOST IDENTIFICATION HAS CHANGED' "$RUNNER_TEMP/probe.txt"; then
+            # A pinned key that no longer matches is a man-in-the-middle signal,
+            # not a configuration slip. Never paper over it.
+            echo "::error::The host offered a different key than VPS_KNOWN_HOSTS pins. Refusing to connect; verify the server out of band before touching the secret."
+            exit 1
+          fi
+
+          if [ "$status" -ne 0 ] && grep -qi 'host key is known for\|Host key verification failed' "$RUNNER_TEMP/probe.txt"; then
+            if [ "${ALLOW_KEYSCAN:-true}" != "true" ]; then
+              echo "::error::No pinned host key and ZC_ALLOW_KEYSCAN is off. Add the host key to VPS_KNOWN_HOSTS."
+              exit 1
+            fi
+            echo "::warning::VPS_KNOWN_HOSTS has no usable entry for $lookup_host - trusting the key this run scans and reporting its fingerprint. Pin it by putting the line below into the VPS_KNOWN_HOSTS secret."
+            keyscan_port=()
+            [ "$port" = "22" ] || keyscan_port=(-p "$port")
+            ssh-keyscan "${keyscan_port[@]}" -T 20 "$host" > "$RUNNER_TEMP/scanned.txt" 2>/dev/null
+            if [ ! -s "$RUNNER_TEMP/scanned.txt" ]; then
+              echo "::error::ssh-keyscan could not read a host key from $host:$port (port closed or tarpitted)."
+              exit 1
+            fi
+            ssh-keygen -lf "$RUNNER_TEMP/scanned.txt" | sed 's/^/scanned fingerprint: /'
+            echo "::warning::Scanned host key (public, safe to store): $(tr '\n' '|' < "$RUNNER_TEMP/scanned.txt")"
+            cat "$RUNNER_TEMP/scanned.txt" >> "$HOME/.ssh/known_hosts"
+
+            ssh_connect_retry
+            status=$?
+            cat "$RUNNER_TEMP/probe.txt"
+          fi
+
+          if [ "$status" -ne 0 ]; then
+            reason=$(tr -d '\r' < "$RUNNER_TEMP/probe.txt" | tr '\n' ' ' | cut -c1-400)
+            echo "::error::SSH to $target failed (exit $status): $reason"
+
+            # Which key was offered, and what the server would accept. Verbose
+            # output carries fingerprints, never key material.
+            ssh "${port_args[@]}" -i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=25 -o BatchMode=yes \
+              -o PreferredAuthentications=publickey -o NumberOfPasswordPrompts=0 -v \
+              "$target" true > "$RUNNER_TEMP/verbose.txt" 2>&1 || true
+            trace=$(grep -iE 'Offering public key|Server accepts key|Authentications that can continue|Authenticated to|Permission denied' \
+              "$RUNNER_TEMP/verbose.txt" | tr -d '\r' | tr '\n' '|' | cut -c1-500)
+            echo "::error::Auth trace: ${trace:-no auth lines captured}"
+            echo "::error::Local key fingerprint: $(ssh-keygen -lf "$HOME/.ssh/id_zeroclaw" | cut -d' ' -f2)"
+            echo "::error::The host refused this key. Add its public half to ~/.ssh/authorized_keys for $VPS_USER, or replace VPS_SSH_KEY with a key the host accepts (unencrypted, no passphrase)."
+            exit 1
+          fi
+
+      - name: Host facts
+        id: facts
+        env:
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          PREFERRED_DIR: ${{ vars.ZC_REMOTE_DIR }}
+        run: |
+          set -euo pipefail
+          ssh_port=()
+          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
+
+          # Everything the install has to adapt to, in one round trip. The
+          # result decides the remote directory and whether privileges exist.
+          report=$(ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" 'bash -s' <<'REMOTE'
+          set +e
+          as_root=$([ "$(id -u)" -eq 0 ] && echo yes || echo no)
+          if [ "$as_root" = yes ]; then
+            sudo_mode=root
+          elif sudo -n true 2>/dev/null; then
+            sudo_mode=passwordless
+          else
+            sudo_mode=none
+          fi
+          echo "user=$(id -un)"
+          echo "uid=$(id -u)"
+          echo "gid=$(id -g)"
+          echo "home=$HOME"
+          echo "sudo_mode=$sudo_mode"
+          echo "docker=$([ -x "$(command -v docker 2>/dev/null)" ] && echo yes || echo no)"
+          echo "docker_usable=$([ "$sudo_mode" != none ] || docker info >/dev/null 2>&1; echo $?)"
+          echo "docker_server=$(docker info --format '{{.ServerVersion}}' 2>/dev/null || echo unreachable)"
+          echo "compose=$(docker compose version --short 2>/dev/null || echo missing)"
+          echo "podman=$([ -x "$(command -v podman 2>/dev/null)" ] && echo yes || echo no)"
+          echo "os=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}")"
+          echo "disk=$(df -h "$HOME" | awk 'NR==2{print $4}')"
+          REMOTE
+          )
+          echo "$report"
+          line=$(echo "$report" | tr -d '\r' | tr '\n' ' ')
+          echo "::notice title=Host facts::$line"
+
+          sudo_mode=$(echo "$report" | sed -n 's/^sudo_mode=//p')
+          home=$(echo "$report" | sed -n 's/^home=//p')
+          gid=$(echo "$report" | sed -n 's/^gid=//p')
+
+          if [ -n "$PREFERRED_DIR" ]; then
+            remote_dir="$PREFERRED_DIR"
+          elif [ "$sudo_mode" != "none" ]; then
+            remote_dir="/opt/zeroclaw"
+          else
+            # No privileges: a home-relative root, with the group bit standing
+            # in for the chown we cannot do.
+            remote_dir="$home/zeroclaw"
+          fi
+
+          printf 'remote_dir=%s\n' "$remote_dir" >> "$GITHUB_OUTPUT"
+          printf 'sudo_mode=%s\n' "$sudo_mode" >> "$GITHUB_OUTPUT"
+          printf 'data_gid=%s\n' "$gid" >> "$GITHUB_OUTPUT"
+          echo "Remote directory: $remote_dir (sudo: $sudo_mode, data gid: $gid)"
+
+      - name: Upload deployment files
+        env:
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          GHCR_TOKEN: ${{ inputs.image_repo != '' && github.token || '' }}
+        run: |
+          set -uo pipefail
+          port_args=()
+          [ "$PORTS" = "22" ] || port_args=(-P "$PORTS")
+          ssh_port=()
+          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
+
+          fail() {
+            echo "::error::$1"
+            [ -s "$RUNNER_TEMP/ssh-err.txt" ] && echo "::error::$(tr -d '\r' < "$RUNNER_TEMP/ssh-err.txt" | tr '\n' ' ' | cut -c1-400)"
+            exit 1
+          }
+
+          ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" \
+            'rm -rf ~/zeroclaw-upload && mkdir -p ~/zeroclaw-upload && chmod 700 ~/zeroclaw-upload' 2> "$RUNNER_TEMP/ssh-err.txt" \
+            || fail "Could not prepare ~/zeroclaw-upload on the host"
+
+          uploads=(
+            deploy/zeroclaw-telegram/docker-compose.yml
+            deploy/zeroclaw-telegram/config.toml
+            "$RUNNER_TEMP/zeroclaw.env"
+          )
+          # A private GHCR package needs credentials on the host; the run token
+          # is short-lived and is removed again right after the pull.
+          if [ -n "${GHCR_TOKEN:-}" ]; then
+            umask 077
+            printf '%s' "$GHCR_TOKEN" > "$RUNNER_TEMP/ghcr.token"
+            uploads+=("$RUNNER_TEMP/ghcr.token")
+            echo "::notice::Handing the host a short-lived GHCR token for the image pull."
+          fi
+
+          scp -q "${port_args[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes \
+            "${uploads[@]}" \
+            "$target:~/zeroclaw-upload/" 2> "$RUNNER_TEMP/ssh-err.txt" \
+            || fail "Could not upload the deployment files"
+
+      - name: Install on the host
+        env:
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          REMOTE_DIR: ${{ steps.facts.outputs.remote_dir }}
+          DATA_GID: ${{ steps.facts.outputs.data_gid }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -uo pipefail
+          ssh_port=()
+          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
+
+          # The remote script prints its own diagnostics and uses distinct exit
+          # codes; whatever it writes to stderr becomes an annotation, because
+          # workflow logs are not always readable.
+          set +e
+          ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" \
+            "REMOTE_DIR='$REMOTE_DIR' DATA_GID='$DATA_GID' GHCR_USER='$GHCR_USER' bash -s" > "$RUNNER_TEMP/install.log" 2> "$RUNNER_TEMP/install.err" <<'REMOTE'
+          set -uo pipefail
+
+          if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+            echo "docker: $(docker --version)"
+            echo "compose: $(docker compose version --short 2>/dev/null || echo unknown)"
+          else
+            echo "ERROR: docker with the compose plugin is required on this host." >&2
+            exit 4
+          fi
+
+          if [ "$(id -u)" -eq 0 ]; then
+            SUDO=""
+          elif sudo -n true 2>/dev/null; then
+            SUDO="sudo"
+          else
+            SUDO=""
+          fi
+          if [ -n "$SUDO" ] && ! $SUDO docker info >/dev/null 2>&1; then
+            echo "ERROR: docker needs sudo and sudo needs a password here." >&2
+            exit 11
+          fi
+          if [ -z "$SUDO" ] && [ "$(id -u)" -ne 0 ] && ! docker info >/dev/null 2>&1; then
+            echo "ERROR: this user cannot talk to the docker daemon (add it to the docker group) and has no passwordless sudo." >&2
+            exit 5
+          fi
+
+          echo "installing into $REMOTE_DIR (sudo=${SUDO:-none})"
+          mkdir -p "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace" 2>/dev/null \
+            || $SUDO mkdir -p "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace" || exit 6
+
+          install_file() {  # mode source dest
+            if install -m "$1" "$2" "$3" 2>/dev/null; then return 0; fi
+            $SUDO install -m "$1" "$2" "$3"
+          }
+          # A run without a key must not wipe one that already works: once the
+          # intake page or a secret has installed it, the host is the source.
+          existing_key=$(sed -n 's/^ZC_PROVIDER_API_KEY=//p' "$REMOTE_DIR/.env" 2>/dev/null | head -1)
+          new_key=$(sed -n 's/^ZC_PROVIDER_API_KEY=//p' ~/zeroclaw-upload/zeroclaw.env 2>/dev/null | head -1)
+          if [ -z "$new_key" ] && [ -n "$existing_key" ]; then
+            awk -v k="$existing_key" '/^ZC_PROVIDER_API_KEY=/{ print "ZC_PROVIDER_API_KEY=" k; next } { print }' \
+              ~/zeroclaw-upload/zeroclaw.env > ~/zeroclaw-upload/zeroclaw.env.new \
+              && mv ~/zeroclaw-upload/zeroclaw.env.new ~/zeroclaw-upload/zeroclaw.env
+            echo "kept the provider key already installed on the host"
+          fi
+          install_file 600 ~/zeroclaw-upload/zeroclaw.env       "$REMOTE_DIR/.env" || exit 6
+          install_file 644 ~/zeroclaw-upload/docker-compose.yml "$REMOTE_DIR/docker-compose.yml" || exit 6
+          install_file 644 ~/zeroclaw-upload/config.toml        "$REMOTE_DIR/data/.zeroclaw/config.toml" || exit 6
+
+          if [ -n "$SUDO" ] || [ "$(id -u)" -eq 0 ]; then
+            # Root is available: hand the state to the container's own UID.
+            $SUDO chown -R 65534:65534 "$REMOTE_DIR/data" || exit 7
+          else
+            # No chown rights: make the group do the work. The container joins
+            # DATA_GID, so uid 65534 reaches the directory through the group bit.
+            [ -n "$DATA_GID" ] || { echo "ERROR: no DATA_GID to share the directory with." >&2; exit 7; }
+            chmod 2770 "$REMOTE_DIR/data" "$REMOTE_DIR/data/.zeroclaw" "$REMOTE_DIR/data/workspace" || exit 7
+            grep -q '^ZEROCLAW_DATA_GID=' "$REMOTE_DIR/.env" || echo "ZEROCLAW_DATA_GID=$DATA_GID" >> "$REMOTE_DIR/.env"
+            echo "state directory shared with gid $DATA_GID"
+          fi
+
+          ghcr_token=""
+          if [ -s ~/zeroclaw-upload/ghcr.token ]; then
+            ghcr_token=$(cat ~/zeroclaw-upload/ghcr.token)
+          fi
+          rm -rf ~/zeroclaw-upload
+
+          cd "$REMOTE_DIR" || exit 8
+          image_repo=$(sed -n 's/^ZEROCLAW_IMAGE_REPO=//p' "$REMOTE_DIR/.env" 2>/dev/null | head -1)
+          image_tag=$(sed -n 's/^ZEROCLAW_IMAGE_TAG=//p' "$REMOTE_DIR/.env" 2>/dev/null | head -1)
+          image_repo=${image_repo:-ghcr.io/zeroclaw-labs/zeroclaw}
+          image_tag=${image_tag:-v0.9.1}
+          echo "image: $image_repo:$image_tag"
+          if [ -n "$ghcr_token" ] && [ -n "${GHCR_USER:-}" ]; then
+            if printf '%s' "$ghcr_token" | $SUDO docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null 2>&1; then
+              echo "logged in to ghcr.io as $GHCR_USER (run-scoped token)"
+            else
+              echo "WARNING: ghcr.io login failed; pulling anonymously." >&2
+            fi
+            ghcr_token=""
+          fi
+          echo "--- docker compose pull ---"
+          if ! $SUDO docker compose pull --quiet; then
+            echo "ERROR: pulling $image_repo:$image_tag failed (registry blocked, DNS, or credentials)." >&2
+            exit 9
+          fi
+          $SUDO docker logout ghcr.io >/dev/null 2>&1 || true
+          echo "--- docker compose up ---"
+          $SUDO docker compose up -d --remove-orphans || exit 10
+          $SUDO docker compose ps || true
+          REMOTE
+          status=$?
+          set -e
+
+          echo "--- remote output ---"
+          cat "$RUNNER_TEMP/install.log" || true
+          if [ -s "$RUNNER_TEMP/install.err" ]; then
+            echo "--- remote stderr ---"
+            cat "$RUNNER_TEMP/install.err"
+          fi
+
+          if [ "$status" -ne 0 ]; then
+            reason=$(tr -d '\r' < "$RUNNER_TEMP/install.err" | tr '\n' ' ' | cut -c1-400)
+            [ -n "$reason" ] || reason=$(tail -3 "$RUNNER_TEMP/install.log" | tr '\n' ' ')
+            echo "::error::Remote install failed (exit $status): $reason"
+            exit "$status"
+          fi
+
+      - name: Check container health
+        env:
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          REMOTE_DIR: ${{ steps.facts.outputs.remote_dir }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(-i "$HOME/.ssh/id_zeroclaw" -o ConnectTimeout=30 -o BatchMode=yes)
+          [ "$PORTS" = "22" ] || ssh_opts+=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
+
+          sleep 20
+          # A rejected config shows up as a restart loop here, with the log tail
+          # that explains it; exit 3 makes the step fail through pipefail.
+          ssh "${ssh_opts[@]}" "$target" "REMOTE_DIR='$REMOTE_DIR' bash -s" <<'REMOTE' | tee "$RUNNER_TEMP/status.txt"
+          set -uo pipefail
+          if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+          cd "$REMOTE_DIR" || exit 3
+          $SUDO docker compose ps || true
+          echo "--- logs (tail) ---"
+          $SUDO docker logs --tail 60 zeroclaw 2>&1 || true
+          state=$($SUDO docker inspect -f '{{.State.Status}}' zeroclaw 2>/dev/null || echo missing)
+          restarts=$($SUDO docker inspect -f '{{.RestartCount}}' zeroclaw 2>/dev/null || echo 0)
+          echo "state=$state restarts=$restarts"
+          [ "$state" = "running" ] || exit 3
+          REMOTE
+
+      - name: Verify the Telegram path from the host
+        env:
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          REMOTE_DIR: ${{ steps.facts.outputs.remote_dir }}
+          PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+        run: |
+          set +e
+          ssh_port=()
+          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
+
+          # Two questions the runner cannot answer for an Iranian host:
+          # can it reach the Worker at all, and did the channel really come up
+          # enabled with the proxy URL? Only counts and non-secret values are
+          # reported, never a log line that could carry the bot token.
+          report=$(ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" \
+            "REMOTE_DIR='$REMOTE_DIR' PROXY_URL='$PROXY_URL' bash -s" <<'REMOTE' 2>&1
+          set +e
+          if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+          cd "$REMOTE_DIR" 2>/dev/null || { echo "no_install_dir"; exit 0; }
+
+          if command -v curl >/dev/null 2>&1; then
+            body=$($SUDO curl -fsS --max-time 20 "$PROXY_URL/healthz" 2>&1)
+            curl_status=$?
+          else
+            body=""; curl_status=127
+          fi
+          if [ "$curl_status" -eq 0 ]; then
+            echo "worker_from_host=reachable"
+            echo "worker_healthz=$body"
+          else
+            echo "worker_from_host=unreachable($curl_status)"
+            # Fall back to a bare TCP test so the answer distinguishes DNS,
+            # routing and TLS problems.
+            hostport=$(printf '%s' "$PROXY_URL" | sed -e 's|^https\?://||' -e 's|/.*$||')
+            if timeout 12 bash -c "exec 3<>/dev/tcp/$hostport/443" 2>/dev/null; then
+              echo "tcp_443=open"
+            else
+              echo "tcp_443=blocked_or_dns_failure"
+            fi
+          fi
+
+          echo "channel_enabled=$($SUDO docker compose exec -T zeroclaw zeroclaw config get channels.telegram.home.enabled < /dev/null 2>&1 | tail -1)"
+          echo "channel_api_base=$($SUDO docker compose exec -T zeroclaw zeroclaw config get channels.telegram.home.api_base_url < /dev/null 2>&1 | tail -1)"
+          echo "provider_model=$($SUDO docker compose exec -T zeroclaw zeroclaw config get providers.models.custom.ahura.model < /dev/null 2>&1 | tail -1)"
+          echo "provider_uri=$($SUDO docker compose exec -T zeroclaw zeroclaw config get providers.models.custom.ahura.uri < /dev/null 2>&1 | tail -1)"
+          echo "provider_key_in_env=$(grep -c '^ZC_PROVIDER_API_KEY=.' .env 2>/dev/null || echo 0)"
+          echo "operator_peers=$($SUDO docker compose exec -T zeroclaw zeroclaw config get peer_groups.operator.external_peers < /dev/null 2>&1 | tr -d ' []"' | tr ',' '\n' | grep -c .)"
+
+          # Provider reachability and auth, proven without printing the key: the
+          # model list endpoint answers 200 only for a key the endpoint knows.
+          provider_key=$(sed -n 's/^ZC_PROVIDER_API_KEY=//p' .env 2>/dev/null | head -1)
+          provider_base=$(sed -n 's/^ZC_PROVIDER_BASE_URL=//p' .env 2>/dev/null | head -1)
+          [ -n "$provider_base" ] || provider_base="https://ahura.site/v1"
+          if command -v curl >/dev/null 2>&1; then
+            if [ -n "$provider_key" ]; then
+              # 200 = the key is accepted; 401/403 = key rejected; 000 = no TLS
+              # path at all, which would mean the endpoint is filtered.
+              code=$($SUDO curl -s -o /dev/null -m 25 -w '%{http_code}' \
+                -H "Authorization: Bearer $provider_key" "${provider_base%/}/models")
+              echo "provider_models_http=$code"
+            else
+              # No key yet: 401 still proves the endpoint answers from Iran.
+              code=$($SUDO curl -s -o /dev/null -m 25 -w '%{http_code}' "${provider_base%/}/models")
+              echo "provider_models_http_no_key=$code"
+            fi
+          else
+            echo "provider_models_http=skipped_no_curl"
+          fi
+
+          echo "telegram_log_lines=$($SUDO docker logs --tail 300 zeroclaw < /dev/null 2>&1 | grep -ci telegram)"
+          # A non-zero count here is the only proof the listener is actually
+          # exchanging updates through the Worker, not merely configured.
+          echo "getupdates_log_lines=$($SUDO docker logs --tail 300 zeroclaw < /dev/null 2>&1 | grep -ci getupdates)"
+          echo "error_log_lines=$($SUDO docker logs --tail 300 zeroclaw < /dev/null 2>&1 | grep -ciE 'error|failed')"
+          REMOTE
+          )
+          echo "$report"
+          line=$(echo "$report" | tr -d '\r' | tr '\n' ' ' | cut -c1-1100)
+          echo "::notice title=Telegram path::$line"
+
+          case "$report" in
+            *worker_from_host=reachable*) ;;
+            *) echo "::warning::The host cannot fetch $PROXY_URL/healthz. Telegram will not work until that hostname is reachable from Iran - bind a custom domain to the Worker and set ZC_TG_PROXY_URL." ;;
+          esac
+
+          case "$report" in
+            *channel_enabled=true*) ;;
+            *) echo "::warning::channels.telegram.home.enabled did not resolve to true inside the container." ;;
+          esac
+
+          case "$report" in
+            *provider_key_in_env=1*) ;;
+            *) echo "::warning::No provider key is on the host; the bot will receive messages but cannot answer." ;;
+          esac
+
+          case "$report" in
+            *provider_models_http=200*) ;;
+            # 401 with no key is the healthy answer: the endpoint is reachable
+            # from Iran and only the key is missing.
+            *provider_models_http_no_key=401*) echo "::notice::The model endpoint answers from the host (401 without a key), so no /llm proxy route is needed." ;;
+            *provider_models_http_no_key=000*|*provider_models_http_no_key=*) echo "::warning::The model endpoint did not answer from the host at all. Route it through the Worker /llm path (PROVIDER_UPSTREAM + extra_headers)." ;;
+            *) echo "::warning::The model endpoint rejected a key-authenticated /models call. Check AI_BASE_URL/AI_API_KEY." ;;
+          esac
+
+      - name: Clear the consumed intake key
+        if: ${{ steps.intake.outputs.present == 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NS_ID: ${{ steps.intake.outputs.ns_id }}
+        run: |
+          set -euo pipefail
+          # The value lives on the host now, so a second copy in KV would only be
+          # another place to leak it from.
+          curl -fsS -X DELETE \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces/$NS_ID/values/AI_API_KEY" \
+            > /dev/null || true
+          echo "Removed the intake copy; the host .env is now the only place it exists."
+
+      - name: Deployment summary
+        env:
+          TG_ENABLED: ${{ steps.settings.outputs.telegram_enabled }}
+          PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+          REMOTE_DIR: ${{ steps.facts.outputs.remote_dir }}
+          SUDO_MODE: ${{ steps.facts.outputs.sudo_mode }}
+          HOST: ${{ steps.probe.outputs.host }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          {
+            echo "## ZeroClaw deployed"
+            echo ""
+            echo "| item | value |"
+            echo "| --- | --- |"
+            echo "| Host | \`${VPS_USER}@${HOST}\` |"
+            echo "| Install dir | \`${REMOTE_DIR}\` (sudo: ${SUDO_MODE}) |"
+            echo "| Worker proxy | \`${PROXY_URL}\` |"
+            echo "| Telegram channel | ${TG_ENABLED} |"
+            echo ""
+            echo "Next steps:"
+            echo ""
+            echo "1. Message the bot once; it replies with your numeric Telegram user ID."
+            echo "2. Authorize yourself on the host:"
+            if [ "$SUDO_MODE" = "root" ] || [ "$SUDO_MODE" = "passwordless" ]; then
+              echo "   \`cd ${REMOTE_DIR} && docker compose exec zeroclaw zeroclaw channel bind-telegram <id> --alias home\`"
+            else
+              echo "   \`cd ${REMOTE_DIR} && docker compose exec zeroclaw zeroclaw channel bind-telegram <id> --alias home\`"
+              echo "   (this account cannot reach the docker daemon without the docker group; see the runbook)"
+            fi
+            echo "3. Dashboard over an SSH tunnel: \`ssh -L 42617:127.0.0.1:42617 ${VPS_USER}@${HOST}\` then http://127.0.0.1:42617"
+            if [ "$TG_ENABLED" != "true" ]; then
+              echo ""
+              echo "> The Telegram channel is **disabled**. Add \`TELEGRAM_BOT_TOKEN\` as a repository"
+              echo "> secret, then push a change to \`deploy/zeroclaw-telegram/.deploy-trigger\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------- notify
+  notify:
+    name: Tell the operator a deploy failed
+    needs: [proxy, agent]
+    # Only when something actually broke: a green run is not worth a message,
+    # a red one is invisible otherwise (nobody watches the Actions tab).
+    if: ${{ always() && (needs.proxy.result == 'failure' || needs.agent.result == 'failure') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Send the failure to Telegram
+        env:
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          PROXY_URL: ${{ needs.proxy.outputs.url || vars.ZC_TG_PROXY_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_LABEL: ${{ github.workflow }} #${{ github.run_number }}
+          PROXY_RESULT: ${{ needs.proxy.result }}
+          AGENT_RESULT: ${{ needs.agent.result }}
+        run: |
+          set -uo pipefail
+          notice() { echo "::notice title=Failure notice::$1"; }
+          [ -n "${BOT_TOKEN:-}" ] || { notice "no bot token; skipping"; exit 0; }
+          [ -n "${PROXY_URL:-}" ] || { notice "no proxy URL; skipping"; exit 0; }
+          # The operator chat id already lives in the deployed config, so there
+          # is no second place to keep it in sync.
+          chat=$(sed -n 's/.*external_peers *= *\["\([^"]*\)".*/\1/p' \
+            deploy/zeroclaw-telegram/config.toml | head -1)
+          [ -n "$chat" ] || { notice "no operator chat id in config.toml; skipping"; exit 0; }
+
+          text=$(printf '%s\n' \
+            "⚠️ ZeroClaw deploy failed (${RUN_LABEL})" \
+            "worker: ${PROXY_RESULT} · vps: ${AGENT_RESULT}" \
+            "${RUN_URL}")
+
+          body=$(jq -nc --arg c "$chat" --arg t "$text" \
+            '{chat_id:$c, text:$t, disable_web_page_preview:true}')
+          # Never echo the URL: it carries the bot token.
+          if curl -fsS --max-time 20 -X POST \
+               "$PROXY_URL/bot${BOT_TOKEN}/sendMessage" \
+               -H 'content-type: application/json' --data "$body" > /dev/null; then
+            notice "sent the failure notice to Telegram"
+          else
+            # The relay itself may be what failed; do not turn this into a
+            # second red step that hides the real error.
+            echo "::warning::Could not send the Telegram notice."
+          fi
