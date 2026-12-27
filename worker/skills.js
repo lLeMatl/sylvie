@@ -727,8 +727,8 @@ export function compareTextDiff(textA, textB) {
   if (typeof textA !== "string" || typeof textB !== "string") {
     return { success: false, error: "متن‌های ورودی جهت مقایسه معتبر نیستند." };
   }
-  const linesA = textA.split("\n");
-  const linesB = textB.split("\n");
+  const linesA = textA.split(/\r?\n/);
+  const linesB = textB.split(/\r?\n/);
 
   const diff = [];
   const maxLines = Math.max(linesA.length, linesB.length);
@@ -762,6 +762,88 @@ export function compareTextDiff(textA, textB) {
     removedCount,
     unchangedCount,
     diffText: diff.join("\n")
+  };
+}
+
+/**
+ * IP Address & CIDR Calculator / Analyzer
+ */
+export function analyzeIpAddress(ipInput) {
+  if (!ipInput || typeof ipInput !== "string") {
+    return { success: false, error: "آدرس IP یا ماسک شبکه نامعتبر است." };
+  }
+  const clean = ipInput.replace(/^(\/ip|تحلیل آی پی|بررسی آی پی)\s*/i, "").trim();
+  const parts = clean.split("/");
+  const ip = parts[0].trim();
+  const prefix = parts.length > 1 ? parseInt(parts[1].trim(), 10) : 32;
+
+  // Validate IPv4 format
+  const octets = ip.split(".");
+  if (octets.length !== 4 || octets.some(o => !/^\d+$/.test(o) || parseInt(o, 10) < 0 || parseInt(o, 10) > 255)) {
+    return { success: false, error: "فرمت آدرس IPv4 نامعتبر است. نمونه: <code>192.168.1.1</code> یا <code>10.0.0.0/24</code>" };
+  }
+  if (isNaN(prefix) || prefix < 0 || prefix > 32) {
+    return { success: false, error: "پیشوند CIDR باید عددی بین 0 تا 32 باشد." };
+  }
+
+  const nums = octets.map(o => parseInt(o, 10));
+  const ipInt = ((nums[0] << 24) >>> 0) + ((nums[1] << 16) >>> 0) + ((nums[2] << 8) >>> 0) + (nums[3] >>> 0);
+
+  // Subnet mask
+  const maskInt = prefix === 0 ? 0 : (((0xFFFFFFFF << (32 - prefix))) >>> 0);
+  const maskOctets = [
+    (maskInt >>> 24) & 255,
+    (maskInt >>> 16) & 255,
+    (maskInt >>> 8) & 255,
+    maskInt & 255
+  ];
+
+  // Network & Broadcast
+  const netInt = (ipInt & maskInt) >>> 0;
+  const netOctets = [
+    (netInt >>> 24) & 255,
+    (netInt >>> 16) & 255,
+    (netInt >>> 8) & 255,
+    netInt & 255
+  ];
+
+  const wildcardInt = (~maskInt) >>> 0;
+  const bcastInt = (netInt | wildcardInt) >>> 0;
+  const bcastOctets = [
+    (bcastInt >>> 24) & 255,
+    (bcastInt >>> 16) & 255,
+    (bcastInt >>> 8) & 255,
+    bcastInt & 255
+  ];
+
+  // Total and usable hosts
+  const totalHosts = Math.pow(2, 32 - prefix);
+  const usableHosts = prefix >= 31 ? (prefix === 31 ? 2 : 1) : totalHosts - 2;
+
+  // Determine Private / Public / Loopback
+  let ipType = "عمومی (Public)";
+  if (nums[0] === 10 || (nums[0] === 172 && nums[1] >= 16 && nums[1] <= 31) || (nums[0] === 192 && nums[1] === 168)) {
+    ipType = "خصوصی (Private / LAN)";
+  } else if (nums[0] === 127) {
+    ipType = "لوپ‌بک محلی (Loopback)";
+  } else if (nums[0] >= 224 && nums[0] <= 239) {
+    ipType = "مالتی‌کست (Multicast)";
+  }
+
+  // Binary representation
+  const binaryIp = nums.map(o => o.toString(2).padStart(8, "0")).join(".");
+
+  return {
+    success: true,
+    ip,
+    cidr: `/${prefix}`,
+    subnetMask: maskOctets.join("."),
+    networkAddress: netOctets.join("."),
+    broadcastAddress: bcastOctets.join("."),
+    totalHosts: totalHosts.toLocaleString(),
+    usableHosts: usableHosts.toLocaleString(),
+    ipType,
+    binaryIp
   };
 }
 

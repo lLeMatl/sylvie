@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -125,6 +125,7 @@ export default {
             `• <code>/stats یا /wc متن</code> : شمارش کلمات، حروف، پاراگراف و زمان تخمینی مطالعه\n` +
             `• <code>/convert مقدار مبدا to مقصد</code> : تبدیل هوشمند واحدهای طول، جرم، دما و حجم داده\n` +
             `• <code>/diff متن۱ --- متن۲</code> : مقایسه هوشمند دو متن و نمایش سطر به سطر تغییرات\n` +
+            `• <code>/ip آدرس آی‌پی یا CIDR</code> : تحلیل شبکه، ساب‌نت ماسک، برودکست و کلاس IP\n` +
             `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -403,6 +404,25 @@ export default {
             ctx.waitUntil(sendMessage(token, chatId, diffMsg));
           } else {
             ctx.waitUntil(sendMessage(token, chatId, "⚠️ لطفا دو متن را با علامت <code>---</code> در خط جدید یا کلمه <code>VS</code> از هم تفکیک کنید."));
+          }
+          return new Response("OK", { status: 200 });
+        }
+
+        // IP / Subnet CIDR Calculator (/ip, "تحلیل آی پی", "بررسی آی پی")
+        if (text.startsWith("/ip ") || text.startsWith("تحلیل آی پی ") || text.startsWith("بررسی آی پی ")) {
+          const rawIp = text.replace(/^(\/ip|تحلیل آی پی|بررسی آی پی)\s+/i, "").trim();
+          const ipData = analyzeIpAddress(rawIp);
+          if (ipData.success) {
+            const ipMsg = `🖥️ <b>محاسبات و تحلیل شبکه و آی‌پی (IP / CIDR Info):</b>\n\n` +
+              `• <b>آدرس:</b> <code>${ipData.ip}${ipData.cidr}</code> (${ipData.ipType})\n` +
+              `• <b>ساب‌نت ماسک (Subnet):</b> <code>${ipData.subnetMask}</code>\n` +
+              `• <b>آدرس شبکه (Network):</b> <code>${ipData.networkAddress}</code>\n` +
+              `• <b>آدرس برودکست (Broadcast):</b> <code>${ipData.broadcastAddress}</code>\n` +
+              `• <b>تعداد هاست قابل استفاده:</b> <code>${ipData.usableHosts}</code> (کل: ${ipData.totalHosts})\n` +
+              `• <b>نمایش باینری:</b> <code>${ipData.binaryIp}</code>`;
+            ctx.waitUntil(sendMessage(token, chatId, ipMsg));
+          } else {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${ipData.error}`));
           }
           return new Response("OK", { status: 200 });
         }

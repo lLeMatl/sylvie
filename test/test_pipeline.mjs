@@ -292,7 +292,24 @@ const diffOutput = compareTextDiff("Hello World\nLine 2", "Hello World\nLine 2 m
 assert(diffOutput.success === true, "Text diff execution failed");
 assert(diffOutput.addedCount >= 1, "Should identify added lines");
 assert(diffOutput.diffText.includes("+ Line 3"), "Diff output missing added line");
+
+const crlfDiff = compareTextDiff("Row 1\r\nRow 2", "Row 1\nRow 2");
+assert(crlfDiff.unchangedCount === 2, "CRLF vs LF handling failed");
 console.log("✓ Text diff comparator tool passed!");
+
+// Test 30: IP Address & CIDR Subnet Calculator
+import { analyzeIpAddress } from "../worker/skills.js";
+const ipInfo = analyzeIpAddress("192.168.1.10/24");
+assert(ipInfo.success === true, "IP analyzer failed");
+assert(ipInfo.networkAddress === "192.168.1.0", "Network address mismatch");
+assert(ipInfo.broadcastAddress === "192.168.1.255", "Broadcast address mismatch");
+assert(ipInfo.subnetMask === "255.255.255.0", "Subnet mask mismatch");
+assert(ipInfo.usableHosts === "254", "Usable hosts mismatch");
+assert(ipInfo.ipType.includes("Private"), "Private IP classification failed");
+
+const invalidIp = analyzeIpAddress("999.1.1.1");
+assert(invalidIp.success === false, "Invalid IP should fail");
+console.log("✓ IP address and CIDR subnet calculator tool passed!");
 
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
