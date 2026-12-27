@@ -27,6 +27,8 @@ jobs:
         run: node test/test_handler_smoke.mjs
       - name: Syntax check (Worker entry and Sylvie modules)
         run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
+      - name: VPS agent unit tests (stdlib python, no network)
+        run: python3 agent/test_agent.py
       - name: Secret-shaped string scan (no live credentials in tree)
         run: |
           set -e

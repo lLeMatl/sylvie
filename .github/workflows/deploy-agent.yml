@@ -1,0 +1,109 @@
+name: Deploy VPS agent
+
+# Manual-dispatch installer for the Sylvie VPS agent (agent/).
+# Required repository secrets:
+#   VPS_HOST              VPS hostname or IP
+#   VPS_SSH_KEY           private SSH key for the deploy user
+#   SYLVIE_AGENT_TOKEN    shared Worker <-> agent token (also set as
+#                         the Worker secret of the same name)
+#   SYLVIE_WORKER_URL     e.g. https://sylvie.<subdomain>.workers.dev
+# Optional dispatch input `proxy`: local filter-bypass HTTP proxy on
+# the VPS, e.g. http://127.0.0.1:8118 (leave empty for a direct link).
+
+on:
+  workflow_dispatch:
+    inputs:
+      vps_user:
+        description: "SSH user on the VPS"
+        required: true
+        default: "root"
+      vps_port:
+        description: "SSH port"
+        required: true
+        default: "22"
+      workspace:
+        description: "Agent sandbox workspace path on the VPS"
+        required: true
+        default: "/opt/sylvie-workspace"
+      proxy:
+        description: "Filter-bypass HTTP proxy on the VPS (optional, e.g. http://127.0.0.1:8118)"
+        required: false
+        default: ""
+
+jobs:
+  deploy-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Check required secrets are present
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          AGENT_TOKEN: ${{ secrets.SYLVIE_AGENT_TOKEN }}
+          WORKER_URL: ${{ secrets.SYLVIE_WORKER_URL }}
+        run: |
+          set -euo pipefail
+          for v in VPS_HOST VPS_SSH_KEY AGENT_TOKEN WORKER_URL; do
+            if [ -z "${!v}" ]; then
+              echo "::error::missing required secret: $v (see agent/README.md)"
+              exit 1
+            fi
+          done
+
+      - name: Install SSH key
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_key
+          chmod 600 ~/.ssh/id_key
+
+      - name: Copy agent files to the VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ inputs.vps_user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          WORKSPACE: ${{ inputs.workspace }}
+        run: |
+          set -euo pipefail
+          SSH="ssh -i ~/.ssh/id_key -p $VPS_PORT -o StrictHostKeyChecking=accept-new"
+          SCP="scp -i ~/.ssh/id_key -P $VPS_PORT -o StrictHostKeyChecking=accept-new"
+          $SSH "$VPS_USER@$VPS_HOST" "mkdir -p /opt/sylvie-agent '$WORKSPACE'"
+          $SCP agent/sylvie_agent.py agent/sylvie-agent.service agent/README.md \
+            "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/"
+
+      - name: Write env file and install the systemd service
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ inputs.vps_user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          WORKSPACE: ${{ inputs.workspace }}
+          PROXY: ${{ inputs.proxy }}
+          AGENT_TOKEN: ${{ secrets.SYLVIE_AGENT_TOKEN }}
+          WORKER_URL: ${{ secrets.SYLVIE_WORKER_URL }}
+        run: |
+          set -euo pipefail
+          # Build agent.env locally (nothing secret printed), ship via stdin.
+          {
+            echo "SYLVIE_WORKER_URL=$WORKER_URL"
+            echo "SYLVIE_AGENT_TOKEN=$AGENT_TOKEN"
+            echo "SYLVIE_AGENT_WORKSPACE=$WORKSPACE"
+            if [ -n "$PROXY" ]; then echo "SYLVIE_AGENT_PROXY=$PROXY"; fi
+          } > /tmp/agent.env
+          scp -i ~/.ssh/id_key -P "$VPS_PORT" -o StrictHostKeyChecking=accept-new \
+            /tmp/agent.env "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/agent.env"
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" -o StrictHostKeyChecking=accept-new \
+            "$VPS_USER@$VPS_HOST" \
+            "chmod 600 /opt/sylvie-agent/agent.env && cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/sylvie-agent.service && systemctl daemon-reload && systemctl enable --now sylvie-agent && sleep 2 && systemctl is-active sylvie-agent"
+
+      - name: Show first log lines
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ inputs.vps_user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+        run: |
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" -o StrictHostKeyChecking=accept-new \
+            "$VPS_USER@$VPS_HOST" "journalctl -u sylvie-agent --no-pager -n 20" || true
+          echo "Now check in Telegram: /vpsstatus (heartbeat should appear within a minute)."

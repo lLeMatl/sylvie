@@ -389,6 +389,79 @@ await sendOwner("سلام");
 assert.ok(providerBodies.some((b) => b.includes("همیشه پاسخ‌ها کوتاه باشند")), "owner rule must reach the system prompt");
 console.log("✓ owner self-modification (/term, /selfrule) works end-to-end!");
 
+// 4i. VPS agent bridge: disabled by default, token-authenticated,
+//     owner-queued jobs relay results back to the originating chat.
+async function agentPost(envToUse, path, token, body) {
+  seq += 1;
+  const headers = { "Content-Type": "application/json" };
+  if (token != null) headers.Authorization = `Bearer ${token}`;
+  const req = new Request("http://worker.local" + path, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body || {}),
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, envToUse, ctx);
+  await Promise.allSettled(pending.splice(before));
+  return res;
+}
+{
+  const disabledRes = await agentPost(env, "/agent/poll", "anything", {});
+  assert.strictEqual(disabledRes.status, 503, "agent bridge must answer 503 when the token secret is unset");
+}
+const agentKvStore = new Map();
+const agentKv = {
+  get: async (k) => (agentKvStore.has(k) ? agentKvStore.get(k) : null),
+  put: async (k, v) => { agentKvStore.set(k, String(v)); },
+  delete: async (k) => { agentKvStore.delete(k); },
+};
+const agentEnv = { ...env, SYLVIE_AGENT_TOKEN: "smoke-agent-token", SYLVIE_OWNER_CHAT_ID: "555", SYLVIE_KV: agentKv };
+async function sendAgent(text) {
+  seq += 1;
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: { message_id: seq, chat: { id: 555 }, text },
+    }),
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, agentEnv, ctx);
+  assert.strictEqual(res.status, 200, `agent handler must answer 200 for ${text}`);
+  await Promise.allSettled(pending.splice(before));
+}
+{
+  const noAuth = await agentPost(agentEnv, "/agent/poll", null, {});
+  assert.strictEqual(noAuth.status, 401, "poll without bearer token must be 401");
+  const wrong = await agentPost(agentEnv, "/agent/poll", "nope", {});
+  assert.strictEqual(wrong.status, 401, "poll with wrong token must be 401");
+  const okPoll = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.0.0", uptimeSec: 5 });
+  assert.strictEqual(okPoll.status, 200, "poll with the configured token must be 200");
+  const pollBody = await okPoll.json();
+  assert.strictEqual(pollBody.job, null, "empty queue polls null");
+}
+calls.length = 0;
+await sendAgent("/vps echo bridge-ok");
+const ackText = telegramTexts().join("\n");
+assert.ok(ackText.includes("ارسال شد به VPS"), "owner /vps must acknowledge queueing");
+const jobIdMatch = ackText.match(/job-[0-9a-z]+-[0-9a-z]+/);
+assert.ok(jobIdMatch, "ack must carry the job id");
+const smokeJobId = jobIdMatch[0];
+{
+  const drained = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.0.0" });
+  const drainedBody = await drained.json();
+  assert.ok(drainedBody.job && drainedBody.job.id === smokeJobId && drainedBody.job.kind === "term", "poll must drain the queued term job");
+  assert.strictEqual(drainedBody.job.cmd, "echo bridge-ok", "job payload carries the command");
+}
+calls.length = 0;
+{
+  const posted = await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: smokeJobId, ok: true, output: "bridge-ok" });
+  assert.strictEqual(posted.status, 200, "result post must be accepted");
+}
+assert.ok(telegramTexts().join("\n").includes("bridge-ok"), "agent result must relay to the owner chat");
+console.log("✓ VPS agent bridge loop (503-off, 401-auth, queue, relay) works!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

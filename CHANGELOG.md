@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-27
+
+### Added
+- VPS agent bridge (Cycle 15): the Worker stays on Cloudflare; a
+  small stdlib-only Python agent on the owner's VPS provides the
+  filesystem/terminal/install surface the edge runtime lacks. The
+  agent never listens on a port — it polls the Worker outbound
+  (`POST /agent/poll`, bearer-token auth, constant-time compared),
+  executes owner-queued jobs inside a sandbox workspace, and posts
+  results back (`POST /agent/result`, 24h retention in KV), which the
+  Worker relays to the originating Telegram chat.
+  - `/vps <cmd>` (owner-only): real shell commands on the VPS,
+    cwd pinned to the workspace, scrubbed environment (the token
+    never reaches child processes), timeout + output caps, optional
+    `SYLVIE_AGENT_TERM_ALLOWLIST`.
+  - `/vpsls [path]`, `/vpsfile <path>` — traversal/symlink-guarded
+    workspace listing and reading (binary refused, capped).
+  - `/vpsresult <jobId>`, `/vpsstatus` — stored-result re-read and
+    bridge status (token/KV readiness, heartbeat age, queue depth);
+    `/doctor` gained the same agent line plus a "token set but agent
+    never connected" remediation hint.
+  - Fail-closed without `SYLVIE_AGENT_TOKEN` (endpoints answer 503,
+    commands explain setup) and requires the KV binding for the
+    queue; heartbeat KV writes throttled to 1/min.
+  - Filter-bypass ready: `SYLVIE_AGENT_PROXY` (or the standard
+    `http_proxy`/`https_proxy` env) points the agent's outbound
+    polling at the owner's local bypass client on an Iranian VPS.
+  - `agent/` ships the agent, its stdlib unit tests (now in CI), a
+    hardened systemd unit, and a Persian install guide;
+    `.github/workflows/deploy-agent.yml` is a manual-dispatch
+    installer driven by repository secrets (VPS_HOST, VPS_SSH_KEY,
+    SYLVIE_AGENT_TOKEN, SYLVIE_WORKER_URL).
+
 ## [1.11.0] - 2026-12-27
 
 ### Added

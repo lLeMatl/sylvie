@@ -317,6 +317,11 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/propose", triggers: ["پیشنهاد بهبود"], group: "tools", title: "ثبت پیشنهاد بهبود سیلوی", emoji: "💡", usage: "<متن پیشنهاد>", blurb: "owner-only self-improvement proposal queue (persisted in KV)" },
   { fn: null, command: "/proposals", triggers: ["پیشنهادها"], group: "tools", title: "فهرست پیشنهادهای بهبود", emoji: "💡", usage: "", blurb: "list queued self-improvement proposals" },
   { fn: null, command: "/delpropose", triggers: [], group: "tools", title: "حذف پیشنهاد بهبود", emoji: "💡", usage: "<شماره>", blurb: "remove a queued proposal by number" },
+  { fn: null, command: "/vps", triggers: ["دستور VPS"], group: "tools", title: "ترمینال واقعی VPS (از طریق ایجنت)", emoji: "🖥", usage: "<دستور>", blurb: "owner-only: queue a real shell command on the VPS agent sandbox, result relayed back to chat" },
+  { fn: null, command: "/vpsls", triggers: [], group: "tools", title: "فهرست فایل‌های سندباکس VPS", emoji: "🖥", usage: "[مسیر]", blurb: "list the agent workspace directory on the VPS" },
+  { fn: null, command: "/vpsfile", triggers: [], group: "tools", title: "خواندن فایل از سندباکس VPS", emoji: "🖥", usage: "<مسیر>", blurb: "read a text file from the agent workspace (capped, traversal-guarded)" },
+  { fn: null, command: "/vpsresult", triggers: [], group: "tools", title: "نتیجهٔ ذخیره‌شدهٔ کار VPS", emoji: "🖥", usage: "<jobId>", blurb: "re-read a stored VPS job result (24h retention)" },
+  { fn: null, command: "/vpsstatus", triggers: ["وضعیت VPS"], group: "tools", title: "وضعیت پل VPS", emoji: "🖥", usage: "", blurb: "agent heartbeat, token/KV readiness, queue depth" },
   { fn: null, command: "/skills", triggers: ["مهارت‌ها"], group: "tools", title: "فهرست مهارت‌ها و ابزارها", emoji: "🎯", usage: "", blurb: "deterministic catalog listing of all skills and tools" },
   { fn: null, command: "/help", triggers: ["راهنما"], group: "tools", title: "راهنمای دستورات", emoji: "📖", usage: "", blurb: "this catalog rendered as the bot guide" },
 ];

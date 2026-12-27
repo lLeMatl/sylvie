@@ -601,6 +601,20 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Self-repair + sandboxed terminal (quarantine, diag ring, term allowlist)!");
 }
 
+// Test 40: VPS agent bridge catalog surface (Cycle 15)
+{
+  const sk40 = await import("../worker/skills.js");
+  const cmds = sk40.TOOL_CATALOG.map((t) => t.command);
+  for (const c of ["/vps", "/vpsls", "/vpsfile", "/vpsresult", "/vpsstatus"]) {
+    assert(cmds.includes(c), `catalog must include ${c}`);
+  }
+  const botCmds = sk40.buildBotCommands().map((c) => c.command);
+  for (const c of ["vps", "vpsls", "vpsfile", "vpsresult", "vpsstatus"]) {
+    assert(botCmds.includes(c), `bot commands must include ${c}`);
+  }
+  console.log("✓ VPS bridge commands catalogued (help/menu surfaces)!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
