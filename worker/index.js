@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken } from "./skills.js";
+import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
@@ -515,8 +515,8 @@ export default {
           const rawJwt = text.replace(/^(\/jwt|توکن|دیکود توکن)\s+/i, "").trim();
           const jwtInfo = decodeJwtToken(rawJwt);
           if (jwtInfo.success) {
-            const expStatus = jwtInfo.expDate ? (jwtInfo.isExpired ? `🔴 منقضی شده (${jwtInfo.expDate})` : `🟢 معتبر (${jwtInfo.expDate})`) : "<i>ندارد</i>";
-            const jwtMsg = `🛡 <b>کالبدشکافی و اعتبارسنجی JWT:</b>\n` +
+            const expStatus = jwtInfo.expDate ? (jwtInfo.isExpired ? `🔴 منقضی شده (${jwtInfo.expDate})` : `🟢 از نظر تاریخ انقضا معتبر (${jwtInfo.expDate})`) : "<i>ندارد</i>";
+            const jwtMsg = `🛡 <b>کالبدشکافی JWT</b> <i>(فقط خواندن داده‌ها؛ امضا بررسی نمی‌شود)</i>:\n` +
               `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
               `▫️ <b>الگوریتم:</b> <code>${jwtInfo.algorithm}</code> | <b>نوع:</b> <code>${jwtInfo.type}</code>\n` +
               `▫️ <b>وضعیت انقضا:</b> ${expStatus}\n\n` +
@@ -1255,6 +1255,11 @@ async function deliverFinalResponse(token, chatId, fullText) {
     }
     let splitIdx = remaining.lastIndexOf("\n", 3900);
     if (splitIdx < 2000) splitIdx = 3900;
+    // Never split a surrogate pair (emoji) across chunks: if the
+    // boundary lands right after a high surrogate, move it back one
+    // code unit so the pair stays together in the next chunk.
+    const beforeBoundary = remaining.charCodeAt(splitIdx - 1);
+    if (beforeBoundary >= 0xd800 && beforeBoundary <= 0xdbff) splitIdx -= 1;
     chunks.push(remaining.slice(0, splitIdx));
     remaining = remaining.slice(splitIdx);
   }
@@ -1416,6 +1421,13 @@ function escapeHtml(str) {
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+// Fallback used when Telegram rejects the HTML variant: strip the
+// formatting tags we generate ourselves so the plain-text resend
+// stays readable instead of showing raw markup.
+function stripTelegramHtml(text) {
+  return String(text).replace(/<\/?(b|strong|i|em|u|s|strike|code|pre|a|blockquote|span|sub|sup|tg-spoiler)\b[^>]*>/gi, "");
+}
+
 function markdownToTelegramHtml(md) {
   if (typeof md !== "string") return "";
 
@@ -1486,7 +1498,7 @@ async function sendMessage(token, chatId, text) {
     return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text: text })
+      body: JSON.stringify({ chat_id: chatId, text: stripTelegramHtml(text) })
     });
   }
   return res;
@@ -1512,7 +1524,7 @@ async function editMessage(token, chatId, messageId, text) {
     return fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, message_id: messageId, text: text })
+      body: JSON.stringify({ chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text) })
     });
   }
   return res;

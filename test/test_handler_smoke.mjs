@@ -1,0 +1,118 @@
+import assert from "assert";
+
+// Handler smoke test: drives the real Worker entry (worker/index.js)
+// with mocked Telegram + provider fetches. No network is touched:
+// Telegram Bot API and chat-completions endpoints are stubbed, the
+// SSE streaming path of the unified AI pipeline is exercised end to
+// end, including long-term memory recall injection.
+
+console.log("--- Running Handler Smoke Tests (mocked Telegram + providers) ---");
+
+const calls = [];
+const providerBodies = [];
+
+globalThis.fetch = async (url, init = {}) => {
+  const u = String(url);
+  calls.push({ url: u, init });
+  if (u.includes("api.telegram.org")) {
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 9001 } }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  if (u.includes("/chat/completions")) {
+    providerBodies.push(String(init.body || ""));
+    const enc = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"پاسخ تستی"}}]}\n\n'));
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":" از مدل"}}]}\n\ndata: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
+  }
+  return new Response("not found", { status: 404 });
+};
+
+const worker = (await import("../worker/index.js")).default;
+const pending = [];
+const ctx = { waitUntil(p) { pending.push(Promise.resolve(p).catch(() => {})); } };
+const env = { TELEGRAM_BOT_TOKEN: "test-token" };
+let seq = 0;
+
+async function send(text) {
+  seq += 1;
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: { message_id: seq, chat: { id: 555 }, text },
+    }),
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, env, ctx);
+  assert.strictEqual(res.status, 200, `handler must answer 200 for ${text}`);
+  await Promise.allSettled(pending.splice(before));
+}
+
+function telegramTexts() {
+  return calls
+    .filter((c) => c.url.includes("sendMessage") || c.url.includes("editMessageText"))
+    .map((c) => {
+      try { return JSON.parse(c.init.body || "{}").text || ""; } catch { return ""; }
+    });
+}
+
+// 1. /start answers with the welcome keyboard.
+calls.length = 0;
+await send("/start");
+assert.ok(
+  calls.some((c) => c.url.includes("sendMessage") && String(c.init.body || "").includes("reply_markup")),
+  "/start must send the welcome keyboard"
+);
+console.log("✓ /start welcome keyboard!");
+
+// 2. /memory on a fresh chat reports empty memory.
+calls.length = 0;
+await send("/memory");
+assert.ok(telegramTexts().some((t) => t.includes("حافظه شما خالی است")), "/memory must report empty memory first");
+console.log("✓ /memory empty state!");
+
+// 3. /remember stores a long-term memory.
+calls.length = 0;
+await send("/remember من در تهران زندگی می‌کنم و موسیقی سنتی دوست دارم");
+assert.ok(telegramTexts().some((t) => t.includes("ثبت شد")), "/remember must confirm storage");
+console.log("✓ /remember stores memory!");
+
+// 4. General chat: memory is recalled into the system prompt and the
+//    streamed answer is remembered as well.
+providerBodies.length = 0;
+await send("من کجا زندگی می‌کنم و چه موسیقی‌ای دوست دارم؟");
+assert.ok(providerBodies.length >= 1, "a provider must be called for general chat");
+assert.ok(
+  providerBodies[0].includes("من در تهران زندگی می‌کنم"),
+  "recalled long-term memory must be injected into the system prompt"
+);
+assert.ok(providerBodies[0].includes("Builtin skill: godmode"), "godmode guidance must be in the system prompt by default");
+calls.length = 0;
+await send("/memory");
+const memoryList = telegramTexts().join("\n");
+assert.ok(memoryList.includes("تهران"), "/memory must list the stored fact");
+assert.ok(memoryList.includes("پاسخ تستی"), "assistant replies must be remembered too");
+console.log("✓ general chat recalls memory, uses streaming, remembers reply!");
+
+// 5. Deterministic math path (safe evaluator, Persian digits).
+calls.length = 0;
+await send("۲۵ * ۱۴۰");
+assert.ok(telegramTexts().some((t) => t.includes("3500")), "Persian-digit math must compute 3500");
+console.log("✓ math path computes with Persian digits!");
+
+// 6. /fetch is SSRF-guarded: loopback URL never reaches fetch.
+calls.length = 0;
+await send("/fetch http://127.0.0.1/admin");
+assert.ok(!calls.some((c) => c.url.includes("127.0.0.1")), "loopback URL must never be fetched");
+assert.ok(telegramTexts().some((t) => t.includes("خطا")), "/fetch must report the guard error");
+console.log("✓ /fetch blocks loopback via netguard!");
+
+console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

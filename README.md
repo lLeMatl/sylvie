@@ -24,7 +24,7 @@ Telegram ──webhook──▶ worker/index.js ──▶ skills.js      (ابز
 ```
 
 ### دستورات مهم تلگرام
-`/start` راهنما · `/tts` خواندن متن · `/draw` تصویر · `/search` وب · `/summarize` خلاصه · `/json` فرمت JSON · `/sentiment` تحلیل لحن · `/review` بررسی کد · `/sql` بهینه‌سازی SQL · `/regex` توضیح ریجکس · `/commit` پیام کامیت · `/cron` تحلیل cron · `/base64` انکود/دیکود · `/time` تبدیل زمان · `/export` خروجی چت · `/remember <متن>` ذخیره در حافظه بلندمدت · `/memory` مشاهده حافظه · `/forget` پاک‌کردن حافظه · `/fetch <url>` دریافت صفحه (با گارد SSRF) · و محاسبات ریاضی به‌صورت خودکار.
+`/start` راهنما · `/tts` خواندن متن · `/draw` تصویر · `/search` وب · `/summarize` خلاصه · `/json` فرمت JSON · `/sentiment` تحلیل لحن · `/review` بررسی کد · `/sql` بهینه‌سازی SQL · `/regex` توضیح ریجکس · `/commit` پیام کامیت · `/cron` تحلیل cron · `/base64` انکود/دیکود · `/time` تبدیل زمان · `/export` خروجی چت · `/remember <متن>` ذخیره در حافظه بلندمدت · `/memory` مشاهده حافظه · `/forget` پاک‌کردن حافظه · `/fetch <url>` دریافت صفحه (با گارد SSRF) · `/status` داشبورد وضعیت providerها · `/jwt` کالبدشکافی JWT · `/quote` سخن روز · و محاسبات ریاضی به‌صورت خودکار.
 
 ## استقرار روی Cloudflare Worker
 

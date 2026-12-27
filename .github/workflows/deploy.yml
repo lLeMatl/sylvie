@@ -20,6 +20,7 @@ jobs:
         run: |
           node test/test_pipeline.mjs
           node test/test_sylvie_core.mjs
+          node test/test_handler_smoke.mjs
           for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: Deploy Worker and Register Webhook
         env:
@@ -111,6 +112,6 @@ jobs:
           echo "Worker URL: $WORKER_URL"
 
           # Set Telegram Webhook
-          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+          curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
             -H "Content-Type: application/json" \
             -d "{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true}"
