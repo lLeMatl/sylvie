@@ -14,6 +14,7 @@
 - **مهارت‌های بات** در `worker/skills.js` — محاسبات دقیق (فارسی/انگلیسی)، ابزارهای متنی و رمز، تبدیل واحد، IP، ‏QR، ‏JWT، جدول، زمان و… + **کاتالوگ واحد** (`TOOL_CATALOG` شامل ۳۵ ابزار): پرامپت سیستم، متن `/help`، منوها و دستور `/skills` همگی از روی کاتالوگ تولید می‌شوند و تست drift نگهبان کامل‌بودنشان است.
 - **موتور انتخاب مهارت** — هر preset متادیتای غنی دارد (alias فارسی/انگلیسی، keywordهای تریگر، مثال و ابزارهای مرتبط) و از روی همان یک manifest ماشین‌خوان (`buildSkillManifest`) ساخته می‌شود. اولویت مسیر‌یابی هر پیام: پیشوند تک‌پیامی ‏`/code …` > مهارت ثابت کاربر > تشخیص خودکار نیت (وقتی حالت روی عمومی/خودکار است) > پیش‌فرض عمومی. انتخاب با دکمه یا `/skill <نام>`/`/skill auto` در memory store ماندگار می‌شود (روی KV اگر bind باشد). هر turn فقط prompt متمرکز همان مهارت (~۱k کاراکتر به‌جای کاتالوگ کامل ۳٫۸k) به مدل می‌رسد؛ کاتالوگ کامل با `/help` در دسترس می‌ماند.
 - **رابط تلگرام روانی‌تر:** منوی اصلی و `/start` از یک welcome مشترک می‌آیند (برگشت از زیرمنوها نسخهٔ کوتاه فقط-وضعیت می‌گیرد)، دکمهٔ «خودکار» راه برگشت به مسیریابی خودکار پردازش است، هر tap روی مهارت/حالت فقط یک پیام (تأیید + کیبورد به‌روزشده) با toast فوری تولید می‌کند، راهنمای تصویر/صدا از جعبه‌ابزار در دسترس است و `/status` برای providerهای سالم هرکدام یک خط می‌گیرد.
+- **ناوبری درجا:** منوها و انتخاب مهارت/حالت پیام فعلی را edit می‌کنند (با fallback خودکار به پیام جدید اگر پیام حذف شده باشد)، راهنماهای تصویر/صدا زیرمنوی واقعی جعبه‌ابزار با دکمهٔ برگشت هستند، اقدام‌های جلسه (وضعیت/خروجی/گفتگوی جدید) در یک ردیف جدا قرار دارند و toast انتخاب‌ها جملهٔ کامل «فعال شد» است. پیام‌های موقتِ پیشرفت (جست‌وجو، سند، تصویر، صوت) یا به پاسخ نهایی تبدیل می‌شوند یا پس از تحویل رسانه پاک می‌شوند و خطای کامل همهٔ providerها همان پیام «در حال تفکر» را به خطا تبدیل می‌کند.
 
 ## معماری
 
@@ -36,9 +37,9 @@ Telegram ──webhook──▶ worker/index.js ──▶ skills.js      (ابز
 
 ```bash
 cd worker
-npm i -g wrangler@4        # یا: npm install (Wrangler 4 در package.json تعریف شده است)
-wrangler secret put TELEGRAM_BOT_TOKEN
-wrangler deploy
+npm ci                      # نصب دقیق همان Wrangler از package-lock.json (بدون نسخهٔ شناور global)
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler deploy
 ```
 
 ### Secretها و متغیرها (همه اختیاری به‌جز توکن تلگرام)
@@ -56,7 +57,7 @@ wrangler deploy
 | `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL` | هر endpoint سازگار با OpenAI (OpenAI، DeepSeek، OpenRouter…) |
 | `SYLVIE_GODMODE` | ‏`1`/`0` — فعال/غیرفعال بودن راهنمای godmode (پیش‌فرض فعال) |
 
-**چک‌های سلامت:** `GET /health/live` همیشه ۲۰۰ با `{"status":"pass"}` برمی‌گرداند؛ `GET /health` وضعیت پابلیک‌سیف (تعداد ابزارها/اسکیل‌ها/پروایدرها و مدارهای باز) را برمی‌گرداند. در زمان deploy، منوی بومی دستورات تلگرام (`setMyCommands`) به‌صورت خودکار از کاتالوگ ابزارها ثبت می‌شود.
+**چک‌های سلامت:** endpointهای سلامت فقط `GET`/`HEAD` می‌پذیرند (بقیهٔ متدها `405` با هدر `Allow` می‌گیرند) و `POST` فقط برای webhook تلگرام روی `/` است. `GET /health/live` همیشه ۲۰۰ با `{"status":"pass"}` برمی‌گرداند؛ `GET /health` نسخهٔ انتشار، تعداد ابزارها/اسکیل‌ها/پروایدرها، مدارهای باز (و در آن صورت وضعیت `degraded`) و فقط **حضور/عدم حضور** کانفیگ‌ها (بدون مقدار) را برمی‌گرداند. در زمان deploy، منوی بومی دستورات تلگرام (`setMyCommands`) به‌صورت خودکار از کاتالوگ ابزارها ثبت می‌شود.
 
 ### تاب‌آوری (Resilience) خودکار
 
@@ -90,6 +91,8 @@ node test/test_pipeline.mjs      # تست مهارت‌های بات
 node test/test_sylvie_core.mjs   # تست هسته ادغام‌شده (fastpath/memory/router/netguard/godmode)
 node test/test_handler_smoke.mjs # تست دود هندلر تلگرام با fetchهای mock
 npm --prefix worker test         # اجرای هر سه سوئیت با یک دستور
+npm --prefix worker ci           # نصب قفل‌شدهٔ Wrangler از package-lock.json
+cd worker && ./node_modules/.bin/wrangler deploy --dry-run --outdir /tmp/sylvie-dry-run   # اعتبارسنجی باندل
 cd worker && wrangler dev        # اجرای محلی Worker
 ```
 
@@ -99,6 +102,8 @@ cd worker && wrangler dev        # اجرای محلی Worker
 - ⚠️ **توجه:** نسخه‌های قبلی این ریپو شامل چند کلید hard-code شده بود که در تاریخچه git باقی مانده‌اند. آن کلیدها را در پنل providerها **باطل/چرخش (rotate)** کنید.
 - ابزار `/fetch` با `netguard.js` از SSRF جلوگیری می‌کند (فقط http/https عمومی؛ IPهای خصوصی/loopback/link-local/CGNAT و فرم mapped آن‌ها مسدودند و هر ریدایرکت دوباره بررسی می‌شود).
 - راهنمای godmode صرفاً سبک/قاب‌بندی پاسخ است و هیچ سطح دسترسی یا ابزاری اعطا نمی‌کند.
+- محتوای بیرونی (نتایج وب، فایل آپلودشده و حافظهٔ بازیابی‌شده) قبل از رسیدن به مدل با مرز تصادفی per-call قاب‌بندی و صریحاً «دادهٔ غیرقابل‌اعتماد» علامت‌گذاری می‌شود؛ dispatch ابزارها همچنان قطعی و خارج از مدل است (قاب‌بندی لایهٔ دفاعی است، نه مرز امنیتی به‌تنهایی).
+- خط‌مشی گزارش آسیب‌پذیری و نسخه‌های تحت پشتیبانی در [`SECURITY.md`](SECURITY.md) آمده است.
 
 ## محدودیت‌های صادقانه رانتایم Worker
 
@@ -112,7 +117,7 @@ worker/                  اپلیکیشن واحد Cloudflare Worker
   skills.js              مهارت‌های قطعی بات
   sylvie/                هسته Sylvie (fastpath, memory, router, netguard, godmode)
   wrangler.toml
-  package.json
+  package.json + package-lock.json (نسخهٔ دقیق و reproducible ابزار استقرار)
 test/                    تست‌های Node (بات + هسته)
 .github/workflows/       test.yml (CI) و deploy.yml (استقرار + تست‌گیـت)
 ```

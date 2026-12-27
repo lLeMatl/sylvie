@@ -116,7 +116,7 @@ export async function readTextCapped(resp, maxChars) {
       if (done) break;
       bytes += value.byteLength;
       out += decoder.decode(value, { stream: true });
-      if (bytes >= maxBytes) {
+      if (out.length >= maxChars || bytes >= maxBytes) {
         try { await reader.cancel(); } catch {}
         break;
       }
