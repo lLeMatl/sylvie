@@ -28,3 +28,9 @@ import { buildImageGenerationUrl } from "../worker/skills.js";
 const imgUrl = buildImageGenerationUrl("عکس بساز از یک شیر کوهستان");
 assert(imgUrl.includes("image.pollinations.ai/prompt/"), "Image URL generation failed");
 console.log("✓ Image generation URL builder passed!");
+
+// Test 4: TTS URL Builder
+import { buildTtsAudioUrl } from "../worker/skills.js";
+const ttsUrl = buildTtsAudioUrl("سلام به هوش مصنوعی خوش آمدید");
+assert(ttsUrl.includes("translate.google.com/translate_tts"), "TTS URL generation failed");
+console.log("✓ TTS URL builder passed!");

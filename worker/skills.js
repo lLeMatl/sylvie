@@ -1,8 +1,8 @@
 /**
- * Sylvie Pro Skills, Memory, Agentic Tools & Media Synthesis Engine
- * Inspired by LangChain, AutoGPT, ReAct, Open-WebSearch, and Pollinations OSS.
+ * Sylvie Pro Skills, Memory, Agentic Tools, Media Synthesis & TTS Engine
+ * Inspired by LangChain, AutoGPT, ReAct, Open-WebSearch, Pollinations OSS, and Edge-TTS.
  * Includes domain prompts, sandboxed math solver, multi-source web intelligence,
- * and high-fidelity generative AI image synthesis.
+ * generative AI image synthesis, and text-to-speech audio synthesis.
  */
 
 export const SKILL_PRESETS = {
@@ -143,11 +143,20 @@ export async function searchWeb(query) {
 
 /**
  * Generative AI Image Synthesis URL Constructor
- * Leverages Pollinations open-source AI image gateway (Flux / SDXL architecture).
  */
 export function buildImageGenerationUrl(prompt) {
   const cleanPrompt = prompt.replace(/^(نقاشی کن|عکس بساز|تصویر بساز|generate image|draw|image of)\s*[:=]?\s*/i, "").trim();
   const encoded = encodeURIComponent(cleanPrompt);
   const seed = Math.floor(Math.random() * 1000000);
   return `https://image.pollinations.ai/prompt/${encoded}?width=1024&height=1024&seed=${seed}&nologo=true`;
+}
+
+/**
+ * Generative Text-to-Speech (TTS) Audio Synthesis URL Constructor
+ * Builds high-fidelity audio stream from natural text.
+ */
+export function buildTtsAudioUrl(text, lang = "fa") {
+  const cleanText = text.replace(/^(بخوان|تلفظ کن|صدا بساز|speak|say|tts)\s*[:=]?\s*/i, "").trim().slice(0, 300);
+  const encoded = encodeURIComponent(cleanText);
+  return `https://translate.google.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encoded}`;
 }
