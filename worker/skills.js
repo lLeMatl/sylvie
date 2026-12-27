@@ -394,7 +394,7 @@ export function processEncodingDecoding(input) {
   try {
     // Check if input looks like base64 to decode
     if (/^[A-Za-z0-9+/=]{4,}$/.test(clean) && clean.length % 4 === 0) {
-      const decoded = atob(clean);
+      const decoded = decodeURIComponent(escape(atob(clean)));
       return {
         action: "decode",
         original: clean,
@@ -402,7 +402,7 @@ export function processEncodingDecoding(input) {
         format: "Base64 to UTF-8"
       };
     } else {
-      // Encode to Base64
+      // Encode to Base64 with full Unicode support
       const encoded = btoa(unescape(encodeURIComponent(clean)));
       return {
         action: "encode",
@@ -420,6 +420,7 @@ export function processEncodingDecoding(input) {
     };
   }
 }
+
 
 
 
