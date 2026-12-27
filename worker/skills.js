@@ -430,7 +430,7 @@ export function processTimestampConversion(input) {
 
   if (/^\d{9,13}$/.test(clean)) {
     const ts = parseInt(clean, 10);
-    const ms = clean.length === 10 ? ts * 1000 : ts;
+    const ms = clean.length <= 10 ? ts * 1000 : ts;
     dateObj = new Date(ms);
   } else if (!clean || clean === "now" || clean === "اکنون") {
     dateObj = new Date();
@@ -450,7 +450,8 @@ export function processTimestampConversion(input) {
     unixSeconds: Math.floor(dateObj.getTime() / 1000),
     unixMillis: dateObj.getTime(),
     isoUtc: dateObj.toISOString(),
-    utcString: dateObj.toUTCString()
+    utcString: dateObj.toUTCString(),
+    localFaString: new Intl.DateTimeFormat("fa-IR", { dateStyle: "full", timeStyle: "medium", timeZone: "Asia/Tehran" }).format(dateObj)
   };
 }
 
@@ -466,6 +467,52 @@ export function generateSecureUuid() {
   const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/**
+ * Intelligent Code Snippet Minifier & Formatter (Dev Tool)
+ */
+export function formatOrMinifyCode(codeSnippet, mode = "format") {
+  const clean = codeSnippet.trim();
+  if (mode === "minify") {
+    // Basic safe whitespace minification
+    const minified = clean
+      .replace(/\/\*[\s\S]*?\*\/|([^\\:]|^)\/\/.*$/gm, "$1") // strip comments
+      .replace(/\s+/g, " ")
+      .replace(/\s*([{}();,:])\s*/g, "$1")
+      .trim();
+    return {
+      originalLength: clean.length,
+      resultLength: minified.length,
+      savingsPercent: Math.max(0, Math.round((1 - minified.length / clean.length) * 100)),
+      result: minified
+    };
+  }
+  return {
+    originalLength: clean.length,
+    resultLength: clean.length,
+    savingsPercent: 0,
+    result: clean
+  };
+}
+
+/**
+ * Intelligent Markdown Table Generator Tool (Data & Docs Tool)
+ */
+export function generateMarkdownTable(headers, rows) {
+  if (!Array.isArray(headers) || headers.length === 0) return "";
+  let md = `| ${headers.join(" | ")} |\n`;
+  md += `| ${headers.map(() => "---").join(" | ")} |\n`;
+  if (Array.isArray(rows)) {
+    for (const row of rows) {
+      if (Array.isArray(row)) {
+        md += `| ${row.join(" | ")} |\n`;
+      }
+    }
+  }
+  return md;
+}
+
+
 
 
 
