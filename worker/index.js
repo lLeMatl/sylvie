@@ -1,8 +1,8 @@
-import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, buildCapabilitiesPrompt, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, SKILL_PRESETS } from "./skills.js";
-import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus } from "./sylvie/router.js";
+import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, buildCapabilitiesPrompt, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
-import { fetchPublicText } from "./sylvie/netguard.js";
+import { fetchPublicText, readTextCapped } from "./sylvie/netguard.js";
 
 // Constant-time secret comparison: hash both values with SHA-256 and
 // XOR-fold the digests, so neither length nor content leaks via timing.
@@ -60,6 +60,21 @@ function buildMainKeyboard(currentSkillKey, currentModeKey) {
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
+      const pathname = new URL(request.url).pathname;
+      if (pathname === "/health/live") {
+        return Response.json({ status: "pass" });
+      }
+      if (pathname === "/health") {
+        const circuits = getCircuitStatus();
+        return Response.json({
+          status: "ok",
+          tools: TOOL_CATALOG.length,
+          skills: Object.keys(SKILL_PRESETS).length,
+          providers: buildProviders(env).length,
+          circuitsOpen: Object.values(circuits).filter((c) => c.open).length,
+          ts: new Date().toISOString(),
+        });
+      }
       return new Response("Sylvie Pro Enterprise Multi-Engine AI Gateway is active", { status: 200 });
     }
 
@@ -195,7 +210,7 @@ export default {
         // search so answers come from real web results, not caveats.
         // Matching runs on a normalized copy (ZWNJ removed, Arabic
         // ي/ك folded to Persian ی/ک) so typing variants still trigger.
-        const intentText = text.replace(/[\u200c\u200d]/g, "").replace(/\u064a/g, "\u06cc").replace(/\u0643/g, "\u06a9");
+        const intentText = text.replace(/[\u200c\u200d]/g, "").replace(/\u064a/g, "\u06cc").replace(/\u0643/g, "\u06a9").replace(/[؟?!.,:؛،\s]+$/g, "");
         const searchMatch = intentText.match(/^\/?(?:search|سرچ کن|جستجو کن|سرچ|جستجو)(?:\s+(.*))?$/i);
         const isNewsIntent = /^(چخبر|چه خبر|آخرین خبرها|آخرین اخبار|اخبار امروز|خبرهای امروز|خبر تازه|تازهترین خبرها|خبرها چیه|latest news|top news today)$/i.test(intentText);
         if (searchMatch || isNewsIntent) {
@@ -812,51 +827,49 @@ async function handleInlineQuery(token, inlineQuery, env) {
   const query = inlineQuery.query.trim();
   const inlineId = inlineQuery.id;
 
+  const answerInline = (payload) => fetch(`https://api.telegram.org/bot${token}/answerInlineQuery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  }).catch((err) => logEvent("warn", "inline_answer_failed", { error: String(err?.message || err) }));
+
   if (!query) {
-    await fetch(`https://api.telegram.org/bot${token}/answerInlineQuery`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        inline_query_id: inlineId,
-        results: [
-          {
-            type: "article",
-            id: "guide",
-            title: "پرسش از Sylvie AI",
-            description: "سوال خود را پس از نام ربات تایپ کنید...",
-            input_message_content: {
-              message_text: "💡 متن یا سوال خود را بعد از تگ ربات بنویسید.",
-              parse_mode: "HTML"
-            }
+    await answerInline({
+      inline_query_id: inlineId,
+      results: [
+        {
+          type: "article",
+          id: "guide",
+          title: "پرسش از Sylvie AI",
+          description: "سوال خود را پس از نام ربات تایپ کنید...",
+          input_message_content: {
+            message_text: "💡 متن یا سوال خود را بعد از تگ ربات بنویسید.",
+            parse_mode: "HTML"
           }
-        ],
-        cache_time: 10
-      })
+        }
+      ],
+      cache_time: 10
     });
     return;
   }
 
   const calc = trySolveCalculation(query);
   if (calc !== null) {
-    await fetch(`https://api.telegram.org/bot${token}/answerInlineQuery`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        inline_query_id: inlineId,
-        results: [
-          {
-            type: "article",
-            id: "calc_res",
-            title: `محاسبه: ${calc.result}`,
-            description: `${calc.expression} = ${calc.result}`,
-            input_message_content: {
-              message_text: `🧮 <b>محاسبه ریاضی:</b>\n<pre><code class="language-math">${escapeHtml(calc.expression)} = ${calc.result}</code></pre>`,
-              parse_mode: "HTML"
-            }
+    await answerInline({
+      inline_query_id: inlineId,
+      results: [
+        {
+          type: "article",
+          id: "calc_res",
+          title: `محاسبه: ${calc.result}`,
+          description: `${calc.expression} = ${calc.result}`,
+          input_message_content: {
+            message_text: `🧮 <b>محاسبه ریاضی:</b>\n<pre><code class="language-math">${escapeHtml(calc.expression)} = ${calc.result}</code></pre>`,
+            parse_mode: "HTML"
           }
-        ],
-        cache_time: 30
-      })
+        }
+      ],
+      cache_time: 30
     });
     return;
   }
@@ -922,25 +935,21 @@ async function handleInlineQuery(token, inlineQuery, env) {
   try {
     const answer = (await answerViaProviders()) || "پاسخی دریافت نشد. لطفاً کمی بعد دوباره تلاش کنید.";
 
-    await fetch(`https://api.telegram.org/bot${token}/answerInlineQuery`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        inline_query_id: inlineId,
-        results: [
-          {
-            type: "article",
-            id: "res_inline",
-            title: "پاسخ هوش مصنوعی",
-            description: answer.slice(0, 100) + "...",
-            input_message_content: {
-              message_text: `<b>پرسش:</b> <i>${escapeHtml(query)}</i>\n\n<b>پاسخ Sylvie AI:</b>\n${escapeHtml(answer)}`,
-              parse_mode: "HTML"
-            }
+    await answerInline({
+      inline_query_id: inlineId,
+      results: [
+        {
+          type: "article",
+          id: "res_inline",
+          title: "پاسخ هوش مصنوعی",
+          description: answer.slice(0, 100) + "...",
+          input_message_content: {
+            message_text: `<b>پرسش:</b> <i>${escapeHtml(query)}</i>\n\n<b>پاسخ Sylvie AI:</b>\n${escapeHtml(answer)}`,
+            parse_mode: "HTML"
           }
-        ],
-        cache_time: 5
-      })
+        }
+      ],
+      cache_time: 5
     });
   } catch (err) {
     logEvent("warn", "inline_query_failed", { error: String(err?.message || err) });
@@ -1278,8 +1287,12 @@ async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, 
       return;
     }
 
-    const fileContent = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`).then(r => r.text());
-    const truncatedContent = fileContent.slice(0, 12000);
+    const fileResp = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
+    if (!fileResp.ok) {
+      await sendMessage(token, chatId, "خطا در دریافت فایل از سرور تلگرام.");
+      return;
+    }
+    const truncatedContent = await readTextCapped(fileResp, 12000);
 
     const prompt = `این فایل با نام "${fileName}" برای شما ارسال شده است.\n\nتوضیحات کاربر: ${caption}\n\nمحتوای فایل:\n\`\`\`\n${truncatedContent}\n\`\`\``;
     await handleUnifiedAiPipeline(token, chatId, prompt, env);

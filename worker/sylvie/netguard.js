@@ -100,6 +100,34 @@ export function assertPublicUrl(raw) {
 
 // Fetch a public URL's text with the SSRF guard re-applied on every
 // redirect hop. Returns at most maxChars characters.
+// Read a response body as text with a hard cap: the stream is
+// canceled once enough bytes arrived instead of buffering an
+// unbounded download just to slice it afterwards.
+export async function readTextCapped(resp, maxChars) {
+  if (!resp || !resp.body) return "";
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  const maxBytes = Math.max(maxChars * 4, 1024);
+  let bytes = 0;
+  let out = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      out += decoder.decode(value, { stream: true });
+      if (bytes >= maxBytes) {
+        try { await reader.cancel(); } catch {}
+        break;
+      }
+    }
+    out += decoder.decode();
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  return out.slice(0, maxChars);
+}
+
 export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000, maxRedirects = 3 } = {}) {
   let url = assertPublicUrl(raw);
   const controller = new AbortController();
@@ -118,8 +146,7 @@ export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000,
         continue;
       }
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const text = await resp.text();
-      return text.slice(0, maxChars);
+      return await readTextCapped(resp, maxChars);
     }
     throw new Error("تعداد ریدایرکت بیش از حد مجاز است");
   } finally {

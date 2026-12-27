@@ -475,5 +475,14 @@ console.log("✓ Edge cases and security tests passed!");
   console.log("✓ MCP-style tool manifest + /skills text!");
 }
 
+{
+  // Temporal grounding: the capabilities prompt carries today's UTC
+  // date so "latest news" answers are anchored in time.
+  const skillsModule = await import("../worker/skills.js");
+  const awareness = skillsModule.buildCapabilitiesPrompt();
+  assert.match(awareness, /Today is \d{4}-\d{2}-\d{2} \(UTC\)/, "prompt must carry today's UTC date");
+  console.log("✓ capabilities prompt is date-aware!");
+}
+
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

@@ -1,6 +1,6 @@
 import assert from "assert";
 import { normalize, terms, cosine, cosineCounts, termCounts } from "../worker/sylvie/fastpath.js";
-import { assertPublicUrl } from "../worker/sylvie/netguard.js";
+import { assertPublicUrl, fetchPublicText } from "../worker/sylvie/netguard.js";
 import { createMemoryStore } from "../worker/sylvie/memory.js";
 import { buildProviders, getOrderedProviders, providerRegistry, recordStats, isCircuitOpen, getCircuitStatus } from "../worker/sylvie/router.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "../worker/sylvie/godmode.js";
@@ -87,6 +87,21 @@ for (const bad of [
 assert.ok(assertPublicUrl("https://api.github.com/zen").startsWith("https://api.github.com/zen"));
 assert.ok(assertPublicUrl("http://[::ffff:140.82.121.6]/").includes("::ffff:"), "mapped public IPv4 must be allowed");
 console.log("✓ SSRF guard blocks private/loopback/mapped-private, allows public!");
+
+{
+  // fetchPublicText must cap streamed reads instead of buffering the
+  // whole body: a 100k-char page comes back at exactly maxChars.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("x".repeat(100000), { status: 200, headers: { "Content-Type": "text/plain" } });
+  try {
+    const text = await fetchPublicText("https://example.com/big", { maxChars: 50 });
+    assert.strictEqual(text.length, 50);
+    assert.ok(/^x+$/.test(text));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log("✓ fetchPublicText caps streamed reads!");
+}
 
 // --- provider router: env-only keys, keyless backups, mode ordering ---
 const noKeys = buildProviders({});

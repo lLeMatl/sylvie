@@ -16,6 +16,16 @@ let floodOnce = false;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   calls.push({ url: u, init });
+  if (u.includes("/getFile")) {
+    return new Response(JSON.stringify({ ok: true, result: { file_path: "docs/test.txt" } }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  if (u.includes("/file/bot")) {
+    return new Response("الف".repeat(20000) + "TAILMARKER", {
+      headers: { "Content-Type": "text/plain" },
+    });
+  }
   if (u.includes("api.telegram.org")) {
     if (floodOnce && u.includes("/sendMessage")) {
       floodOnce = false;
@@ -71,6 +81,43 @@ async function send(text) {
   const before = pending.length;
   const res = await worker.fetch(req, env, ctx);
   assert.strictEqual(res.status, 200, `handler must answer 200 for ${text}`);
+  await Promise.allSettled(pending.splice(before));
+}
+
+async function sendCallback(data) {
+  seq += 1;
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      callback_query: { id: `cb-${seq}`, data, message: { message_id: seq, chat: { id: 555 } } },
+    }),
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, env, ctx);
+  assert.strictEqual(res.status, 200, `handler must answer 200 for callback ${data}`);
+  await Promise.allSettled(pending.splice(before));
+}
+
+async function sendDocument() {
+  seq += 1;
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: {
+        message_id: seq,
+        chat: { id: 555 },
+        document: { file_id: "doc-1", file_name: "test.txt" },
+        caption: "خلاصه کن",
+      },
+    }),
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, env, ctx);
+  assert.strictEqual(res.status, 200, "handler must answer 200 for document");
   await Promise.allSettled(pending.splice(before));
 }
 
@@ -204,5 +251,62 @@ const skillsRendered = telegramTexts().join("\n");
 assert.ok(skillsRendered.includes("مهندس ارشد نرم‌افزار"), "/skills must list the code preset");
 assert.ok(skillsRendered.includes("ابزارها"), "/skills must mention the tool catalog");
 console.log("✓ /skills lists the catalog deterministically!");
+
+// Punctuation tolerance: "چخبر؟" (with ؟) must still route to live
+// search, and "سرچ کن بازار امروز؟" must search the cleaned topic.
+providerBodies.length = 0;
+await send("چخبر؟");
+assert.ok(providerBodies.join("\n").includes("آخرین خبر تست"), "چخبر؟ must route to live search");
+calls.length = 0;
+await send("سرچ کن بازار امروز؟");
+assert.ok(
+  calls.some((c) => c.url.includes("duckduckgo.com") && decodeURIComponent(c.url).includes("بازار امروز")),
+  "topic query must reach the search provider cleaned of trailing punctuation"
+);
+console.log("✓ punctuation-tolerant news/search intent!");
+
+// Skill callback: tapping skill_code activates the preset and the
+// returned main menu marks its button with 🔘.
+calls.length = 0;
+await sendCallback("skill_code");
+assert.ok(telegramTexts().join("\n").includes("مهارت فعال"), "skill_code must confirm activation");
+const menuCall = calls.find((c) => c.url.includes("sendMessage") && String(c.init.body || "").includes("skill_writer"));
+assert.ok(menuCall, "main menu must contain generated skill buttons");
+assert.ok(String(menuCall.init.body).includes("🔘"), "active skill button must be marked");
+console.log("✓ skill callback activates preset and marks its button!");
+
+// /help renders the full generated catalog.
+calls.length = 0;
+await send("/help");
+const helpRendered = telegramTexts().join("\n");
+assert.ok(helpRendered.includes("/search") && helpRendered.includes("/jwt") && helpRendered.includes("/skills"), "/help must render the full catalog");
+console.log("✓ /help renders the generated catalog!");
+
+// Document pipeline reads with a hard cap: the head of the file
+// reaches the model, the tail (past the cap) never does.
+providerBodies.length = 0;
+await sendDocument();
+const docBody = providerBodies.join("\n");
+assert.ok(docBody.includes("الف"), "document head must reach the model");
+assert.ok(!docBody.includes("TAILMARKER"), "document tail past the cap must not be read");
+console.log("✓ document pipeline reads with a hard cap!");
+
+// Health endpoints: /health/live always passes; /health reports
+// catalog/provider counts as public-safe JSON (no secrets).
+{
+  const liveRes = await worker.fetch(new Request("http://worker.local/health/live"), env, ctx);
+  assert.strictEqual(liveRes.status, 200);
+  assert.strictEqual((await liveRes.json()).status, "pass");
+
+  const readyRes = await worker.fetch(new Request("http://worker.local/health"), env, ctx);
+  assert.strictEqual(readyRes.status, 200);
+  const ready = await readyRes.json();
+  assert.strictEqual(ready.status, "ok");
+  assert.ok(ready.tools >= 30, "/health must report the catalog size");
+  assert.ok(ready.skills >= 5, "/health must report the skill count");
+  assert.ok(ready.providers >= 4, "/health must report configured providers");
+  assert.strictEqual(ready.circuitsOpen, 0);
+  console.log("✓ health endpoints report public-safe status!");
+}
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");
