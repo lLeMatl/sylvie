@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -115,6 +115,14 @@ export default {
         if (text.startsWith("/search ") || text.startsWith("سرچ کن ") || text.startsWith("جستجو کن ")) {
           const searchQuery = text.replace(/^(\/search|سرچ کن|جستجو کن)\s+/i, "").trim();
           ctx.waitUntil(handleWebSearchPipeline(token, chatId, searchQuery, env));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Text Summarizer Trigger (/summarize, /sum, "خلاصه کن", "چکیده بساز")
+        if (text.startsWith("/summarize ") || text.startsWith("/sum ") || text.startsWith("خلاصه کن ") || text.startsWith("چکیده بساز ")) {
+          const contentToSummarize = text.replace(/^(\/summarize|\/sum|خلاصه کن|چکیده بساز)\s+/i, "").trim();
+          const summaryPrompt = buildSummarizerPrompt(contentToSummarize);
+          ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, summaryPrompt, env));
           return new Response("OK", { status: 200 });
         }
 
