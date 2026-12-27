@@ -432,11 +432,18 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
     const startTime = Date.now();
     try {
       if (provider.type === "gemini") {
+        // Convert chat history to Gemini format (user vs model turns)
+        const geminiContents = chatMemory[chatId].map(msg => ({
+          role: msg.role === "assistant" ? "model" : "user",
+          parts: [{ text: msg.content }]
+        }));
+
         const resp = await fetch(provider.url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: `${systemPrompt}\n\nUser: ${userText}` }] }],
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: geminiContents.length > 0 ? geminiContents : [{ role: "user", parts: [{ text: userText }] }],
             generationConfig: { temperature: 0.7 }
           })
         });
