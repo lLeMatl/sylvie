@@ -307,9 +307,23 @@ assert(ipInfo.subnetMask === "255.255.255.0", "Subnet mask mismatch");
 assert(ipInfo.usableHosts === "254", "Usable hosts mismatch");
 assert(ipInfo.ipType.includes("Private"), "Private IP classification failed");
 
+const linkLocalIp = analyzeIpAddress("169.254.10.20");
+assert(linkLocalIp.success === true && linkLocalIp.ipType.includes("Link-Local"), "Link-Local classification failed");
+
 const invalidIp = analyzeIpAddress("999.1.1.1");
 assert(invalidIp.success === false, "Invalid IP should fail");
 console.log("✓ IP address and CIDR subnet calculator tool passed!");
+
+// Test 31: QR Code Generator URL Builder
+import { generateQrCodeUrl } from "../worker/skills.js";
+const qrResult = generateQrCodeUrl("https://example.com/test");
+assert(qrResult.success === true, "QR code generation failed");
+assert(qrResult.qrUrl.includes("api.qrserver.com"), "QR URL host incorrect");
+assert(qrResult.qrUrl.includes("https%3A%2F%2Fexample.com%2Ftest"), "URL encoding in QR failed");
+
+const emptyQr = generateQrCodeUrl("");
+assert(emptyQr.success === false, "Empty QR data should fail");
+console.log("✓ QR Code generator URL builder tool passed!");
 
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
