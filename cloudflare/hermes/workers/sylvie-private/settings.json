@@ -1,0 +1,38 @@
+{
+  "result": {
+    "placement": {},
+    "compatibility_date": "2025-12-01",
+    "compatibility_flags": [],
+    "usage_model": "standard",
+    "tags": [],
+    "tail_consumers": [],
+    "logpush": false,
+    "annotations": {
+      "workers/triggered_by": "version_upload"
+    },
+    "bindings": [
+      {
+        "name": "ASSETS",
+        "type": "assets"
+      },
+      {
+        "name": "CONFIG_KEY",
+        "type": "secret_text"
+      },
+      {
+        "database_id": "b2be3c72-7010-4956-bb2b-25ebada167d1",
+        "id": "b2be3c72-7010-4956-bb2b-25ebada167d1",
+        "name": "DB",
+        "type": "d1"
+      },
+      {
+        "name": "ENVIRONMENT",
+        "text": "production",
+        "type": "plain_text"
+      }
+    ]
+  },
+  "success": true,
+  "errors": [],
+  "messages": []
+}

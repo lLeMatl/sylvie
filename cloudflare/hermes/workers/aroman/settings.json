@@ -1,0 +1,58 @@
+{
+  "result": {
+    "placement": {},
+    "compatibility_date": "2025-01-01",
+    "compatibility_flags": [],
+    "usage_model": "standard",
+    "tags": [],
+    "tail_consumers": [],
+    "logpush": false,
+    "annotations": {
+      "workers/triggered_by": "version_upload"
+    },
+    "bindings": [
+      {
+        "name": "AGENT_RUN_QUEUE",
+        "queue_name": "agent-run-queue",
+        "type": "queue"
+      },
+      {
+        "name": "ALLOW_LOCAL_PROVIDER_URLS",
+        "text": "false",
+        "type": "plain_text"
+      },
+      {
+        "name": "ASSETS",
+        "type": "assets"
+      },
+      {
+        "name": "CORS_ORIGINS",
+        "text": "https://aroman.altiora-ir.workers.dev,https://mrosram.github.io",
+        "type": "plain_text"
+      },
+      {
+        "database_id": "1da7dbe3-22ab-4209-b0c2-96f3ec642913",
+        "id": "1da7dbe3-22ab-4209-b0c2-96f3ec642913",
+        "name": "DB",
+        "type": "d1"
+      },
+      {
+        "name": "JOBS_QUEUE",
+        "queue_name": "aroman-jobs",
+        "type": "queue"
+      },
+      {
+        "name": "PROVIDER_ENCRYPTION_KEY",
+        "type": "secret_text"
+      },
+      {
+        "name": "PROVIDER_HOST_ALLOWLIST",
+        "text": "miarouter.online,coarena.ai,api.openai.com,api.anthropic.com,generativelanguage.googleapis.com,api.deepseek.com,api.mistral.ai,api.x.ai,dashscope-intl.aliyuncs.com,openrouter.ai,api.pirouter.ai",
+        "type": "plain_text"
+      }
+    ]
+  },
+  "success": true,
+  "errors": [],
+  "messages": []
+}

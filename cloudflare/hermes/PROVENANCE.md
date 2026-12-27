@@ -4,9 +4,9 @@ The Worker code that was already running in the Cloudflare account, downloaded
 through the Cloudflare API by `.github/workflows/fetch-cloudflare.yml` and
 committed here so it can be read, referenced and connected to this project.
 
-Downloaded: 2026-12-27T11:44:21Z
+Downloaded: 2026-12-27T11:45:28Z
 Account: `secrets.CLOUDFLARE_ACCOUNT_ID` (not written to the repository)
-Workers: (none matched)
+Workers: aroman, doomplay, sylvie, sylvie-private, zeroclaw-tg-proxy
 
 ## Layout
 
@@ -30,4 +30,4 @@ cloudflare/hermes/
   `SECRETS-SCAN.md`.
 - This is the deployed bundle, not the original source tree: a Worker is stored
   minified or bundled as served. It is the authoritative record of what runs.
-- 10 files, manifest in `MANIFEST.sha256`.
+- 35 files, manifest in `MANIFEST.sha256`.
