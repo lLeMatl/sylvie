@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 17 - create the intake page and publish its URL
+rollout: 18 - install the key stored on the intake page
