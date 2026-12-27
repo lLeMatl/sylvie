@@ -137,6 +137,18 @@ async function sendInline(query) {
   await Promise.allSettled(pending.splice(before));
 }
 
+async function sendRawBody(body) {
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, env, ctx);
+  await Promise.allSettled(pending.splice(before));
+  return res;
+}
+
 function telegramTexts() {
   return calls
     .filter((c) => c.url.includes("sendMessage") || c.url.includes("editMessageText"))
@@ -312,7 +324,12 @@ console.log("✓ document pipeline reads with a hard cap!");
 {
   const liveRes = await worker.fetch(new Request("http://worker.local/health/live"), env, ctx);
   assert.strictEqual(liveRes.status, 200);
+  assert.strictEqual(liveRes.headers.get("cache-control"), "no-store");
+  assert.strictEqual(liveRes.headers.get("x-content-type-options"), "nosniff");
   assert.strictEqual((await liveRes.json()).status, "pass");
+
+  const missingRes = await worker.fetch(new Request("http://worker.local/definitely-missing"), env, ctx);
+  assert.strictEqual(missingRes.status, 404, "unknown GET paths must return 404");
 
   const readyRes = await worker.fetch(new Request("http://worker.local/health"), env, ctx);
   assert.strictEqual(readyRes.status, 200);
@@ -321,6 +338,7 @@ console.log("✓ document pipeline reads with a hard cap!");
   assert.ok(ready.tools >= 30, "/health must report the catalog size");
   assert.ok(ready.skills >= 5, "/health must report the skill count");
   assert.ok(ready.providers >= 4, "/health must report configured providers");
+  assert.ok(ready.commands >= 38, "/health must report native-menu command count");
   assert.strictEqual(ready.circuitsOpen, 0);
   console.log("✓ health endpoints report public-safe status!");
 }
@@ -347,5 +365,43 @@ const welcomeRendered = telegramTexts().join("\n");
 assert.ok(welcomeRendered.includes("تبدیل متن به گفتار صوتی"), "/start examples must come from the catalog");
 assert.ok(welcomeRendered.includes("محاسبه کن"), "/start examples must include the calculator trigger");
 console.log("✓ /start examples generated from the catalog!");
+
+// The /start status line must use SKILL_PRESETS names directly, including
+// the qa preset that the old hand-written dictionary happened to omit.
+await sendCallback("skill_qa");
+calls.length = 0;
+await send("/start");
+assert.ok(
+  telegramTexts().some((t) => t.includes("موتور استدلال سریع و پرسش و پاسخ")),
+  "/start must display the active qa preset name from SKILL_PRESETS"
+);
+console.log("✓ /start displays preset skill names!");
+
+// Webhook hardening: a redelivered update_id is acknowledged without
+// re-running side effects; oversized bodies are rejected before JSON
+// parsing; malformed JSON is acknowledged (and logged) instead of 500.
+{
+  const duplicateBody = JSON.stringify({
+    update_id: 987654321,
+    message: { message_id: 1, chat: { id: 555 }, text: "/start" },
+  });
+  calls.length = 0;
+  const firstRes = await sendRawBody(duplicateBody);
+  assert.strictEqual(firstRes.status, 200);
+  assert.ok(calls.length > 0, "first delivery must be processed");
+
+  calls.length = 0;
+  providerBodies.length = 0;
+  const duplicateRes = await sendRawBody(duplicateBody);
+  assert.strictEqual(duplicateRes.status, 200, "duplicate delivery must still be acknowledged");
+  assert.strictEqual(calls.length, 0, "duplicate update_id must not re-run side effects");
+
+  const oversizedRes = await sendRawBody("x".repeat(1024 * 1024 + 1));
+  assert.strictEqual(oversizedRes.status, 413, "oversized webhook body must be rejected with 413");
+
+  const malformedRes = await sendRawBody("not-json");
+  assert.strictEqual(malformedRes.status, 200, "malformed JSON must be acknowledged, not 500");
+  console.log("✓ webhook body cap + duplicate update suppression!");
+}
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

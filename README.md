@@ -24,7 +24,7 @@ Telegram ──webhook──▶ worker/index.js ──▶ skills.js      (ابز
 ```
 
 ### دستورات مهم تلگرام
-`/start` راهنما · `/tts` خواندن متن · `/draw` تصویر · `/search` وب · `/summarize` خلاصه · `/json` فرمت JSON · `/sentiment` تحلیل لحن · `/review` بررسی کد · `/sql` بهینه‌سازی SQL · `/regex` توضیح ریجکس · `/commit` پیام کامیت · `/cron` تحلیل cron · `/base64` انکود/دیکود · `/time` تبدیل زمان · `/export` خروجی چت · `/remember <متن>` ذخیره در حافظه بلندمدت · `/memory` مشاهده حافظه · `/forget` پاک‌کردن حافظه · `/fetch <url>` دریافت صفحه (با گارد SSRF) · `/status` داشبورد وضعیت providerها · `/jwt` کالبدشکافی JWT · `/quote` سخن روز · `/skills` فهرست مهارت‌ها و ابزارها · `/help` راهنمای کامل دستورات · و محاسبات ریاضی به‌صورت خودکار.
+`/start` شروع و منوی اصلی · `/clear` پاک‌کردن گفتگوی جاری · `/tts` خواندن متن · `/draw` تصویر · `/search` وب · `/summarize` خلاصه · `/json` فرمت JSON · `/sentiment` تحلیل لحن · `/review` بررسی کد · `/sql` بهینه‌سازی SQL · `/regex` توضیح ریجکس · `/commit` پیام کامیت · `/cron` تحلیل cron · `/base64` انکود/دیکود · `/time` تبدیل زمان · `/export` خروجی چت · `/remember <متن>` ذخیره در حافظه بلندمدت · `/memory` مشاهده حافظه · `/forget` پاک‌کردن حافظه · `/fetch <url>` دریافت صفحه (با گارد SSRF) · `/status` داشبورد وضعیت providerها · `/jwt` کالبدشکافی JWT · `/quote` سخن روز · `/skills` فهرست مهارت‌ها و ابزارها · `/help` راهنمای کامل دستورات · و محاسبات ریاضی به‌صورت خودکار.
 
 ## استقرار روی Cloudflare Worker
 
@@ -34,7 +34,7 @@ Telegram ──webhook──▶ worker/index.js ──▶ skills.js      (ابز
 
 ```bash
 cd worker
-npm i -g wrangler@4        # یا: npm install (نسخهٔ توسعهٔ محلی در package.json پین شده است)
+npm i -g wrangler@4        # یا: npm install (Wrangler 4 در package.json تعریف شده است)
 wrangler secret put TELEGRAM_BOT_TOKEN
 wrangler deploy
 ```
@@ -58,6 +58,8 @@ wrangler deploy
 ### تاب‌آوری (Resilience) خودکار
 
 - **Circuit breaker پرووایدر:** بعد از ۳ خطای پیاپی، پرووایدر مدتی از چرخهٔ routing کنار گذاشته می‌شود (cooldown با هر بار بازشدن دوبرابر، تا سقف ۴ دقیقه) و با اولین پاسخ موفق برمی‌گردد؛ وضعیتش در `/status` با آیکون 🔴 مشخص است.
+- **طبقه‌بندی خطای پروایدر:** خطاهای گذرا (408/429/5xx/timeout/پاسخ خالی) مدار را باز می‌کنند؛ خطاهای دائمی 4xx مثل بدنهٔ نامعتبر یا مدل اشتباه فقط همان درخواست را failover می‌کنند و مدار را بی‌دلیل باز نمی‌کنند.
+- **ضدتکرار و سقف بدنهٔ Webhook:** بدنهٔ ورودی حداکثر ۱ MiB خوانده می‌شود و `update_id`های تکراری (بازارسال تلگرام) پس از احراز secret کنار گذاشته و با 200 تأیید می‌شوند تا اثر جانبی دوبار اجرا نشود؛ در ثبت webhook نیز `allowed_updates` فقط روی پیام/ویرایش/کال‌بک/اینلاین تنظیم می‌شود.
 - **تلاش مجدد روی 429 تلگرام:** ارسال و ویرایش پیام هنگام flood control، با رعایت `retry_after` یک بار تکرار می‌شود.
 - **لاگ ساخت‌یافته:** رویدادهای مهم (رد وب‌هوک، خطای pipeline، باز شدن مدار پرووایدر) به‌صورت JSON تک‌خطی در Workers Logs ثبت می‌شوند — بخش `[observability]` در `wrangler.toml` فعال است.
 - `TELEGRAM_WEBHOOK_SECRET` را به‌صورت **secret تکی** در GitHub ست کنید (نه فقط داخل MASTER ENV) تا همان مقدار هم secret ورکر شود و هم `secret_token` وب‌هوک؛ تا وقتی ست نشده، رفتار قبلی (بدون احراز وب‌هوک) برقرار است.
@@ -82,6 +84,8 @@ wrangler kv namespace create SYLVIE_KV
 ```bash
 node test/test_pipeline.mjs      # تست مهارت‌های بات
 node test/test_sylvie_core.mjs   # تست هسته ادغام‌شده (fastpath/memory/router/netguard/godmode)
+node test/test_handler_smoke.mjs # تست دود هندلر تلگرام با fetchهای mock
+npm --prefix worker test         # اجرای هر سه سوئیت با یک دستور
 cd worker && wrangler dev        # اجرای محلی Worker
 ```
 

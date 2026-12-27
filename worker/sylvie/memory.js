@@ -14,6 +14,7 @@ import { terms, termCounts, cosineCounts } from "./fastpath.js";
 
 const MAX_PER_SCOPE = 200;
 const MAX_TEXT_CHARS = 2000;
+const MAX_LOCAL_SCOPES = 1000;
 
 // Shared in-isolate fallback storage (Workers isolates are ephemeral;
 // the Map lives as long as the isolate does).
@@ -39,7 +40,15 @@ export function createMemoryStore(env = {}) {
   }
 
   async function save(scope, entries) {
+    // Refresh recency, then evict oldest scopes beyond the cap so a
+    // long-lived isolate cannot accumulate unbounded per-chat copies.
+    local.delete(scope);
     local.set(scope, entries);
+    while (local.size > MAX_LOCAL_SCOPES) {
+      const oldest = local.keys().next().value;
+      if (oldest === scope) break;
+      local.delete(oldest);
+    }
     if (kv) {
       try {
         await kv.put(keyOf(scope), JSON.stringify(entries));

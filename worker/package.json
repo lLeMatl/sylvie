@@ -1,7 +1,10 @@
 {
   "name": "sylvie-worker",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.2.0",
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "description": "Sylvie — unified Telegram bot and AI core on a single Cloudflare Worker",
   "scripts": {

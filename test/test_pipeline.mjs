@@ -506,13 +506,32 @@ console.log("✓ Edge cases and security tests passed!");
   const skillsModule = await import("../worker/skills.js");
   const commands = skillsModule.buildBotCommands();
   const catalogCommands = skillsModule.TOOL_CATALOG.filter((t) => t.command);
-  assert.strictEqual(commands.length, catalogCommands.length, "every catalog command must be registered");
+  assert.ok(commands.length >= catalogCommands.length, "every catalog command must be registered");
+  assert.strictEqual(new Set(commands.map((c) => c.command)).size, commands.length, "BotCommand names must be unique");
+  for (const runtimeCommand of ["start", "clear", "memory", "forget"]) {
+    assert.ok(commands.some((c) => c.command === runtimeCommand), `/${runtimeCommand} must be in the native menu`);
+  }
+  assert.strictEqual(commands[0].command, "start", "/start should be the first native-menu command");
   assert.ok(commands.length <= 100, "Telegram allows at most 100 commands per list");
   for (const c of commands) {
     assert.match(c.command, /^[a-z0-9_]{1,32}$/, `BotCommand name ${c.command} must be telegram-legal`);
     assert.ok(c.description.length >= 1 && c.description.length <= 256, `description for ${c.command} must fit 1-256 chars`);
   }
   assert.ok(commands.some((c) => c.command === "skills"), "/skills must be in the native menu");
+
+  const englishCommands = skillsModule.buildBotCommands("en");
+  assert.strictEqual(englishCommands.length, commands.length, "English menu must mirror the fallback menu");
+  assert.deepStrictEqual(
+    englishCommands.map((c) => c.command),
+    commands.map((c) => c.command),
+    "command names/order must be identical across languages"
+  );
+  for (const c of englishCommands) {
+    assert.match(c.command, /^[a-z0-9_]{1,32}$/, `English BotCommand name ${c.command} must be telegram-legal`);
+    assert.ok(c.description.length >= 1 && c.description.length <= 256, `English description for ${c.command} must fit 1-256 chars`);
+  }
+  assert.ok(englishCommands.find((c) => c.command === "search").description.startsWith("live web search"), "English descriptions must come from catalog blurbs");
+  assert.strictEqual(englishCommands[0].description, "Start and open the main menu");
   console.log("✓ BotCommands generated from the catalog!");
 }
 

@@ -7,10 +7,16 @@ on:
 permissions:
   contents: read
 
+# Production deploys are serialized, never cancelled midway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     name: Deploy Sylvie (Telegram Bot + AI Core) to Cloudflare Worker
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -116,9 +122,9 @@ jobs:
           # the Worker can verify the X-Telegram-Bot-Api-Secret-Token
           # header; the value itself is never printed)
           if [ -n "${TELEGRAM_WEBHOOK_SECRET:-}" ]; then
-            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"secret_token\": \"${TELEGRAM_WEBHOOK_SECRET}\"}"
+            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"allowed_updates\": [\"message\", \"edited_message\", \"callback_query\", \"inline_query\"], \"secret_token\": \"${TELEGRAM_WEBHOOK_SECRET}\"}"
           else
-            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true}"
+            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"allowed_updates\": [\"message\", \"edited_message\", \"callback_query\", \"inline_query\"]}"
           fi
           curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
             -H "Content-Type: application/json" \
@@ -130,3 +136,10 @@ jobs:
           curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setMyCommands" \
             -H "Content-Type: application/json" \
             -d "$BOT_COMMANDS" || echo "⚠️ setMyCommands registration failed (non-fatal; /help remains available)"
+
+          # English-localized menu for clients set to English; command
+          # names stay identical, only descriptions are translated.
+          BOT_COMMANDS_EN=$(node --input-type=module -e "import('./skills.js').then((m) => process.stdout.write(JSON.stringify({ commands: m.buildBotCommands('en'), language_code: 'en' })))")
+          curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setMyCommands" \
+            -H "Content-Type: application/json" \
+            -d "$BOT_COMMANDS_EN" || echo "⚠️ English setMyCommands registration failed (non-fatal; fallback menu remains available)"
