@@ -271,6 +271,10 @@ jobs:
 
           # recent channel activity, without message content
           echo "log_tail_lines=$($SUDO docker logs --tail 40 zeroclaw 2>&1 | wc -l)"
+          # If draft edits hit Telegram's rate limit, it shows up here: that is
+          # the one failure mode of stream_mode = partial.
+          echo "log_error_lines=$($SUDO docker logs --tail 200 zeroclaw 2>&1 | grep -ciE '\berror\b|\bwarn\b' || echo 0)"
+          echo "log_rate_limited=$($SUDO docker logs --tail 200 zeroclaw 2>&1 | grep -ciE 'too many requests|429|flood' || echo 0)"
           REMOTE
           status=$?
           set -e
@@ -340,7 +344,10 @@ jobs:
           echo "::notice title=Provider latency::model $model @ $provider | key in env: $key_present | non-streaming total ${ns_total}s | streaming first token ${best_stream:-n/a}s | max_tokens:16 total ${capped}s"
           echo "::notice title=Relay vs direct::relay getMe ${relay_g}s | direct getMe ${direct_getme}s (http ${direct_http}) | healthz ${relay_h}s"
           echo "::notice title=Provider variants::reasoning-off http $nothink_http ttfb ${nothink_ttfb}s | reasoning_effort=none http $noeffort_http ttfb ${noeffort_ttfb}s | native tools http $tools_http tool_calls=$tools_calls | models http $models_http list=$models_list"
+          log_err=$(get log_error_lines); log_err=${log_err:-0}
+          log_429=$(get log_rate_limited); log_429=${log_429:-0}
           echo "::notice title=Relay and host::relay healthz ${relay_h}s getMe ${relay_g}s | telegram direct $tg_direct | image $image | $state | $stats | load $loadavg | mem ${mem_avail}/${mem_total} MB"
+          echo "::notice title=Channel log::error/warn lines in the last 200: $log_err | rate-limit lines: $log_429"
           started_at=$(get container_started_at); started_at=${started_at:-unknown}
           cfg_mtime=$(get config_mtime); cfg_mtime=${cfg_mtime:-unknown}
           started_epoch=$(date -u -d "$started_at" +%s 2>/dev/null || echo "")
