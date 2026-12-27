@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn normalizes_persian_text() {
         // a diacritic is replaced by a space, exactly like the Python implementation
-        assert_eq!(normalize_impl("كتابُة"), "کتا به");
+        assert_eq!(normalize_impl("كتابُة"), "کتاب ه");
         assert_eq!(normalize_impl("۱۲۳"), "123");
         assert_eq!(normalize_impl("سلامـ"), "سلام");
         assert_eq!(normalize_impl("روی\u{200C}خط"), "روی خط");

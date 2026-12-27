@@ -1,10 +1,9 @@
 """Media stack: TTS/image generation caching, vision data URLs, SRT subtitles."""
 import unittest
-from pathlib import Path
 
 from sylvie.media import generative, subtitles, vision
 
-from .helpers import FakeProvider, make_app
+from .helpers import make_app
 
 
 class GenerativeTests(unittest.TestCase):

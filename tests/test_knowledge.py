@@ -2,7 +2,7 @@
 from pathlib import Path
 import unittest
 
-from sylvie.knowledge.graph import KnowledgeGraph, numeric_claims
+from sylvie.knowledge.graph import numeric_claims
 from sylvie.skills.autogen import AutoSkillFactory
 
 from .helpers import make_app
