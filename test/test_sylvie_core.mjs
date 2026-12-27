@@ -1,6 +1,6 @@
 import assert from "assert";
 import { normalize, terms, cosine, cosineCounts, termCounts } from "../worker/sylvie/fastpath.js";
-import { assertPublicUrl, fetchPublicText, readBytesCapped } from "../worker/sylvie/netguard.js";
+import { assertPublicUrl, fetchPublicText, readTextCapped, readBytesCapped } from "../worker/sylvie/netguard.js";
 import { createMemoryStore } from "../worker/sylvie/memory.js";
 import { buildProviders, getOrderedProviders, providerRegistry, recordStats, classifyProviderFailure, isCircuitOpen, getCircuitStatus } from "../worker/sylvie/router.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "../worker/sylvie/godmode.js";
@@ -101,6 +101,20 @@ console.log("✓ SSRF guard blocks private/loopback/mapped-private, allows publi
     globalThis.fetch = realFetch;
   }
   console.log("✓ fetchPublicText caps streamed reads!");
+  // Early cancellation: an ASCII stream stops as soon as the char cap
+  // is reached instead of buffering up to 4 bytes per allowed char.
+  let pulls = 0;
+  const endlessish = new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      if (pulls > 20) { controller.close(); return; }
+      controller.enqueue(new TextEncoder().encode("x".repeat(10)));
+    },
+  });
+  const capped = await readTextCapped(new Response(endlessish), 50);
+  assert.strictEqual(capped.length, 50);
+  assert.ok(pulls <= 7, `capped reader must cancel early, got ${pulls} pulls`);
+  console.log("✓ readTextCapped cancels at the character cap!");
 }
 
 {

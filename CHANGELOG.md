@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-27
+
+### Added
+- Explicit HTTP semantics: public endpoints accept GET/HEAD only
+  (405 with `Allow` otherwise), POST is reserved for the Telegram
+  webhook at `/`, and unknown paths are 404 for every method.
+- `/health` now reports the release `version`, configuration
+  *presence* booleans (never values), and `degraded` when any
+  provider circuit is open; `/health/live` carries the version too.
+- Reproducible deployment: `worker/package-lock.json` pins Wrangler
+  4.177.0; CI and deploy install it with `npm ci` (with npm cache)
+  instead of a floating global `wrangler@4`, and CI additionally
+  runs a Wrangler dry-run bundle validation.
+- `SECURITY.md` with supported versions and private reporting
+  guidance.
+
+### Changed
+- Menu navigation now edits the current message in place (tools
+  menu, main-menu return, skill/mode confirmations) with an
+  automatic fresh-message fallback when the original is gone;
+  Telegram's "message is not modified" is treated as success.
+- Image/TTS help screens are true submenus with a way back to the
+  tools menu; status/export/new-chat form their own session row,
+  and skill/mode toasts are complete confirmations
+  ("فعال شد: …").
+- Chat journey cleanup: web-search and document progress receipts
+  are reused as the AI placeholder and edited into the final
+  answer; vision results and voice transcripts replace their
+  receipts; image/TTS progress messages are deleted after the
+  media is delivered.
+- Externally sourced model context (web findings, uploaded
+  document text, recalled long-term memory) is framed per call
+  with a random marker and labeled untrusted data — defense in
+  depth; deterministic dispatch outside the model remains the
+  actual tool boundary.
+
+### Fixed
+- A total provider failure no longer abandons a stuck
+  "thinking…" placeholder above a separate error message; the
+  placeholder itself becomes the error.
+- Unknown/stale callback buttons (and malformed callback
+  payloads) are answered with a visible toast and a structured,
+  length-only log instead of silently spinning or throwing.
+- `readTextCapped` cancels streams at the character cap instead
+  of buffering up to 4 bytes per allowed character.
+- Skill-preference persistence failures are logged instead of
+  swallowed silently.
+
+
 ## [1.5.0] - 2026-12-27
 
 ### Changed

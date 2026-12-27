@@ -1,4 +1,5 @@
 import assert from "assert";
+import { readFile } from "node:fs/promises";
 
 // Handler smoke test: drives the real Worker entry (worker/index.js)
 // with mocked Telegram + provider fetches. No network is touched:
@@ -12,6 +13,7 @@ const calls = [];
 const providerBodies = [];
 let stubReply = null;
 let floodOnce = false;
+let providerFailure = false;
 
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
@@ -39,6 +41,9 @@ globalThis.fetch = async (url, init = {}) => {
     });
   }
   if (u.includes("/chat/completions")) {
+    if (providerFailure) {
+      return new Response(JSON.stringify({ error: "provider down" }), { status: 503, headers: { "Content-Type": "application/json" } });
+    }
     providerBodies.push(String(init.body || ""));
     const enc = new TextEncoder();
     const stream = new ReadableStream({
@@ -53,6 +58,12 @@ globalThis.fetch = async (url, init = {}) => {
       },
     });
     return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
+  }
+  if (u.includes("generativelanguage.googleapis.com")) {
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "تحلیل تصویر تست" }] } }] }), { headers: { "Content-Type": "application/json" } });
+  }
+  if (u.includes("audio/transcriptions")) {
+    return new Response(JSON.stringify({ text: "سلام دنیا" }), { headers: { "Content-Type": "application/json" } });
   }
   if (u.includes("duckduckgo.com")) {
     return new Response(JSON.stringify({ AbstractText: "آخرین خبر تست: بازار امروز رشد کرد.", RelatedTopics: [] }), {
@@ -187,6 +198,7 @@ assert.ok(
   providerBodies[0].includes("من در تهران زندگی می‌کنم"),
   "recalled long-term memory must be injected into the system prompt"
 );
+assert.ok(providerBodies[0].includes("UNTRUSTED_DATA_RECALLED_MEMORY_"), "recalled memory must be framed as untrusted data");
 assert.ok(providerBodies[0].includes("Builtin skill: godmode"), "godmode guidance must be in the system prompt by default");
 calls.length = 0;
 await send("/memory");
@@ -260,7 +272,9 @@ assert.ok(calls.some((c) => c.url.includes("duckduckgo.com")), "چخبر must tr
 const newsBody = providerBodies.join("\n");
 assert.ok(newsBody.includes("یافته") && newsBody.includes("زنده وب"), "live findings must be passed to the model");
 assert.ok(newsBody.includes("آخرین خبر تست"), "live finding text must reach the model");
+assert.ok(newsBody.includes("UNTRUSTED_DATA_SEARCH_RESULTS_") && newsBody.includes("END_UNTRUSTED_DATA_SEARCH_RESULTS_"), "web findings must be framed as untrusted data");
 assert.ok(newsBody.includes("live web search"), "system prompt must state the bot has web search");
+assert.ok(!calls.some((c) => c.url.includes("/sendMessage") && String(c.init.body || "").includes("در حال تفکر")), "search progress must be reused as the placeholder, not duplicated");
 console.log("✓ news intent (چخبر) routes to live search with findings!");
 
 // Bare "سرچ کن" without a topic searches default headlines (served
@@ -298,9 +312,12 @@ console.log("✓ punctuation-tolerant news/search intent!");
 calls.length = 0;
 await sendCallback("skill_code");
 assert.ok(telegramTexts().join("\n").includes("مهارت فعال"), "skill_code must confirm activation");
-const menuCall = calls.find((c) => c.url.includes("sendMessage") && String(c.init.body || "").includes("skill_writer"));
+const menuCall = calls.find((c) => (c.url.includes("editMessageText") || c.url.includes("sendMessage")) && String(c.init.body || "").includes("skill_writer"));
 assert.ok(menuCall, "main menu must contain generated skill buttons");
+assert.ok(calls.some((c) => c.url.includes("editMessageText")), "skill tap must edit the menu in place");
 assert.ok(String(menuCall.init.body).includes("🔘"), "active skill button must be marked");
+const skillAck = JSON.parse(calls.find((c) => c.url.includes("answerCallbackQuery"))?.init.body || "{}");
+assert.ok(String(skillAck.text || "").includes("مهارت فعال شد"), "skill tap toast must be a complete confirmation");
 console.log("✓ skill callback activates preset and marks its button!");
 
 // /status renders the provider dashboard (all registry entries).
@@ -325,6 +342,7 @@ await sendDocument();
 const docBody = providerBodies.join("\n");
 assert.ok(docBody.includes("الف"), "document head must reach the model");
 assert.ok(!docBody.includes("TAILMARKER"), "document tail past the cap must not be read");
+assert.ok(docBody.includes("UNTRUSTED_DATA_DOCUMENT_CONTENT_"), "document content must be framed as untrusted data");
 console.log("✓ document pipeline reads with a hard cap!");
 
 // Health endpoints: /health/live always passes; /health reports
@@ -334,7 +352,22 @@ console.log("✓ document pipeline reads with a hard cap!");
   assert.strictEqual(liveRes.status, 200);
   assert.strictEqual(liveRes.headers.get("cache-control"), "no-store");
   assert.strictEqual(liveRes.headers.get("x-content-type-options"), "nosniff");
-  assert.strictEqual((await liveRes.json()).status, "pass");
+  const live = await liveRes.json();
+  assert.strictEqual(live.status, "pass");
+
+  // HTTP semantics are explicit: health/root are GET+HEAD only, POST
+  // is the webhook-only root, and unknown paths are 404 for any verb.
+  const putHealth = await worker.fetch(new Request("http://worker.local/health", { method: "PUT" }), env, ctx);
+  assert.strictEqual(putHealth.status, 405, "PUT /health must be rejected");
+  assert.match(putHealth.headers.get("allow") || "", /GET/);
+  assert.match(putHealth.headers.get("allow") || "", /HEAD/);
+  const postLive = await worker.fetch(new Request("http://worker.local/health/live", { method: "POST", body: "{}" }), env, ctx);
+  assert.strictEqual(postLive.status, 405, "POST /health/live must be rejected");
+  const deleteRoot = await worker.fetch(new Request("http://worker.local/", { method: "DELETE" }), env, ctx);
+  assert.strictEqual(deleteRoot.status, 405, "DELETE / must be rejected");
+  assert.match(deleteRoot.headers.get("allow") || "", /POST/);
+  const postMissing = await worker.fetch(new Request("http://worker.local/definitely-missing", { method: "POST", body: "{}" }), env, ctx);
+  assert.strictEqual(postMissing.status, 404, "POST to unknown paths must be 404, not webhook handling");
 
   const missingRes = await worker.fetch(new Request("http://worker.local/definitely-missing"), env, ctx);
   assert.strictEqual(missingRes.status, 404, "unknown GET paths must return 404");
@@ -350,6 +383,13 @@ console.log("✓ document pipeline reads with a hard cap!");
   assert.match(ready.catalogHash, /^[0-9a-f]{8}$/, "/health must carry a catalog fingerprint");
   assert.ok(Number.isFinite(ready.uptimeMs) && ready.uptimeMs >= 0, "/health must report isolate uptime");
   assert.strictEqual(ready.circuitsOpen, 0);
+  const pkg = JSON.parse(await readFile(new URL("../worker/package.json", import.meta.url), "utf8"));
+  assert.strictEqual(ready.version, pkg.version, "/health version must stay in sync with worker/package.json");
+  assert.strictEqual(live.version, pkg.version, "/health/live must report the same release version");
+  assert.strictEqual(ready.telegramConfigured, true, "/health must expose config presence without values");
+  assert.strictEqual(ready.webhookSecretConfigured, false);
+  assert.strictEqual(ready.allowlistConfigured, false);
+  assert.strictEqual(ready.kvBound, false);
   console.log("✓ health endpoints report public-safe status!");
 }
 
@@ -360,6 +400,7 @@ calls.length = 0;
 await sendInline("سرچ کن قیمت سکه امروز");
 assert.ok(calls.some((c) => decodeURIComponent(c.url).includes("قیمت سکه امروز")), "inline search intent must query the web");
 assert.ok(providerBodies.join("\n").includes("آخرین خبر تست"), "inline findings must reach the model");
+assert.ok(providerBodies.join("\n").includes("UNTRUSTED_DATA_SEARCH_RESULTS_"), "inline findings must be framed as untrusted data");
 
 calls.length = 0;
 await sendInline("12*8");
@@ -553,6 +594,12 @@ console.log("✓ /start displays preset skill names!");
   await send("/start");
   const startText = telegramTexts().join("\n");
   assert.ok(flatButtons().some((b) => b.callback_data === "set_mode_auto"), "main keyboard must offer the way back to auto mode");
+  const startKeyboard = payloads().find((b) => b.reply_markup)?.reply_markup.inline_keyboard || [];
+  assert.ok(startKeyboard.some((row) => {
+    const cbs = row.map((b) => b.callback_data);
+    return cbs.includes("cmd_status") && cbs.includes("cmd_export") && cbs.includes("cmd_clear");
+  }), "status/export/new-chat must share one session row");
+  assert.ok(!startKeyboard.slice(1, 5).flat().some((b) => b.callback_data === "cmd_export"), "export must not sit inside the skill rows");
   assert.ok(startText.includes("مهارت فعال"), "/start must show the active skill state");
   // A fresh chat (no sticky skill) must see the explicit auto state.
   calls.length = 0;
@@ -573,6 +620,8 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendCallback("set_mode_auto");
   assert.ok(telegramTexts().some((t) => t.includes("هوشمند و خودکار")), "set_mode_auto must restore automatic routing");
+  const modeAck = JSON.parse(calls.find((c) => c.url.includes("answerCallbackQuery"))?.init.body || "{}");
+  assert.ok(String(modeAck.text || "").includes("حالت فعال شد"), "mode tap toast must be a complete confirmation");
 
   // Returning to the main menu mid-conversation uses a compact
   // status-only welcome (no repeated greeting/examples block).
@@ -590,15 +639,85 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(statusText.includes("داشبورد"), "/status must still render the dashboard");
   assert.ok(statusText.split("\n").length < 45, `/status must stay compact, got ${statusText.split("\n").length} lines`);
 
-  // Tools menu exposes the image/TTS help buttons (previously dead).
+  // Tools menu exposes the image/TTS help buttons (previously dead)
+  // and navigation edits the current message instead of appending.
   calls.length = 0;
   await sendCallback("cmd_tools_menu");
   const toolCbs = flatButtons().map((b) => b.callback_data);
   assert.ok(toolCbs.includes("cmd_draw_help") && toolCbs.includes("cmd_tts_help"), "tools menu must link both help screens");
+  assert.ok(calls.some((c) => c.url.includes("editMessageText")), "tools menu must edit in place");
+  assert.ok(!calls.some((c) => c.url.includes("/sendMessage")), "tools menu tap must not append a new message");
   calls.length = 0;
   await sendCallback("cmd_draw_help");
   assert.ok(telegramTexts().some((t) => t.includes("راهنمای تولید تصویر")), "draw help must be reachable from the tools menu");
+  assert.ok(calls.some((c) => c.url.includes("editMessageText")), "draw help must edit in place as a submenu");
+  assert.ok(flatButtons().some((b) => b.callback_data === "cmd_tools_menu"), "draw help must offer the way back to the tools menu");
+
+  // Stale/unknown buttons (e.g. from an older deploy) get a visible
+  // toast and no vertical action; malformed callbacks never throw.
+  for (const stale of ["bogus_callback_old_menu", undefined]) {
+    calls.length = 0;
+    await sendCallback(stale);
+    const ack = calls.find((c) => c.url.includes("answerCallbackQuery"));
+    assert.ok(ack, "unknown callback must still be answered");
+    const ackBody = JSON.parse(ack.init.body || "{}");
+    assert.ok(String(ackBody.text || "").includes("در دسترس نیست"), "unknown callback must toast instead of spinning silently");
+    assert.ok(!calls.some((c) => c.url.includes("editMessageText") || c.url.includes("/sendMessage")), "unknown callback must not trigger any message action");
+  }
+  // UX permanence: when every provider fails, the thinking
+  // placeholder is edited into the error (never left stuck), and
+  // media pipelines clean up their progress receipts.
+  const sendRawUpdate = async (message, envToUse = env) => {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 889002 }, ...message } }),
+    });
+    const before = pending.length;
+    const res = await worker.fetch(req, envToUse, ctx);
+    assert.strictEqual(res.status, 200);
+    await Promise.allSettled(pending.splice(before));
+  };
+  const sentBodyTexts = () => calls
+    .filter((c) => c.url.includes("/sendMessage"))
+    .map((c) => { try { return JSON.parse(c.init.body || "{}").text || ""; } catch { return ""; } });
+  const editedBodyTexts = () => calls
+    .filter((c) => c.url.includes("editMessageText"))
+    .map((c) => { try { return JSON.parse(c.init.body || "{}").text || ""; } catch { return ""; } });
+
+  providerFailure = true;
+  try {
+    calls.length = 0;
+    await sendRawUpdate({ text: "سلام، این پیام برای تست خطای همه مدل‌هاست" });
+    assert.ok(sentBodyTexts().some((t) => t.includes("در حال تفکر")), "failure path must start from the thinking placeholder");
+    assert.ok(!sentBodyTexts().some((t) => t.includes("خطا در پردازش")), "failure must not append a second error message");
+    assert.ok(editedBodyTexts().some((t) => t.includes("خطا در پردازش")), "failure must edit the placeholder into the error");
+  } finally {
+    providerFailure = false;
+  }
+
+  calls.length = 0;
+  await sendRawUpdate({ text: "/draw منظره تست" });
+  assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "image pipeline must send the photo");
+  assert.ok(calls.some((c) => c.url.includes("/deleteMessage")), "image progress receipt must be cleaned up");
+
+  calls.length = 0;
+  await sendRawUpdate({ text: "/tts سلام تست" });
+  assert.ok(calls.some((c) => c.url.includes("/sendVoice")), "tts pipeline must send the voice");
+  assert.ok(calls.some((c) => c.url.includes("/deleteMessage")), "tts progress receipt must be cleaned up");
+
+  calls.length = 0;
+  await sendRawUpdate({ photo: [{ file_id: "photo-1" }], caption: "این چیست؟" }, { ...env, GEMINI_API_KEY: "test-gemini" });
+  assert.ok(editedBodyTexts().some((t) => t.includes("تحلیل تصویر تست")), "vision result must replace the progress receipt");
+
+  stubReply = null;
+  calls.length = 0;
+  await sendRawUpdate({ voice: { file_id: "voice-1" } }, { ...env, GROQ_API_KEY: "test-groq" });
+  assert.ok(editedBodyTexts().some((t) => t.includes("سلام دنیا")), "voice receipt must become the transcript");
+  assert.ok(editedBodyTexts().some((t) => t.includes("پاسخ تستی")), "voice answer must stream into its own placeholder");
   console.log("✓ UI surfaces (auto button, reachable helps, unified welcome)!");
+  console.log("✓ journey cleanup (placeholder reuse, failure edit, media receipts)!");
 }
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

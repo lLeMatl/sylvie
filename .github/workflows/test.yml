@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
       - name: Bot skill tests
         run: node test/test_pipeline.mjs
       - name: Sylvie core (merged Worker) tests
@@ -25,3 +27,7 @@ jobs:
         run: node test/test_handler_smoke.mjs
       - name: Syntax check (Worker entry and Sylvie modules)
         run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
+      - name: Install locked Wrangler (package-lock.json)
+        run: npm --prefix worker ci --no-audit --no-fund
+      - name: Wrangler dry run (bundle validation)
+        run: cd worker && ./node_modules/.bin/wrangler deploy --dry-run --outdir /tmp/sylvie-dry-run
