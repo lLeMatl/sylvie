@@ -34,6 +34,13 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
           OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
+          SYLVIE_MASTER_ENV: ${{ secrets.SYLVIE_MASTER_ENV }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          CROWLLM_API_KEY_2: ${{ secrets.CROWLLM_API_KEY_2 }}
+          CROWLLM_API_KEY_3: ${{ secrets.CROWLLM_API_KEY_3 }}
+          CROWLLM_API_KEY_4: ${{ secrets.CROWLLM_API_KEY_4 }}
         run: |
           cd worker
           npm install -g wrangler@3
@@ -42,7 +49,51 @@ jobs:
           # forks without optional AI keys still deploy with keyless
           # backup providers and the local skill set).
           echo "$TELEGRAM_BOT_TOKEN" | wrangler secret put TELEGRAM_BOT_TOKEN
-          for secret_name in GROQ_API_KEY GEMINI_API_KEY CROWLLM_API_KEY KITANI_API_KEY INFERCOM_API_KEY OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL; do
+          # Optional single-secret path: paste the whole MASTER ENV text
+          # into the SYLVIE_MASTER_ENV GitHub secret. Only allow-listed
+          # KEY=VALUE lines are extracted and bulk-uploaded; values are
+          # never printed. Individual secrets above/below take precedence
+          # when both are set (the loop after this block re-puts them).
+          if [ -n "${SYLVIE_MASTER_ENV:-}" ]; then
+            python3 - <<'PYEOF'
+          import json
+          import os
+          allow = {
+              "GROQ_API_KEY", "GROQ_BASE_URL", "GROQ_MODEL",
+              "GEMINI_API_KEY", "GEMINI_MODEL",
+              "CROWLLM_API_KEY", "CROWLLM_API_KEY_2", "CROWLLM_API_KEY_3", "CROWLLM_API_KEY_4",
+              "CROWLLM_BASE_URL", "CROWLLM_MODEL", "CROWLLM_MODEL_2", "CROWLLM_MODEL_3",
+              "KITANI_API_KEY", "KITANI_BASE_URL", "KITANI_MODEL", "KITANI_MODEL_2", "KITANI_MODEL_3",
+              "INFERCOM_API_KEY", "INFERCOM_BASE_URL", "INFERCOM_MODEL",
+              "AI_API_KEY", "AI_BASE_URL", "AI_MODEL",
+              "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL",
+              "OVH_BASE_URL", "OVH_MODEL",
+              "LLM7_BASE_URL", "LLM7_MODEL", "LLM7_API_KEY",
+              "AIHORDE_BASE_URL", "AIHORDE_MODEL", "AIHORDE_API_KEY",
+              "POLLINATIONS_BASE_URL", "POLLINATIONS_MODEL",
+              "KILO_BASE_URL", "KILO_MODEL",
+              "SYLVIE_GODMODE",
+          }
+          parsed = {}
+          for raw_line in os.environ.get("SYLVIE_MASTER_ENV", "").splitlines():
+              line = raw_line.strip()
+              if not line or line.startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              key = key.strip()
+              value = value.strip().rstrip("\r").strip('"').strip("'")
+              if key in allow and value:
+                  parsed[key] = value
+          with open("secrets.json", "w", encoding="utf-8") as fh:
+              json.dump(parsed, fh)
+          print(f"SYLVIE_MASTER_ENV: {len(parsed)} allow-listed keys parsed")
+          PYEOF
+            if [ -s secrets.json ] && [ "$(cat secrets.json)" != "{}" ]; then
+              wrangler secret bulk secrets.json
+            fi
+            rm -f secrets.json
+          fi
+          for secret_name in GROQ_API_KEY GEMINI_API_KEY CROWLLM_API_KEY CROWLLM_API_KEY_2 CROWLLM_API_KEY_3 CROWLLM_API_KEY_4 KITANI_API_KEY INFERCOM_API_KEY AI_API_KEY AI_BASE_URL AI_MODEL OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL; do
             if [ -n "${!secret_name:-}" ]; then
               echo "${!secret_name}" | wrangler secret put "$secret_name"
             fi

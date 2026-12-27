@@ -90,7 +90,9 @@ console.log("✓ SSRF guard blocks private/loopback/mapped-private, allows publi
 
 // --- provider router: env-only keys, keyless backups, mode ordering ---
 const noKeys = buildProviders({});
-assert.ok(noKeys.length >= 2 && noKeys.every((p) => !p.key), "with no env keys only keyless backups remain");
+assert.ok(noKeys.length >= 4, "keyless/anonymous lanes must always be present");
+assert.ok(noKeys.every((p) => !p.key || p.key === "0000000000"), "only keyless/anonymous providers without env keys");
+assert.ok(!noKeys.some((p) => p.id === "groq-gptoss"), "keyed providers omitted without keys");
 assert.ok(!JSON.stringify(noKeys).includes("gsk_"), "no hard-coded credentials may leak into providers");
 
 const allEnv = {
@@ -105,6 +107,21 @@ assert.strictEqual(generic.url, "https://api.deepseek.com/v1/chat/completions");
 assert.strictEqual(generic.model, "deepseek-chat");
 assert.strictEqual(getOrderedProviders(allEnv, "fast")[0].tier, "fast");
 assert.strictEqual(getOrderedProviders(allEnv, "smart")[0].tier, "smart");
+// MASTER ENV style: CrowLLM pool rotation, Ahura AI_* slot, keyless lanes.
+const master = buildProviders({
+  GROQ_API_KEY: "k-groq", GROQ_MODEL: "openai/gpt-oss-20b",
+  CROWLLM_API_KEY_2: "k-crow-2",
+  AI_API_KEY: "k-ahura", AI_BASE_URL: "https://ahura.site/v1/", AI_MODEL: "puta",
+  OVH_MODEL: "gpt-oss-120b", LLM7_MODEL: "gpt-oss:20b",
+});
+const crow = master.filter((p) => p.id.startsWith("crowllm-"));
+assert.strictEqual(crow.length, 3);
+assert.ok(crow.every((p) => p.key === "k-crow-2"), "CrowLLM pool must pick up the _2 key");
+const ahura = master.find((p) => p.id === "ahura-env");
+assert.strictEqual(ahura.url, "https://ahura.site/v1/chat/completions");
+assert.strictEqual(ahura.model, "puta");
+assert.ok(master.some((p) => p.id === "ovh-free") && master.some((p) => p.id === "llm7-free"), "OVH + LLM7 lanes present");
+assert.strictEqual(master.find((p) => p.id === "llm7-free").key, null, "LLM7 anonymous must send no Authorization header");
 console.log("✓ router builds env-only providers (incl. OpenAI-compatible) and orders by mode!");
 
 // --- godmode builtin guidance ---

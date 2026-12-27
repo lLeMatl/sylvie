@@ -52,7 +52,11 @@ wrangler deploy
 | `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL` | هر endpoint سازگار با OpenAI (OpenAI، DeepSeek، OpenRouter…) |
 | `SYLVIE_GODMODE` | ‏`1`/`0` — فعال/غیرفعال بودن راهنمای godmode (پیش‌فرض فعال) |
 
-بدون هیچ کلیدی هم بات کار می‌کند: providerهای بدون کلید (Pollinations و Kilo) به‌عنوان backup و مهارت‌های محلی `skills.js` در دسترس‌اند.
+### روش سریع: فقط یک Secret واحد بسازید
+
+در GitHub به مسیر **Settings → Secrets and variables → Actions → New repository secret** بروید، نامش را `SYLVIE_MASTER_ENV` بگذارید و **کل متن فایل MASTER ENV** خود را دقیقاً در مقدارش paste کنید. هنگام deploy، فقط کلیدهای مجاز (همان‌هایی که Worker می‌خواند) از داخل متن استخراج و به Worker منتقل می‌شوند — نام کلیدها در لاگ دیده می‌شوند ولی مقدارها هرگز چاپ نمی‌شوند. نیازی به ساخت تک‌تک secretها نیست؛ secretهای تکی (اگر ست شوند) روی همین مقادیر اولویت دارند.
+
+بدون هیچ کلیدی هم بات کار می‌کند: providerهای بدون کلید (OVH، ‏LLM7، ‏Pollinations و Kilo) به‌عنوان backup و مهارت‌های محلی `skills.js` در دسترس‌اند.
 
 ### حافظه ماندگار (اختیاری)
 برای حفظ حافظه بلندمدت بین deployها و cold startها:
