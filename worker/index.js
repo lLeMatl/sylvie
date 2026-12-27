@@ -35,43 +35,62 @@ export default {
         const text = message.text.trim();
 
         if (text === "/start") {
-          const welcome = `✨ <b>به دستیار هوشمند Sylvie AI Pro خوش آمدید</b> ✨\n` +
+          const activeSkill = userSkills[chatId] || "general";
+          const skillNames = {
+            general: "دستیار عمومی",
+            code: "مهندسی نرم‌افزار",
+            security: "امنیت و DevSecOps",
+            writer: "نویسندگی خلاق",
+            research: "پژوهش و تحلیل",
+            translator: "ترجمه تخصصی"
+          };
+          const modeNames = {
+            auto: "هوشمند و خودکار",
+            fast: "سرعت توربو (Groq)",
+            uncensored: "بدون سانسور"
+          };
+          const currentMode = modeNames[userModes[chatId] || "auto"];
+          const currentSkill = skillNames[activeSkill] || "دستیار عمومی";
+
+          const welcome = `✨ <b>سلام! من Sylvie هستم؛ دستیار هوش مصنوعی شما.</b>\n` +
             `━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `⚡️ <b>قدرت‌گرفته از شبکه‌ عصبی چندمدلی و هوش مصنوعی پیشرفته</b>\n\n` +
-            `🔹 <b>دسترسی سریع به قابلیت‌ها:</b>\n` +
-            `▫️ 🗣 <b>صوت و گفتار:</b> <code>/tts متن دلخواه</code>\n` +
-            `▫️ 🎨 <b>طراحی و تصویر:</b> <code>/draw ایده شما</code>\n` +
-            `▫️ 📝 <b>خلاصه‌ساز هوشمند:</b> <code>/summarize متن</code>\n` +
-            `▫️ 🔍 <b>موتور جستجوی وب:</b> <code>/search موضوع</code>\n` +
-            `▫️ 🧮 <b>محاسبات ریاضیات:</b> <code>محاسبه کن: ۱۰ * ۵</code>\n` +
-            `▫️ 📦 <b>دانلود گفتگو:</b> <code>/export</code>\n\n` +
-            `<i>💡 برای دسترسی به بیش از ۲۵ ابزار تخصصی، دکمه «🧰 جعبه‌ابزار کاربردی» را لمس کنید یا سوال خود را مستقیماً بفرستید:</i>`;
+            `💡 <i>هر سوالی دارید بنویسید، یا عکس، ویس و کدهایتان را ارسال کنید.</i>\n\n` +
+            `⚙️ <b>وضعیت کنونی:</b>\n` +
+            `▫️ مهارت فعال: <b>${currentSkill}</b>\n` +
+            `▫️ حالت پردازش: <b>${currentMode}</b>\n\n` +
+            `🔹 <b>نمونه کارهایی که برایتان انجام می‌دهم:</b>\n` +
+            `• 🗣 <b>تبدیل متن به صوت:</b> <code>/tts متن دلخواه</code>\n` +
+            `• 🎨 <b>خلق تصویر:</b> <code>/draw توصیف تصویر</code>\n` +
+            `• 📝 <b>خلاصه‌سازی متن:</b> <code>/summarize متن</code>\n` +
+            `• 🧮 <b>محاسبه ریاضی:</b> <code>محاسبه کن: ۱۲ * ۸</code>\n` +
+            `• 🌐 <b>جستجوی زنده وب:</b> <code>/search موضوع</code>\n\n` +
+            `<i>👇 از دکمه‌های زیر برای انتخاب تخصص یا باز کردن جعبه‌ابزار استفاده کنید:</i>`;
 
           const keyboard = {
             inline_keyboard: [
               [
-                { text: "💻 مهندسی نرم‌افزار", callback_data: "skill_code" },
-                { text: "🛡 امنیت و DevSecOps", callback_data: "skill_security" }
+                { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
+                { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
               ],
               [
-                { text: "✍️ نویسندگی خلاق", callback_data: "skill_writer" },
+                { text: "💻 کدنویسی", callback_data: "skill_code" },
+                { text: "🛡 امنیت سایبری", callback_data: "skill_security" }
+              ],
+              [
+                { text: "✍️ نویسندگی", callback_data: "skill_writer" },
                 { text: "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
               ],
               [
-                { text: "🌍 ترجمه تخصصی", callback_data: "skill_translator" },
+                { text: "🌍 ترجمه متون", callback_data: "skill_translator" },
                 { text: "📦 خروجی چت", callback_data: "cmd_export" }
               ],
               [
-                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
-                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
-              ],
-              [
-                { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
-                { text: "📖 راهنمای جامع", callback_data: "cmd_help" }
+                { text: "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
+                { text: "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
               ],
               [
                 { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
-                { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
+                { text: "🧹 شروع گفتگوی جدید", callback_data: "cmd_clear" }
               ]
             ]
           };
@@ -728,37 +747,56 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     };
     await sendMessageWithKeyboard(token, chatId, toolsMenuMsg, toolsKeyboard);
   } else if (data === "cmd_main_menu") {
-    const welcome = `🤖 <b>دستیار هوشمند و چندمنظوره Sylvie AI Pro فعال است.</b>\n\n` +
-      `مهارت یا ابزار مورد نظرتان را برگزینید یا پیامتان را بفرستید:`;
+    const activeSkill = userSkills[chatId] || "general";
+    const skillNames = {
+      general: "دستیار عمومی",
+      code: "مهندسی نرم‌افزار",
+      security: "امنیت و DevSecOps",
+      writer: "نویسندگی خلاق",
+      research: "پژوهش و تحلیل",
+      translator: "ترجمه تخصصی"
+    };
+    const modeNames = {
+      auto: "هوشمند و خودکار",
+      fast: "سرعت توربو (Groq)",
+      uncensored: "بدون سانسور"
+    };
+    const currentMode = modeNames[userModes[chatId] || "auto"];
+    const currentSkill = skillNames[activeSkill] || "دستیار عمومی";
+
+    const welcome = `✨ <b>سلام! من Sylvie هستم؛ دستیار هوش مصنوعی شما.</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `💡 <i>هر سوالی دارید بنویسید، یا عکس، ویس و کدهایتان را ارسال کنید.</i>\n\n` +
+      `⚙️ <b>وضعیت کنونی:</b>\n` +
+      `▫️ مهارت فعال: <b>${currentSkill}</b>\n` +
+      `▫️ حالت پردازش: <b>${currentMode}</b>\n\n` +
+      `<i>👇 از گزینه‌های زیر استفاده کنید:</i>`;
+
     const keyboard = {
       inline_keyboard: [
         [
-          { text: "💻 مهندسی نرم‌افزار", callback_data: "skill_code" },
-          { text: "🛡 امنیت و DevSecOps", callback_data: "skill_security" }
+          { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
+          { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
         ],
         [
-          { text: "✍️ نویسندگی خلاق", callback_data: "skill_writer" },
+          { text: "💻 کدنویسی", callback_data: "skill_code" },
+          { text: "🛡 امنیت سایبری", callback_data: "skill_security" }
+        ],
+        [
+          { text: "✍️ نویسندگی", callback_data: "skill_writer" },
           { text: "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
         ],
         [
-          { text: "🌍 ترجمه و بومی‌سازی", callback_data: "skill_translator" },
-          { text: "📦 خروجی فایل چت", callback_data: "cmd_export" }
+          { text: "🌍 ترجمه متون", callback_data: "skill_translator" },
+          { text: "📦 خروجی چت", callback_data: "cmd_export" }
         ],
         [
-          { text: "🗣 راهنمای صوت (TTS)", callback_data: "cmd_tts_help" },
-          { text: "🎨 راهنمای نقاشی", callback_data: "cmd_draw_help" }
+          { text: "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
+          { text: "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
         ],
         [
-          { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
-          { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
-        ],
-        [
-          { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
-          { text: "📖 راهنمای دستورات", callback_data: "cmd_help" }
-        ],
-        [
-          { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
-          { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
+          { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
+          { text: "🧹 شروع گفتگوی جدید", callback_data: "cmd_clear" }
         ]
       ]
     };
