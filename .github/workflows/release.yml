@@ -1,0 +1,15 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -t . && git archive --format=tar.gz -o sylvie-${GITHUB_REF_NAME}.tar.gz HEAD
+      - run: gh release create "$GITHUB_REF_NAME" sylvie-*.tar.gz --notes-file CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
