@@ -29,6 +29,29 @@ upsert_env "AI_AUTH_SCHEME" "${AI_AUTH_SCHEME:-bearer}"
 # Telegram Settings
 if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
   upsert_env "SYLVIE_TELEGRAM_TOKEN" "$TELEGRAM_BOT_TOKEN"
+  echo "Calling Telegram API to reset bot description and drop any rogue webhooks..."
+  python3 -c "
+import json, urllib.request, os
+token = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+if token:
+    for method, payload in [
+        ('deleteWebhook', {'drop_pending_updates': True}),
+        ('setMyDescription', {'description': 'سلام! من Sylvie هستم 🌱 دستیار هوش مصنوعی شخصی شما.'}),
+        ('setMyShortDescription', {'short_description': 'دستیار هوش مصنوعی شخصی Sylvie 🌱'}),
+    ]:
+        try:
+            req = urllib.request.Request(
+                f'https://api.telegram.org/bot{token}/{method}',
+                data=json.dumps(payload).encode(),
+                headers={'content-type': 'application/json', 'user-agent': 'Sylvie/0.2'}
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                print(f'Telegram {method}:', resp.status, resp.read().decode()[:100])
+        except Exception as e:
+            print(f'Telegram {method} error:', e)
+" || true
+else
+  echo "WARNING: TELEGRAM_BOT_TOKEN environment variable is EMPTY in GitHub Actions runner!"
 fi
 
 upsert_env "SYLVIE_TELEGRAM_OWNER_ID" "8987218679"
