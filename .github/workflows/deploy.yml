@@ -68,21 +68,7 @@ jobs:
           echo "Determined Worker Host: $WORKER_HOST"
           if [ -n "${{ secrets.TELEGRAM_BOT_TOKEN }}" ]; then
             echo "Registering Telegram Webhook to Cloudflare Worker..."
-            cat << 'PYEOF' > /tmp/reg_webhook.py
-import json, urllib.request, sys
-token = sys.argv[1].strip()
-worker_url = sys.argv[2].strip()
-if token and worker_url:
-    payload = {'url': worker_url, 'drop_pending_updates': True, 'allowed_updates': ['message']}
-    req = urllib.request.Request(
-        f'https://api.telegram.org/bot{token}/setWebhook',
-        data=json.dumps(payload).encode(),
-        headers={'Content-Type': 'application/json'}
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        print('Telegram setWebhook response:', resp.read().decode())
-PYEOF
-            python3 /tmp/reg_webhook.py "${{ secrets.TELEGRAM_BOT_TOKEN }}" "$WORKER_HOST/webhook" || true
+            python3 deploy/register_webhook.py "${{ secrets.TELEGRAM_BOT_TOKEN }}" "$WORKER_HOST/webhook" || true
           fi
 
   deploy-vps:
