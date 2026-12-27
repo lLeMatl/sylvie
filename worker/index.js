@@ -1,9 +1,9 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, detectSearchIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, detectSearchIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { createKnowledgeStore } from "./sylvie/knowledge.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
-import { fetchPublicText, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
+import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 
 // Constant-time secret comparison: hash both values with SHA-256 and
 // XOR-fold the digests, so neither length nor content leaks via timing.
@@ -181,7 +181,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.8.0";
+const RELEASE_VERSION = "1.9.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -693,15 +693,16 @@ export default {
             }
             const urlMsg = `🌐 <b>کالبدشکافی و آنالیز آدرس وب (URL Breakdown):</b>\n` +
               `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-              `▫️ <b>پروتکل:</b> <code>${urlInfo.protocol}</code>\n` +
-              `▫️ <b>هاست و دامنه:</b> <code>${urlInfo.host}</code>\n` +
-              `▫️ <b>پورت:</b> <code>${urlInfo.port}</code>\n` +
-              `▫️ <b>مسیر (Path):</b> <code>${urlInfo.pathname}</code>\n` +
-              `▫️ <b>قطعه هش (Anchor):</b> <code>${urlInfo.hash}</code>\n\n` +
-              `📦 <b>پارامترهای جستجو (Query Params):</b>\n${paramsText}`;
+              `▫️ <b>پروتکل:</b> <code>${escapeHtml(urlInfo.protocol)}</code>\n` +
+              `▫️ <b>هاست و دامنه:</b> <code>${escapeHtml(urlInfo.host)}</code>\n` +
+              `▫️ <b>پورت:</b> <code>${escapeHtml(urlInfo.port)}</code>\n` +
+              `▫️ <b>مسیر (Path):</b> <code>${escapeHtml(urlInfo.pathname)}</code>\n` +
+              `▫️ <b>قطعه هش (Anchor):</b> <code>${escapeHtml(urlInfo.hash)}</code>\n\n` +
+              `📦 <b>پارامترهای جستجو (Query Params):</b>\n${paramsText}` +
+              (urlInfo.riskWarnings?.length ? `\n\n🛡 <b>نشانه‌های ریسک:</b>\n` + urlInfo.riskWarnings.map((w) => `- ${escapeHtml(w)}`).join("\n") : "");
             ctx.waitUntil(sendMessage(token, chatId, urlMsg));
           } else {
-            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${urlInfo.error}`));
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${escapeHtml(urlInfo.error)}`));
           }
           return okResponse();
         }
@@ -807,6 +808,49 @@ export default {
           return okResponse();
         }
 
+        // Security header reconnaissance (/headers, "بررسی هدر")
+        if (text.startsWith("/headers ") || text.startsWith("بررسی هدر ")) {
+          const rawHeaderUrl = text.replace(/^(\/headers|بررسی هدر)\s+/i, "").trim();
+          ctx.waitUntil((async () => {
+            try {
+              const recon = await fetchPublicHeaders(rawHeaderUrl);
+              const report = analyzeSecurityHeaders(recon.headers, recon.finalUrl, recon.cookies);
+              const lines = [
+                `🛡 <b>ممیزی هدرهای امنیتی</b>\n━━━━━━━━━━━━━━━━━━━━━━`,
+                `▫️ <b>وضعیت:</b> <code>${recon.status}</code> · <b>نمره:</b> <code>${report.score}/100</code> · <b>درجه:</b> <code>${report.grade}</code>`,
+                `▫️ <b>نشانی نهایی:</b> <code>${escapeHtml(recon.finalUrl.slice(0, 120))}</code>`,
+              ];
+              if (report.good.length) lines.push("\n" + report.good.map((g) => escapeHtml(g)).join("\n"));
+              if (report.issues.length) lines.push("\n<b>یافته‌ها:</b>\n" + report.issues.map((i) => `- ${escapeHtml(i)}`).join("\n"));
+              lines.push("\n<i>فقط روی سایت‌های خودتان یا سایت‌هایی که اجازهٔ بررسی دارید اجرا کنید.</i>");
+              await sendMessage(token, chatId, lines.join("\n"));
+            } catch {
+              await sendMessage(token, chatId, "⚠️ <b>خطا در بررسی هدرها:</b> نشانی قابل‌دسترسی نبود یا عمومی نیست. یک URL عمومی https بفرستید.");
+            }
+          })());
+          return okResponse();
+        }
+
+        // Password strength audit (/passaudit, "قدرت رمز")
+        if (text.startsWith("/passaudit ") || text.startsWith("قدرت رمز ")) {
+          const rawPassword = text.replace(/^(\/passaudit|قدرت رمز)\s+/i, "");
+          const audit = auditPassword(rawPassword);
+          if (!audit.success) {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ ${escapeHtml(audit.error)}`));
+          } else {
+            const auditMsg = `🔑 <b>ممیزی قدرت گذرواژه</b> <i>(رمز نمایش داده/ذخیره/لاگ نمی‌شود)</i>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              `▫️ <b>طول:</b> <code>${audit.length}</code> حرف · <b>گروه‌ها:</b> ${escapeHtml(audit.classes.join("، ") || "—")}\n` +
+              `▫️ <b>آنتروپی (تصادفی کامل):</b> <code>${audit.poolBits} bit</code> · <b>پس از جریمهٔ الگو:</b> <code>${audit.adjustedBits} bit</code>\n` +
+              `▫️ <b>امتیاز:</b> ${audit.scoreLabel}\n` +
+              `▫️ <b>زمان شکستن تقریبی:</b> آنلاینِ محدودشده <code>${escapeHtml(audit.crackTimes.onlineThrottled)}</code> · هش کندِ آفلاین <code>${escapeHtml(audit.crackTimes.offlineSlowHash)}</code> · هش سریع آفلاین <code>${escapeHtml(audit.crackTimes.offlineFastHash)}</code>` +
+              (audit.feedback.length ? `\n\n<b>بازخورد:</b>\n` + audit.feedback.map((f) => `- ${escapeHtml(f)}`).join("\n") : "") +
+              `\n\n⚠️ چون گذرواژه را در چت فرستادید، در تاریخچهٔ همین گفتگو باقی می‌ماند. برای رمزهای واقعی از مدیر گذرواژه (Password Manager) بسازید و پیام حاوی رمز را حذف کنید.\n<i>برای گذرواژهٔ قوی آماده: /password</i>`;
+            ctx.waitUntil(sendMessage(token, chatId, auditMsg));
+          }
+          return okResponse();
+        }
+
         // JWT Token Decoder Trigger (/jwt, "توکن", "دیکود توکن")
         if (text.startsWith("/jwt ") || text.startsWith("توکن ") || text.startsWith("دیکود توکن ")) {
           const rawJwt = text.replace(/^(\/jwt|توکن|دیکود توکن)\s+/i, "").trim();
@@ -816,12 +860,31 @@ export default {
             const jwtMsg = `🛡 <b>کالبدشکافی JWT</b> <i>(فقط خواندن داده‌ها؛ امضا بررسی نمی‌شود)</i>:\n` +
               `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
               `▫️ <b>الگوریتم:</b> <code>${escapeHtml(jwtInfo.algorithm)}</code> | <b>نوع:</b> <code>${escapeHtml(jwtInfo.type)}</code>\n` +
-              `▫️ <b>وضعیت انقضا:</b> ${expStatus}\n\n` +
+              `▫️ <b>وضعیت انقضا:</b> ${expStatus}\n` +
+              (jwtInfo.warnings?.length ? `\n⚠️ <b>هشدارهای امنیتی:</b>\n` + jwtInfo.warnings.map((w) => `- ${escapeHtml(w)}`).join("\n") + "\n" : "") +
               `📦 <b>محتوای پی‌لود (Payload):</b>\n` +
               `<pre><code class="language-json">${escapeHtml(JSON.stringify(jwtInfo.payload, null, 2))}</code></pre>`;
             ctx.waitUntil(sendMessage(token, chatId, jwtMsg));
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا در پردازش توکن:</b>\n${escapeHtml(jwtInfo.error)}`));
+          }
+          return okResponse();
+        }
+
+        // Hash format identification (/hashid, "شناسایی هش")
+        if (text.startsWith("/hashid ") || text.startsWith("شناسایی هش ")) {
+          const rawHash = text.replace(/^(\/hashid|شناسایی هش)\s+/i, "").trim();
+          const idResult = identifyHash(rawHash);
+          if (!idResult.success) {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ ${escapeHtml(idResult.error)}`));
+          } else {
+            const candLines = idResult.candidates.map((c) =>
+              `▫️ <b>${escapeHtml(c.name)}</b>${c.hashcatMode != null ? ` · hashcat <code>-m ${c.hashcatMode}</code>` : ""}${c.note ? `\n   <i>${escapeHtml(c.note)}</i>` : ""}`);
+            const hashMsg = `🧭 <b>شناسایی فرمت هش</b> <i>(فهرست احتمالات؛ قطعیت فقط با منشأ داده مشخص می‌شود)</i>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              candLines.join("\n") +
+              `\n\n<i>فقط هش‌هایی را تحلیل کنید که مال خودتان یا مجاز به بررسی‌شان هستید.</i>`;
+            ctx.waitUntil(sendMessage(token, chatId, hashMsg));
           }
           return okResponse();
         }
@@ -1072,7 +1135,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu",
     "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored",
     "tool_uuid", "tool_password", "tool_time", "tool_quote", "know_view",
-    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no",
+    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help",
   ]);
   const toastText = knownSkill
     ? `مهارت فعال شد: ${knownSkill.buttonLabel || knownSkillId}`
@@ -1131,6 +1194,20 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await editMessageWithKeyboard(token, chatId, messageId, drawHelp, {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
+  } else if (data === "tool_security_help") {
+    const SEC_CMDS = ["/headers", "/passaudit", "/hashid", "/jwt", "/url", "/ip", "/password", "/hash", "/uuid"];
+    const lines = SEC_CMDS
+      .map((cmd) => TOOL_CATALOG.find((t) => t.command === cmd))
+      .filter(Boolean)
+      .map((t) => `▫️ <code>${escapeHtml(t.command)}${t.usage ? " " + escapeHtml(t.usage) : ""}</code> : ${escapeHtml(t.title)}`);
+    const secHelp = `🛡 <b>جعبه‌ابزار امنیت و حسابرسی (Grey Hat)</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `تحلیل قطعی و محلی؛ فقط روی سایت‌ها و داده‌هایی که مال خودتان یا مجاز به بررسی‌شان هستید:\n\n` +
+      lines.join("\n") +
+      `\n\n<i>برای هر ابزار، دستور را تایپ کنید و ورودی را بعدش بفرستید؛ مثال: ‏<code>/headers https://example.com</code></i>`;
+    await editMessageWithKeyboard(token, chatId, messageId, secHelp, {
+      inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
+    });
   } else if (data === "know_forget_yes" || data === "know_forget_no") {
     if (data === "know_forget_yes") {
       await createKnowledgeStore(env).clear(chatId).catch(() => {});
@@ -1176,6 +1253,9 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         [
           { text: "🎨 راهنمای تصویر", callback_data: "cmd_draw_help" },
           { text: "🗣 راهنمای صدا", callback_data: "cmd_tts_help" }
+        ],
+        [
+          { text: "🛡 امنیت و حسابرسی", callback_data: "tool_security_help" }
         ],
         [
           { text: "📚 دانش من", callback_data: "know_view" }

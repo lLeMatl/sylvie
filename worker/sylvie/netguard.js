@@ -189,6 +189,39 @@ export function htmlToText(html, maxChars = 3500) {
   return text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, Math.max(0, maxChars));
 }
 
+// Header-only reconnaissance fetch: same SSRF rules and per-hop
+// redirect revalidation as fetchPublicText, but the body is canceled
+// immediately — only status, final URL and response headers return.
+export async function fetchPublicHeaders(raw, { timeoutMs = 10000, maxRedirects = 3 } = {}) {
+  let url = assertPublicUrl(raw);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        redirect: "manual",
+        headers: { "User-Agent": "Sylvie-Worker/1.0" },
+      });
+      if ([301, 302, 303, 307, 308].includes(resp.status)) {
+        const location = resp.headers.get("location");
+        if (!location || hop === maxRedirects) throw new Error(`HTTP ${resp.status}`);
+        url = assertPublicUrl(new URL(location, url).href);
+        continue;
+      }
+      const headers = {};
+      resp.headers.forEach((value, key) => { headers[key.toLowerCase()] = value; });
+      let cookies = [];
+      try { cookies = resp.headers.getSetCookie ? resp.headers.getSetCookie() : []; } catch {}
+      try { await readTextCapped(resp, 0); } catch {}
+      return { ok: true, status: resp.status, finalUrl: url, headers, cookies };
+    }
+    throw new Error("تعداد ریدایرکت بیش از حد مجاز است");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000, maxRedirects = 3 } = {}) {
   let url = assertPublicUrl(raw);
   const controller = new AbortController();

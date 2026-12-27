@@ -426,6 +426,61 @@ const invalidJwt = decodeJwtToken("invalid.token");
 assert(invalidJwt.success === false, "Invalid JWT format must fail safely");
 console.log("✓ JWT decoder and security inspector passed!");
 
+// Test 37: Grey-hat security tools (Cycle 12)
+{
+  const { auditPassword, identifyHash, analyzeSecurityHeaders } = await import("../worker/skills.js");
+  const parseUrl2 = await import("../worker/skills.js");
+  const b64u = (o) => btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const noneJwt = decodeJwtToken(`${b64u({ alg: "none", typ: "JWT" })}.${b64u({ sub: "1", password: "x" })}.`);
+  assert(noneJwt.success && noneJwt.warnings.some((w) => w.includes("none")), "alg=none must be flagged");
+  assert(noneJwt.warnings.some((w) => w.includes("password")), "sensitive claim must be flagged");
+  assert.strictEqual(decoded.warnings.length, 0, "clean HS256 token must have no warnings");
+
+  const weak = auditPassword("qwerty123");
+  assert.strictEqual(weak.isCommon, true, "common passwords must be detected");
+  assert.strictEqual(weak.score, 0, "common password scores 0");
+  assert(!JSON.stringify(weak).includes("qwerty123"), "audit result must never contain the password");
+  const strong = auditPassword("Xv9!kQ2#mZ8$pL4&nR7");
+  assert.strictEqual(strong.score, 4, "long mixed password scores 4");
+  assert(strong.adjustedBits >= 60, "strong password keeps high adjusted entropy");
+  const repeated = auditPassword("aaaaaaaaaaaa");
+  const randomish = auditPassword("aB3!xY9zQw7e");
+  assert(repeated.adjustedBits < randomish.adjustedBits, "repeat runs must be penalized");
+
+  const bcrypt = identifyHash("$2b$12$GhvMmNVjRW29ulnudl.LbuAnUtN/LRfe1oOF6UEt8CQjW8/7Cq0S6");
+  assert(bcrypt.candidates[0].name === "bcrypt" && bcrypt.candidates[0].hashcatMode === 3200, "bcrypt identified with cost mode");
+  assert(bcrypt.candidates[0].note.includes("12"), "bcrypt cost factor surfaced");
+  const hex32 = identifyHash("8743b52063cd84097a65d1633f5c74fb");
+  assert.strictEqual(hex32.candidates.length, 2, "32-hex is ambiguous MD5/NTLM");
+  assert.strictEqual(hex32.candidates[0].hashcatMode, 0, "MD5 hashcat mode 0");
+  const hex64 = identifyHash("a".repeat(64));
+  assert(hex64.candidates[0].name.includes("SHA-256"), "64-hex identified as SHA-256 family");
+  const b64hex = identifyHash(btoa("a".repeat(64)));
+  assert(b64hex.candidates[0].name.includes("Base64"), "base64-wrapped hex detected");
+
+  const goodHeaders = analyzeSecurityHeaders({
+    "strict-transport-security": "max-age=63072000; includeSubDomains",
+    "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "permissions-policy": "camera=(), microphone=()",
+  }, "https://hardened.example/", []);
+  assert(goodHeaders.score >= 90 && goodHeaders.grade === "A", `hardened headers grade A, got ${goodHeaders.score}/${goodHeaders.grade}`);
+  const bare = analyzeSecurityHeaders({ server: "Apache/2.4" }, "https://bare.example/", []);
+  assert(bare.score < 60, "bare headers score low");
+  assert(bare.issues.some((i) => i.includes("CSP")), "missing CSP flagged");
+  const reportOnly = analyzeSecurityHeaders({ "content-security-policy-report-only": "default-src 'self'" }, "https://ro.example/", []);
+  assert(reportOnly.issues.some((i) => i.includes("Report-Only")), "report-only CSP noted as non-enforcing");
+
+  const phish = parseUrl2.parseAndAnalyzeUrl("https://bank.example.com@185.220.1.5/login?token=abc123");
+  assert(phish.riskWarnings.length >= 3, "phishing-shaped URL raises multiple warnings");
+  assert(phish.riskWarnings.some((w) => w.includes("فیشینگ")), "userinfo trick flagged");
+  const benign = parseUrl2.parseAndAnalyzeUrl("https://example.com/about");
+  assert.strictEqual(benign.riskWarnings.length, 0, "benign URL has no warnings");
+  console.log("✓ Grey-hat security tools (JWT flags, password audit, hash id, headers, URL risk)!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
@@ -433,7 +488,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "buildBotCommands"]);
+  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "buildBotCommands", "analyzeSecurityHeaders"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {

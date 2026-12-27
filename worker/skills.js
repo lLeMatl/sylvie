@@ -78,15 +78,17 @@ Approach every query with structured analytical rigor:
     name: "متخصص امنیت سایبری و ممیزی سیستم",
     buttonLabel: "🛡 امنیت سایبری",
     description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
-    aliases: ["security", "cyber", "appsec", "devsecops", "امنیت", "سایبری"],
-    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری"],
+    aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "امنیت", "سایبری", "گری‌هت"],
+    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی"],
     examples: ["این کد را از نظر امنیتی ممیزی کن"],
-    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash"],
+    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl"],
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
 When assessing systems, architectures, or code:
 1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
 2. Provide defensive hardening guidelines, secure configuration samples, and remediation steps.
-3. Emphasize robust authentication, encryption, input sanitization, and defense-in-depth.`
+3. Emphasize robust authentication, encryption, input sanitization, and defense-in-depth.
+4. Grey-hat posture: passive and authorized analysis only — the user's own systems, labs/CTF scopes, and code they own. Use the deterministic tools (/headers, /passaudit, /hashid, /jwt, /url, /password) instead of guessing. Refuse help attacking third-party systems without authorization; offer the defensive alternative.
+5. Never ask for plaintext secrets; if a password is audited via /passaudit, note it stays local to that computation and recommend rotating anything sensitive typed in chat.`
   },
   translator: {
     id: "translator",
@@ -280,6 +282,9 @@ export const TOOL_CATALOG = [
   { fn: "generateMarkdownTable", command: "/table", triggers: ["جدول بساز"], group: "tools", title: "ساخت جدول مارک‌داون از داده", emoji: "📊", usage: "<دادهٔ جدولی>", blurb: "build Markdown tables from data" },
   { fn: "convertColorCode", command: "/color", triggers: ["کد رنگ"], group: "tools", title: "تبدیل کد رنگ و کنتراست", emoji: "🌈", usage: "<#RRGGBB>", blurb: "hex/rgb/hsl conversion + contrast check" },
   { fn: "decodeJwtToken", command: "/jwt", triggers: ["توکن"], group: "tools", title: "کالبدشکافی توکن JWT", emoji: "🔎", usage: "<token>", blurb: "JWT dissection (signature NOT verified)" },
+  { fn: null, command: "/headers", triggers: ["بررسی هدر"], group: "tools", title: "ممیزی هدرهای امنیتی سایت", emoji: "🛡", usage: "<url>", blurb: "HTTP security-header audit behind the SSRF guard (own/authorized sites)" },
+  { fn: "auditPassword", command: "/passaudit", triggers: ["قدرت رمز"], group: "tools", title: "ممیزی قدرت گذرواژه", emoji: "🔑", usage: "<گذرواژه>", blurb: "local password-strength audit (entropy + crack-time estimates; never stored or echoed)" },
+  { fn: "identifyHash", command: "/hashid", triggers: ["شناسایی هش"], group: "tools", title: "شناسایی فرمت هش", emoji: "🧭", usage: "<هش>", blurb: "hash-format identification by shape (MD5/SHA/bcrypt/Argon2… with hashcat modes)" },
   { fn: "analyzeIpAddress", command: "/ip", triggers: ["تحلیل آی پی"], group: "tools", title: "تحلیل شبکه، ساب‌نت و CIDR", emoji: "🛜", usage: "<IP یا CIDR>", blurb: "IP/subnet/CIDR calculator" },
   // Data utilities
   { fn: "processJsonFormatting", command: "/json", triggers: ["فرمت کن"], group: "tools", title: "فرمت و اعتبارسنجی JSON", emoji: "🧾", usage: "<JSON>", blurb: "JSON format/validate/minify" },
@@ -1157,6 +1162,37 @@ export function parseAndAnalyzeUrl(urlString) {
       params[key] = val;
     });
 
+    // Grey-hat risk hints (phishing-oriented; display-only heuristics).
+    const riskWarnings = [];
+    const hostname = parsed.hostname.toLowerCase();
+    if (parsed.username || parsed.password) {
+      riskWarnings.push("🔴 نام‌کاربری/گذرواژه داخل URL است — الگوی کلاسیک فیشینگ (@)");
+    }
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(":")) {
+      riskWarnings.push("⚠️ میزبان آی‌پی لفظی است، نه دامنهٔ خوانا");
+    }
+    if (hostname.split(".").some((label) => label.startsWith("xn--"))) {
+      riskWarnings.push("⚠️ دامنه پانی‌کد (xn--) دارد؛ احتمال هوموگراف/جعل نویسه را بررسی کنید");
+    }
+    const SHORTENERS = ["bit.ly", "t.co", "tinyurl.com", "shorturl.at", "rb.gy", "is.gd", "cutt.ly", "rebrand.ly"];
+    if (SHORTENERS.includes(hostname)) {
+      riskWarnings.push("⚠️ لینک کوتاه‌شده است؛ مقصد نهایی پنهان است");
+    }
+    if (parsed.protocol === "http:") {
+      riskWarnings.push("ℹ️ اتصال بدون رمزنگاری است (http به‌جای https)");
+    }
+    if (hostname.split(".").length > 3) {
+      riskWarnings.push("ℹ️ زیر‌دامنه‌های زیادی دارد؛ نام برند واقعی ممکن است زیر آن‌ها پنهان باشد");
+    }
+    const SENSITIVE_KEYS = ["token", "secret", "password", "passwd", "api_key", "apikey", "auth", "session"];
+    const sensitiveKeys = Object.keys(params).filter((k) => SENSITIVE_KEYS.includes(k.toLowerCase()));
+    if (sensitiveKeys.length) {
+      riskWarnings.push(`⚠️ پارامتر حساس در کوئری: ${sensitiveKeys.join(", ")} (احتمال نشت در لاگ/هیستوری)`);
+    }
+    if (clean.length > 200) {
+      riskWarnings.push("ℹ️ URL بسیار طولانی است");
+    }
+
     return {
       success: true,
       protocol: parsed.protocol,
@@ -1166,7 +1202,8 @@ export function parseAndAnalyzeUrl(urlString) {
       pathname: parsed.pathname,
       search: parsed.search || "(ندارد)",
       queryParams: params,
-      hash: parsed.hash || "(ندارد)"
+      hash: parsed.hash || "(ندارد)",
+      riskWarnings
     };
   } catch (err) {
     return {
@@ -1597,6 +1634,30 @@ export function decodeJwtToken(tokenStr) {
       isExpired = Date.now() >= payload.exp * 1000;
     }
 
+    // Grey-hat risk flags (display-only; signature is never verified here).
+    const warnings = [];
+    const alg = String(header.alg || "").toLowerCase();
+    const KNOWN_ALGS = ["hs256", "hs384", "hs512", "rs256", "rs384", "rs512", "es256", "es384", "es512", "ps256", "ps384", "ps512", "eddsa"];
+    if (alg === "none") {
+      warnings.push("🔴 الگوریتم none: توکن بدون امضا است؛ هرکسی می‌تواند آن را جعل کند");
+    } else if (alg && !KNOWN_ALGS.includes(alg)) {
+      warnings.push(`⚠️ الگوریتم ناشناخته: ${header.alg}`);
+    }
+    if (typeof header.kid === "string" && /(\.\.|[/\\'"])/.test(header.kid)) {
+      warnings.push("⚠️ kid مشکوک است (نشانهٔ احتمالی حملهٔ تزریق به انتخاب کلید)");
+    }
+    const SENSITIVE_CLAIMS = ["password", "passwd", "secret", "client_secret", "api_key", "apikey", "private_key", "access_token", "refresh_token"];
+    const sensitiveFound = Object.keys(payload).filter((k) => SENSITIVE_CLAIMS.includes(k.toLowerCase()));
+    if (sensitiveFound.length) {
+      warnings.push(`⚠️ ادعای حساس در پی‌لود: ${sensitiveFound.join(", ")}`);
+    }
+    if (!payload.exp) {
+      warnings.push("⚠️ تاریخ انقضا (exp) ندارد؛ توکن عملاً همیشگی است");
+    }
+    if (payload.nbf && typeof payload.nbf === "number" && Date.now() < payload.nbf * 1000) {
+      warnings.push("ℹ️ توکن هنوز از نظر nbf فعال نشده است");
+    }
+
     return {
       success: true,
       header,
@@ -1605,9 +1666,265 @@ export function decodeJwtToken(tokenStr) {
       type: header.typ || "JWT",
       isExpired,
       expDate,
-      issuedAt: payload.iat ? new Date(payload.iat * 1000).toISOString() : null
+      issuedAt: payload.iat ? new Date(payload.iat * 1000).toISOString() : null,
+      warnings
     };
-  } catch (err) {
-    return { success: false, error: `خطا در بازگشایی توکن: ${err.message}` };
+  } catch {
+    // Generic message: engine parse errors can echo payload snippets.
+    return { success: false, error: "توکن قابل بازگشایی نیست (بیس۶۴ یا JSON نامعتبر است)." };
   }
+}
+
+/**
+ * HTTP security-header analysis (OWASP Secure Headers methodology).
+ * Pure function over a lowercase header map from fetchPublicHeaders.
+ * Returns graded findings; no network here.
+ */
+export function analyzeSecurityHeaders(headers = {}, finalUrl = "", cookies = []) {
+  const issues = [];
+  const good = [];
+  let score = 100;
+  const deduct = (n) => { score -= n; };
+  let isHttps = false;
+  try { isHttps = new URL(finalUrl).protocol === "https:"; } catch {}
+
+  // HSTS (meaningful on HTTPS only; browsers ignore it over HTTP)
+  const hsts = headers["strict-transport-security"];
+  if (isHttps) {
+    if (!hsts) { issues.push("🔴 هدر HSTS وجود ندارد (Strict-Transport-Security)"); deduct(15); }
+    else {
+      const m = /max-age=(\d+)/i.exec(hsts);
+      const maxAge = m ? Number(m[1]) : 0;
+      if (maxAge >= 31536000) { good.push(`✅ HSTS با max-age=${maxAge}`); if (/includesubdomains/i.test(hsts)) good.push("✅ HSTS شامل زیر‌دامنه‌ها (includeSubDomains)"); }
+      else { issues.push(`⚠️ HSTS ضعیف است (max-age=${maxAge}؛ دست‌کم 31536000 توصیه می‌شود)`); deduct(8); }
+    }
+  } else if (hsts) {
+    issues.push("ℹ️ HSTS روی HTTP نادیده گرفته می‌شود؛ سایت باید HTTPS باشد");
+  }
+
+  // CSP (a Report-Only policy is present but not enforcing — note it)
+  const csp = headers["content-security-policy"];
+  const cspReportOnly = headers["content-security-policy-report-only"];
+  if (!csp && cspReportOnly) { issues.push("⚠️ CSP فقط Report-Only است؛ هنوز چیزی را مسدود نمی‌کند"); deduct(8); }
+  else if (!csp) { issues.push("🔴 هدر CSP وجود ندارد (Content-Security-Policy)"); deduct(15); }
+  else {
+    good.push("✅ هدر CSP تنظیم شده است");
+    if (/unsafe-inline/i.test(csp) && /script-src/i.test(csp)) { issues.push("⚠️ CSP شامل 'unsafe-inline' برای اسکریپت است (حفاظت XSS ضعیف می‌شود)"); deduct(6); }
+    if (/unsafe-eval/i.test(csp)) { issues.push("⚠️ CSP شامل 'unsafe-eval' است"); deduct(4); }
+    if (!/frame-ancestors/i.test(csp)) { issues.push("ℹ️ CSP فاقد frame-ancestors است (کلیک‌جکینگ فقط با X-Frame-Options پوشش دارد)"); deduct(2); }
+  }
+
+  // X-Content-Type-Options
+  if ((headers["x-content-type-options"] || "").toLowerCase().includes("nosniff")) good.push("✅ ‏X-Content-Type-Options: nosniff");
+  else { issues.push("⚠️ هدر X-Content-Type-Options: nosniff وجود ندارد"); deduct(8); }
+
+  // Clickjacking: CSP frame-ancestors supersedes XFO; ALLOW-FROM is obsolete.
+  const xfo = (headers["x-frame-options"] || "").toUpperCase();
+  if (xfo === "DENY" || xfo === "SAMEORIGIN") good.push(`✅ ‏X-Frame-Options: ${xfo}`);
+  else if (/ALLOW-FROM/i.test(xfo)) { issues.push("⚠️ ‏X-Frame-Options: ALLOW-FROM منسوخ است و مرورگرها نادیده‌اش می‌گیرند؛ از frame-ancestors در CSP استفاده کنید"); deduct(6); }
+  else if (!csp || !/frame-ancestors/i.test(csp)) { issues.push("⚠️ محافظ کلیک‌جکینگ وجود ندارد (X-Frame-Options یا CSP frame-ancestors)"); deduct(8); }
+
+  // Referrer-Policy
+  const rp = (headers["referrer-policy"] || "").toLowerCase();
+  if (!rp) { issues.push("⚠️ هدر Referrer-Policy وجود ندارد (به پیش‌فرض مرورگر تکیه شده)"); deduct(4); }
+  else if (rp.includes("unsafe-url")) { issues.push("🔴 ‏Referrer-Policy: unsafe-url کل مسیر و کوئری را نشت می‌دهد"); deduct(10); }
+  else good.push(`✅ ‏Referrer-Policy: ${rp}`);
+
+  // Permissions-Policy
+  if (headers["permissions-policy"]) good.push("✅ ‏Permissions-Policy تنظیم شده است");
+  else { issues.push("ℹ️ هدر Permissions-Policy وجود ندارد (دسترسی دوربین/میکروفون/موقعیت به‌طور پیش‌فرض باز است)"); deduct(3); }
+
+  // X-XSS-Protection legacy
+  const xxp = headers["x-xss-protection"] || "";
+  if (/^1\s*;/.test(xxp.trim())) { issues.push("⚠️ ‏X-XSS-Protection قدیمی با mode=block فعال است؛ OWASP توصیه می‌کند 0 باشد یا حذف شود"); deduct(4); }
+
+  // Cookies flags
+  for (const cookie of cookies || []) {
+    const name = String(cookie).split("=")[0].trim().slice(0, 40);
+    const flags = [];
+    if (!/;\s*secure\b/i.test(cookie) && isHttps) flags.push("Secure");
+    if (!/;\s*httponly\b/i.test(cookie)) flags.push("HttpOnly");
+    if (!/;\s*samesite\s*=/i.test(cookie)) flags.push("SameSite");
+    if (flags.length) { issues.push(`⚠️ کوکی «${name}» فاقد: ${flags.join("، ")}`); deduct(3); }
+  }
+
+  // Technology leakage (informational)
+  if (headers["server"]) issues.push(`ℹ️ هدر Server فناوری را لو می‌دهد: ${String(headers["server"]).slice(0, 60)}`);
+  if (headers["x-powered-by"]) issues.push(`ℹ️ هدر X-Powered-By فناوری را لو می‌دهد: ${String(headers["x-powered-by"]).slice(0, 60)}`);
+
+  const grade = score >= 90 ? "A" : score >= 75 ? "B" : score >= 55 ? "C" : score >= 35 ? "D" : "F";
+  return { success: true, score: Math.max(0, score), grade, good, issues, isHttps };
+}
+
+const COMMON_PASSWORDS = new Set([
+  "123456", "123456789", "12345", "12345678", "1234567", "1234567890", "qwerty", "abc123",
+  "password", "password1", "111111", "123123", "admin", "iloveyou", "000000", "654321",
+  "football", "monkey", "dragon", "master", "sunshine", "princess", "welcome", "shadow",
+  "superman", "michael", "ninja", "mustang", "qwerty123", "1q2w3e4r", "123qwe", "test",
+  "guest", "user", "root", "aaaaaa", "abc1234", "letmein", "login", "secret", "iran",
+  "tehran", "persia", "salam", "mihan", "alireza", "mohammad", "fatemeh", "zahra", "0912", "1234"
+]);
+
+function formatCrackTime(seconds) {
+  if (!Number.isFinite(seconds)) return "عملاً ابدی";
+  if (seconds < 1) return "لحظه‌ای";
+  if (seconds < 60) return `${Math.round(seconds)} ثانیه`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} دقیقه`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} ساعت`;
+  if (seconds < 31557600) return `${Math.round(seconds / 86400)} روز`;
+  const years = seconds / 31557600;
+  if (years < 1000) return `${Math.round(years)} سال`;
+  if (years < 1e6) return `${Math.round(years).toLocaleString("en-US")} سال`;
+  return `${(years / 1e6).toFixed(1)} میلیون سال`;
+}
+
+/**
+ * Password strength audit — lightweight zxcvbn-inspired estimator:
+ * pool-size entropy minus pattern penalties (common list incl. leet
+ * normalization, repeat runs, sequences, keyboard walks, years).
+ * NEVER returns or echoes the password itself.
+ */
+export function auditPassword(rawPassword) {
+  const password = String(rawPassword ?? "").slice(0, 128);
+  const length = password.length;
+  if (!length) return { success: false, error: "گذرواژه‌ای داده نشد." };
+
+  let pool = 0;
+  const classes = [];
+  if (/[a-z]/.test(password)) { pool += 26; classes.push("حروف کوچک"); }
+  if (/[A-Z]/.test(password)) { pool += 26; classes.push("حروف بزرگ"); }
+  if (/\d/.test(password)) { pool += 10; classes.push("عدد"); }
+  if (/[^A-Za-z0-9]/.test(password)) { pool += 33; classes.push("نماد/غیر ASCII"); }
+  const poolBits = length * Math.log2(Math.max(pool, 1));
+
+  const feedback = [];
+  let penalty = 0;
+  const lower = password.toLowerCase();
+  const leet = lower.replace(/@/g, "a").replace(/0/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e").replace(/\$/g, "s").replace(/5/g, "s").replace(/7/g, "t");
+  const isCommon = COMMON_PASSWORDS.has(lower) || COMMON_PASSWORDS.has(leet);
+  if (isCommon) { feedback.push("🔴 این گذرواژه در فهرست پرکاربردهاست؛ در حملات فرهنگ لغتی اول امتحان می‌شود"); penalty = Math.max(penalty, 40); }
+
+  const repeatRuns = password.match(/(.)\1{2,}/g) || [];
+  if (repeatRuns.length) { penalty += repeatRuns.length * 4; feedback.push(`⚠️ تکرار پشت‌سرهم دارد (${repeatRuns.length} مورد)`); }
+  if (/(.)\1{5,}/.test(password)) feedback.push("⚠️ یک نویسه چند بار پیاپی تکرار شده است");
+
+  const sequences = password.match(/0123|1234|2345|3456|4567|5678|6789|abcd|bcde|cdef|defg|efgh|fghi|ghij|hijk|ijkl|jklm|klmn|lmno|mnop|nopq|opqr|pqrs|qrst|rstu|stuv|tuvw|uvwx|vwxy|wxyz|9876|8765|7654|6543|5432|4321|zyxw|yxwv|xwvu|wvut|vuts|utsr|tsrq|srqp|rqpo|qpon|ponm|onml|nmlk|mlkj|lkji|kjih|jihg|ihgf|hgfe|gfed|fedc|edcb|dcba/i) || [];
+  if (sequences.length) { penalty += sequences.length * 5; feedback.push("⚠️ دنبالهٔ ترتیبی دارد (مثل 1234 یا abcd)"); }
+
+  const walks = ["qwerty", "asdfgh", "zxcvbn", "qazwsx", "1qaz2wsx", "qwe123", "123qwe", "asdf123"];
+  const foundWalks = walks.filter((w) => lower.includes(w) || leet.includes(w));
+  if (foundWalks.length) { penalty += 8; feedback.push("⚠️ روی صفحه‌کلید راه رفته است (qwerty/asdf…)"); }
+
+  if (/(19|20)\d{2}/.test(password)) { penalty += 3; feedback.push("ℹ️ سال چهاررقمی دارد؛ الگوی پرتکرار در گذرواژه‌های انسانی"); }
+  if (length < 8) feedback.push("🔴 کوتاه‌تر از ۸ نویسه است؛ طول مهم‌ترین عامل است (NIST: دست‌کم ۱۵ برای تک‌عاملی)");
+  else if (length < 12) feedback.push("⚠️ کوتاه است؛ NIST برای گذرواژهٔ تنها دست‌کم ۱۵ نویسه توصیه می‌کند");
+  if (classes.length === 1) feedback.push("⚠️ فقط یک گروه نویسه دارد");
+
+  // Floor at 2 bits: even a dictionary password is not literally
+  // zero-entropy, and "0 bit" reads as a display bug.
+  const adjustedBits = Math.max(2, Math.min(poolBits - penalty, poolBits));
+  const guesses = Math.pow(2, adjustedBits) / 2;
+  const score = guesses < 1e3 ? 0 : guesses < 1e6 ? 1 : guesses < 1e8 ? 2 : guesses < 1e10 ? 3 : 4;
+  const scoreLabels = ["🔴 بسیار ضعیف", "🟠 ضعیف", "🟡 متوسط", "🟢 خوب", "🟢 بسیار قوی"];
+
+  return {
+    success: true,
+    length,
+    classes,
+    pool,
+    poolBits: Math.round(poolBits),
+    adjustedBits: Math.round(adjustedBits),
+    isCommon,
+    score,
+    scoreLabel: scoreLabels[score],
+    crackTimes: {
+      onlineThrottled: formatCrackTime(guesses / (100 / 3600)),
+      offlineSlowHash: formatCrackTime(guesses / 1e4),
+      offlineFastHash: formatCrackTime(guesses / 1e10),
+    },
+    feedback,
+  };
+}
+
+/**
+ * Hash-format identification from shape (hashcat-style heuristics).
+ * Identification is a shortlist, never proof: raw hex lengths are
+ * ambiguous (32-hex is MD5 *or* NTLM; provenance decides).
+ */
+export function identifyHash(raw) {
+  let input = String(raw ?? "").trim();
+  if (!input) return { success: false, error: "هشی داده نشد." };
+  // Convenience: peel a "user:" prefix from dump-style lines.
+  let peeled = false;
+  if (!input.startsWith("$") && input.includes(":")) {
+    const suffix = input.slice(input.lastIndexOf(":") + 1).trim();
+    if (suffix && /^[0-9a-fA-F$]/.test(suffix)) { input = suffix; peeled = true; }
+  }
+  const candidates = [];
+  const push = (name, note, hashcatMode) => candidates.push({ name, note, hashcatMode });
+
+  const bcryptCost = /^\$2[aby]\$(\d{2})\$/.exec(input);
+  if (bcryptCost) {
+    push("bcrypt", `عامل هزینه (cost) برابر ${bcryptCost[1]} است؛ هش کند و نمک‌دار — انتخاب درست برای گذرواژه`, 3200);
+  } else if (/^\$argon2(id|i|d)\$/.test(input)) {
+    push("Argon2", "حافظه‌سخت (memory-hard)؛ استاندارد مدرن ذخیرهٔ گذرواژه", 34000);
+  } else if (/^\$6\$/.test(input)) {
+    push("sha512crypt", "فرمت /etc/shadow لینوکس", 1800);
+  } else if (/^\$5\$/.test(input)) {
+    push("sha256crypt", "فرمت Unix crypt", 7400);
+  } else if (/^\$apr1\$/.test(input)) {
+    push("Apache APR1-MD5", "فرمت htpasswd آپاچی", 1600);
+  } else if (/^\$1\$/.test(input)) {
+    push("md5crypt", "فرمت قدیمی Unix", 500);
+  } else if (/^\$[PH]\$/.test(input)) {
+    push("phpass", "هش وردپرس/phpBB", 400);
+  } else if (/^\$y\$/.test(input)) {
+    push("yescrypt", "پیش‌فرض توزیع‌های جدید لینوکس", null);
+  } else if (/^\$scrypt\$|^SCRYPT:/i.test(input)) {
+    push("scrypt", "حافظه‌سخت", 8900);
+  } else if (/pbkdf2[-_]/i.test(input)) {
+    push("PBKDF2", "استخراج کلید تکراری (Django/passlib)", 10000);
+  } else if (/^\*[0-9A-F]{40}$/.test(input)) {
+    push("MySQL 4.1+ double SHA-1", "ستاره در ابتدا قالب MySQL قبیلی است", 300);
+  } else if (/^\{SSHA\}/i.test(input)) {
+    push("LDAP SSHA", "SHA-1 نمک‌دار LDAP", null);
+  } else if (/^\{SHA\}/i.test(input)) {
+    push("LDAP SHA", "SHA-1 بی‌نمک LDAP", 101);
+  } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input)) {
+    push("UUID", "شناسه است، هش نیست", null);
+  } else if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(input)) {
+    push("JWT (احتمالی)", "سه‌قسمتی و بیس۶۴‌وب است؛ با دستور /jwt بازش کنید", null);
+  } else if (/^[0-9a-fA-F]+$/.test(input)) {
+    const len = input.length;
+    const hexMap = {
+      8: [["CRC32 / checksum‏ی ۳۲بیتی", "نام قطعیت پایین؛ ممکن است پیشوند هش بریده‌شده باشد", null]],
+      32: [["MD5", "یا NTLM — از روی رشته قابل‌تمایز نیست؛ منشأ (وب‌اپ در برابر SAM ویندوز) تعیین می‌کند", 0], ["NTLM", "اگر از دامپ ویندوزی آمده، این گزینه محتمل‌تر است", 1000]],
+      40: [["SHA-1", "", 100]],
+      56: [["SHA-224", "یا SHA3-224", null]],
+      64: [["SHA-256", "یا SHA3-256/Keccak-256/BLAKE2s — طول یکسان دارند", 1400]],
+      96: [["SHA-384", "یا SHA3-384", null]],
+      128: [["SHA-512", "یا SHA3-512/BLAKE2b-512", 1700]],
+    };
+    if (hexMap[len]) for (const [name, note, mode] of hexMap[len]) push(name, note, mode);
+    else push("دادهٔ هگز", `طول ${len} با هیچ خلاصهٔ شناخته‌شده‌ای نمی‌خواند (۵۶/۶۴/۹۶/۱۲۸…)؛ شاید هش بریده‌شده یا دادهٔ تصادفی است`, null);
+  } else if (/^[A-Za-z0-9+/]+={0,2}$/.test(input) && input.length >= 16 && input.length % 4 === 0) {
+    try {
+      const bin = atob(input);
+      const byteLen = bin.length;
+      const decodedText = bin.replace(/[^\x20-\x7e]/g, "");
+      if (/^[0-9a-fA-F]{32,128}$/.test(decodedText)) {
+        push("هشِ هگز که Base64 شده", `پس از دیکود ${decodedText.length} نویسهٔ هگز است؛ دوباره با /hashid روی مقدار دیکودشده امتحان کنید`, null);
+      } else if ([16, 20, 28, 32, 48, 64].includes(byteLen)) {
+        push(`خلاصهٔ خام Base64 (${byteLen} بایت)`, "طول بایت‌ها با یک خلاصهٔ خام هم‌خوان است؛ الگوریتم از روی طول به‌تنهایی مشخص نیست", null);
+      } else {
+        push("Base64 (احتمالی)", "هش شناخته‌شده‌ای نیست؛ شاید متن رمزنگاری‌شده باشد", null);
+      }
+    } catch {
+      push("نامشخص", "با هیچ قالب شناخته‌شده‌ای نمی‌خواند", null);
+    }
+  } else {
+    push("نامشخص", "با هیچ قالب شناخته‌شده‌ای نمی‌خواند؛ شاید پیشوند سفارشی داشته باشد یا بریده شده باشد", null);
+  }
+
+  return { success: true, inputLength: input.length, peeled, candidates };
 }

@@ -70,6 +70,13 @@ globalThis.fetch = async (url, init = {}) => {
       headers: { "Content-Type": "application/json" },
     });
   }
+  if (u.includes("example.com")) {
+    return new Response("ok", { status: 200, headers: {
+      "strict-transport-security": "max-age=63072000; includeSubDomains",
+      "x-content-type-options": "nosniff",
+      "server": "cloudflare",
+    } });
+  }
   return new Response("not found", { status: 404 });
 };
 
@@ -291,6 +298,50 @@ providerBodies.length = 0;
 await send("آیا فکت امنیتی را به یاد داری؟");
 assert.ok(!providerBodies.join("\n").includes("فکت امنیتی قدم بیست‌وسوم پایدار است"), "memory must be gone after confirmed forget");
 console.log("✓ /forget confirmation preserves on cancel, clears on confirm!");
+
+// 4f. Grey-hat security tools are deterministic: /passaudit never
+//     echoes or stores the password, /headers audits via the SSRF
+//     guard, /hashid identifies formats, /jwt flags alg=none, /url
+//     flags phishing shapes — none of them call a provider.
+providerBodies.length = 0;
+calls.length = 0;
+await send("/passaudit Tr0ub4dorSecret99!");
+assert.strictEqual(providerBodies.length, 0, "/passaudit must not call a provider");
+assert.ok(telegramTexts().some((t) => t.includes("ممیزی قدرت گذرواژه")), "/passaudit must render its audit");
+assert.ok(!telegramTexts().join("\n").includes("Tr0ub4dorSecret99"), "/passaudit must never echo the password");
+providerBodies.length = 0;
+await send("سلام، یک سلام معمولی");
+assert.ok(!providerBodies.join("\n").includes("Tr0ub4dorSecret99"), "audited password must not be stored in memory");
+console.log("✓ /passaudit is local-only: not echoed, not stored, no provider!");
+
+calls.length = 0;
+providerBodies.length = 0;
+await send("/headers https://example.com");
+assert.strictEqual(providerBodies.length, 0, "/headers must not call a provider");
+const headersRendered = telegramTexts().join("\n");
+assert.ok(headersRendered.includes("درجه"), "/headers must render a graded report");
+assert.ok(headersRendered.includes("CSP"), "/headers must flag the missing CSP");
+console.log("✓ /headers renders a graded security-header report!");
+
+calls.length = 0;
+await send("/hashid $2b$12$GhvMmNVjRW29ulnudl.LbuAnUtN/LRfe1oOF6UEt8CQjW8/7Cq0S6");
+assert.ok(telegramTexts().join("\n").includes("bcrypt"), "/hashid must identify bcrypt");
+calls.length = 0;
+await send("/url https://bank.example.com@185.220.1.5/login?token=abc");
+assert.ok(telegramTexts().join("\n").includes("فیشینگ"), "/url must flag the userinfo phishing trick");
+console.log("✓ /hashid and /url risk warnings work through the handler!");
+
+// 4g. Security submenu in the tools menu (touch path to the tools).
+calls.length = 0;
+await sendCallback("cmd_tools_menu");
+const secMenuCall = [...calls].reverse().find((c) => c.url.includes("/editMessageText") || c.url.includes("/sendMessage"));
+assert.ok(secMenuCall && String(secMenuCall.init.body || "").includes("tool_security_help"), "tools menu must expose the security submenu");
+calls.length = 0;
+await sendCallback("tool_security_help");
+const secEdit = calls.find((c) => c.url.includes("/editMessageText"));
+assert.ok(secEdit && String(secEdit.init.body || "").includes("/headers"), "security submenu must list the tools");
+console.log("✓ security submenu (touch path) works!");
+
 
 
 
