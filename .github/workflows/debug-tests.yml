@@ -1,0 +1,62 @@
+name: debug-tests
+# TEMPORARY debugging workflow: surfaces unittest failures as annotations
+# because raw logs are not reachable from the agent sandbox. Deleted before merge.
+on: [push]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies (Ubuntu 24.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap ffmpeg libseccomp-dev
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust lib and probe environment
+        run: |
+          cd rust/sylvie-fast && cargo build --release && cd ../..
+          echo "SYLVIE_FAST_LIB=$PWD/rust/sylvie-fast/target/release/libsylvie_fast.so" >> "$GITHUB_ENV"
+          python3 -c "import sylvie.fastpath as f; print('BACKEND=' + f.BACKEND)"
+          bwrap --version || true
+          if bwrap --ro-bind /usr /usr --proc /proc --dev /dev --tmpfs /tmp true 2>/tmp/bwrap-err.txt; then
+            echo "::notice title=Probe::bwrap OK"
+          else
+            echo "::error title=Probe::bwrap FAIL: $(cat /tmp/bwrap-err.txt)"
+          fi
+      - name: Run unit tests and surface failures as annotations
+        run: |
+          python3 -m unittest discover -s tests -t . -v > /tmp/ut.log 2>&1
+          echo "unittest-exit:$?"
+          python3 - <<'PYEOF'
+          import re
+          text = open("/tmp/ut.log", encoding="utf-8", errors="replace").read()
+          def esc(s):
+              return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")[:4000]
+          # env probe lines
+          for line in text.splitlines():
+              if line.startswith("BACKEND="):
+                  print(f"::notice title=Probe::{esc(line)}")
+                  break
+          # counts line
+          m = re.search(r"Ran (\d+) tests.*?\n(OK|FAILED.*)", text, re.S)
+          if m:
+              print(f"::notice title=UnitTests::{esc(m.group(0).splitlines()[0] + ' ' + (m.group(2).splitlines()[0] if m.group(2) else ''))}")
+          # per-test FAIL/ERROR blocks from the summary section
+          blocks = re.split(r"\n={70,}\n", text)
+          shown = 0
+          for block in blocks[1:]:
+              head = block.strip().splitlines()[0] if block.strip() else ""
+              if not (head.startswith("FAIL:") or head.startswith("ERROR:")):
+                  continue
+              lines = [l for l in block.splitlines() if l.strip()]
+              msg = " | ".join(lines[1:7])
+              print(f"::error title={esc(head[:120])}::{esc(msg)}")
+              shown += 1
+          if shown == 0 and "FAILED" in text:
+              tail = text[-3000:]
+              print(f"::error title=UnitTestsRaw::{esc(tail)}")
+          PYEOF
