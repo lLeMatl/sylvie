@@ -694,24 +694,31 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "set_mode_fast") {
     userModes[chatId] = "fast";
     await sendMessage(token, chatId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.");
+    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
   } else if (data === "set_mode_uncensored") {
     userModes[chatId] = "uncensored";
     await sendMessage(token, chatId, "🔓 <b>حالت پردازش: بدون سانسور فعال شد</b>\nپاسخ‌ها با بهره‌گیری از مدل‌های نامحدود Nemotron 550B و Qwen4 تولید خواهند شد.");
+    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
   } else if (data === "skill_code") {
     userSkills[chatId] = "code";
     await sendMessage(token, chatId, "💻 <b>مهارت فعال: مهندسی ارشد نرم‌افزار</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتمرکز بر معماری تمیز، امنیت، پیچیدگی Big-O و کدهای آماده پروداکشن.");
+    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
   } else if (data === "skill_security") {
     userSkills[chatId] = "security";
     await sendMessage(token, chatId, "🛡 <b>مهارت فعال: امنیت سایبری و DevSecOps</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتمرکز بر ممیزی امنیتی، استانداردهای OWASP و کاهش سطح حمله.");
+    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
   } else if (data === "skill_writer") {
     userSkills[chatId] = "writer";
     await sendMessage(token, chatId, "✍️ <b>مهارت فعال: نویسندگی خلاق و سناریونویسی</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتمرکز بر لحن جذاب، نگارش گیرا و ادبیات مخاطب‌پسند.");
+    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
   } else if (data === "skill_research") {
     userSkills[chatId] = "research";
     await sendMessage(token, chatId, "🔬 <b>مهارت فعال: پژوهش و تفکر اصولی</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتحلیل عمیق منطقی، استدلال از اصول اولیه و استخراج فکت‌های موثق.");
+    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
   } else if (data === "skill_translator") {
     userSkills[chatId] = "translator";
     await sendMessage(token, chatId, "🌍 <b>مهارت فعال: مترجم و ویراستار تخصصی</b>\n━━━━━━━━━━━━━━━━━━━━━━\nترجمه طبیعی، روان و تطبیق اصطلاحات بومی با حفظ لحن زبان مبدا.");
+    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
   } else if (data === "cmd_draw_help") {
     const drawHelp = `🎨 <b>راهنمای تولید تصویر هوش مصنوعی</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
