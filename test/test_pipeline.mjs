@@ -237,7 +237,23 @@ import { generateStrongPassword } from "../worker/skills.js";
 const samplePass = generateStrongPassword(20);
 assert(samplePass.length === 20, "Password length mismatch");
 assert(typeof samplePass === "string", "Password must be string");
-console.log("✓ Strong password generator passed!");
+
+// Test invalid length fallback
+const defaultPass = generateStrongPassword("invalid");
+assert(defaultPass.length === 16, "Default password length should be 16");
+console.log("✓ Strong password generator passed with type guards!");
+
+// Test 26: URL Parser Tool
+import { parseAndAnalyzeUrl } from "../worker/skills.js";
+const sampleUrl = parseAndAnalyzeUrl("https://example.com:8080/api/v1/users?id=123&sort=asc#profile");
+assert(sampleUrl.success === true, "Valid URL parsing failed");
+assert(sampleUrl.hostname === "example.com", "Hostname mismatch");
+assert(sampleUrl.port === "8080", "Port mismatch");
+assert(sampleUrl.queryParams.id === "123", "Query param id missing");
+
+const invalidUrl = parseAndAnalyzeUrl("not_a_valid_url");
+assert(invalidUrl.success === false, "Invalid URL should fail");
+console.log("✓ URL parser and query parameter analyzer passed!");
 
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
