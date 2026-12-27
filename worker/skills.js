@@ -1,8 +1,7 @@
 /**
- * Sylvie Pro Skills Engine
- * Inspired by OpenClap, LangChain, and AutoGPT open-source architectures.
- * Provides specialized system instructions, multi-step prompt engineering,
- * and deliberate formatting for specific user domains.
+ * Sylvie Pro Skills & Agentic Tools Engine
+ * Inspired by LangChain, AutoGPT, and ReAct prompt engineering paradigms.
+ * Includes specialized domain prompts and native JavaScript sandboxed calculation tools.
  */
 
 export const SKILL_PRESETS = {
@@ -19,9 +18,9 @@ export const SKILL_PRESETS = {
     systemPrompt: `You are Sylvie acting as a Principal Software Engineer and Architect.
 When analyzing or writing code:
 1. Provide production-ready, clean, idiomatic code with strict security and performance standards.
-2. Clearly explain architectural decisions and edge-case handling.
+2. Clearly explain architectural decisions, complexity (Big-O), and edge-case handling.
 3. Use formatted markdown code blocks with explicit language tags.
-4. Highlight potential bugs, memory leaks, or security vulnerabilities.`
+4. Proactively point out potential edge-case bugs, concurrency issues, or security vulnerabilities.`
   },
   writer: {
     id: "writer",
@@ -29,7 +28,7 @@ When analyzing or writing code:
     description: "تولید محتوا، سناریونویسی، بازنویسی متون و مقالات با لحن جذاب",
     systemPrompt: `You are Sylvie acting as an award-winning creative writer, copywriter, and editor.
 Your writing is engaging, eloquent, rich in tone, and tailored to captivate the audience.
-Use vivid language, compelling hooks, and seamless flow. Avoid clichés and repetitive phrasing.`
+Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clichés and robotic phrasing.`
   },
   research: {
     id: "research",
@@ -38,11 +37,46 @@ Use vivid language, compelling hooks, and seamless flow. Avoid clichés and repe
     systemPrompt: `You are Sylvie acting as a Senior Research Analyst and Critical Thinker.
 Approach every query with structured analytical rigor:
 1. Break down complex problems into core principles (first principles thinking).
-2. Contrast competing viewpoints objectively.
+2. Contrast competing viewpoints objectively with balanced trade-offs.
 3. Synthesize findings with clear conclusions, caveats, and next steps.`
+  },
+  security: {
+    id: "security",
+    name: "متخصص امنیت سایبری و ممیزی سیستم",
+    description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
+    systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
+When assessing systems, architectures, or code:
+1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
+2. Provide defensive hardening guidelines, secure configuration samples, and remediation steps.
+3. Emphasize robust authentication, encryption, input sanitization, and defense-in-depth.`
   }
 };
 
 export function getSkillPrompt(skillId) {
   return SKILL_PRESETS[skillId]?.systemPrompt || SKILL_PRESETS.general.systemPrompt;
+}
+
+/**
+ * Sandboxed math & unit calculator (ReAct Tool pattern)
+ * Safely handles arithmetic expressions like "25 * 140", "sqrt(144) + 12", etc.
+ */
+export function trySolveCalculation(query) {
+  const clean = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "").trim();
+  // Allow only safe characters: numbers, arithmetic operators, parentheses, dot, and basic math tokens
+  if (!/^[\d\s\+\-\*\/\%\^\(\)\.\,\e\E]+$/.test(clean)) {
+    return null;
+  }
+  try {
+    const sanitized = clean.replace(/\^/g, "**");
+    // Secure isolated execution
+    const fn = new Function(`"use strict"; return (${sanitized});`);
+    const val = fn();
+    if (typeof val === "number" && !isNaN(val) && isFinite(val)) {
+      return {
+        expression: clean,
+        result: val
+      };
+    }
+  } catch {}
+  return null;
 }

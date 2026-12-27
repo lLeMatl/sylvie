@@ -1,9 +1,9 @@
-import { SKILL_PRESETS, getSkillPrompt } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
-      return new Response("Sylvie Pro Skills AI Gateway is active", { status: 200 });
+      return new Response("Sylvie Pro Enterprise Multi-Engine AI Gateway is active", { status: 200 });
     }
 
     try {
@@ -30,36 +30,35 @@ export default {
       const token = env.TELEGRAM_BOT_TOKEN;
       if (!token) return new Response("OK", { status: 200 });
 
-      // 3. Text Messages and Commands
+      // 3. Text & Commands
       if (message.text) {
         const text = message.text.trim();
 
         if (text === "/start") {
-          const welcome = `<b>سلام! به نسخه مهارت‌محور Sylvie AI خوش آمدید ⚡️</b>\n\n` +
-            `در این نسخه، معماری <b>تخصص‌های حرفه‌ای (Specialized Skills)</b> برگرفته از الگوهای متن‌باز پیشرو اضافه شده است.\n\n` +
-            `🎯 <b>تخصص‌های فعال:</b>\n` +
-            `• 💻 <b>مهندس ارشد نرم‌افزار</b>: کدنویسی، دیباگ و معماری با استانداردهای امنیتی\n` +
-            `• ✍️ <b>نویسنده خلاق</b>: نگارش ادبی، سناریو و تولید محتوای جذاب\n` +
-            `• 🔬 <b>تحلیل‌گر پژوهشی</b>: تفکر اصولی (First Principles) و استدلال مرحله‌به‌مرحله\n` +
-            `• 🌐 <b>دستیار جامع</b>: حالت چندمنظوره متوازن\n\n` +
-            `از منوی زیر مهارت یا حالت پردازش مورد نظرتان را انتخاب کنید:`;
+          const welcome = `<b>سلام! به Sylvie AI Pro Suite خوش آمدید ⚡️</b>\n\n` +
+            `🔹 <b>موتورهای تحلیلی و ابزارهای فعال:</b>\n` +
+            `• سوئیچ هوشمند بین مدل‌های بدون سانسور (Nemotron 550B)، پرسرعت (Groq LPU) و تحلیلی (Gemini 3.5 Flash)\n` +
+            `• موتور مهارت‌های تخصصی (برنامه‌نویسی، امنیت سایبری، نویسندگی، پژوهش منطقی)\n` +
+            `• ابزار محاسبات ریاضی دقیق و بدون خطا (ReAct Math Tool)\n` +
+            `• پردازش چندرسانه‌ای: متن، تصویر (Vision)، وویس (Whisper) و فایل سورس‌کد (Documents)\n\n` +
+            `تخصص یا حالت مورد نظرتان را انتخاب کنید یا پیامتان را بفرستید:`;
 
           const keyboard = {
             inline_keyboard: [
               [
-                { text: "💻 مهارت برنامه‌نویسی", callback_data: "skill_code" },
-                { text: "✍️ مهارت نویسندگی", callback_data: "skill_writer" }
+                { text: "💻 مهندسی نرم‌افزار", callback_data: "skill_code" },
+                { text: "🛡 امنیت و DevSecOps", callback_data: "skill_security" }
               ],
               [
-                { text: "🔬 مهارت پژوهش و منطق", callback_data: "skill_research" },
-                { text: "🌐 دستیار همه‌منظوره", callback_data: "skill_general" }
+                { text: "✍️ نویسندگی خلاق", callback_data: "skill_writer" },
+                { text: "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
               ],
               [
                 { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
                 { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
               ],
               [
-                { text: "📊 پایش زنده مدل‌ها", callback_data: "cmd_status" },
+                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
                 { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
@@ -77,6 +76,14 @@ export default {
         if (text === "/clear") {
           chatMemory[chatId] = [];
           ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه با موفقیت پاکسازی شد."));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Check for instant deterministic math calculation
+        const calcResult = trySolveCalculation(text);
+        if (calcResult !== null) {
+          const calcMsg = `🧮 <b>محاسبه دقیق ریاضی:</b>\n<code>${escapeHtml(calcResult.expression)}</code> = <b>${calcResult.result}</b>`;
+          ctx.waitUntil(sendMessage(token, chatId, calcMsg));
           return new Response("OK", { status: 200 });
         }
 
@@ -244,27 +251,24 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "cmd_clear") {
     chatMemory[chatId] = [];
     await sendMessage(token, chatId, "🧹 حافظه گفتگو پاکسازی شد.");
-  } else if (data === "set_mode_auto") {
-    userModes[chatId] = "auto";
-    await sendMessage(token, chatId, "✅ حالت روی <b>خودکار هوشمند</b> تنظیم شد.");
-  } else if (data === "set_mode_uncensored") {
-    userModes[chatId] = "uncensored";
-    await sendMessage(token, chatId, "🔓 حالت روی <b>بدون سانسور</b> (Nemotron 550B & Qwen4) تنظیم شد.");
   } else if (data === "set_mode_fast") {
     userModes[chatId] = "fast";
     await sendMessage(token, chatId, "⚡️ حالت روی <b>سرعت توربو</b> (Groq LPU) تنظیم شد.");
+  } else if (data === "set_mode_uncensored") {
+    userModes[chatId] = "uncensored";
+    await sendMessage(token, chatId, "🔓 حالت روی <b>بدون سانسور</b> (Nemotron 550B & Qwen4) تنظیم شد.");
   } else if (data === "skill_code") {
     userSkills[chatId] = "code";
-    await sendMessage(token, chatId, "💻 <b>مهارت فعال: مهندس ارشد نرم‌افزار</b>\nربات اکنون با استانداردهای مهندسی دقیق، تمیز، دارای تحلیل امنیتی و ریفکتور پاسخ می‌دهد.");
+    await sendMessage(token, chatId, "💻 <b>مهارت فعال: مهندس ارشد نرم‌افزار</b>\nتمرکز بر معماری، امنیت کد، پیچیدگی زمانی/فضایی و تولید کدهای آماده پروداکشن.");
+  } else if (data === "skill_security") {
+    userSkills[chatId] = "security";
+    await sendMessage(token, chatId, "🛡 <b>مهارت فعال: امنیت سایبری و DevSecOps</b>\nتمرکز بر ممیزی امنیتی، تحلیل OWASP، کاهش سطح حمله و ایمن‌سازی زیرساخت.");
   } else if (data === "skill_writer") {
     userSkills[chatId] = "writer";
-    await sendMessage(token, chatId, "✍️ <b>مهارت فعال: نویسنده خلاق</b>\nربات اکنون متون را با لحن جذاب، فصیح، خلاقانه و با واژگان غنی تولید می‌کند.");
+    await sendMessage(token, chatId, "✍️ <b>مهارت فعال: نویسنده خلاق</b>\nتولید متون ادبی، سناریو و کپی‌رایتینگ جذاب و روان.");
   } else if (data === "skill_research") {
     userSkills[chatId] = "research";
-    await sendMessage(token, chatId, "🔬 <b>مهارت فعال: تحلیل‌گر پژوهشی و منطق</b>\nربات اکنون با تحلیل اصل اولی (First Principles)، ارزیابی چندجانبه و استدلال گام‌به‌گام پاسخ می‌دهد.");
-  } else if (data === "skill_general") {
-    userSkills[chatId] = "general";
-    await sendMessage(token, chatId, "🌐 <b>مهارت فعال: دستیار جامع</b>\nپاسخ‌دهی متوازن و همه‌منظوره فعال شد.");
+    await sendMessage(token, chatId, "🔬 <b>مهارت فعال: پژوهش و تفکر اصولی</b>\nتحلیل عمیق منطقی، شکستن مفاهیم به اصول اولیه و استدلال گام‌به‌گام.");
   }
 }
 
@@ -291,6 +295,32 @@ async function handleInlineQuery(token, inlineQuery, env) {
           }
         ],
         cache_time: 10
+      })
+    });
+    return;
+  }
+
+  // Quick calculator in inline mode
+  const calc = trySolveCalculation(query);
+  if (calc !== null) {
+    await fetch(`https://api.telegram.org/bot${token}/answerInlineQuery`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        inline_query_id: inlineId,
+        results: [
+          {
+            type: "article",
+            id: "calc_res",
+            title: `محاسبه: ${calc.result}`,
+            description: `${calc.expression} = ${calc.result}`,
+            input_message_content: {
+              message_text: `🧮 <code>${escapeHtml(calc.expression)}</code> = <b>${calc.result}</b>`,
+              parse_mode: "HTML"
+            }
+          }
+        ],
+        cache_time: 30
       })
     });
     return;
