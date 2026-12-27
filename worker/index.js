@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -266,6 +266,14 @@ export default {
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا در تبدیل زمان:</b>\n${escapeHtml(timeResult.error)}`));
           }
+          return new Response("OK", { status: 200 });
+        }
+
+        // UUIDv4 Generator Trigger (/uuid, "شناسه بساز", "یویید")
+        if (text === "/uuid" || text === "شناسه بساز" || text === "یویید") {
+          const uuid = generateSecureUuid();
+          const uuidMsg = `🆔 <b>تولید شناسه استاندارد امن (UUIDv4):</b>\n\n<code>${uuid}</code>\n\n<i>تولید شده توسط مولد تصادفی امن رمزارزی (CSPRNG).</i>`;
+          ctx.waitUntil(sendMessage(token, chatId, uuidMsg));
           return new Response("OK", { status: 200 });
         }
 
