@@ -173,7 +173,14 @@ assert(encodedTest.result === "U3lsdmllIEFJIFBybw==", "Base64 encoding mismatch"
 const decodedTest = processEncodingDecoding("U3lsdmllIEFJIFBybw==");
 assert(decodedTest.action === "decode", "Decoding action detection failed");
 assert(decodedTest.result === "Sylvie AI Pro", "Base64 decoding mismatch");
-console.log("✓ Base64 codec tool passed!");
+
+// Test Persian Unicode roundtrip
+const persianEncoding = processEncodingDecoding("هوش مصنوعی");
+assert(persianEncoding.action === "encode", "Persian encoding failed");
+const persianDecoding = processEncodingDecoding(persianEncoding.result);
+assert(persianDecoding.result === "هوش مصنوعی", "Persian decoding mismatch");
+
+console.log("✓ Base64 codec tool passed with Unicode support!");
 
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
