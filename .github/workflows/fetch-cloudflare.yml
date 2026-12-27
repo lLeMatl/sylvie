@@ -293,8 +293,13 @@ jobs:
                   continue
               digest = hashlib.sha256(path.read_bytes()).hexdigest()
               files.append((digest, str(path)))
+          # Paths relative to cloudflare/hermes, the same shape verify.sh expects.
+          prefix = "cloudflare/hermes/"
           pathlib.Path("cloudflare/hermes/MANIFEST.sha256").write_text(
-              "".join(f"{d}  {p}\n" for d, p in files))
+              "".join(
+                  f"{d}  ./{p[len(prefix):] if p.startswith(prefix) else p}\n"
+                  for d, p in files
+              ))
 
           workers = sorted(p.name for p in pathlib.Path("cloudflare/hermes/workers").iterdir()) if pathlib.Path("cloudflare/hermes/workers").exists() else []
           doc = [

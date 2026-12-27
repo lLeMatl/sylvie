@@ -20,7 +20,15 @@ manifest="$here/MANIFEST.sha256"
 [ -f "$manifest" ] || { echo "MANIFEST.sha256 is missing" >&2; exit 2; }
 command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required" >&2; exit 2; }
 
-cd "$root" || exit 2
+# The manifest may have been written by the fetch workflow (paths relative to
+# the repository root: `cloudflare/hermes/...`) or by hand from inside this
+# folder (`./...`). Check it from whichever base its paths actually resolve in.
+base="$root"
+if head -1 "$manifest" | grep -q 'cloudflare/hermes/'; then
+  base=$(cd "$root/../.." && pwd) || exit 2
+fi
+
+cd "$base" || exit 2
 if sha256sum --quiet -c "$manifest" 2>/dev/null; then
   echo "identical to MANIFEST.sha256 ($(wc -l < "$manifest") files)"
   exit 0
