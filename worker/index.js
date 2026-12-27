@@ -72,7 +72,10 @@ export default {
                 { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
               ],
               [
-                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
+                { text: "📖 راهنمای دستورات", callback_data: "cmd_help" },
+                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" }
+              ],
+              [
                 { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
@@ -392,6 +395,25 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await sendMessage(token, chatId, "🧹 حافظه گفتگو پاکسازی شد.");
   } else if (data === "cmd_export") {
     await handleExportChatPipeline(token, chatId);
+  } else if (data === "cmd_help") {
+    const helpMsg = `📖 <b>راهنمای جامع قابلیت‌ها و دستورات Sylvie AI Pro:</b>\n\n` +
+      `🔹 <b>ابزارهای رسانه‌ای و ارتباطی:</b>\n` +
+      `• <code>/draw توصیف تصویر</code> : تولید تصاویر هنری باکیفیت\n` +
+      `• <code>/tts متن دلخواه</code> : تبدیل متن به وویس و گفتار صوتی\n` +
+      `• <code>/export</code> : دانلود تاریخچه مکالمه در قالب فایل مارک‌داون\n` +
+      `• <code>/search کلمه یا عبارت</code> : جستجوی زنده در وب و دانشنامه‌ها\n\n` +
+      `🔹 <b>ابزارهای تخصصی مهندسی و هوش مصنوعی:</b>\n` +
+      `• <code>/summarize متن طولانی</code> : خلاصه‌سازی حرفه‌ای و استخراج نکات کلیدی\n` +
+      `• <code>/json کد یا داده</code> : اعتبارسنجی نحو، مرتب‌سازی و لینت جیسون\n` +
+      `• <code>/sentiment متن مورد نظر</code> : تحلیل لحن، احساسات و بار واژگانی\n` +
+      `• <code>/review قطعه کد</code> : ممیزی امنیتی، تحلیل Big-O و ریفکتور کد\n` +
+      `• <code>/prompt ایده اولیه</code> : بهینه‌سازی و بازنویسی حرفه‌ای پرامپت\n` +
+      `• <code>/regex الگوی ریجکس</code> : کالبدشکافی عبارات باقاعده و تست ReDoS\n` +
+      `• <code>/commit تغییرات یا diff</code> : پیشنهاد پیام کامیت استاندارد\n` +
+      `• <code>/sql کوئری دیتابیس</code> : بررسی هزینه اجرا و پیشنهاد ایندکس\n` +
+      `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
+      `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
+    await sendMessage(token, chatId, helpMsg);
   } else if (data === "set_mode_fast") {
     userModes[chatId] = "fast";
     await sendMessage(token, chatId, "⚡️ حالت روی <b>سرعت توربو</b> (Groq LPU) تنظیم شد.");
