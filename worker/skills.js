@@ -272,6 +272,26 @@ ${codeSnippet.trim()}
 \`\`\``;
 }
 
+/**
+ * Intelligent Prompt Engineering & Optimizer (ReAct / Meta-Prompting)
+ */
+export function optimizeUserPrompt(rawPrompt) {
+  const clean = rawPrompt.replace(/^(بهبود پرامپت|پرامپت بساز|optimize prompt|enhance prompt)\s*[:=]?\s*/i, "").trim();
+  return `به عنوان یک مهندس ارشد و پیشرفته هوش مصنوعی (Principal Prompt Engineer)، ایده یا پرامپت اولیه زیر را بررسی و آن را به یک پرامپت حرفه‌ای، دقیق و ساختاریافته ارتقا بده.
+
+ایده اولیه کاربر:
+"""
+${clean}
+"""
+
+خروجی شما باید شامل ساختار زیر باشد:
+1. 🎯 **نقش و هویت تخصصی (Role & Persona):** زمینه و لحن دقیق مدل.
+2. 📋 **دستورالعمل گام‌به‌گام و محدودیت‌ها (Step-by-Step Directives & Guardrails):** دستورالعمل‌های شفاف برای خروجی ایده‌آل.
+3. 📦 **قالب خروجی استاندارد (Expected Output Format):** تعیین خروجی ساختاریافته (Markdown / JSON / Bullet Points).
+4. 🚀 **پرامپت نهایی بهینه‌شده (Ready-to-Use Prompt):** در یک بلوک کد آماده کپی و استفاده.`;
+}
+
+
 
 
 
