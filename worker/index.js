@@ -268,6 +268,11 @@ export default {
       if (message.document) {
         const fileId = message.document.file_id;
         const fileName = message.document.file_name || "file";
+        const fileSize = message.document.file_size || 0;
+        if (fileSize > 20 * 1024 * 1024) {
+          ctx.waitUntil(sendMessage(token, chatId, "⚠️ حجم فایل بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است."));
+          return new Response("OK", { status: 200 });
+        }
         const caption = message.caption || "محتوای این فایل را بررسی، تحلیل و نکات مهم آن را تشریح کن.";
         ctx.waitUntil(handleDocumentPipeline(token, chatId, fileId, fileName, caption, env));
         return new Response("OK", { status: 200 });
