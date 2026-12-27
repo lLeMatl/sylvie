@@ -636,6 +636,70 @@ jobs:
           [ "$state" = "running" ] || exit 3
           REMOTE
 
+      - name: Verify the Telegram path from the host
+        env:
+          HOST: ${{ steps.probe.outputs.host }}
+          PORTS: ${{ steps.probe.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          REMOTE_DIR: ${{ steps.facts.outputs.remote_dir }}
+          PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
+        run: |
+          set +e
+          ssh_port=()
+          [ "$PORTS" = "22" ] || ssh_port=(-p "$PORTS")
+          target="$VPS_USER@$HOST"
+
+          # Two questions the runner cannot answer for an Iranian host:
+          # can it reach the Worker at all, and did the channel really come up
+          # enabled with the proxy URL? Only counts and non-secret values are
+          # reported, never a log line that could carry the bot token.
+          report=$(ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes "$target" \
+            "REMOTE_DIR='$REMOTE_DIR' PROXY_URL='$PROXY_URL' bash -s" <<'REMOTE' 2>&1
+          set +e
+          if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+          cd "$REMOTE_DIR" 2>/dev/null || { echo "no_install_dir"; exit 0; }
+
+          if command -v curl >/dev/null 2>&1; then
+            body=$($SUDO curl -fsS --max-time 20 "$PROXY_URL/healthz" 2>&1)
+            curl_status=$?
+          else
+            body=""; curl_status=127
+          fi
+          if [ "$curl_status" -eq 0 ]; then
+            echo "worker_from_host=reachable"
+            echo "worker_healthz=$body"
+          else
+            echo "worker_from_host=unreachable($curl_status)"
+            # Fall back to a bare TCP test so the answer distinguishes DNS,
+            # routing and TLS problems.
+            hostport=$(printf '%s' "$PROXY_URL" | sed -e 's|^https\?://||' -e 's|/.*$||')
+            if timeout 12 bash -c "exec 3<>/dev/tcp/$hostport/443" 2>/dev/null; then
+              echo "tcp_443=open"
+            else
+              echo "tcp_443=blocked_or_dns_failure"
+            fi
+          fi
+
+          echo "channel_enabled=$($SUDO docker compose exec -T zeroclaw zeroclaw config get channels.telegram.home.enabled 2>&1 | tail -1)"
+          echo "channel_api_base=$($SUDO docker compose exec -T zeroclaw zeroclaw config get channels.telegram.home.api_base_url 2>&1 | tail -1)"
+          echo "telegram_log_lines=$($SUDO docker logs --tail 300 zeroclaw 2>&1 | grep -ci telegram)"
+          echo "error_log_lines=$($SUDO docker logs --tail 300 zeroclaw 2>&1 | grep -ciE 'error|failed')"
+          REMOTE
+          )
+          echo "$report"
+          line=$(echo "$report" | tr -d '\r' | tr '\n' ' ' | cut -c1-600)
+          echo "::notice title=Telegram path::$line"
+
+          case "$report" in
+            *worker_from_host=reachable*) ;;
+            *) echo "::warning::The host cannot fetch $PROXY_URL/healthz. Telegram will not work until that hostname is reachable from Iran - bind a custom domain to the Worker and set ZC_TG_PROXY_URL." ;;
+          esac
+
+          case "$report" in
+            *channel_enabled=true*) ;;
+            *) echo "::warning::channels.telegram.home.enabled did not resolve to true inside the container." ;;
+          esac
+
       - name: Deployment summary
         env:
           TG_ENABLED: ${{ steps.settings.outputs.telegram_enabled }}
@@ -659,7 +723,12 @@ jobs:
             echo ""
             echo "1. Message the bot once; it replies with your numeric Telegram user ID."
             echo "2. Authorize yourself on the host:"
-            echo "   \`cd ${REMOTE_DIR} && sudo docker compose exec zeroclaw zeroclaw channel bind-telegram <id> --alias home\`"
+            if [ "$SUDO_MODE" = "root" ] || [ "$SUDO_MODE" = "passwordless" ]; then
+              echo "   \`cd ${REMOTE_DIR} && docker compose exec zeroclaw zeroclaw channel bind-telegram <id> --alias home\`"
+            else
+              echo "   \`cd ${REMOTE_DIR} && docker compose exec zeroclaw zeroclaw channel bind-telegram <id> --alias home\`"
+              echo "   (this account cannot reach the docker daemon without the docker group; see the runbook)"
+            fi
             echo "3. Dashboard over an SSH tunnel: \`ssh -L 42617:127.0.0.1:42617 ${VPS_USER}@${HOST}\` then http://127.0.0.1:42617"
             if [ "$TG_ENABLED" != "true" ]; then
               echo ""

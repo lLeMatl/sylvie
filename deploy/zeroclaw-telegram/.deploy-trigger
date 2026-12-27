@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 12 - VPS_USER=root, deploy key added to root authorized_keys
+rollout: 13 - verify the host reaches the Worker and the channel resolved enabled
