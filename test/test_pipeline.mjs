@@ -255,6 +255,15 @@ const invalidUrl = parseAndAnalyzeUrl("not_a_valid_url");
 assert(invalidUrl.success === false, "Invalid URL should fail");
 console.log("✓ URL parser and query parameter analyzer passed!");
 
+// Test 27: Text Statistics & Reading Time Estimator
+import { analyzeTextStatistics } from "../worker/skills.js";
+const sampleArticle = "هوش مصنوعی و یادگیری عمیق در حال دگرگونی ابزارهای مهندسی نرم‌افزار هستند.\n\nاین تحول موجب بهینه‌سازی کارهای روزمره می‌گردد.";
+const textStats = analyzeTextStatistics(sampleArticle);
+assert(textStats.wordCount > 10, "Word count calculation failed");
+assert(textStats.paragraphCount === 2, "Paragraph count calculation failed");
+assert(textStats.estimatedReadingMinutes >= 1, "Reading time estimation failed");
+console.log("✓ Text statistics and reading time estimator passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
