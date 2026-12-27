@@ -234,6 +234,21 @@ jobs:
           echo "tools_http=$code"
           echo "tools_call_seen=$(grep -c 'tool_calls' /tmp/zc-diag.out 2>/dev/null || echo 0)"
 
+          # Which model is worth the wait? Same tiny prompt, first token only.
+          for candidate in puta puta-agent openai/gpt-oss-120b deepseek-v4.1-flash \
+                           gemini-3-flash-preview @cf/meta/llama-3.3-70b-instruct-fp8-fast auto; do
+            slug=$(echo "$candidate" | tr -c 'a-zA-Z0-9' '_')
+            read -r ttfb total code < <(curl -sS -o /dev/null -w '%{time_starttransfer} %{time_total} %{http_code}' \
+              --max-time 60 "${auth[@]}" \
+              -d "$(printf '{"model":"%s","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"Reply with the single word: ok"}]}' "$candidate")" \
+              "$BASE/chat/completions" 2>/dev/null)
+            echo "sweep_${slug}_ttfb_s=${ttfb:-fail}"
+            echo "sweep_${slug}_http=${code:-fail}"
+          done
+
+          # tool traffic in the log, without any message content
+          echo "log_tool_mentions=$($SUDO docker logs --tail 200 zeroclaw 2>&1 | grep -ciE 'tool[_ ]call|tool name' || echo 0)"
+
           read -r t code < <(curl -sS -o /tmp/zc-models.out -w '%{time_total} %{http_code}' \
             --max-time 30 "${auth[@]}" "$BASE/models" 2>/dev/null)
           echo "models_http=$code"
@@ -316,6 +331,9 @@ jobs:
           echo "::notice title=Relay and host::relay healthz ${relay_h}s getMe ${relay_g}s | telegram direct $tg_direct | image $image | $state | $stats | load $loadavg | mem ${mem_avail}/${mem_total} MB"
           echo "::notice title=Reply delivery::stream_mode=$stream_mode draft_update_interval_ms=$draft_ms native_tools=$native_tools"
 
+          sweep=$(grep -E '^sweep_.*_ttfb_s=' "$f" | sed 's/^sweep_//; s/_ttfb_s=/ /' | awk '{printf "%s %ss; ", $1, $2}')
+          echo "::notice title=Model sweep, first token::${sweep:-n/a}"
+
           {
             echo "## ZeroClaw latency"
             echo ""
@@ -336,6 +354,7 @@ jobs:
             echo "| native tools payload | http ${tools_http}, tool_calls in reply: ${tools_calls} |"
             echo "| models list | http ${models_http}: ${models_list} |"
             echo "| reply delivery | stream_mode \`${stream_mode}\`, draft interval ${draft_ms} ms, native_tools ${native_tools} |"
+            echo "| model sweep, first token | ${sweep:-n/a} |"
             echo ""
             echo "The two numbers that decide felt speed: how long the provider needs for"
             echo "the first token, and whether the channel shows text before the reply is"
