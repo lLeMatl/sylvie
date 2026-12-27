@@ -89,7 +89,7 @@ jobs:
       - name: Install locked Wrangler (package-lock.json)
         run: npm --prefix worker ci --no-audit --no-fund
 
-      - name: Generate agent token, provision Worker secrets, deploy, resolve URL
+      - name: Deploy Worker, resolve its URL, provision agent token
         id: prov
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -102,6 +102,12 @@ jobs:
           printf '%s' "$TOKEN" > /tmp/agent-token.txt
           cd worker
           export PATH="$PWD/node_modules/.bin:$PATH"
+          # Deploy first so the live version exists, then put secrets
+          # (they bind to the deployed version), then resolve the URL
+          # from the Cloudflare API and health-check it; fall back to
+          # the deploy-output URL when the API route shape differs.
+          DEPLOY_OUTPUT="$(wrangler deploy 2>&1)"
+          echo "$DEPLOY_OUTPUT"
           printf '%s' "$TOKEN" | wrangler secret put SYLVIE_AGENT_TOKEN
           if [ -n "$OWNER_CHAT_ID" ]; then
             printf '%s' "$OWNER_CHAT_ID" | wrangler secret put SYLVIE_OWNER_CHAT_ID
@@ -109,29 +115,44 @@ jobs:
           else
             echo "owner_set=no" >> "$GITHUB_OUTPUT"
           fi
-          DEPLOY_OUTPUT="$(wrangler deploy 2>&1)"
-          echo "$DEPLOY_OUTPUT"
-          WORKER_URL="$(printf '%s' "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)"
+          CANDIDATES=""
+          SUB="$(curl -s --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])' 2>/dev/null || true)"
+          if [ -n "$SUB" ]; then CANDIDATES="https://telegram-bot.${SUB}.workers.dev"; fi
+          GREPPED="$(printf '%s' "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)"
+          if [ -n "$GREPPED" ] && [ "$GREPPED" != "$CANDIDATES" ]; then CANDIDATES="$CANDIDATES $GREPPED"; fi
+          WORKER_URL=""
+          for cand in $CANDIDATES; do
+            CODE="$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' "$cand/health/live" || true)"
+            echo "candidate $cand -> /health/live HTTP $CODE"
+            if [ "$CODE" = "200" ]; then WORKER_URL="$cand"; break; fi
+          done
           if [ -z "$WORKER_URL" ]; then
-            SUB="$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])')"
-            WORKER_URL="https://telegram-bot.${SUB}.workers.dev"
-          fi
-          if [ -z "$WORKER_URL" ]; then
-            echo "::error::could not resolve the Worker URL"; exit 1
+            echo "::error::could not resolve a reachable Worker URL (candidates: $CANDIDATES)"; exit 1
           fi
           echo "worker_url=$WORKER_URL" >> "$GITHUB_OUTPUT"
           echo "Worker URL resolved: $WORKER_URL"
 
-      - name: Verify the Worker accepts the fresh agent token
+      - name: Verify the Worker accepts the fresh agent token (with retries)
+        id: verify
         run: |
           set -euo pipefail
-          CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST \
-            -H "Authorization: Bearer $(cat /tmp/agent-token.txt)" \
-            -H 'Content-Type: application/json' \
-            -d '{"version":"workflow-probe","uptimeSec":0}' \
-            "${{ steps.prov.outputs.worker_url }}/agent/poll")"
-          echo "poll HTTP status: $CODE"
-          [ "$CODE" = "200" ]
+          URL="${{ steps.prov.outputs.worker_url }}/agent/poll"
+          for attempt in 1 2 3 4 5 6; do
+            BODY="$(curl -s --max-time 15 -w '\n%{http_code}' -X POST \
+              -H "Authorization: Bearer $(cat /tmp/agent-token.txt)" \
+              -H 'Content-Type: application/json' \
+              -d '{"version":"workflow-probe","uptimeSec":0}' "$URL" || true)"
+            CODE="$(printf '%s' "$BODY" | tail -n 1)"
+            echo "attempt $attempt: HTTP $CODE body: $(printf '%s' "$BODY" | head -n 1)"
+            if [ "$CODE" = "200" ]; then
+              echo "verify_result=200" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "verify_result=failed" >> "$GITHUB_OUTPUT"
+          echo "::error::Worker did not accept the agent token after retries (see bodies above)"
+          exit 1
 
       - name: Prepare SSH (key + pinned known_hosts when provided)
         env:
@@ -217,6 +238,7 @@ jobs:
         env:
           WORKER_URL: ${{ steps.prov.outputs.worker_url }}
           OWNER_SET: ${{ steps.prov.outputs.owner_set }}
+          VERIFY_RESULT: ${{ steps.verify.outputs.verify_result }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
           PROXY: ${{ inputs.proxy }}
@@ -228,6 +250,7 @@ jobs:
             echo "|---|---|"
             echo "| Worker URL | \`$WORKER_URL\` |"
             echo "| Agent token | provisioned to Worker + VPS (value never printed; rotated on every dispatch) |"
+            echo "| Token verify (/agent/poll) | ${VERIFY_RESULT:-unknown} |"
             if [ "$OWNER_SET" = "yes" ]; then
               echo "| SYLVIE_OWNER_CHAT_ID | ✅ set from dispatch input |"
             else

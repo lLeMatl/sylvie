@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.2] - 2026-12-27
+
+### Fixed
+- Deploy VPS agent workflow: deploy the Worker before provisioning
+  secrets (so they bind to the live version), resolve the
+  workers.dev URL via the Cloudflare subdomain API with a
+  `/health/live` reachability check per candidate, and verify the
+  agent token with retries (status + body echoed, result recorded
+  in the job summary). First dispatch exposed the ordering/timing
+  sensitivity; the installer now self-diagnoses instead of failing
+  opaque.
+
 ## [1.12.1] - 2026-12-27
 
 ### Fixed
