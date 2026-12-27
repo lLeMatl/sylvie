@@ -75,11 +75,17 @@ class TelegramBot:
     def handle(self, update: dict) -> None:
         msg = update.get("message") or {}
         chat = msg.get("chat", {})
-        uid = msg.get("from", {}).get("id")
+        sender = msg.get("from", {})
+        uid = sender.get("id")
         role = self.users.get(uid)
+        if chat.get("type") != "private" or not role:
+            # Fallback: if sender id is unknown or user sends as channel/anonymous, check chat id directly
+            if chat.get("id") in self.users:
+                role = self.users[chat["id"]]
+                uid = chat["id"]
         if chat.get("type") != "private" or not role:  # groups and strangers are ignored
-            if uid:
-                self.app.audit.record(f"tg:{uid}", "telegram.rejected", chat.get("type", ""))
+            if uid or chat.get("id"):
+                self.app.audit.record(f"tg:{uid or chat.get('id')}", "telegram.rejected", f"{chat.get('type')}: not in {list(self.users.keys())}")
             return
         cid, user = chat["id"], f"tg:{uid}"
         try:
@@ -291,6 +297,7 @@ class TelegramBot:
                     self.handle(update)
             except Exception as exc:
                 self.app.metrics.record("telegram.error", 1, type(exc).__name__)
+                print(f"[TelegramBot] polling error: {type(exc).__name__}: {exc}", flush=True)
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 60)
 
