@@ -13,11 +13,18 @@ services:
   zeroclaw:
     # Pin the tag: `latest` is distroless and moves under you. Use
     # `<tag>-debian` if you want a shell inside for debugging.
-    image: ghcr.io/zeroclaw-labs/zeroclaw:${ZEROCLAW_IMAGE_TAG:-v0.9.1}
+    #
+    # Both halves come from .env, which the deploy workflow writes:
+    #   ZEROCLAW_IMAGE_REPO   default ghcr.io/zeroclaw-labs/zeroclaw
+    #   ZEROCLAW_IMAGE_TAG    default v0.9.1
+    # Passing image_repo/image_tag to the deploy workflow points these at an
+    # image built from ../../source/zeroclaw ("Build ZeroClaw image"), so an
+    # edit in this repository can run here without changing this file.
+    image: ${ZEROCLAW_IMAGE_REPO:-ghcr.io/zeroclaw-labs/zeroclaw}:${ZEROCLAW_IMAGE_TAG:-v0.9.1}
 
-    # To run a build of the vendored sources in ../../source/zeroclaw instead of
-    # the published image (the point of keeping the source in this repo), drop
-    # the `image:` line above and uncomment this:
+    # To build the vendored sources on this host instead of pulling an image
+    # (slow on a small VPS, and it needs the whole Rust toolchain), drop the
+    # `image:` line above and uncomment this:
     # build:
     #   context: ../../source/zeroclaw
     #   dockerfile: Dockerfile

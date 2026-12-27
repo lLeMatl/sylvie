@@ -4,6 +4,9 @@
 #
 #   ./source/verify.sh              download the pinned tag and diff the trees
 #   ./source/verify.sh --manifest   check every file against MANIFEST.sha256
+#   ./source/verify.sh --drift      list what changed since the pristine import
+#                                   (A added, M modified, D deleted) - the
+#                                   reviewable record of local modifications
 #
 # Exit codes: 0 identical, 1 differences, 2 could not run.
 
@@ -36,6 +39,36 @@ if [ "$mode" = "--manifest" ]; then
   fi
   echo "differences from MANIFEST.sha256:" >&2
   sha256sum -c "$here/MANIFEST.sha256" 2>/dev/null | grep -v ': OK$' >&2
+  exit 1
+fi
+
+if [ "$mode" = "--drift" ]; then
+  # Compare the working tree with the pristine manifest in both directions, so
+  # an edited/replaced/deleted file is always visible and never silently
+  # attributed to upstream.
+  cd "$tree" || exit 2
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  find . -type f -print0 | sort -z | xargs -0 sha256sum > "$tmp/have"
+  LC_ALL=C awk '
+    NR == FNR { want[$2] = $1; next }
+    {
+      have[$2] = $1
+      if (!($2 in want)) { print "A  " $2; next }
+      if (want[$2] != $1) print "M  " $2
+    }
+    END { for (p in want) if (!(p in have)) print "D  " p }
+  ' "$here/MANIFEST.sha256" "$tmp/have" | LC_ALL=C sort -k2 > "$tmp/drift"
+
+  if [ ! -s "$tmp/drift" ]; then
+    echo "no drift: the tree is still the pristine $(wc -l < "$here/MANIFEST.sha256")-file import of $TAG."
+    exit 0
+  fi
+  echo "drift from the pristine $TAG import (A added, M modified, D deleted):"
+  echo
+  cat "$tmp/drift"
+  echo
+  echo "counts: $(grep -c '^A' "$tmp/drift" || true) added, $(grep -c '^M' "$tmp/drift" || true) modified, $(grep -c '^D' "$tmp/drift" || true) deleted"
   exit 1
 fi
 

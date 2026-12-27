@@ -1,0 +1,175 @@
+name: CI
+
+# Guards the three things that break silently:
+#
+#   proxy    the Cloudflare Worker that relays Telegram (unit tests, no network)
+#   source   the vendored ZeroClaw tree: reports exactly how it differs from the
+#            pristine upstream import, so a local edit is never mistaken for
+#            upstream code (this job reports, it does not block edits)
+#   config   workflow YAML and every shell block inside it
+#
+# Nothing here needs a secret. Runs on pull requests and on main.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proxy:
+    name: Relay worker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Unit tests
+        working-directory: deploy/zeroclaw-telegram/proxy
+        run: |
+          set -euo pipefail
+          node test/worker.test.mjs
+          node test/intake.test.mjs
+
+  source:
+    name: Vendored source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the pristine manifest
+        run: |
+          set -uo pipefail
+          # Exit 2 means the check could not run at all (missing tree/tooling),
+          # which is a real failure. 0 and 1 are both fine here: the manifest is
+          # the record of the upstream import, not a rule that the tree may
+          # never be edited.
+          set +e
+          ./source/verify.sh --manifest > verify.out 2>&1
+          code=$?
+          set -e
+          cat verify.out
+          if [ "$code" -eq 2 ]; then
+            echo "::error::verify.sh could not run; the vendored tree or its tooling is broken."
+            exit 2
+          fi
+          echo "::notice title=Manifest check::$(tail -1 verify.out)"
+
+      - name: Report drift from the upstream import
+        run: |
+          set -uo pipefail
+          set +e
+          ./source/verify.sh --drift > drift.out 2>&1
+          code=$?
+          set -e
+          cat drift.out
+          if [ "$code" -eq 2 ]; then
+            echo "::error::verify.sh --drift could not run."
+            exit 2
+          fi
+          {
+            echo "### Vendored ZeroClaw source vs the pristine import"
+            echo
+            if [ "$code" -eq 0 ]; then
+              echo "No drift: \`source/zeroclaw\` is still the pristine import recorded in \`source/UPSTREAM.md\`."
+            else
+              echo '```'
+              cat drift.out
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Provenance files are present
+        run: |
+          set -euo pipefail
+          for f in source/UPSTREAM.md source/MANIFEST.sha256 source/verify.sh README.fa.md; do
+            path="source/$f"
+            [ -s "$path" ] || { echo "::error::$path is missing or empty"; exit 1; }
+          done
+          grep -q '3dfe4a2932fcca1ba14b29137ecfdab5639ba048' source/UPSTREAM.md
+          echo "provenance record present"
+
+  config:
+    name: Workflows and shell
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse workflow YAML and lint every run block
+        run: |
+          python3 - <<'PY'
+          import glob, subprocess, sys, tempfile, os
+
+          try:
+              import yaml
+          except ImportError:
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pyyaml"])
+              import yaml
+
+          failures = []
+          for path in sorted(glob.glob(".github/workflows/*.yml")):
+              with open(path) as fh:
+                  try:
+                      doc = yaml.safe_load(fh)
+                  except Exception as exc:  # noqa: BLE001 - report and continue
+                      failures.append(f"{path}: invalid YAML: {exc}")
+                      continue
+              if not isinstance(doc, dict):
+                  failures.append(f"{path}: not a YAML mapping")
+                  continue
+              if "on" not in doc and True not in doc:
+                  failures.append(f"{path}: no trigger block")
+
+              def walk(node, where):
+                  if isinstance(node, dict):
+                      if isinstance(node.get("run"), str):
+                          script = node["run"]
+                          with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as tmp:
+                              tmp.write(script)
+                              name = tmp.name
+                          proc = subprocess.run(["bash", "-n", name], capture_output=True, text=True)
+                          os.unlink(name)
+                          if proc.returncode != 0:
+                              failures.append(f"{path} [{where}]: bash -n: {proc.stderr.strip()}")
+                      for key, value in node.items():
+                          walk(value, f"{where}/{key}")
+                  elif isinstance(node, list):
+                      for i, item in enumerate(node):
+                          walk(item, f"{where}[{i}]")
+
+              walk(doc, "$")
+              print(f"{path}: parsed")
+
+          if failures:
+              for item in failures:
+                  print(f"::error::{item}")
+              sys.exit(1)
+          print("all workflow files parse and every run block passes bash -n")
+          PY
+
+      - name: Compose file is valid YAML
+        run: |
+          python3 - <<'PY'
+          import sys
+          try:
+              import yaml
+          except ImportError:
+              sys.exit("pyyaml missing")
+          for path in ("deploy/zeroclaw-telegram/docker-compose.yml",):
+              with open(path) as fh:
+                  doc = yaml.safe_load(fh)
+              services = (doc or {}).get("services") or {}
+              if "zeroclaw" not in services:
+                  sys.exit(f"{path}: no zeroclaw service")
+              print(f"{path}: {len(services)} service(s), image={services['zeroclaw'].get('image')}")
+          PY

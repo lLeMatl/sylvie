@@ -20,32 +20,66 @@
 ```bash
 ./source/verify.sh              # آرشیو همان تگ را می‌گیرد و با این درخت diff می‌کند
 ./source/verify.sh --manifest   # همه‌ی فایل‌ها را با MANIFEST.sha256 چک می‌کند
+./source/verify.sh --drift      # فقط تغییرات محلی را فهرست می‌کند: A افزوده، M تغییر، D حذف
 ```
 
 اگر تغییری نداده باشیم `identical` می‌دهد؛ بعد از تغییرات محلی، خروجی `diff` دقیقاً
 همان چیزی است که باید در PR بررسی شود. `MANIFEST.sha256` هم فهرست اثر انگشت هر
 ۲۳۹۲ فایل است و به‌عنوان شاهد دست‌نخورده‌بودن نسخه‌ی اولیه استفاده می‌شود.
 
-## ساخت از همین سورس
+## ساخت و اجرای تغییرات (مسیر رسمی)
 
-```bash
-cd source/zeroclaw
-docker build -t zeroclaw:local .            # یا: docker build -f Dockerfile.debian -t zeroclaw:local-debian .
+بیلد Rust این مخزن سنگین است (چند گیگ رم و دیسک، ده‌ها دقیقه)، پس روی VPS انجامش
+نده و از GitHub Actions استفاده کن. دو workflow داری:
 
-# و برای استقرار همین بیلد به‌جای ایمیج رسمی، در deploy/zeroclaw-telegram/docker-compose.yml
-# بلوک build را از کامنت خارج کنید و image را کامنت کنید.
+**۱. ساخت ایمیج از همین سورس** — `.github/workflows/build-zeroclaw.yml`
+(Actions → *Build ZeroClaw image* → Run workflow). ایمیج را در GHCR پابلیش می‌کند:
+
+```
+ghcr.io/<owner>/sylvie-zeroclaw:sha-<commit>     یکی برای هر بیلد
+ghcr.io/<owner>/sylvie-zeroclaw:source          تگ ثابت، آخرین بیلد
 ```
 
-بیلد کامل Rust سنگین است (چند گیگ رم و دیسک، ده‌ها دقیقه). اگر VPS ضعیف است،
-بیلد را روی ماشین خودت یا در GitHub Actions انجام بده و ایمیج را با
-`docker save`/`docker load` منتقل کن، یا (پیشنهاد بهتر) یک workflow بیلد اضافه
-کنیم که ایمیج را در GHCR پابلیش کند و VPS همان را pull کند.
+- فیلد `features` اختیاری است: خالی = همان مجموعه‌ای که بالادست منتشر می‌کند
+  (کندتر، کم‌ریسک‌تر). برای بیلد سریع‌تر مثلاً
+  `--no-default-features --features agent-runtime,gateway,channel-telegram`
+  بده — کانال‌ها و ابزارهای دیگر از بیلد حذف می‌شوند.
+- `push: false` یعنی فقط بیلد و اسموک‌تست (`docker run … --version`) بدون پابلیش.
+
+**۲. استقرار همان ایمیج** — Actions → *Deploy ZeroClaw* → Run workflow با
+
+```
+image_repo = ghcr.io/<owner>/sylvie-zeroclaw
+image_tag  = sha-<commit>
+```
+
+ورک‌فلوی استقرار توکن کوتاه‌عمر همان ران را (در صورت نیاز) برای pull از GHCR به
+سرور می‌دهد و بعد از pull پاک می‌کند. اگر این دو ورودی خالی بمانند، استقرار به
+همان ایمیج رسمی `ghcr.io/zeroclaw-labs/zeroclaw:v0.9.1` برمی‌گردد.
+
+بیلد محلی هم ممکن است اگر ماشین قوی داری:
+
+```bash
+docker build -t zeroclaw:local source/zeroclaw          # target پیش‌فرض release است
+docker build --target dev -t zeroclaw:local-dev source/zeroclaw   # نسخه‌ی debian با shell
+```
+
+## CI چه چیزی را نگه می‌دارد؟
+
+`.github/workflows/ci.yml` روی هر PR و روی `main`:
+
+- تست‌های واحد Worker رله (`deploy/zeroclaw-telegram/proxy/test/*.mjs`).
+- گزارش «انحراف» این درخت نسبت به نسخه‌ی دست‌نخورده (خروجی `verify.sh --drift` در
+  خلاصه‌ی ران) — به‌عمد **fail نمی‌کند**، چون تغییر دادن کد هدف ماست؛ فقط مستند
+  می‌کند که چه چیزی نسبت به `v0.9.1` عوض شده.
+- صحت YAML همه‌ی workflowها و `bash -n` روی همه‌ی بلوک‌های `run:`، و معتبر بودن
+  `docker-compose.yml`.
 
 ## تغییر دادن کد
 
 1. تغییر را در `source/zeroclaw/` بده.
-2. `./source/verify.sh` را بزن و خروجی diff را در توضیح PR بگذار (این تنها راه
-   ارجاع دقیق به «چه چیزی نسبت به بالادست عوض شده» است).
+2. `./source/verify.sh --drift` را بزن و خروجی‌اش را در توضیح PR بگذار (فهرست
+   دقیق A/M/D نسبت به `v0.9.1`؛ همین در CI هم به‌صورت خلاصه‌ی ران تولید می‌شود).
 3. اگر تغییر مال خودِ بالادست است، بهتر است patch را جدا نگه داریم تا ارتقای نسخه
    ساده بماند.
 4. `MANIFEST.sha256` را **بازتولید نکن** تا وقتی که واقعاً نسخه‌ی بالادست را
