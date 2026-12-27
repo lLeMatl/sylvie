@@ -59,12 +59,29 @@ jobs:
           DEPLOY_OUTPUT=$(wrangler deploy)
           echo "$DEPLOY_OUTPUT"
 
-          # Automatically configure Telegram Webhook to point directly to Cloudflare Worker!
+          # Retrieve Worker URL directly from wrangler or cloudflare
           WORKER_HOST=$(echo "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)
-          if [ -n "$WORKER_HOST" ] && [ -n "${{ secrets.TELEGRAM_BOT_TOKEN }}" ]; then
-            echo "Registering Telegram webhook directly to Cloudflare Worker at $WORKER_HOST/webhook..."
-            curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/setWebhook"               -H "Content-Type: application/json"               -d "{"url": "$WORKER_HOST/webhook", "drop_pending_updates": true}" || true
-            curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/setMyDescription"               -H "Content-Type: application/json"               -d "{"description": "سلام! من Sylvie هستم 🌱 دستیار هوش مصنوعی شما روی Cloudflare Serverless Edge."}" || true
+          if [ -z "$WORKER_HOST" ]; then
+            # Construct standard cloudflare workers.dev pattern:
+            WORKER_HOST="https://sylvie-gateway.${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.workers.dev"
+          fi
+          echo "Determined Worker Host: $WORKER_HOST"
+          if [ -n "${{ secrets.TELEGRAM_BOT_TOKEN }}" ]; then
+            echo "Registering Telegram Webhook to Cloudflare Worker..."
+            python3 -c "
+import json, urllib.request
+token = '${{ secrets.TELEGRAM_BOT_TOKEN }}'.strip()
+worker_url = '$WORKER_HOST/webhook'.strip()
+if token and worker_url:
+    payload = {'url': worker_url, 'drop_pending_updates': True, 'allowed_updates': ['message']}
+    req = urllib.request.Request(
+        f'https://api.telegram.org/bot{token}/setWebhook',
+        data=json.dumps(payload).encode(),
+        headers={'Content-Type': 'application/json'}
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        print('Telegram setWebhook response:', resp.read().decode())
+" || true
           fi
 
   deploy-vps:
