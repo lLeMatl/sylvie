@@ -1,0 +1,300 @@
+name: Diagnose ZeroClaw latency
+
+# Measures where the seconds go in a message round trip, on the real host:
+#
+#   relay    Cloudflare Worker -> Telegram Bot API round trip
+#   provider time-to-first-token and total time of the configured model
+#   runtime  the live config knobs that decide how early the answer is shown
+#   host     CPU, memory and load of the container
+#
+# It writes nothing and changes nothing: the provider key is read on the host
+# and never reaches the runner or a log line. Run it before and after a config
+# change to see the difference instead of guessing.
+
+on:
+  # Same trick as the deploy workflow: a workflow_dispatch entry only becomes
+  # clickable once this file is on the default branch, so a change to this
+  # trigger file runs it from any branch.
+  push:
+    paths:
+      - deploy/zeroclaw-telegram/.diagnose-trigger
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: "How many times to call the model for the baseline (min is reported)"
+        type: string
+        default: "2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnose-zeroclaw
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: Measure the round trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check required secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Repository secret $name is empty."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Prepare SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$RUNNER_TEMP/key.raw"
+          tr -d '\r' < "$RUNNER_TEMP/key.raw" > "$RUNNER_TEMP/key.nocr"
+          sed 's/\\n/\n/g' "$RUNNER_TEMP/key.raw" > "$RUNNER_TEMP/key.expand"
+          tr -d '\r' < "$RUNNER_TEMP/key.expand" > "$RUNNER_TEMP/key.expand.nocr"
+          base64 -d < "$RUNNER_TEMP/key.nocr" 2>/dev/null > "$RUNNER_TEMP/key.b64" || true
+          for candidate in nocr expand.nocr b64; do
+            chmod 600 "$RUNNER_TEMP/key.$candidate" 2>/dev/null || true
+            if ssh-keygen -y -P '' -f "$RUNNER_TEMP/key.$candidate" >/dev/null 2>&1; then
+              cp "$RUNNER_TEMP/key.$candidate" "$HOME/.ssh/id_zeroclaw"
+              break
+            fi
+          done
+          [ -s "$HOME/.ssh/id_zeroclaw" ] || { echo "::error::VPS_SSH_KEY is not a usable private key."; exit 1; }
+          chmod 600 "$HOME/.ssh/id_zeroclaw"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          printf 'StrictHostKeyChecking=yes\nUserKnownHostsFile=%s/.ssh/known_hosts\nIdentitiesOnly=yes\n' "$HOME" > "$HOME/.ssh/config"
+
+      - name: Resolve the SSH target
+        id: target
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          host="$VPS_HOST"
+          port="22"
+          if [[ "$VPS_HOST" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
+            host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
+          elif [[ "$VPS_HOST" != *:*:* ]] && [[ "$VPS_HOST" =~ ^([^:]+):([0-9]+)$ ]]; then
+            host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
+          fi
+          printf 'host=%s\nport=%s\n' "$host" "$port" >> "$GITHUB_OUTPUT"
+
+      - name: Measure on the host
+        env:
+          HOST: ${{ steps.target.outputs.host }}
+          PORT: ${{ steps.target.outputs.port }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          REPEATS: ${{ inputs.repeats || '2' }}
+        run: |
+          set -uo pipefail
+          ssh_port=()
+          [ "$PORT" = "22" ] || ssh_port=(-p "$PORT")
+          target="$VPS_USER@$HOST"
+
+          set +e
+          ssh "${ssh_port[@]}" -i "$HOME/.ssh/id_zeroclaw" -o BatchMode=yes -o ConnectTimeout=30 "$target" \
+            "REPEATS='$REPEATS' bash -s" > "$RUNNER_TEMP/measure.txt" 2> "$RUNNER_TEMP/measure.err" <<'REMOTE'
+          set -uo pipefail
+
+          REMOTE_DIR=/opt/zeroclaw
+          [ -f "$REMOTE_DIR/.env" ] || REMOTE_DIR=$HOME/zeroclaw
+          cd "$REMOTE_DIR" 2>/dev/null || { echo "ERROR: no deployment directory" >&2; exit 3; }
+          if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif sudo -n true 2>/dev/null; then SUDO="sudo"; else SUDO=""; fi
+
+          val() { sed -n "s/^$1=//p" "$REMOTE_DIR/.env" 2>/dev/null | head -1; }
+          KEY=$(val ZC_PROVIDER_API_KEY)
+          BASE=$(val ZC_PROVIDER_BASE_URL)
+          MODEL=$(val ZC_PROVIDER_MODEL)
+          TG_TOKEN=$(val TELEGRAM_BOT_TOKEN)
+          PROXY=$(val TG_PROXY_URL)
+          echo "model=$MODEL"
+          echo "provider=$BASE"
+          echo "relay=$PROXY"
+          echo "key_present=$([ -n "$KEY" ] && echo yes || echo no)"
+
+          # ---- runtime knobs (what decides how early the reply shows up) ----
+          cfg="$REMOTE_DIR/data/.zeroclaw/config.toml"
+          echo "config_stream_mode=$(sed -n 's/^stream_mode *= *//p' "$cfg" 2>/dev/null | head -1)"
+          echo "config_draft_interval_ms=$(sed -n 's/^draft_update_interval_ms *= *//p' "$cfg" 2>/dev/null | head -1)"
+          echo "config_native_tools=$(grep -c '^native_tools *= *true' "$cfg" 2>/dev/null || echo 0)"
+          echo "config_debounce_ms=$(sed -n 's/^debounce_ms *= *//p' "$cfg" 2>/dev/null | head -1)"
+
+          # ---- host and container ----
+          echo "cpus=$(nproc)"
+          echo "loadavg=$(cut -d' ' -f1-3 /proc/loadavg)"
+          echo "mem_total_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo)"
+          echo "mem_avail_mb=$(awk '/MemAvailable/{printf "%d", $2/1024}' /proc/meminfo)"
+          echo "disk=$(df -h / | awk 'NR==2{print $4" free of "$2}')"
+          echo "container_image=$($SUDO docker inspect -f '{{.Config.Image}}' zeroclaw 2>/dev/null || echo unknown)"
+          echo "container_state=$($SUDO docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' zeroclaw 2>/dev/null || echo unknown)"
+          echo "container_stats=$($SUDO docker stats --no-stream --format '{{.CPUPerc}} cpu {{.MemUsage}}' zeroclaw 2>/dev/null | tr -d '\n' || echo unknown)"
+
+          # ---- relay (Cloudflare Worker) ----
+          if [ -n "$PROXY" ]; then
+            t=$(curl -sS -o /dev/null -w '%{time_total}' --max-time 20 "$PROXY/healthz" 2>/dev/null)
+            echo "relay_healthz_s=${t:-fail}"
+            if [ -n "$TG_TOKEN" ]; then
+              t=$(curl -sS -o /dev/null -w '%{time_total}' --max-time 20 "$PROXY/bot$TG_TOKEN/getMe" 2>/dev/null)
+              echo "relay_getme_s=${t:-fail}"
+            fi
+          fi
+          t=$(curl -sS -o /dev/null -w '%{time_total}' --max-time 10 "https://api.telegram.org/" 2>/dev/null)
+          echo "telegram_direct_s=${t:-blocked}"
+
+          # ---- provider ----
+          if [ -z "$KEY" ] || [ -z "$BASE" ]; then
+            echo "provider_skipped=no key or no base url"
+            exit 0
+          fi
+
+          auth=(-H "authorization: Bearer $KEY" -H 'content-type: application/json')
+          # non-streaming, whole reply
+          read -r t1 t2 c < <(curl -sS -o /tmp/zc-diag.out -w '%{time_starttransfer} %{time_total} %{http_code}' \
+            --max-time 120 "${auth[@]}" \
+            -d "$(printf '{"model":"%s","messages":[{"role":"user","content":"Reply with the single word: ok"}]}' "$MODEL")" \
+            "$BASE/chat/completions" 2>/dev/null)
+          echo "nonstream_total_s=$t2"
+          echo "nonstream_http=$c"
+          echo "nonstream_reply_ms=$({ grep -o '"content":"[^"]*"' /tmp/zc-diag.out 2>/dev/null | head -1 | cut -c1-60; } || true)"
+
+          reps=${REPEATS:-2}
+          [ "$reps" -ge 1 ] 2>/dev/null || reps=2
+          i=0
+          while [ "$i" -lt "$reps" ]; do
+            i=$((i + 1))
+            read -r ttfb total code < <(curl -sS -o /tmp/zc-diag.out -w '%{time_starttransfer} %{time_total} %{http_code}' \
+              --max-time 120 "${auth[@]}" \
+              -d "$(printf '{"model":"%s","stream":true,"messages":[{"role":"user","content":"Reply with the single word: ok"}]}' "$MODEL")" \
+              "$BASE/chat/completions" 2>/dev/null)
+            echo "stream_${i}_ttfb_s=$ttfb"
+            echo "stream_${i}_total_s=$total"
+            echo "stream_${i}_http=$code"
+          done
+
+          # capped output: proves how much of the wait is generation, not prompt
+          read -r ttfb total code < <(curl -sS -o /tmp/zc-diag.out -w '%{time_starttransfer} %{time_total} %{http_code}' \
+            --max-time 120 "${auth[@]}" \
+            -d "$(printf '{"model":"%s","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"Reply with the single word: ok"}]}' "$MODEL")" \
+            "$BASE/chat/completions" 2>/dev/null)
+          echo "stream_capped_ttfb_s=$ttfb"
+          echo "stream_capped_total_s=$total"
+
+          # does the endpoint accept a reasoning-off hint?
+          read -r ttfb total code < <(curl -sS -o /tmp/zc-diag.out -w '%{time_starttransfer} %{time_total} %{http_code}' \
+            --max-time 120 "${auth[@]}" \
+            -d "$(printf '{"model":"%s","stream":true,"chat_template_kwargs":{"enable_thinking":false},"messages":[{"role":"user","content":"Reply with the single word: ok"}]}' "$MODEL")" \
+            "$BASE/chat/completions" 2>/dev/null)
+          echo "stream_nothink_ttfb_s=$ttfb"
+          echo "stream_nothink_total_s=$total"
+          echo "stream_nothink_http=$code"
+
+          read -r ttfb total code < <(curl -sS -o /tmp/zc-diag.out -w '%{time_starttransfer} %{time_total} %{http_code}' \
+            --max-time 120 "${auth[@]}" \
+            -d "$(printf '{"model":"%s","stream":true,"reasoning_effort":"none","messages":[{"role":"user","content":"Reply with the single word: ok"}]}' "$MODEL")" \
+            "$BASE/chat/completions" 2>/dev/null)
+          echo "stream_noeffort_ttfb_s=$ttfb"
+          echo "stream_noeffort_http=$code"
+
+          # native tool calling support
+          read -r ttfb total code < <(curl -sS -o /tmp/zc-diag.out -w '%{time_starttransfer} %{time_total} %{http_code}' \
+            --max-time 120 "${auth[@]}" \
+            -d "$(printf '{"model":"%s","stream":true,"messages":[{"role":"user","content":"What is 2+2? Use the ping tool if you must."}],"tools":[{"type":"function","function":{"name":"ping","description":"Ping","parameters":{"type":"object","properties":{}}}}]}' "$MODEL")" \
+            "$BASE/chat/completions" 2>/dev/null)
+          echo "tools_ttfb_s=$ttfb"
+          echo "tools_http=$code"
+          echo "tools_call_seen=$(grep -c 'tool_calls' /tmp/zc-diag.out 2>/dev/null || echo 0)"
+
+          read -r t code < <(curl -sS -o /tmp/zc-models.out -w '%{time_total} %{http_code}' \
+            --max-time 30 "${auth[@]}" "$BASE/models" 2>/dev/null)
+          echo "models_http=$code"
+          echo "models_total_s=$t"
+          echo "models_list=$(grep -o '"id":"[^"]*"' /tmp/zc-models.out 2>/dev/null | cut -d'"' -f4 | head -12 | tr '\n' ',' )"
+
+          # recent channel activity, without message content
+          echo "log_tail_lines=$($SUDO docker logs --tail 40 zeroclaw 2>&1 | wc -l)"
+          REMOTE
+          status=$?
+          set -e
+
+          echo "--- measurements ---"
+          cat "$RUNNER_TEMP/measure.txt"
+          if [ -s "$RUNNER_TEMP/measure.err" ]; then
+            echo "--- stderr ---"
+            cat "$RUNNER_TEMP/measure.err"
+          fi
+          [ "$status" -eq 0 ] || { echo "::error::Measurements failed (exit $status)."; exit "$status"; }
+
+      - name: Summarise
+        run: |
+          set -euo pipefail
+          get() { grep -m1 "^$1=" "$RUNNER_TEMP/measure.txt" | cut -d= -f2- || true; }
+          best_stream=$(grep -E '^stream_[0-9]+_ttfb_s=' "$RUNNER_TEMP/measure.txt" | sed 's/.*=//' | grep -E '^[0-9.]+$' | sort -n | head -1)
+
+          relay_h=$(get relay_healthz_s); relay_h=${relay_h:-n/a}
+          relay_g=$(get relay_getme_s); relay_g=${relay_g:-n/a}
+          tg_direct=$(get telegram_direct_s); tg_direct=${tg_direct:-n/a}
+          ns_total=$(get nonstream_total_s); ns_total=${ns_total:-n/a}
+          stream_best=${best_stream:-n/a}
+          capped=$(get stream_capped_total_s); capped=${capped:-n/a}
+          nothink_http=$(get stream_nothink_http); nothink_http=${nothink_http:-n/a}
+          nothink_ttfb=$(get stream_nothink_ttfb_s); nothink_ttfb=${nothink_ttfb:-n/a}
+          noeffort_http=$(get stream_noeffort_http); noeffort_http=${noeffort_http:-n/a}
+          noeffort_ttfb=$(get stream_noeffort_ttfb_s); noeffort_ttfb=${noeffort_ttfb:-n/a}
+          tools_http=$(get tools_http); tools_http=${tools_http:-n/a}
+          tools_calls=$(get tools_call_seen); tools_calls=${tools_calls:-0}
+          stream_mode=$(get config_stream_mode); stream_mode=${stream_mode:-off(default)}
+          draft_ms=$(get config_draft_interval_ms); draft_ms=${draft_ms:-1000(default)}
+          native_tools=$(get config_native_tools); native_tools=${native_tools:-0}
+          image=$(get container_image); image=${image:-unknown}
+          state=$(get container_state); state=${state:-unknown}
+          stats=$(get container_stats); stats=${stats:-n/a}
+          loadavg=$(get loadavg); loadavg=${loadavg:-n/a}
+          mem_avail=$(get mem_avail_mb); mem_avail=${mem_avail:-n/a}
+          mem_total=$(get mem_total_mb); mem_total=${mem_total:-n/a}
+
+          echo "::notice title=Provider first token::stream ttfb=${stream_best}s total=${ns_total}s (non-streaming)"
+          echo "::notice title=Relay round trip::healthz=${relay_h}s getMe=${relay_g}s telegram-direct=${tg_direct}s"
+          echo "::notice title=Reply delivery::stream_mode=${stream_mode} draft_update_interval_ms=${draft_ms} native_tools=${native_tools}"
+
+          {
+            echo "## ZeroClaw latency"
+            echo ""
+            echo "| where | measurement |"
+            echo "| --- | --- |"
+            echo "| model | \`$(get model)\` at \`$(get provider)\` |"
+            echo "| container | \`$image\` — $state — $stats |"
+            echo "| host | load $loadavg, ${mem_avail} MB free of ${mem_total} MB |"
+            echo "| relay \`/healthz\` | ${relay_h} s |"
+            echo "| relay \`getMe\` | ${relay_g} s |"
+            echo "| telegram direct | ${tg_direct} s |"
+            echo "| provider, non-streaming | ${ns_total} s for the whole reply |"
+            echo "| provider, streaming | ${stream_best} s to the first token |"
+            echo "| provider, \`max_tokens: 16\` | ${capped} s total |"
+            echo "| reasoning-off hint | http ${nothink_http}, ttfb ${nothink_ttfb} s |"
+            echo "| \`reasoning_effort: none\` | http ${noeffort_http}, ttfb ${noeffort_ttfb} s |"
+            echo "| native \`tools\` payload | http ${tools_http}, tool_calls in reply: ${tools_calls} |"
+            echo "| reply delivery | stream_mode \`${stream_mode}\`, draft interval ${draft_ms} ms, native_tools ${native_tools} |"
+            echo ""
+            echo "The two numbers that decide the felt speed: time the provider needs for the"
+            echo "first token, and whether the channel shows text before the reply is complete."
+          } >> "$GITHUB_STEP_SUMMARY"
