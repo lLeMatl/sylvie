@@ -247,7 +247,10 @@ jobs:
       - name: Summarise
         if: ${{ always() }}
         run: |
-          # Cosmetic step: never fail the run because a number is missing.
+          # Cosmetic step: never fail the run because a number is missing. The
+          # platform runs this under `bash -e`, so errexit is turned off by hand
+          # - a grep that finds nothing must not abort the report.
+          set +e
           set -uo pipefail
           f="$RUNNER_TEMP/measure.txt"
           if [ ! -s "$f" ]; then
@@ -256,6 +259,13 @@ jobs:
           fi
           get() { sed -n "s/^$1=//p" "$f" | head -1; }
           first_num() { grep -E "$1" "$f" | sed 's/.*=//' | grep -E '^[0-9.]+$' | sort -n | head -1; }
+
+          # Announce the captured keys before any number crunching, so a report
+          # that dies still shows which measurements made it back.
+          keys=$(sed -n 's/=.*//p' "$f" | tr '\n' ' ')
+          echo "::notice title=Captured measurements::$keys"
+          echo "--- raw measurements ---"
+          cat "$f"
 
           best_stream=$(first_num '^stream_[0-9]+_ttfb_s=')
           relay_h=$(get relay_healthz_s); relay_h=${relay_h:-n/a}
