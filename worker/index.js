@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -126,6 +126,7 @@ export default {
             `• <code>/convert مقدار مبدا to مقصد</code> : تبدیل هوشمند واحدهای طول، جرم، دما و حجم داده\n` +
             `• <code>/diff متن۱ --- متن۲</code> : مقایسه هوشمند دو متن و نمایش سطر به سطر تغییرات\n` +
             `• <code>/ip آدرس آی‌پی یا CIDR</code> : تحلیل شبکه، ساب‌نت ماسک، برودکست و کلاس IP\n` +
+            `• <code>/qr متن یا لینک</code> : ساخت فوری و مستقیم بارکد تصویری QR Code\n` +
             `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -423,6 +424,19 @@ export default {
             ctx.waitUntil(sendMessage(token, chatId, ipMsg));
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${ipData.error}`));
+          }
+          return new Response("OK", { status: 200 });
+        }
+
+        // QR Code Generator (/qr, /qrcode, "تولید کیو آر", "بارکد")
+        if (text.startsWith("/qr ") || text.startsWith("/qrcode ") || text.startsWith("تولید کیو آر ") || text.startsWith("بارکد ")) {
+          const rawContent = text.replace(/^(\/qr|\/qrcode|تولید کیو آر|بارکد)\s+/i, "").trim();
+          const qrRes = generateQrCodeUrl(rawContent);
+          if (qrRes.success) {
+            const caption = `📱 <b>بارکد اختصاصی QR Code:</b>\n\n<code>${escapeHtml(qrRes.data)}</code>`;
+            ctx.waitUntil(sendPhoto(token, chatId, qrRes.qrUrl, caption));
+          } else {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${qrRes.error}`));
           }
           return new Response("OK", { status: 200 });
         }

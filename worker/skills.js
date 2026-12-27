@@ -826,6 +826,8 @@ export function analyzeIpAddress(ipInput) {
     ipType = "خصوصی (Private / LAN)";
   } else if (nums[0] === 127) {
     ipType = "لوپ‌بک محلی (Loopback)";
+  } else if (nums[0] === 169 && nums[1] === 254) {
+    ipType = "لینک محلی (Link-Local / APIPA)";
   } else if (nums[0] >= 224 && nums[0] <= 239) {
     ipType = "مالتی‌کست (Multicast)";
   }
@@ -844,6 +846,29 @@ export function analyzeIpAddress(ipInput) {
     usableHosts: usableHosts.toLocaleString(),
     ipType,
     binaryIp
+  };
+}
+
+/**
+ * QR Code Generator URL Builder
+ */
+export function generateQrCodeUrl(data, size = 300) {
+  if (!data || typeof data !== "string") {
+    return { success: false, error: "متن یا آدرس ورودی برای تولید بارکد QR معتبر نیست." };
+  }
+  const clean = data.replace(/^(\/qr|\/qrcode|تولید کیو آر|بارکد)\s*/i, "").trim();
+  if (!clean) {
+    return { success: false, error: "لطفاً متن یا لینکی که قصد دارید به QR تبدیل شود را مشخص کنید." };
+  }
+  const validSize = (typeof size === "number" && size >= 100 && size <= 1000) ? size : 300;
+  const encoded = encodeURIComponent(clean);
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${validSize}x${validSize}&data=${encoded}`;
+
+  return {
+    success: true,
+    data: clean,
+    size: validSize,
+    qrUrl
   };
 }
 
