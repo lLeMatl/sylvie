@@ -1,7 +1,7 @@
 /**
  * Sylvie Pro Skills & Agentic Tools Engine
  * Inspired by LangChain, AutoGPT, ReAct, and Open-WebSearch paradigms.
- * Includes specialized domain prompts, math solver, and resilient multi-source web intelligence.
+ * Includes specialized domain prompts, sandboxed math solver, and multi-source web intelligence.
  */
 
 export const SKILL_PRESETS = {
@@ -58,11 +58,15 @@ export function getSkillPrompt(skillId) {
 
 /**
  * Sandboxed math & unit calculator (ReAct Tool pattern)
- * Safely handles arithmetic expressions like "25 * 140", "(1850 / 12) * 1.09", etc.
+ * Robust parsing for expressions like "25 * 140", "(1850 / 12) * 1.09", "12^2 + 5", etc.
  */
 export function trySolveCalculation(query) {
   const clean = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "").trim();
   if (!/^[\d\s\+\-\*\/\%\^\(\)\.\,\e\E]+$/.test(clean)) {
+    return null;
+  }
+  // Must contain at least one arithmetic operator
+  if (!/[\+\-\*\/\%\^]/.test(clean)) {
     return null;
   }
   try {
@@ -81,7 +85,6 @@ export function trySolveCalculation(query) {
 
 /**
  * Live Web Search Tool with multi-provider fallbacks (DuckDuckGo + Wikipedia API)
- * Automatically fetches verified real-time context.
  */
 export async function searchWeb(query) {
   const controller = new AbortController();
