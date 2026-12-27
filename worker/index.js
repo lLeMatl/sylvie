@@ -770,10 +770,13 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         ],
         [
           { text: "🕒 زمان و تقویم", callback_data: "tool_time" },
-          { text: "📊 وضعیت سیستم", callback_data: "cmd_status" }
+          { text: "✨ سخن روز", callback_data: "tool_quote" }
         ],
         [
-          { text: "📖 راهنمای کامل", callback_data: "cmd_help" },
+          { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
+          { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
+        ],
+        [
           { text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }
         ]
       ]
@@ -849,6 +852,21 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `• <b>ثانیه یونیکس (Epoch):</b> <code>${timeResult.unixSeconds}</code>\n` +
       `• <b>فرمت استاندارد ISO:</b> <code>${timeResult.isoUtc}</code>`;
     await sendMessage(token, chatId, timeMsg);
+  } else if (data === "tool_quote") {
+    const quotes = [
+      { quote: "تنها راه انجام کارهای بزرگ، عشق ورزیدن به کاری است که انجام می‌دهید.", author: "استیو جابز" },
+      { quote: "تخیل مهم‌تر از دانش است. دانش محدود است، اما تخیل جهان را در بر می‌گیرد.", author: "آلبرت اینشتین" },
+      { quote: "بهترین زمان برای کاشت یک درخت ۲۰ سال پیش بود؛ دومین زمان مناسب همین الان است.", author: "ضرب‌المثل" },
+      { quote: "سادگی نهایت پیچیدگی و کمال است.", author: "لئوناردو داوینچی" },
+      { quote: "آینده متعلق به کسانی است که به زیبایی رویاهایشان باور دارند.", author: "النور روزولت" },
+      { quote: "تغییری باش که می‌خواهی در دنیا ببینی.", author: "مهاتما گاندی" }
+    ];
+    const selected = quotes[Math.floor(Math.random() * quotes.length)];
+    const quoteMsg = `✨ <b>سخن روز و اندیشه برگزیده:</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `<blockquote>«${selected.quote}»</blockquote>\n` +
+      `✍️ <b>${selected.author}</b>`;
+    await sendMessage(token, chatId, quoteMsg);
   } else if (data === "cmd_tts_help") {
     const ttsHelp = `🗣 <b>راهنمای تبدیل متن به گفتار صوتی (TTS)</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
