@@ -19,17 +19,20 @@
 
 ### روش ۱ — ورک‌فلو گیت‌هاب (پیشنهادی)
 
-۱. در ریپو این سکرت‌ها را بسازید (Settings ← Secrets and variables ← Actions):
+۱. سکرت‌های زیر باید در ریپو باشند (Settings ← Secrets and variables ← Actions):
    - `VPS_HOST` — آی‌پی یا هاست VPS
-   - `VPS_SSH_KEY` — کلید خصوصی SSH (دسترسی به VPS)
-   - `SYLVIE_AGENT_TOKEN` — یک رمز قوی تصادفی (مثل `openssl rand -hex 32`)
-   - `SYLVIE_WORKER_URL` — آدرس Worker، مثل `https://sylvie.<your-subdomain>.workers.dev`
-۲. همان **همین توکن** را به‌عنوان سکرت Worker هم بگذارید:
-   `npx wrangler secret put SYLVIE_AGENT_TOKEN`
-   (بدون آن، پل از سمت Worker غیرفعال است و `/doctor` و `/vpsstatus` خبرش می‌دهند.)
+   - `VPS_USER` — کاربر SSH (ورودی dispatch می‌تواند override کند)
+   - `VPS_SSH_KEY` — کلید خصوصی SSH
+   - `VPS_KNOWN_HOSTS` — (اختیاری) خطوط known_hosts برای بررسی سخت‌گیرانهٔ هویت میزبان
+   - `CLOUDFLARE_API_TOKEN` و `CLOUDFLARE_ACCOUNT_ID` — همان‌هایی که deploy-bot استفاده می‌کند
+۲. توکن ایجنت را ورک‌فلو **خودش تولید** می‌کند و با `wrangler secret put` در Worker ست می‌کند؛
+   آدرس Worker هم از خروجی deploy/API خوانده می‌شود. پس نیازی به ساخت دستی `SYLVIE_AGENT_TOKEN`
+   یا `SYLVIE_WORKER_URL` نیست. هر dispatch توکن تازه می‌سازد و هر دو طرف را هم‌گام می‌کند.
 ۳. برای KV (لازم): مطمئن شوید بایندینگ `SYLVIE_KV` در Worker فعال است؛ بدون آن صف کارها بین isolateها نمی‌ماند.
-۴. از تب Actions، ورک‌فلو **Deploy VPS agent** را با دکمهٔ «Run workflow» اجرا کنید؛
-   کاربر SSH (مثلاً `root`)، پورت و مسیر سندباکس را همان‌جا می‌دهید.
+۴. از تب Actions، ورک‌فلو **Deploy VPS agent** را با «Run workflow» اجرا کنید؛
+   پورت SSH، مسیر سندباکس، پراکسی عبور از فیلتر (در صورت نیاز) و آیدی چت مالک
+   (`owner_chat_id`، برای فعال‌شدن دستورهای `/vps`) را همان‌جا می‌دهید.
+   خلاصهٔ نتیجهٔ نصب در Job Summary نوشته می‌شود.
 
 ### روش ۲ — دستی روی VPS
 

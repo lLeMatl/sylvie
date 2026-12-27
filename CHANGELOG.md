@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-27
+
+### Fixed
+- VPS agent go-live (Cycle 16): the "Deploy VPS agent" workflow now
+  matches the repository's actual secret inventory
+  (`VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS`,
+  `CLOUDFLARE_*`) instead of requiring new ones. It generates the
+  agent token in-workflow (masked, rotated per dispatch), provisions
+  it to the Worker via wrangler, resolves the workers.dev URL from
+  the deploy output with the Cloudflare subdomain API as fallback,
+  verifies the Worker accepts the token (HTTP 200 on /agent/poll),
+  pins SSH host keys from `VPS_KNOWN_HOSTS` when provided, handles
+  unprivileged SSH users via passwordless sudo detection, smoke-
+  checks the agent journal for poll failures, and writes a Persian
+  job summary (readiness table + next steps). An optional
+  `owner_chat_id` dispatch input provisions `SYLVIE_OWNER_CHAT_ID`.
+- deploy.yml: `SYLVIE_AGENT_TOKEN` and `SYLVIE_OWNER_CHAT_ID` added
+  to the MASTER_ENV allow-list (values still never printed).
+
 ## [1.12.0] - 2026-12-27
 
 ### Added
