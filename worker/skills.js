@@ -595,6 +595,131 @@ export function analyzeTextStatistics(text) {
   };
 }
 
+/**
+ * Unit Converter (Length, Weight, Temperature, Data Size)
+ */
+export function convertUnits(query) {
+  if (!query || typeof query !== "string") {
+    return { success: false, error: "عبارت تبدیل واحد معتبر نیست." };
+  }
+  const clean = query.replace(/^(\/convert|\/unit|تبدیل واحد)\s*/i, "").trim();
+  // Regex pattern: <value> <from_unit> to/به <to_unit>
+  const match = clean.match(/^([\d\.]+)\s*([a-zA-Zآ-ی°]+)\s*(?:to|به|\->|=)\s*([a-zA-Zآ-ی°]+)$/i);
+  if (!match) {
+    return {
+      success: false,
+      error: "فرمت ورودی نامعتبر است. نمونه صحیح: <code>/convert 100 km to mi</code> یا <code>10 c to f</code> یا <code>5 gb to mb</code>"
+    };
+  }
+
+  const val = parseFloat(match[1]);
+  if (isNaN(val)) {
+    return { success: false, error: "مقدار عددی وارد شده معتبر نیست." };
+  }
+
+  const from = match[2].toLowerCase().trim();
+  const to = match[3].toLowerCase().trim();
+
+  // Length conversions (base: meter)
+  const lengthRatios = {
+    m: 1, متر: 1, meter: 1, meters: 1,
+    km: 1000, کیلومتر: 1000, kilometer: 1000,
+    cm: 0.01, سانتیمتر: 0.01, centimeter: 0.01,
+    mm: 0.001, میلیمتر: 0.001, millimeter: 0.001,
+    mi: 1609.344, مایل: 1609.344, mile: 1609.344, miles: 1609.344,
+    ft: 0.3048, فوت: 0.3048, foot: 0.3048, feet: 0.3048,
+    in: 0.0254, اینچ: 0.0254, inch: 0.0254, inches: 0.0254,
+    yd: 0.9144, یارد: 0.9144, yard: 0.9144
+  };
+
+  // Mass conversions (base: gram)
+  const massRatios = {
+    g: 1, گرم: 1, gram: 1, grams: 1,
+    kg: 1000, کیلوگرم: 1000, kilogram: 1000,
+    mg: 0.001, میلی‌گرم: 0.001, میلیگرم: 0.001, milligram: 0.001,
+    lb: 453.59237, پوند: 453.59237, pound: 453.59237, lbs: 453.59237,
+    oz: 28.349523, اونس: 28.349523, ounce: 28.349523,
+    ton: 1000000, تن: 1000000
+  };
+
+  // Digital storage (base: byte)
+  const dataRatios = {
+    b: 1, بایت: 1, byte: 1, bytes: 1,
+    kb: 1024, کیلوبایت: 1024,
+    mb: 1024 * 1024, مگابایت: 1024 * 1024,
+    gb: 1024 * 1024 * 1024, گیگابایت: 1024 * 1024 * 1024,
+    tb: 1024 * 1024 * 1024 * 1024, ترابایت: 1024 * 1024 * 1024 * 1024
+  };
+
+  // Temperature
+  const isTemp = (u) => ["c", "celsius", "سلسیوس", "سانتیگراد", "f", "fahrenheit", "فارنهایت", "k", "kelvin", "کلوین"].includes(u);
+  if (isTemp(from) && isTemp(to)) {
+    let kelvin = val;
+    if (["c", "celsius", "سلسیوس", "سانتیگراد"].includes(from)) kelvin = val + 273.15;
+    else if (["f", "fahrenheit", "فارنهایت"].includes(from)) kelvin = (val - 32) * 5 / 9 + 273.15;
+
+    let res = kelvin;
+    if (["c", "celsius", "سلسیوس", "سانتیگراد"].includes(to)) res = kelvin - 273.15;
+    else if (["f", "fahrenheit", "فارنهایت"].includes(to)) res = (kelvin - 273.15) * 9 / 5 + 32;
+
+    return {
+      success: true,
+      originalValue: val,
+      fromUnit: from,
+      convertedValue: Number(res.toFixed(4)),
+      toUnit: to,
+      category: "دما"
+    };
+  }
+
+  // Length match
+  if (lengthRatios[from] && lengthRatios[to]) {
+    const inMeters = val * lengthRatios[from];
+    const converted = inMeters / lengthRatios[to];
+    return {
+      success: true,
+      originalValue: val,
+      fromUnit: from,
+      convertedValue: Number(converted.toFixed(6)),
+      toUnit: to,
+      category: "طول و مسافت"
+    };
+  }
+
+  // Mass match
+  if (massRatios[from] && massRatios[to]) {
+    const inGrams = val * massRatios[from];
+    const converted = inGrams / massRatios[to];
+    return {
+      success: true,
+      originalValue: val,
+      fromUnit: from,
+      convertedValue: Number(converted.toFixed(6)),
+      toUnit: to,
+      category: "جرم و وزن"
+    };
+  }
+
+  // Data size match
+  if (dataRatios[from] && dataRatios[to]) {
+    const inBytes = val * dataRatios[from];
+    const converted = inBytes / dataRatios[to];
+    return {
+      success: true,
+      originalValue: val,
+      fromUnit: from,
+      convertedValue: Number(converted.toFixed(6)),
+      toUnit: to,
+      category: "داده دیجیتال"
+    };
+  }
+
+  return {
+    success: false,
+    error: `واحدهای مشخص شده قابل تطبیق یا تبدیل به یکدیگر نیستند (${from} به ${to}).`
+  };
+}
+
 
 
 

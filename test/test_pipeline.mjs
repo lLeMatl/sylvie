@@ -264,6 +264,24 @@ assert(textStats.paragraphCount === 2, "Paragraph count calculation failed");
 assert(textStats.estimatedReadingMinutes >= 1, "Reading time estimation failed");
 console.log("✓ Text statistics and reading time estimator passed!");
 
+// Test 28: Universal Unit Converter (Length, Weight, Temp, Storage)
+import { convertUnits } from "../worker/skills.js";
+const lenConv = convertUnits("10 km to mi");
+assert(lenConv.success === true, "Length conversion failed");
+assert(Math.abs(lenConv.convertedValue - 6.213712) < 0.01, "KM to Mile ratio incorrect");
+
+const tempConv = convertUnits("100 c to f");
+assert(tempConv.success === true, "Temp conversion failed");
+assert(tempConv.convertedValue === 212, "Celsius to Fahrenheit conversion incorrect");
+
+const dataConv = convertUnits("2 gb to mb");
+assert(dataConv.success === true, "Data storage conversion failed");
+assert(dataConv.convertedValue === 2048, "GB to MB conversion incorrect");
+
+const invalidConv = convertUnits("invalid expression");
+assert(invalidConv.success === false, "Invalid unit conversion should fail");
+console.log("✓ Universal unit converter tool passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
