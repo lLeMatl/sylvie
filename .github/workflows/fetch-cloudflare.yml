@@ -44,7 +44,9 @@ jobs:
       ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       MATCH: ${{ inputs.match || 'hermes' }}
-      DOWNLOAD_ALL: ${{ inputs.download_all || 'false' }}
+      # A trigger-file push means 'grab everything': it is how a repo-side agent
+      # discovers which worker actually holds the code it is looking for.
+      DOWNLOAD_ALL: ${{ github.event_name == 'push' && 'true' || inputs.download_all }}
     steps:
       - uses: actions/checkout@v5
         with:
