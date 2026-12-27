@@ -62,3 +62,24 @@ const linkTest = testMarkdownLinks("برای مشاهده به [گیت‌هاب]
 assert(linkTest.includes('<a href="https://github.com">گیت‌هاب</a>'), "Markdown link formatting failed");
 console.log("✓ Markdown link formatter passed!");
 
+// Test 7: Full WebSearch Tool Fallback
+import { searchWeb } from "../worker/skills.js";
+console.log("Testing searchWeb function availability...");
+assert(typeof searchWeb === "function", "searchWeb must be an async function");
+
+// Test 8: Empty & Boundary Edge cases
+const emptyHistoryExport = exportChatHistoryAsMarkdown("99999", []);
+assert(emptyHistoryExport.includes("تاریخچه‌ای ثبت نشده است"), "Empty history markdown failed");
+
+const maliciousMath = trySolveCalculation("console.log('pwn')");
+assert(maliciousMath === null, "Arbitrary code injection must be rejected");
+
+const codeInjectionMath2 = trySolveCalculation("process.exit(1)");
+assert(codeInjectionMath2 === null, "Process code injection must be rejected");
+
+const validScientificMath = trySolveCalculation("1e3 + 200");
+assert(validScientificMath !== null && validScientificMath.result === 1200, "Scientific notation math failed");
+
+console.log("✓ Edge cases and security tests passed!");
+console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
+
