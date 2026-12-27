@@ -114,6 +114,14 @@ assert(negAnalysis.score < 0, "Negative sentiment score should be < 0");
 assert(negAnalysis.sentiment.includes("منفی"), "Negative sentiment label mismatch");
 console.log("✓ Sentiment and tone analyzer passed!");
 
+// Test 12: Code Review Prompt Builder
+import { buildCodeReviewPrompt } from "../worker/skills.js";
+const sampleCode = "function query(db, sql) { return db.execute('SELECT * FROM users WHERE id = ' + sql); }";
+const reviewPrompt = buildCodeReviewPrompt(sampleCode, "javascript");
+assert(reviewPrompt.includes("بررسی آسیب‌پذیری‌ها و امنیت"), "Code review prompt missing security section");
+assert(reviewPrompt.includes("پیچیدگی زمانی/فضایی"), "Code review prompt missing performance section");
+console.log("✓ Code review prompt builder passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
