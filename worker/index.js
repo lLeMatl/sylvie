@@ -119,6 +119,175 @@ async function saveOwnerList(env, kind, list) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// VPS agent bridge (Cycle 15): a small Python agent on the owner's VPS
+// polls outbound (no listening port on the VPS, friendly to filtered
+// networks via its configurable proxy) and executes owner-approved
+// jobs — terminal commands, workspace listing/reading — inside a
+// sandbox directory there. The Worker keeps a KV-backed queue
+// (zero-config like the rest of Sylvie) and relays results back to
+// the originating Telegram chat. Auth is a shared bearer token
+// compared in constant time over SHA-256 digests; unset token =
+// bridge disabled (fail-closed, surfaced by /doctor and /vpsstatus).
+// Requires the KV binding: without it, queues would vanish between
+// isolates, so agent commands explain that instead of pretending.
+const AGENT_QUEUE_KEY = "sylvie:agent:queue";
+const AGENT_PENDING_KEY = "sylvie:agent:pending";
+const AGENT_HEARTBEAT_KEY = "sylvie:agent:heartbeat";
+const AGENT_RESULT_PREFIX = "sylvie:agent:result:";
+const AGENT_QUEUE_MAX = 20;
+const AGENT_RESULT_CAP = 12000;
+const AGENT_RESULT_TTL_SEC = 86400;
+const AGENT_DELIVER_CAP = 3300;
+const localAgentQueue = [];
+const localAgentPending = new Map();
+const localAgentResults = new Map();
+let localAgentHeartbeat = null;
+
+function agentTokenConfigured(env) {
+  const t = env?.SYLVIE_AGENT_TOKEN;
+  return Boolean(t && String(t).trim());
+}
+
+async function timingSafeEqualStr(a, b) {
+  const enc = new TextEncoder();
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(String(a))),
+    crypto.subtle.digest("SHA-256", enc.encode(String(b))),
+  ]);
+  const ua = new Uint8Array(da), ub = new Uint8Array(db);
+  let diff = 0;
+  for (let i = 0; i < ua.length; i++) diff |= ua[i] ^ ub[i];
+  return diff === 0;
+}
+
+// Returns "disabled" | false | true (Promise).
+async function agentAuthorized(env, request) {
+  if (!agentTokenConfigured(env)) return "disabled";
+  const expected = String(env.SYLVIE_AGENT_TOKEN).trim();
+  const authHeader = request.headers.get("authorization") || "";
+  const m = authHeader.match(/^Bearer\s+(.+)$/i);
+  const presented = (m ? m[1] : (request.headers.get("x-sylvie-agent-token") || "")).trim();
+  if (!presented) return false;
+  return timingSafeEqualStr(presented, expected);
+}
+
+async function loadAgentQueue(env) {
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try {
+      const raw = await kv.get(AGENT_QUEUE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+  }
+  return [...localAgentQueue];
+}
+async function saveAgentQueue(env, queue) {
+  localAgentQueue.length = 0;
+  localAgentQueue.push(...queue);
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try { await kv.put(AGENT_QUEUE_KEY, JSON.stringify(queue)); } catch {}
+  }
+}
+async function loadAgentPending(env) {
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try {
+      const raw = await kv.get(AGENT_PENDING_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+  }
+  return Object.fromEntries(localAgentPending);
+}
+async function saveAgentPending(env, pending) {
+  localAgentPending.clear();
+  for (const [k, v] of Object.entries(pending)) localAgentPending.set(k, v);
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try { await kv.put(AGENT_PENDING_KEY, JSON.stringify(pending)); } catch {}
+  }
+}
+async function enqueueAgentJob(env, job) {
+  const queue = await loadAgentQueue(env);
+  if (queue.length >= AGENT_QUEUE_MAX) return null;
+  job.id = `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  queue.push(job);
+  await saveAgentQueue(env, queue);
+  const pending = await loadAgentPending(env);
+  pending[job.id] = { chatId: job.chatId, ts: Date.now(), kind: job.kind };
+  await saveAgentPending(env, pending);
+  return job.id;
+}
+async function agentHeartbeat(env) {
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try {
+      const raw = await kv.get(AGENT_HEARTBEAT_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") { localAgentHeartbeat = parsed; return parsed; }
+      }
+    } catch {}
+  }
+  return localAgentHeartbeat;
+}
+async function touchAgentHeartbeat(env, info = {}) {
+  const now = Date.now();
+  // Isolate-local fast path: most polls land here and skip KV entirely.
+  if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < 60000) return;
+  const current = await agentHeartbeat(env);
+  if (current && now - (current.ts || 0) < 60000) return; // throttle KV writes
+  const record = {
+    ts: now,
+    version: String(info.version || "unknown").slice(0, 32),
+    uptimeSec: Number.isFinite(info.uptimeSec) ? Math.floor(info.uptimeSec) : null,
+  };
+  localAgentHeartbeat = record;
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try { await kv.put(AGENT_HEARTBEAT_KEY, JSON.stringify(record)); } catch {}
+  }
+}
+async function loadAgentResult(env, jobId) {
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try {
+      const raw = await kv.get(AGENT_RESULT_PREFIX + jobId);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {}
+  }
+  return localAgentResults.get(jobId) || null;
+}
+function renderAgentResult(jobId, kind, record) {
+  const safeKind = escapeHtml(kind || "term");
+  const head = record.ok
+    ? `✅ <b>نتیجهٔ VPS</b> · ${safeKind} · <code>${escapeHtml(jobId)}</code>`
+    : `⚠️ <b>خطای VPS</b> · ${safeKind} · <code>${escapeHtml(jobId)}</code>`;
+  const body = record.ok ? (record.output || "(خالی)") : (record.error || "خطای نامشخص");
+  const delivered = body.slice(0, AGENT_DELIVER_CAP);
+  const note = body.length > AGENT_DELIVER_CAP || record.truncated
+    ? `\n<i>خروجی کامل‌تر: ‏<code>/vpsresult ${escapeHtml(jobId)}</code></i>`
+    : "";
+  return `${head}\n<pre><code>${escapeHtml(delivered)}</code></pre>${note}`;
+}
+function agentGateReply(env, chatId) {
+  const ownerMsg = ownerGateReply(ownerGate(env, chatId));
+  if (ownerMsg) return ownerMsg;
+  if (!env?.SYLVIE_KV) return "🔒 پل VPS به KV نیاز دارد: بایندینگ <code>SYLVIE_KV</code> در این Worker فعال نیست، پس صف کارها بین isolateها نمی‌ماند. آن را در پیکربندی Worker اضافه کنید.";
+  if (!agentTokenConfigured(env)) return "🔒 پل VPS در سمت Worker فعال نیست: سکرت <code>SYLVIE_AGENT_TOKEN</code> تنظیم نشده است. همان توکن را در ایجنت VPS هم بگذارید (راهنما: agent/README.md). برای وضعیت کلی: ‏<code>/vpsstatus</code>";
+  return null;
+}
+
 function isAllowedChat(env, chatId) {
   const raw = env?.SYLVIE_ALLOWED_CHAT_IDS;
   if (raw == null || String(raw).trim() === "") return true;
@@ -222,7 +391,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.11.0";
+const RELEASE_VERSION = "1.12.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -349,6 +518,49 @@ export default {
         uptimeMs: Date.now() - PROCESS_STARTED_AT,
         ts: new Date().toISOString(),
       });
+    }
+    if (pathname === "/agent/poll" || pathname === "/agent/result") {
+      if (request.method !== "POST") {
+        return methodNotAllowedResponse(["POST"]);
+      }
+      const auth = await agentAuthorized(env, request);
+      if (auth === "disabled") return jsonResponse({ error: "agent bridge disabled" }, 503);
+      if (!auth) return jsonResponse({ error: "unauthorized" }, 401);
+      if (pathname === "/agent/poll") {
+        let info = {};
+        try { info = (await request.json()) || {}; } catch { info = {}; }
+        await touchAgentHeartbeat(env, info).catch(() => {});
+        const queue = await loadAgentQueue(env);
+        const job = queue.shift() || null;
+        if (job) await saveAgentQueue(env, queue);
+        return jsonResponse({ job });
+      }
+      let res = null;
+      try { res = await request.json(); } catch { res = null; }
+      if (!res || !res.jobId) return jsonResponse({ error: "jobId required" }, 400);
+      const record = {
+        ok: Boolean(res.ok),
+        output: String(res.output ?? "").slice(0, AGENT_RESULT_CAP),
+        error: res.error ? String(res.error).slice(0, 300) : null,
+        truncated: Boolean(res.truncated),
+        ts: Date.now(),
+      };
+      localAgentResults.set(res.jobId, record);
+      const kv = env?.SYLVIE_KV || null;
+      if (kv) {
+        try {
+          await kv.put(AGENT_RESULT_PREFIX + res.jobId, JSON.stringify(record), { expirationTtl: AGENT_RESULT_TTL_SEC });
+        } catch {}
+      }
+      if (!record.ok) recordDiagError("agent_job_failed");
+      const pending = await loadAgentPending(env).catch(() => ({}));
+      const meta = pending[res.jobId];
+      if (meta && env.TELEGRAM_BOT_TOKEN) {
+        await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
+        delete pending[res.jobId];
+        await saveAgentPending(env, pending).catch(() => {});
+      }
+      return jsonResponse({ ok: true });
     }
     if (pathname !== "/") {
       return plainResponse("Not Found", 404);
@@ -585,6 +797,67 @@ export default {
           props.push({ text: textProp, ts: new Date().toISOString() });
           await saveOwnerList(env, "proposals", props);
           ctx.waitUntil(sendMessage(token, chatId, `✅ پیشنهاد در صف بهبود ثبت شد (${props.length}/${OWNER_LIST_CAPS.proposals.max}). /proposals برای مشاهده.`));
+          return okResponse();
+        }
+
+        // VPS agent status (/vpsstatus) — allowed chats, like /doctor
+        if (text === "/vpsstatus") {
+          const hb = await agentHeartbeat(env).catch(() => null);
+          const qLen = (await loadAgentQueue(env).catch(() => [])).length;
+          const hbText = !agentTokenConfigured(env)
+            ? "پل غیرفعال است (توکن ست نشده)"
+            : !hb
+              ? "توکن ست است ولی ایجنتی هنوز وصل نشده"
+              : `آخرین تپش ${Math.max(0, Math.round((Date.now() - (hb.ts || 0)) / 60000))} دقیقه پیش · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}`;
+          ctx.waitUntil(sendMessage(token, chatId,
+            `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
+            `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · KV: ${env.SYLVIE_KV ? "✅" : "➖"}\n` +
+            `▫️ ${escapeHtml(hbText)}\n` +
+            `▫️ کارهای در صف: ${qLen}\n\n` +
+            `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));
+          return okResponse();
+        }
+
+        // VPS job result re-read (/vpsresult) — owner only
+        if (text.startsWith("/vpsresult ")) {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const jobId = text.slice("/vpsresult ".length).trim().slice(0, 64);
+          const record = await loadAgentResult(env, jobId).catch(() => null);
+          if (!record) {
+            ctx.waitUntil(sendMessage(token, chatId, "ℹ️ نتیجه‌ای برای این jobId پیدا نشد (ممکن است منقضی شده باشد؛ نگهداری ۲۴ ساعت است)."));
+            return okResponse();
+          }
+          const body = (record.ok ? (record.output || "(خالی)") : (record.error || "خطای نامشخص")).slice(0, AGENT_DELIVER_CAP);
+          ctx.waitUntil(sendMessage(token, chatId, renderAgentResult(jobId, "result", { ...record, output: body, truncated: false })));
+          return okResponse();
+        }
+
+        // VPS terminal / listing / reading — owner only, queued to the agent
+        if (text.startsWith("/vpsfile ") || text === "/vpsfile" || text === "/vpsls" || text.startsWith("/vpsls ") || text.startsWith("/vps ") || text === "/vps") {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          let job = null;
+          if (text === "/vps" || text === "/vpsfile") {
+            ctx.waitUntil(sendMessage(token, chatId, "🖥 <b>ترمینال VPS</b> — دستور را واقعی اجرا می‌کند (داخل پوشهٔ سندباکس ایجنت):\n<code>/vps pwd</code> · <code>/vps ls -la</code> · <code>/vps uptime</code>\nفهرست فایل‌ها: ‏<code>/vpsls</code> · خواندن فایل: ‏<code>/vpsfile راه.txt</code>"));
+            return okResponse();
+          }
+          if (text.startsWith("/vpsfile ")) {
+            const path = text.slice("/vpsfile ".length).trim().slice(0, 200);
+            if (!path) { ctx.waitUntil(sendMessage(token, chatId, "⚠️ مسیر بدهید؛ مثال: ‏<code>/vpsfile notes.txt</code>")); return okResponse(); }
+            job = { kind: "read", path, chatId };
+          } else if (text === "/vpsls" || text.startsWith("/vpsls ")) {
+            job = { kind: "ls", path: text.slice("/vpsls".length).trim().slice(0, 200) || ".", chatId };
+          } else {
+            const cmd = text.slice("/vps ".length).trim().slice(0, 500);
+            if (!cmd) { ctx.waitUntil(sendMessage(token, chatId, "⚠️ دستور بدهید؛ مثال: ‏<code>/vps uptime</code>")); return okResponse(); }
+            job = { kind: "term", cmd, chatId };
+          }
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          const ack = jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
           return okResponse();
         }
 
@@ -2311,12 +2584,15 @@ async function sendDoctorReport(token, chatId, env = {}) {
   const rulesCount = (await loadOwnerList(env, "selfrules").catch(() => [])).length;
   const propsCount = (await loadOwnerList(env, "proposals").catch(() => [])).length;
   const uptimeMin = Math.max(0, Math.round((Date.now() - PROCESS_STARTED_AT) / 60000));
+  const agentHb = agentTokenConfigured(env) ? await agentHeartbeat(env).catch(() => null) : null;
+  const agentQueueLen = (await loadAgentQueue(env).catch(() => [])).length;
   const boolFa = (v) => v ? "✅" : "➖";
 
   const hints = [];
   if (!env.SYLVIE_KV) hints.push("حافظهٔ پایدار KV فعال نیست: بایندینگ <code>SYLVIE_KV</code> را در پیکربندی Worker اضافه کنید تا حافظه، قوانین مالک و پیشنهادها بین ری‌استارت‌ها بمانند.");
   if (!env.TELEGRAM_WEBHOOK_SECRET) hints.push("وبهوک بدون سکرت است: <code>TELEGRAM_WEBHOOK_SECRET</code> را در Secrets ست کنید و همان مقدار را هنگام <code>setWebhook</code> تلگرام بفرستید.");
   if (!env.SYLVIE_OWNER_CHAT_ID) hints.push("حالت مالک خاموش است: <code>SYLVIE_OWNER_CHAT_ID</code> را برابر آیدی عددی چت خودتان بگذارید تا خودتغییری (/selfrule، /term، /propose) فعال شود.");
+  if (agentTokenConfigured(env) && !agentHb) hints.push("توکن VPS ست شده ولی ایجنتی وصل نشده: روی VPS پوشهٔ <code>agent/</code> ریپو را نصب کنید (راهنما: agent/README.md)؛ با <code>/vpsstatus</code> وضعیت را چک کنید.");
   if (!configuredProviders.size) hints.push("هیچ ارائه‌دهندهٔ AI دارای کلید پیکربندی نشده است؛ ارائه‌دهنده‌های رایگان ناشناس داخلی همیشه در دسترس‌اند، ولی برای کیفیت پایدار یکی از کلیدها (GROQ_API_KEY، GEMINI_API_KEY، CROWLLM_API_KEY و…) را در Secrets بگذارید.");
 
   const providerLines = Object.keys(providerRegistry)
@@ -2344,7 +2620,8 @@ async function sendDoctorReport(token, chatId, env = {}) {
     `▫️ مدارهای باز (cooldown): ${openCircuits.length}${openCircuits.length ? ` (${escapeHtml(openCircuits.join(", "))})` : ""}\n\n` +
     `<b>سلامت داده</b>\n` +
     `▫️ دادهٔ خراب قرنطینه‌شده (کل عمر): ${quarantined} · در این isolate: ${diag.isolateQuarantined}\n` +
-    `▫️ قوانین دائمی مالک: ${rulesCount} · پیشنهادهای بهبود در صف: ${propsCount}\n\n` +
+    `▫️ قوانین دائمی مالک: ${rulesCount} · پیشنهادهای بهبود در صف: ${propsCount}\n` +
+    `▫️ پل VPS: ${boolFa(agentTokenConfigured(env))} · آخرین تپش ایجنت: ${agentTokenConfigured(env) ? (agentHb ? `${Math.max(0, Math.round((Date.now() - (agentHb.ts || 0)) / 60000))} دقیقه پیش` : "هرگز وصل نشده") : "غیرفعال (بدون توکن)"} · صف VPS: ${agentQueueLen}\n\n` +
     `<b>خطاهای اخیر این isolate</b>\n${errLines}` +
     hintBlock +
     `\n\n<i>مقادیر سکرت هرگز نمایش داده نمی‌شوند؛ فقط وضعیت تنظیم‌بودن آن‌ها.</i>`;

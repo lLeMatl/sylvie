@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Sylvie VPS agent (Cycle 15) — outbound-poll bridge to the Worker.
+
+The Cloudflare Worker is Sylvie's brain; this agent is her hands on
+the owner's VPS: a real terminal, a sandbox workspace directory, and
+local file access — the things the edge runtime cannot do. The agent
+never listens on a port: it polls the Worker over HTTPS
+(`POST /agent/poll`), executes the oldest queued job inside the
+workspace, and posts the result back (`POST /agent/result`). That
+outbound-only shape works behind filtered networks: if the VPS
+needs a filter-bypass to reach Cloudflare, point
+`SYLVIE_AGENT_PROXY` at the local HTTP proxy of your bypass client
+(e.g. `http://127.0.0.1:8118`); with no proxy set, urllib honors the
+standard `http_proxy`/`https_proxy` environment variables.
+
+Security model (read agent/README.md before exposing this):
+  * Bearer-token auth against the Worker (shared secret, constant-
+    time compared there). Whoever holds the token can run commands
+    as the agent's Unix user inside the workspace — treat it like an
+    SSH key. The token is never passed to subprocesses: children get
+    a scrubbed environment (PATH/HOME/LANG only).
+  * Terminal jobs run a real shell, but cwd is pinned to the
+    workspace, output is capped, and a runaway command is killed at
+    `SYLVIE_AGENT_TERM_TIMEOUT` seconds. Set
+    `SYLVIE_AGENT_TERM_ALLOWLIST` (comma-separated command prefixes)
+    to restrict to known-safe verbs — recommended unless the VPS is
+    disposable.
+  * File jobs (`ls`/`read`) resolve paths and refuse anything that
+    escapes the workspace (including via symlinks).
+
+Stdlib only — no pip installs anywhere. Python >= 3.8.
+"""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+VERSION = "1.0.0"
+STARTED = time.time()
+OUTPUT_CAP = 8000
+
+
+def _env(name, default=""):
+    return os.environ.get(name, default).strip()
+
+
+WORKER_URL = _env("SYLVIE_WORKER_URL").rstrip("/")
+TOKEN = _env("SYLVIE_AGENT_TOKEN")
+WORKSPACE = Path(
+    _env("SYLVIE_AGENT_WORKSPACE", str(Path.home() / "sylvie-workspace"))
+).expanduser().resolve()
+PROXY = _env("SYLVIE_AGENT_PROXY")
+try:
+    POLL_INTERVAL = max(0.5, float(_env("SYLVIE_AGENT_POLL_INTERVAL", "3") or 3))
+except ValueError:
+    POLL_INTERVAL = 3.0
+TERM_ALLOWLIST = [p.strip() for p in _env("SYLVIE_AGENT_TERM_ALLOWLIST").split(",") if p.strip()]
+try:
+    TERM_TIMEOUT = max(1, int(_env("SYLVIE_AGENT_TERM_TIMEOUT", "15") or 15))
+except ValueError:
+    TERM_TIMEOUT = 15
+
+_OPENER = None
+
+
+def log(*parts):
+    print(time.strftime("[%Y-%m-%d %H:%M:%S]"), *parts, flush=True)
+
+
+def make_opener():
+    if PROXY:
+        handler = urllib.request.ProxyHandler({"http": PROXY, "https": PROXY})
+        return urllib.request.build_opener(handler)
+    # Default opener: ProxyHandler reads http_proxy/https_proxy env.
+    return urllib.request.build_opener(urllib.request.ProxyHandler())
+
+
+def http_json(method, path, payload=None, timeout=20):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        WORKER_URL + path,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": "Bearer " + TOKEN,
+            "Content-Type": "application/json",
+            "User-Agent": "sylvie-agent/" + VERSION,
+        },
+    )
+    with _OPENER.open(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", "replace")
+        return json.loads(raw) if raw else {}
+
+
+def cap_output(text):
+    if len(text) <= OUTPUT_CAP:
+        return text, False
+    return text[:OUTPUT_CAP], True
+
+
+def _err(message, output="", truncated=False):
+    return {"ok": False, "error": message, "output": output, "truncated": truncated}
+
+
+def _ok(output, truncated=False):
+    return {"ok": True, "error": None, "output": output, "truncated": truncated}
+
+
+def resolve_in_workspace(user_path):
+    """Resolve a user path and guarantee it stays inside WORKSPACE."""
+    target = (WORKSPACE / (user_path or ".")).resolve()
+    if target != WORKSPACE and WORKSPACE not in target.parents:
+        raise ValueError("path escapes workspace: %s" % user_path)
+    return target
+
+
+def _scrubbed_env():
+    return {
+        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "HOME": str(WORKSPACE),
+        "LANG": "C.UTF-8",
+    }
+
+
+def run_term(cmd):
+    cmd = str(cmd or "")
+    if not cmd.strip():
+        return _err("empty command")
+    if TERM_ALLOWLIST:
+        stripped = cmd.strip()
+        allowed = any(
+            stripped == prefix or stripped.startswith(prefix + " ")
+            for prefix in TERM_ALLOWLIST
+        )
+        if not allowed:
+            first = stripped.split()[0]
+            return _err("command not in allowlist: %s" % first)
+    try:
+        proc = subprocess.run(
+            cmd,
+            shell=True,
+            cwd=str(WORKSPACE),
+            env=_scrubbed_env(),
+            timeout=TERM_TIMEOUT,
+            capture_output=True,
+            text=True,
+            errors="replace",
+        )
+    except subprocess.TimeoutExpired as exc:
+        partial = ""
+        for part in (exc.stdout, exc.stderr):
+            if part:
+                partial += part if isinstance(part, str) else part.decode("utf-8", "replace")
+        return _err(
+            "timeout after %ds%s" % (TERM_TIMEOUT, (": " + partial[:400]) if partial else ""),
+            output=partial[:OUTPUT_CAP],
+            truncated=len(partial) > OUTPUT_CAP,
+        )
+    combined = proc.stdout or ""
+    if proc.stderr:
+        combined += ("\\n" if combined else "") + "[stderr]\\n" + proc.stderr
+    if proc.returncode != 0:
+        combined += ("\\n" if combined else "") + "[exit %d]" % proc.returncode
+    out, truncated = cap_output(combined)
+    return _ok(out, truncated)
+
+
+def run_ls(user_path):
+    target = resolve_in_workspace(user_path or ".")
+    if not target.exists():
+        return _err("not found: %s" % user_path)
+    if target.is_file():
+        return _ok("%s  (%d B)" % (target.name, target.stat().st_size))
+    lines = []
+    for child in sorted(target.iterdir(), key=lambda p: p.name.lower())[:100]:
+        if child.is_dir():
+            lines.append("d %s/" % child.name)
+        else:
+            try:
+                size = child.stat().st_size
+            except OSError:
+                size = -1
+            lines.append("- %s  (%d B)" % (child.name, size))
+    return _ok("\n".join(lines) if lines else "(empty)")
+
+
+def run_read(user_path):
+    target = resolve_in_workspace(user_path or "")
+    if not target.is_file():
+        return _err("not a file: %s" % user_path)
+    data = target.read_bytes()[:24000]
+    if b"\x00" in data:
+        return _err("binary file (not shown): %s" % user_path)
+    # Tolerant decode: a multi-byte char sliced at the cap boundary
+    # must not mislabel a text file as binary.
+    text = data.decode("utf-8", "replace")
+    out, truncated = cap_output(text)
+    return _ok(out, truncated or len(data) >= 24000)
+
+
+def execute_job(job):
+    kind = (job or {}).get("kind")
+    try:
+        if kind == "term":
+            return run_term(job.get("cmd") or "")
+        if kind == "ls":
+            return run_ls(job.get("path") or ".")
+        if kind == "read":
+            return run_read(job.get("path") or "")
+        return _err("unknown job kind: %s" % kind)
+    except ValueError as exc:
+        return _err(str(exc))
+    except Exception as exc:  # never crash the poll loop on one job
+        return _err("%s: %s" % (type(exc).__name__, exc))
+
+
+def poll_once():
+    resp = http_json(
+        "POST",
+        "/agent/poll",
+        {"version": VERSION, "uptimeSec": int(time.time() - STARTED)},
+    )
+    return resp.get("job")
+
+
+def post_result(job_id, result):
+    http_json(
+        "POST",
+        "/agent/result",
+        {
+            "jobId": job_id,
+            "ok": bool(result.get("ok")),
+            "output": result.get("output") or "",
+            "error": result.get("error"),
+            "truncated": bool(result.get("truncated")),
+        },
+    )
+
+
+def setup():
+    global _OPENER
+    if not WORKER_URL or not TOKEN:
+        log("FATAL: SYLVIE_WORKER_URL and SYLVIE_AGENT_TOKEN must be set")
+        return False
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
+    _OPENER = make_opener()
+    return True
+
+
+def run_cycle():
+    """One poll/execute/post cycle. Returns True if a job ran."""
+    job = poll_once()
+    if not job:
+        return False
+    log("job %s kind=%s" % (job.get("id"), job.get("kind")))
+    result = execute_job(job)
+    try:
+        post_result(job["id"], result)
+    except Exception as exc:
+        log("result post failed:", type(exc).__name__, str(exc)[:200])
+    return True
+
+
+def main():
+    if not setup():
+        return 2
+    log(
+        "sylvie-agent %s workspace=%s worker=%s proxy=%s allowlist=%s"
+        % (
+            VERSION,
+            WORKSPACE,
+            WORKER_URL,
+            "explicit" if PROXY else "env/default",
+            "on" if TERM_ALLOWLIST else "off",
+        )
+    )
+    stopped = {"flag": False}
+
+    def on_signal(signum, frame):
+        stopped["flag"] = True
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+    while not stopped["flag"]:
+        try:
+            ran = run_cycle()
+        except urllib.error.URLError as exc:
+            log("poll failed:", type(exc).__name__, str(exc)[:200])
+            time.sleep(min(30.0, POLL_INTERVAL * 4))
+            continue
+        except Exception as exc:
+            log("poll failed:", type(exc).__name__, str(exc)[:200])
+            time.sleep(POLL_INTERVAL)
+            continue
+        if not ran:
+            time.sleep(POLL_INTERVAL)
+    log("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    if "--once" in sys.argv:
+        if not setup():
+            sys.exit(2)
+        try:
+            run_cycle()
+        except Exception as exc:
+            log("cycle failed:", type(exc).__name__, str(exc)[:200])
+            sys.exit(1)
+        sys.exit(0)
+    sys.exit(main())

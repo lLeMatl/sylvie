@@ -1,0 +1,19 @@
+[Unit]
+Description=Sylvie VPS agent (outbound poll bridge to the Cloudflare Worker)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sylvie
+EnvironmentFile=/opt/sylvie-agent/agent.env
+ExecStart=/usr/bin/python3 /opt/sylvie-agent/sylvie_agent.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/sylvie-workspace
+
+[Install]
+WantedBy=multi-user.target

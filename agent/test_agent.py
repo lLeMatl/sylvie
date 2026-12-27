@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Stdlib unit tests for sylvie_agent.py — no network, temp workspace.
+
+Run: python3 agent/test_agent.py
+"""
+
+import importlib.util
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="sylvie-agent-test-"))
+os.environ["SYLVIE_AGENT_WORKSPACE"] = str(TMP)
+os.environ["SYLVIE_WORKER_URL"] = "https://worker.example.invalid"
+os.environ["SYLVIE_AGENT_TOKEN"] = "test-token-not-real"
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("sylvie_agent", HERE / "sylvie_agent.py")
+agent = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agent)
+
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + ((" — " + detail) if detail and not ok else ""))
+    if not ok:
+        failures.append(name)
+
+
+# Workspace sanity
+check("workspace is tmp", agent.WORKSPACE == TMP.resolve())
+(TMP / "hello.txt").write_text("salam donya\nline2", encoding="utf-8")
+(TMP / "sub").mkdir(exist_ok=True)
+(TMP / "sub" / "note.md").write_text("# note", encoding="utf-8")
+(TMP / "blob.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff")
+
+# Path guard
+try:
+    agent.resolve_in_workspace("../outside.txt")
+    check("traversal refused", False)
+except ValueError:
+    check("traversal refused", True)
+try:
+    agent.resolve_in_workspace("/etc/passwd")
+    check("absolute escape refused", False)
+except ValueError:
+    check("absolute escape refused", True)
+check("dot resolves to workspace", agent.resolve_in_workspace(".") == agent.WORKSPACE)
+
+# ls
+res = agent.execute_job({"kind": "ls", "path": "."})
+check("ls ok", res["ok"] and "hello.txt" in res["output"] and "sub/" in res["output"], str(res))
+res = agent.execute_job({"kind": "ls", "path": "../.."})
+check("ls traversal refused", not res["ok"] and "escapes workspace" in (res["error"] or ""), str(res))
+
+# read
+res = agent.execute_job({"kind": "read", "path": "hello.txt"})
+check("read text", res["ok"] and res["output"].startswith("salam donya"), str(res))
+res = agent.execute_job({"kind": "read", "path": "blob.bin"})
+check("read binary refused", not res["ok"] and "binary" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "read", "path": "missing.txt"})
+check("read missing refused", not res["ok"], str(res))
+
+# big file truncation flag
+(TMP / "big.txt").write_text("x" * 30000, encoding="utf-8")
+res = agent.execute_job({"kind": "read", "path": "big.txt"})
+check("read capped + truncated flag", res["ok"] and len(res["output"]) <= 8000 and res["truncated"], str(len(res.get("output", ""))))
+
+# term
+res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})
+check("term echo", res["ok"] and "hello-from-term" in res["output"], str(res))
+res = agent.execute_job({"kind": "term", "cmd": "pwd"})
+check("term cwd is workspace", res["ok"] and str(TMP.resolve()) in res["output"], str(res))
+res = agent.execute_job({"kind": "term", "cmd": "exit 3"})
+check("term nonzero exit annotated", res["ok"] and "[exit 3]" in res["output"], str(res))
+
+# allowlist enforcement
+agent.TERM_ALLOWLIST = ["echo"]
+res = agent.execute_job({"kind": "term", "cmd": "rm -rf ."})
+check("allowlist blocks rm", not res["ok"] and "allowlist" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "term", "cmd": "echo still-ok"})
+check("allowlist permits echo", res["ok"] and "still-ok" in res["output"], str(res))
+agent.TERM_ALLOWLIST = []
+
+# unknown kind
+res = agent.execute_job({"kind": "nuke"})
+check("unknown kind errors cleanly", not res["ok"] and "unknown job kind" in (res["error"] or ""), str(res))
+
+# env scrubbing: token must not leak into child env
+res = agent.execute_job({"kind": "term", "cmd": "env"})
+check("token not in child env", "test-token-not-real" not in res["output"], res["output"][:200])
+
+print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
+sys.exit(1 if failures else 0)
