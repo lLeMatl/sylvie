@@ -88,6 +88,48 @@ jobs:
           fi
           exit "$failed"
 
+      - name: Bind KV storage for key intake
+        id: kv
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: deploy/zeroclaw-telegram/proxy
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+
+          ns_id=$(curl -fsS -H "$auth" "$api?per_page=100" \
+            | jq -r '.result[]? | select(.title == "zc-intake") | .id' | head -1)
+          if [ -z "$ns_id" ] || [ "$ns_id" = "null" ]; then
+            ns_id=$(curl -fsS -X POST -H "$auth" -H 'content-type: application/json' \
+              --data '{"title":"zc-intake"}' "$api" | jq -r '.result.id')
+            echo "Created KV namespace zc-intake."
+          else
+            echo "Reusing KV namespace zc-intake."
+          fi
+          if [ -z "$ns_id" ] || [ "$ns_id" = "null" ]; then
+            echo "::error::Could not create or find the zc-intake KV namespace; the token needs Workers KV Storage: Edit."
+            exit 1
+          fi
+          printf 'id=%s\n' "$ns_id" >> "$GITHUB_OUTPUT"
+
+          # A binding only exists in the deployed script, and a key written after
+          # a table header would belong to that table, so the block goes right
+          # before the first [section].
+          awk -v id="$ns_id" '
+            !injected && /^\[/ {
+              print "[[kv_namespaces]]";
+              print "binding = \"STORAGE\"";
+              print "id = \"" id "\"";
+              print "";
+              injected = 1
+            }
+            { print }
+          ' wrangler.toml > wrangler.toml.new
+          mv wrangler.toml.new wrangler.toml
+          grep -A2 'kv_namespaces' wrangler.toml
+
       - name: Deploy Worker
         working-directory: deploy/zeroclaw-telegram/proxy
         env:
@@ -146,6 +188,31 @@ jobs:
           # Annotations stay readable through the API even when the job log
           # bundle is not, so the URL is surfaced here as well.
           echo "::notice title=Worker proxy URL::$url"
+
+      - name: Set up the key intake URL
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROXY_URL: ${{ steps.resolve.outputs.url }}
+          NS_ID: ${{ steps.kv.outputs.id }}
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces/$NS_ID/values"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+
+          code=$(curl -fsS -H "$auth" "$api/INTAKE_CODE" 2>/dev/null || true)
+          if [ -z "$code" ]; then
+            code=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 28)
+            curl -fsS -X PUT -H "$auth" -H 'content-type: text/plain' \
+              --data-binary "$code" "$api/INTAKE_CODE" > /dev/null
+            echo "Created the intake code."
+          else
+            echo "Reusing the existing intake code."
+          fi
+
+          # The code gates a one-shot write of a value this workflow reads and
+          # deletes, so publishing it in an annotation is the point.
+          echo "::notice title=Key intake URL::$PROXY_URL/intake?code=$code"
 
   # ---------------------------------------------------------------- agent
   agent:
@@ -297,6 +364,39 @@ jobs:
 
           printf 'StrictHostKeyChecking=yes\nUserKnownHostsFile=%s/.ssh/known_hosts\nIdentitiesOnly=yes\n' "$HOME" > "$HOME/.ssh/config"
 
+      - name: Read a key left on the intake page
+        id: intake
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REPO_KEY: ${{ secrets.AI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${REPO_KEY:-}" ]; then
+            echo "AI_API_KEY secret is set; ignoring the intake page."
+            printf 'present=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          ns_id=$(curl -fsS -H "$auth" "$api?per_page=100" \
+            | jq -r '.result[]? | select(.title == "zc-intake") | .id' | head -1 || true)
+          if [ -z "$ns_id" ] || [ "$ns_id" = "null" ]; then
+            echo "::notice::No intake namespace yet; nothing to read."
+            printf 'present=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          key=$(curl -fsS -H "$auth" "$api/$ns_id/values/AI_API_KEY" 2>/dev/null || true)
+          if [ -n "$key" ]; then
+            umask 077
+            printf '%s' "$key" > "$RUNNER_TEMP/intake.key"
+            echo "::notice::Found a model API key on the intake page; installing it."
+            printf 'present=true\nns_id=%s\n' "$ns_id" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Nothing on the intake page."
+            printf 'present=false\nns_id=%s\n' "$ns_id" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Write .env for the host
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -316,6 +416,9 @@ jobs:
             bearer|"") ;;
             *) echo "::warning::AI_AUTH_SCHEME is '${AI_AUTH_SCHEME}'; ZeroClaw sends bearer tokens, so a different scheme needs extra_headers in config.toml." ;;
           esac
+          if [ -z "${AI_API_KEY:-}" ] && [ -s "$RUNNER_TEMP/intake.key" ]; then
+            AI_API_KEY=$(cat "$RUNNER_TEMP/intake.key")
+          fi
           cat > "$RUNNER_TEMP/zeroclaw.env" <<EOF
           TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
           TELEGRAM_ENABLED=${TELEGRAM_ENABLED}
@@ -575,6 +678,16 @@ jobs:
             if install -m "$1" "$2" "$3" 2>/dev/null; then return 0; fi
             $SUDO install -m "$1" "$2" "$3"
           }
+          # A run without a key must not wipe one that already works: once the
+          # intake page or a secret has installed it, the host is the source.
+          existing_key=$(sed -n 's/^ZC_PROVIDER_API_KEY=//p' "$REMOTE_DIR/.env" 2>/dev/null | head -1)
+          new_key=$(sed -n 's/^ZC_PROVIDER_API_KEY=//p' ~/zeroclaw-upload/zeroclaw.env 2>/dev/null | head -1)
+          if [ -z "$new_key" ] && [ -n "$existing_key" ]; then
+            awk -v k="$existing_key" '/^ZC_PROVIDER_API_KEY=/{ print "ZC_PROVIDER_API_KEY=" k; next } { print }' \
+              ~/zeroclaw-upload/zeroclaw.env > ~/zeroclaw-upload/zeroclaw.env.new \
+              && mv ~/zeroclaw-upload/zeroclaw.env.new ~/zeroclaw-upload/zeroclaw.env
+            echo "kept the provider key already installed on the host"
+          fi
           install_file 600 ~/zeroclaw-upload/zeroclaw.env       "$REMOTE_DIR/.env" || exit 6
           install_file 644 ~/zeroclaw-upload/docker-compose.yml "$REMOTE_DIR/docker-compose.yml" || exit 6
           install_file 644 ~/zeroclaw-upload/config.toml        "$REMOTE_DIR/data/.zeroclaw/config.toml" || exit 6
@@ -754,6 +867,22 @@ jobs:
             *provider_models_http_no_key=000*|*provider_models_http_no_key=*) echo "::warning::The model endpoint did not answer from the host at all. Route it through the Worker /llm path (PROVIDER_UPSTREAM + extra_headers)." ;;
             *) echo "::warning::The model endpoint rejected a key-authenticated /models call. Check AI_BASE_URL/AI_API_KEY." ;;
           esac
+
+      - name: Clear the consumed intake key
+        if: ${{ steps.intake.outputs.present == 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NS_ID: ${{ steps.intake.outputs.ns_id }}
+        run: |
+          set -euo pipefail
+          # The value lives on the host now, so a second copy in KV would only be
+          # another place to leak it from.
+          curl -fsS -X DELETE \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces/$NS_ID/values/AI_API_KEY" \
+            > /dev/null || true
+          echo "Removed the intake copy; the host .env is now the only place it exists."
 
       - name: Deployment summary
         env:

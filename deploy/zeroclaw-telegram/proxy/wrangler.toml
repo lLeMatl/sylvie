@@ -17,7 +17,17 @@ compatibility_date = "2026-12-01"
 #
 #   routes = [{ pattern = "tg.example.com", custom_domain = true }]
 #
-# The deploy workflow appends that line when you pass a `custom_domain` input.
+# The deploy workflow prepends that line when you pass a `custom_domain` input.
+
+# Key intake (GET/POST /intake) needs a KV namespace. The deploy workflow
+# creates `zc-intake` and injects this block with the real id, so nothing has to
+# be pasted here. For a manual deploy:
+#
+#   npx wrangler kv namespace create zc-intake
+#   # then add:
+#   [[kv_namespaces]]
+#   binding = "STORAGE"
+#   id = "<the id it prints>"
 
 [vars]
 # Bot API passthrough needs no variables: the bot token is a secret.

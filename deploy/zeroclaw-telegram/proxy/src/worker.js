@@ -45,6 +45,8 @@
  * `x-proxy-key`) and is disabled when the variable is unset.
  */
 
+import { handleIntake } from "./intake.js";
+
 const TELEGRAM_UPSTREAM = "https://api.telegram.org";
 const MAX_LONG_POLL_SECS = 20;
 
@@ -60,7 +62,12 @@ export default {
         telegram_upstream: TELEGRAM_UPSTREAM,
         long_poll_cap_secs: MAX_LONG_POLL_SECS,
         llm_route: Boolean(env.PROVIDER_UPSTREAM),
+        intake_enabled: Boolean(env.STORAGE),
       });
+    }
+
+    if (url.pathname === "/intake") {
+      return handleIntake(request, env, url);
     }
 
     if (url.pathname.startsWith("/llm/")) {
