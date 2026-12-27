@@ -13,11 +13,15 @@ assert(mathRes2 === null, "Plain number should not trigger calculator");
 const mathRes3 = trySolveCalculation("محاسبه کن: (100 / 4) + 15");
 assert(mathRes3 !== null && mathRes3.result === 40, "Persian prefix math failed");
 
+const mathRes4 = trySolveCalculation("25 × 4 ÷ 2");
+assert(mathRes4 !== null && mathRes4.result === 50, "Unicode math symbols failed");
+
 console.log("✓ Math unit tests passed!");
 
 // Test 2: Skill Presets
 assert(SKILL_PRESETS.code !== undefined, "Code skill missing");
 assert(SKILL_PRESETS.security !== undefined, "Security skill missing");
+assert(SKILL_PRESETS.qa !== undefined, "QA skill missing");
 assert(getSkillPrompt("security").includes("Cybersecurity"), "Security prompt incorrect");
 
 console.log("✓ Skills presets verified!");
@@ -33,7 +37,11 @@ console.log("✓ Image generation URL builder passed!");
 import { buildTtsAudioUrl } from "../worker/skills.js";
 const ttsUrl = buildTtsAudioUrl("سلام به هوش مصنوعی خوش آمدید");
 assert(ttsUrl.includes("translate.google.com/translate_tts"), "TTS URL generation failed");
-console.log("✓ TTS URL builder passed!");
+assert(ttsUrl.includes("tl=fa"), "Persian language detection failed");
+
+const ttsUrlEn = buildTtsAudioUrl("Hello world and welcome to Sylvie AI");
+assert(ttsUrlEn.includes("tl=en"), "English language detection failed");
+console.log("✓ TTS URL builder passed with auto-language detection!");
 
 // Test 5: Chat Export Markdown Builder
 import { exportChatHistoryAsMarkdown } from "../worker/skills.js";
@@ -45,3 +53,12 @@ const exported = exportChatHistoryAsMarkdown("12345", testHistory);
 assert(exported.includes("گزارش و تاریخچه گفتگو با هوش مصنوعی Sylvie Pro"), "Export header missing");
 assert(exported.includes("سلام ربات"), "User message missing from export");
 console.log("✓ Chat export markdown builder passed!");
+
+// Test 6: Markdown link parsing test
+function testMarkdownLinks(md) {
+  return md.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, '<a href="$2">$1</a>');
+}
+const linkTest = testMarkdownLinks("برای مشاهده به [گیت‌هاب](https://github.com) مراجعه کنید.");
+assert(linkTest.includes('<a href="https://github.com">گیت‌هاب</a>'), "Markdown link formatting failed");
+console.log("✓ Markdown link formatter passed!");
+

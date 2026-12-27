@@ -4,6 +4,15 @@
  */
 
 export const SKILL_PRESETS = {
+  // General QA & Quick Knowledge Query
+  qa: {
+    id: "qa",
+    name: "موتور استدلال سریع و پرسش و پاسخ",
+    description: "پاسخ‌های فشرده، صریح و بدون مقدمه‌چینی برای پرسش‌های فوری و آموزشی",
+    systemPrompt: `You are Sylvie acting as a Fast Reasoning and Direct Q&A Engine.
+Provide immediate, direct, and factual answers without conversational filler or unnecessary preamble.
+Organize your response with bullet points, numbered lists, or key takeaways whenever explaining concepts.`
+  },
   general: {
     id: "general",
     name: "دستیار جامع",
@@ -69,7 +78,11 @@ export function getSkillPrompt(skillId) {
  * Sandboxed math & unit calculator (ReAct Tool pattern)
  */
 export function trySolveCalculation(query) {
-  const clean = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "").trim();
+  const clean = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "")
+    .replace(/[×✕]/g, "*")
+    .replace(/[÷]/g, "/")
+    .replace(/[\^]/g, "**")
+    .trim();
   if (!/^[\d\s\+\-\*\/\%\^\(\)\.\,\e\E]+$/.test(clean)) {
     return null;
   }
@@ -77,8 +90,7 @@ export function trySolveCalculation(query) {
     return null;
   }
   try {
-    const sanitized = clean.replace(/\^/g, "**");
-    const fn = new Function(`"use strict"; return (${sanitized});`);
+    const fn = new Function(`"use strict"; return (${clean});`);
     const val = fn();
     if (typeof val === "number" && !isNaN(val) && isFinite(val)) {
       return {
@@ -120,9 +132,10 @@ export async function searchWeb(query) {
     }
   } catch {}
 
-  // 2. Wikipedia Summary Fallback
+  // 2. Wikipedia Summary Fallback (Try Persian first, then English)
   try {
-    const wikiRes = await fetch(`https://fa.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`, {
+    const wikiLang = /[\u0600-\u06FF]/.test(query) ? "fa" : "en";
+    const wikiRes = await fetch(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`, {
       headers: { "User-Agent": "SylvieAI/2.0" },
       signal: controller.signal
     });
@@ -143,10 +156,10 @@ export async function searchWeb(query) {
  * Generative AI Image Synthesis URL Constructor
  */
 export function buildImageGenerationUrl(prompt) {
-  const cleanPrompt = prompt.replace(/^(نقاشی کن|عکس بساز|تصویر بساز|generate image|draw|image of)\s*[:=]?\s*/i, "").trim();
+  const cleanPrompt = prompt.replace(/^(نقاشی کن|عکس بساز|تصویر بساز|طراحی کن|generate image|draw|image of)\s*[:=]?\s*/i, "").trim();
   const encoded = encodeURIComponent(cleanPrompt);
   const seed = Math.floor(Math.random() * 1000000);
-  return `https://image.pollinations.ai/prompt/${encoded}?width=1024&height=1024&seed=${seed}&nologo=true`;
+  return `https://image.pollinations.ai/prompt/${encoded}?width=1024&height=1024&seed=${seed}&nologo=true&enhance=true`;
 }
 
 /**
@@ -154,8 +167,9 @@ export function buildImageGenerationUrl(prompt) {
  */
 export function buildTtsAudioUrl(text, lang = "fa") {
   const cleanText = text.replace(/^(بخوان|تلفظ کن|صدا بساز|speak|say|tts)\s*[:=]?\s*/i, "").trim().slice(0, 300);
+  const detectedLang = /[a-zA-Z]{3,}/.test(cleanText) && !/[\u0600-\u06FF]/.test(cleanText) ? "en" : lang;
   const encoded = encodeURIComponent(cleanText);
-  return `https://translate.google.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encoded}`;
+  return `https://translate.google.com/translate_tts?ie=UTF-8&tl=${detectedLang}&client=tw-ob&q=${encoded}`;
 }
 
 /**
