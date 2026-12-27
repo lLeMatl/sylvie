@@ -1,0 +1,15 @@
+{
+  "name": "sylvie-worker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Sylvie — unified Telegram bot and AI core on a single Cloudflare Worker",
+  "scripts": {
+    "test": "node ../test/test_pipeline.mjs && node ../test/test_sylvie_core.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^3.0.0"
+  }
+}

@@ -1,3 +1,22 @@
 name = "telegram-bot"
 main = "index.js"
 compatibility_date = "2024-01-01"
+
+# Non-secret defaults. Credentials are NEVER committed: set them with
+# `wrangler secret put <NAME>` (or via GitHub Actions secrets, see
+# .github/workflows/deploy.yml):
+#   TELEGRAM_BOT_TOKEN   (required)
+#   GROQ_API_KEY, GEMINI_API_KEY, CROWLLM_API_KEY, KITANI_API_KEY,
+#   INFERCOM_API_KEY     (optional AI providers)
+#   OPENAI_API_KEY (+ optional OPENAI_BASE_URL / OPENAI_MODEL) for any
+#   OpenAI-compatible endpoint (OpenAI, DeepSeek, OpenRouter, ...)
+[vars]
+SYLVIE_GODMODE = "1"
+
+# Optional: persistent long-term memory across isolates/deploys.
+# Create a KV namespace (`wrangler kv namespace create SYLVIE_KV`),
+# paste its id below and uncomment. Without it, memory lives in the
+# isolate's heap and resets on cold starts (still fully functional).
+# [[kv_namespaces]]
+# binding = "SYLVIE_KV"
+# id = "<namespace-id>"

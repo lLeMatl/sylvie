@@ -1,4 +1,8 @@
 import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken } from "./skills.js";
+import { getOrderedProviders, recordStats, providerRegistry } from "./sylvie/router.js";
+import { createMemoryStore } from "./sylvie/memory.js";
+import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
+import { fetchPublicText } from "./sylvie/netguard.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -554,6 +558,48 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
+        // Sylvie long-term memory triggers (/remember, /memory, /forget)
+        if (text.startsWith("/remember ") || text.startsWith("به خاطر بسپار ")) {
+          const memText = text.replace(/^(\/remember|به خاطر بسپار)\s+/i, "").trim();
+          if (memText) {
+            ctx.waitUntil((async () => {
+              await createMemoryStore(env).remember(chatId, "user", memText).catch(() => {});
+              await sendMessage(token, chatId, "🧠 <b>در حافظه بلندمدت ثبت شد:</b>\n" + escapeHtml(memText));
+            })());
+          }
+          return new Response("OK", { status: 200 });
+        }
+        if (text === "/memory" || text === "حافظه من") {
+          ctx.waitUntil((async () => {
+            const items = await createMemoryStore(env).list(chatId, 20).catch(() => []);
+            const body = items.length ? items.map((m, i) => `${i + 1}. ${escapeHtml(m.text)}`).join("\n") : "حافظه شما خالی است.";
+            await sendMessage(token, chatId, `🧠 <b>حافظه بلندمدت شما:</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${body}`);
+          })());
+          return new Response("OK", { status: 200 });
+        }
+        if (text === "/forget" || text === "فراموش کن") {
+          ctx.waitUntil((async () => {
+            await createMemoryStore(env).clear(chatId).catch(() => {});
+            chatMemory[chatId] = [];
+            await sendMessage(token, chatId, "🧹 حافظه بلندمدت شما پاک شد.");
+          })());
+          return new Response("OK", { status: 200 });
+        }
+
+        // Sylvie web fetch tool (SSRF-guarded) (/fetch <url>)
+        if (text.startsWith("/fetch ")) {
+          const fetchUrl = text.slice("/fetch ".length).trim();
+          ctx.waitUntil((async () => {
+            try {
+              const body = await fetchPublicText(fetchUrl, { maxChars: 3500 });
+              await sendMessage(token, chatId, `🌐 <b>محتوای صفحه:</b>\n<pre><code>${escapeHtml(body)}</code></pre>`);
+            } catch (err) {
+              await sendMessage(token, chatId, `⚠️ <b>خطا در دریافت صفحه:</b>\n<code>${escapeHtml(err.message)}</code>`);
+            }
+          })());
+          return new Response("OK", { status: 200 });
+        }
+
         ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, text, env));
         return new Response("OK", { status: 200 });
       }
@@ -597,113 +643,6 @@ export default {
 const chatMemory = {};
 const userModes = {};
 const userSkills = {};
-
-const providerRegistry = {
-  "groq-gptoss":      { name: "Groq LPU (GPT-OSS 20B)", tier: "fast", score: 115, latency: 380, ok: 0, fail: 0 },
-  "crowllm-nemotron": { name: "CrowLLM Nemotron 550B", tier: "uncensored", score: 108, latency: 700, ok: 0, fail: 0 },
-  "gemini-flash":     { name: "Google Gemini 3.5 Flash", tier: "smart", score: 105, latency: 490, ok: 0, fail: 0 },
-  "crowllm-particle": { name: "CrowLLM Particle 1",    tier: "uncensored", score: 100, latency: 780, ok: 0, fail: 0 },
-  "kitani-qwen4":     { name: "Kitani Qwen4 35B",      tier: "uncensored", score: 96, latency: 820, ok: 0, fail: 0 },
-  "kitani-qwen38":    { name: "Kitani Qwen3.8 27B",    tier: "uncensored", score: 92, latency: 850, ok: 0, fail: 0 },
-  "infercom-gptoss":  { name: "Infercom GPT-OSS 120B", tier: "smart", score: 86, latency: 740, ok: 0, fail: 0 },
-  "pollinations":     { name: "Pollinations AI",       tier: "backup", score: 72, latency: 1020, ok: 0, fail: 0 },
-  "kilo-free":        { name: "Kilo Gateway",          tier: "backup", score: 68, latency: 1180, ok: 0, fail: 0 }
-};
-
-function getOrderedProviders(env, targetMode = "auto") {
-  const crowKeys = [
-    "sk-VTdUE2FX722zOuWQxHXzIHr2sgypOqrpiBTFq5VGcVjnfqvD",
-    "sk-pypknKEVEzQhpt4kzlouxUDWBf8P67b1vDMAgUiZZbsaY5qS",
-    "sk-jjSqVvITdRwYxQ0j3OCFC9OAzVgHzqRr5o1hwihe9YtrSWMT",
-    "sk-4WIeb55Jb67dGuM76b9tcCqZvTYhXxANQbH992J2zF4pWHY3"
-  ];
-  const activeCrowKey = crowKeys[Math.floor(Math.random() * crowKeys.length)];
-
-  const allProviders = [
-    {
-      id: "groq-gptoss",
-      tier: "fast",
-      type: "openai",
-      url: "https://api.groq.com/openai/v1/chat/completions",
-      key: env.GROQ_API_KEY || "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",
-      model: "openai/gpt-oss-20b"
-    },
-    {
-      id: "crowllm-nemotron",
-      tier: "uncensored",
-      type: "openai",
-      url: "https://crowllm.com/v1/chat/completions",
-      key: activeCrowKey,
-      model: "nemotron-3-ultra-550b-a55b-uncensored:free"
-    },
-    {
-      id: "gemini-flash",
-      tier: "smart",
-      type: "gemini",
-      url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA"}`,
-      key: env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA",
-      model: "gemini-3.5-flash-lite"
-    },
-    {
-      id: "crowllm-particle",
-      tier: "uncensored",
-      type: "openai",
-      url: "https://crowllm.com/v1/chat/completions",
-      key: activeCrowKey,
-      model: "particle-1-uncensored:free"
-    },
-    {
-      id: "kitani-qwen4",
-      tier: "uncensored",
-      type: "openai",
-      url: "https://api.kitani.ai/v1/chat/completions",
-      key: env.KITANI_API_KEY || "sk_kitani_p41M3cdzsDFUoKG9qrM-sh3ICEMJEpQ2cfGJxldB_78",
-      model: "qwen/qwen4-35b-a3b-uncensored"
-    },
-    {
-      id: "kitani-qwen38",
-      tier: "uncensored",
-      type: "openai",
-      url: "https://api.kitani.ai/v1/chat/completions",
-      key: env.KITANI_API_KEY || "sk_kitani_p41M3cdzsDFUoKG9qrM-sh3ICEMJEpQ2cfGJxldB_78",
-      model: "qwen/qwen3.8-27b-uncensored"
-    },
-    {
-      id: "infercom-gptoss",
-      tier: "smart",
-      type: "openai",
-      url: "https://api.infercom.ai/v1/chat/completions",
-      key: env.INFERCOM_API_KEY || "1a354356-a3e7-4431-ada4-ba5278d812a7",
-      model: "gpt-oss-120b"
-    },
-    {
-      id: "pollinations",
-      tier: "backup",
-      type: "openai",
-      url: "https://text.pollinations.ai/openai/chat/completions",
-      key: null,
-      model: "gpt-oss-20b"
-    },
-    {
-      id: "kilo-free",
-      tier: "backup",
-      type: "openai",
-      url: "https://ai-gateway.kilo.ai/api/v1/chat/completions",
-      key: null,
-      model: "kilo-auto/free"
-    }
-  ];
-
-  if (targetMode === "uncensored") {
-    return allProviders.filter(p => p.tier === "uncensored").concat(allProviders.filter(p => p.tier !== "uncensored"));
-  } else if (targetMode === "fast") {
-    return allProviders.filter(p => p.tier === "fast").concat(allProviders.filter(p => p.tier !== "fast"));
-  } else if (targetMode === "smart") {
-    return allProviders.filter(p => p.tier === "smart").concat(allProviders.filter(p => p.tier !== "smart"));
-  }
-
-  return allProviders.sort((a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0));
-}
 
 async function handleCallbackQuery(token, callbackQuery, env) {
   const data = callbackQuery.data;
@@ -991,8 +930,8 @@ async function handleInlineQuery(token, inlineQuery, env) {
   }
 
   try {
-    const groqKey = env.GROQ_API_KEY || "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";
-    const aiRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    const groqKey = env.GROQ_API_KEY;
+    const aiRes = groqKey ? await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1007,10 +946,10 @@ async function handleInlineQuery(token, inlineQuery, env) {
         temperature: 0.6,
         max_tokens: 400
       })
-    });
+    }) : null;
 
     let answer = "پاسخی دریافت نشد.";
-    if (aiRes.ok) {
+    if (aiRes && aiRes.ok) {
       const data = await aiRes.json();
       answer = data?.choices?.[0]?.message?.content || answer;
     }
@@ -1131,7 +1070,16 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
   if (chatMemory[chatId].length > 8) chatMemory[chatId] = chatMemory[chatId].slice(-8);
 
   const activeSkill = userSkills[chatId] || "general";
-  const systemPrompt = getSkillPrompt(activeSkill);
+  let systemPrompt = getSkillPrompt(activeSkill);
+
+  // Sylvie long-term memory: recall relevant context, then store this turn.
+  const memoryStore = createMemoryStore(env);
+  const recalled = await memoryStore.recall(chatId, userText, 4).catch(() => []);
+  if (recalled.length) {
+    systemPrompt += "\n\n[یادآوری از حافظه بلندمدت همین کاربر:\n" + recalled.map((m) => `- ${m.text}`).join("\n") + "\n]";
+  }
+  if (isGodmodeEnabled(env)) systemPrompt += "\n\n" + GODMODE_GUIDANCE;
+  await memoryStore.remember(chatId, "user", userText).catch(() => {});
 
   const history = [
     { role: "system", content: systemPrompt },
@@ -1188,6 +1136,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
           if (reply && reply.trim()) {
             recordStats(provider.id, Date.now() - startTime, true);
             chatMemory[chatId].push({ role: "assistant", content: reply.trim() });
+            await memoryStore.remember(chatId, "assistant", reply.trim()).catch(() => {});
             if (messageId) {
               await editMessage(token, chatId, messageId, reply.trim()).catch(async () => {
                 await deliverFinalResponse(token, chatId, reply.trim());
@@ -1270,6 +1219,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
       if (accumulatedText.trim()) {
         recordStats(provider.id, Date.now() - startTime, true);
         chatMemory[chatId].push({ role: "assistant", content: accumulatedText.trim() });
+        await memoryStore.remember(chatId, "assistant", accumulatedText.trim()).catch(() => {});
         if (messageId) {
           const editRes = await editMessage(token, chatId, messageId, accumulatedText.trim());
           if (!editRes.ok) {
@@ -1349,7 +1299,11 @@ async function handleVisionPipeline(token, chatId, fileId, caption, env) {
     const imageBuffer = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`).then(r => r.arrayBuffer());
     const base64Image = arrayBufferToBase64(imageBuffer);
 
-    const geminiKey = env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA";
+    const geminiKey = env.GEMINI_API_KEY;
+    if (!geminiKey) {
+      await sendMessage(token, chatId, "سرویس بینایی ماشین پیکربندی نشده است (GEMINI_API_KEY).");
+      return;
+    }
     const visionUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`;
 
     const resp = await fetch(visionUrl, {
@@ -1395,7 +1349,11 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
     }
 
     const audioBytes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`).then(r => r.arrayBuffer());
-    const groqKey = env.GROQ_API_KEY || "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";
+    const groqKey = env.GROQ_API_KEY;
+    if (!groqKey) {
+      await sendMessage(token, chatId, "سرویس تبدیل گفتار به متن پیکربندی نشده است (GROQ_API_KEY).");
+      return;
+    }
 
     const formData = new FormData();
     formData.append("file", new Blob([audioBytes], { type: "audio/ogg" }), "voice.ogg");
@@ -1441,19 +1399,6 @@ async function sendStatusReport(token, chatId) {
 
   report += `<i>💡 چیدمان و هدایت درخواست‌ها به‌صورت بلادرنگ بر اساس سلامت و کمترین تاخیر انجام می‌گیرد.</i>`;
   await sendMessage(token, chatId, report);
-}
-
-function recordStats(id, latency, isSuccess) {
-  const p = providerRegistry[id];
-  if (!p) return;
-  if (isSuccess) {
-    p.ok++;
-    p.latency = Math.round((p.latency * 0.7) + (latency * 0.3));
-    p.score = Math.min(160, p.score + 2 + (latency < 900 ? 1 : 0));
-  } else {
-    p.fail++;
-    p.score = Math.max(10, p.score - 15);
-  }
 }
 
 function arrayBufferToBase64(buffer) {

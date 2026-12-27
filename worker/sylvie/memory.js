@@ -1,0 +1,96 @@
+// Sylvie long-term memory for Cloudflare Workers.
+//
+// Port of the search semantics of Sylvie's Python MemoryManager
+// (sylvie/memory/manager.py): entries carry term vectors and recall
+// ranks by cosine similarity over normalized Persian-aware terms
+// (see fastpath.js). Storage is pluggable:
+//   - env.SYLVIE_KV (Cloudflare KV) when bound — persistent across
+//     isolates and deploys (eventually consistent, like KV itself);
+//   - an in-isolate Map otherwise — zero-config, lost on cold starts.
+// Each scope (Telegram chat id) keeps the most recent MAX_PER_SCOPE
+// entries.
+
+import { terms, termCounts, cosineCounts } from "./fastpath.js";
+
+const MAX_PER_SCOPE = 200;
+const MAX_TEXT_CHARS = 2000;
+
+// Shared in-isolate fallback storage (Workers isolates are ephemeral;
+// the Map lives as long as the isolate does).
+const local = new Map();
+
+export function createMemoryStore(env = {}) {
+  const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
+  const keyOf = (scope) => `sylvie:mem:${scope}`;
+
+  async function load(scope) {
+    if (kv) {
+      try {
+        const raw = await kv.get(keyOf(scope));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {
+        // fall through to the in-isolate copy
+      }
+    }
+    return local.get(scope) || [];
+  }
+
+  async function save(scope, entries) {
+    local.set(scope, entries);
+    if (kv) {
+      try {
+        await kv.put(keyOf(scope), JSON.stringify(entries));
+      } catch {
+        // KV write failures must never break the conversation flow.
+      }
+    }
+  }
+
+  return {
+    async remember(scope, role, text) {
+      const clean = String(text ?? "").trim().slice(0, MAX_TEXT_CHARS);
+      if (!clean) return null;
+      const entry = {
+        text: clean,
+        role: role || "user",
+        ts: Date.now(),
+        counts: termCounts(terms(clean)),
+      };
+      const entries = await load(scope);
+      entries.push(entry);
+      await save(scope, entries.slice(-MAX_PER_SCOPE));
+      return entry;
+    },
+
+    async recall(scope, query, limit = 4) {
+      const qCounts = termCounts(terms(query));
+      if (!Object.keys(qCounts).length) return [];
+      const entries = await load(scope);
+      if (!entries.length) return [];
+      return entries
+        .map((e) => ({ ...e, score: cosineCounts(qCounts, e.counts || {}) }))
+        .filter((e) => e.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+    },
+
+    async list(scope, limit = 20) {
+      const entries = await load(scope);
+      return entries.slice(-limit);
+    },
+
+    async clear(scope) {
+      local.delete(scope);
+      if (kv) {
+        try {
+          await kv.delete(keyOf(scope));
+        } catch {
+          // ignore — local state is already cleared
+        }
+      }
+    },
+  };
+}
