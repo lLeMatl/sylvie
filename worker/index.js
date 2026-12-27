@@ -1,4 +1,4 @@
-import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, buildCapabilitiesPrompt, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, detectSearchIntent, buildCapabilitiesPrompt, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
@@ -137,6 +137,12 @@ export default {
           const currentMode = modeNames[userModes[chatId] || "auto"];
           const currentSkill = skillNames[activeSkill] || "دستیار عمومی";
 
+          const welcomeExamples = ["buildTtsAudioUrl", "buildImageGenerationUrl", "buildSummarizerPrompt", "trySolveCalculation", "searchWeb"]
+            .map((fn) => TOOL_CATALOG.find((t) => t.fn === fn))
+            .filter(Boolean)
+            .map((t) => `▫️ ${t.emoji || "🔹"} <b>${t.title}:</b> <code>${t.command || t.triggers[0]}${t.usage ? ` ${t.usage}` : ""}</code>`)
+            .join("\n");
+
           const welcome = `✨ <b>سلام! من Sylvie هستم؛ دستیار هوش مصنوعی شما.</b>\n` +
             `━━━━━━━━━━━━━━━━━━━━━━\n` +
             `💡 <i>هر سوالی دارید بنویسید، یا عکس، ویس و کدهایتان را ارسال کنید.</i>\n\n` +
@@ -144,11 +150,7 @@ export default {
             `▫️ مهارت فعال: <b>${currentSkill}</b>\n` +
             `▫️ حالت پردازش: <b>${currentMode}</b>\n\n` +
             `🔹 <b>نمونه کارهایی که برایتان انجام می‌دهم:</b>\n` +
-            `▫️ 🗣 <b>تبدیل متن به صوت:</b> <code>/tts متن دلخواه</code>\n` +
-            `▫️ 🎨 <b>خلق تصویر:</b> <code>/draw توصیف تصویر</code>\n` +
-            `▫️ 📝 <b>خلاصه‌سازی متن:</b> <code>/summarize متن</code>\n` +
-            `▫️ 🧮 <b>محاسبه ریاضی:</b> <code>محاسبه کن: ۱۲ × ۸</code>\n` +
-            `▫️ 🌐 <b>جستجوی زنده وب:</b> <code>/search موضوع</code>\n\n` +
+            `${welcomeExamples}\n\n` +
             `<i>👇 از دکمه‌های زیر برای انتخاب تخصص یا باز کردن جعبه‌ابزار استفاده کنید:</i>`;
 
           const currentSkillKey = userSkills[chatId] || "general";
@@ -204,18 +206,10 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
-        // Web Search Trigger: explicit topic ("سرچ کن قیمت دلار"), bare
-        // command ("سرچ کن" alone -> default headlines), and short
-        // news-intent phrases ("چخبر", "آخرین اخبار") all route to live
-        // search so answers come from real web results, not caveats.
-        // Matching runs on a normalized copy (ZWNJ removed, Arabic
-        // ي/ك folded to Persian ی/ک) so typing variants still trigger.
-        const intentText = text.replace(/[\u200c\u200d]/g, "").replace(/\u064a/g, "\u06cc").replace(/\u0643/g, "\u06a9").replace(/[؟?!.,:؛،\s]+$/g, "");
-        const searchMatch = intentText.match(/^\/?(?:search|سرچ کن|جستجو کن|سرچ|جستجو)(?:\s+(.*))?$/i);
-        const isNewsIntent = /^(چخبر|چه خبر|آخرین خبرها|آخرین اخبار|اخبار امروز|خبرهای امروز|خبر تازه|تازهترین خبرها|خبرها چیه|latest news|top news today)$/i.test(intentText);
-        if (searchMatch || isNewsIntent) {
-          const rawQuery = (searchMatch?.[1] || "").trim();
-          const searchQuery = rawQuery || (/[\u0600-\u06FF]/.test(intentText) ? "آخرین اخبار ایران و جهان" : "top news today");
+        // Web Search Trigger (shared detector: explicit topic, bare
+        // command -> default headlines, short news phrases).
+        const searchQuery = detectSearchIntent(text);
+        if (searchQuery !== null) {
           ctx.waitUntil(handleWebSearchPipeline(token, chatId, searchQuery, env));
           return new Response("OK", { status: 200 });
         }
@@ -874,10 +868,16 @@ async function handleInlineQuery(token, inlineQuery, env) {
     return;
   }
 
+  const inlineSearchQuery = detectSearchIntent(query);
+  const inlineFindings = inlineSearchQuery ? (await searchWeb(inlineSearchQuery).catch(() => null)) : null;
+  const inlineUserText = inlineFindings
+    ? `یافته‌های زنده وب:\n"""\n${inlineFindings}\n"""\n\nبا تکیه بر اطلاعات زنده فوق به این موضوع پاسخ بده:\n${inlineSearchQuery}`
+    : query;
+
   const answerViaProviders = async () => {
     const messages = [
       { role: "system", content: "پاسخ را بسیار دقیق، خوانا، جذاب و فشرده، دقیقاً به زبان کاربر بنویس. هرگز ادعا نکن به اینترنت/جستجو دسترسی نداری؛ این بات جستجوی زندهٔ وب دارد." },
-      { role: "user", content: query }
+      { role: "user", content: inlineUserText }
     ];
     const providers = getOrderedProviders(env, "auto").slice(0, 3);
     for (const provider of providers) {
@@ -891,7 +891,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: messages[0].content }] },
-              contents: [{ role: "user", parts: [{ text: query }] }],
+              contents: [{ role: "user", parts: [{ text: inlineUserText }] }],
               generationConfig: { temperature: 0.6, maxOutputTokens: 400 }
             }),
             signal: controller.signal

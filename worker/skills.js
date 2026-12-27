@@ -90,44 +90,44 @@ export function getSkillPrompt(skillId) {
 
 export const TOOL_CATALOG = [
   // Media & communication
-  { fn: "searchWeb", command: "/search", triggers: ["سرچ کن", "جستجو کن", "چخبر", "آخرین اخبار"], group: "media", title: "جستجوی زندهٔ وب", usage: "<موضوع>", blurb: "live web search with sources (DuckDuckGo + Wikipedia); also triggered by news phrases like \u00abچخبر\u00bb" },
-  { fn: "buildImageGenerationUrl", command: "/draw", triggers: ["نقاشی کن", "عکس بساز"], group: "media", title: "تولید تصویر هوش مصنوعی", usage: "<توصیف تصویر>", blurb: "AI image generation from a text prompt" },
-  { fn: "buildTtsAudioUrl", command: "/tts", triggers: ["بخوان", "تلفظ کن"], group: "media", title: "تبدیل متن به گفتار صوتی", usage: "<متن>", blurb: "text-to-speech voice replies" },
-  { fn: "exportChatHistoryAsMarkdown", command: "/export", triggers: ["خروجی چت"], group: "media", title: "خروجی تاریخچهٔ چت", usage: "", blurb: "export this conversation + long-term memory as a Markdown file" },
+  { fn: "searchWeb", command: "/search", triggers: ["سرچ کن", "جستجو کن", "چخبر", "آخرین اخبار"], group: "media", title: "جستجوی زندهٔ وب", emoji: "🌐", usage: "<موضوع>", blurb: "live web search with sources (DuckDuckGo + Wikipedia); also triggered by news phrases like \u00abچخبر\u00bb" },
+  { fn: "buildImageGenerationUrl", command: "/draw", triggers: ["نقاشی کن", "عکس بساز"], group: "media", title: "تولید تصویر هوش مصنوعی", emoji: "🎨", usage: "<توصیف تصویر>", blurb: "AI image generation from a text prompt" },
+  { fn: "buildTtsAudioUrl", command: "/tts", triggers: ["بخوان", "تلفظ کن"], group: "media", title: "تبدیل متن به گفتار صوتی", emoji: "🗣", usage: "<متن>", blurb: "text-to-speech voice replies" },
+  { fn: "exportChatHistoryAsMarkdown", command: "/export", triggers: ["خروجی چت"], group: "media", title: "خروجی تاریخچهٔ چت", emoji: "📦", usage: "", blurb: "export this conversation + long-term memory as a Markdown file" },
   // Developer & engineering tools
-  { fn: "trySolveCalculation", command: null, triggers: ["محاسبه کن"], group: "tools", title: "محاسبهٔ قطعی و فوری ریاضی", usage: "<عبارت ریاضی>", blurb: "exact arithmetic incl. Persian digits, triggered by \u00abمحاسبه کن\u00bb" },
-  { fn: "buildSummarizerPrompt", command: "/summarize", triggers: ["خلاصه کن"], group: "tools", title: "خلاصه‌سازی متن و مقالات", usage: "<متن یا مقاله>", blurb: "summarize long texts and articles" },
-  { fn: "buildCodeReviewPrompt", command: "/review", triggers: ["بررسی کد", "ممیزی کد"], group: "tools", title: "ممیزی امنیتی و بررسی کد", usage: "<کد>", blurb: "security-focused code review" },
-  { fn: "optimizeUserPrompt", command: "/prompt", triggers: ["بهبود پرامپت"], group: "tools", title: "بهینه‌سازی پرامپت", usage: "<پرامپت خام>", blurb: "rewrite/optimize user prompts" },
-  { fn: "explainRegexPattern", command: "/regex", triggers: ["ریجکس"], group: "tools", title: "کالبدشکافی عبارت منظم", usage: "<عبارت منظم>", blurb: "explain regular expressions" },
-  { fn: "generateCommitMessagePrompt", command: "/commit", triggers: ["کامیت بساز"], group: "tools", title: "پیشنهاد پیام کامیت گیت", usage: "<diff یا خلاصهٔ تغییرات>", blurb: "git commit message from a diff" },
-  { fn: "buildSqlOptimizerPrompt", command: "/sql", triggers: ["بهبود کوئری"], group: "tools", title: "تحلیل و بهینه‌سازی کوئری SQL", usage: "<کوئری SQL>", blurb: "SQL query analysis and optimization" },
-  { fn: "explainCronExpression", command: "/cron", triggers: ["کران", "زمان‌بندی"], group: "tools", title: "توضیح زمان‌بندی Cron", usage: "<عبارت cron>", blurb: "explain cron schedules in plain words" },
-  { fn: "processEncodingDecoding", command: "/base64", triggers: ["انکود", "دیکود"], group: "tools", title: "انکود و دیکود Base64", usage: "<متن>", blurb: "Base64 codec, Unicode-safe" },
-  { fn: "formatOrMinifyCode", command: "/minify", triggers: ["فشرده کن"], group: "tools", title: "فشرده‌سازی و پاکسازی کد", usage: "<کد>", blurb: "code formatter/minifier" },
-  { fn: "generateMarkdownTable", command: "/table", triggers: ["جدول بساز"], group: "tools", title: "ساخت جدول مارک‌داون از داده", usage: "<دادهٔ جدولی>", blurb: "build Markdown tables from data" },
-  { fn: "convertColorCode", command: "/color", triggers: ["کد رنگ"], group: "tools", title: "تبدیل کد رنگ و کنتراست", usage: "<#RRGGBB>", blurb: "hex/rgb/hsl conversion + contrast check" },
-  { fn: "decodeJwtToken", command: "/jwt", triggers: ["توکن"], group: "tools", title: "کالبدشکافی توکن JWT", usage: "<token>", blurb: "JWT dissection (signature NOT verified)" },
-  { fn: "analyzeIpAddress", command: "/ip", triggers: ["تحلیل آی پی"], group: "tools", title: "تحلیل شبکه، ساب‌نت و CIDR", usage: "<IP یا CIDR>", blurb: "IP/subnet/CIDR calculator" },
+  { fn: "trySolveCalculation", command: null, triggers: ["محاسبه کن"], group: "tools", title: "محاسبهٔ قطعی و فوری ریاضی", emoji: "🧮", usage: "<عبارت ریاضی>", blurb: "exact arithmetic incl. Persian digits, triggered by \u00abمحاسبه کن\u00bb" },
+  { fn: "buildSummarizerPrompt", command: "/summarize", triggers: ["خلاصه کن"], group: "tools", title: "خلاصه‌سازی متن و مقالات", emoji: "📝", usage: "<متن یا مقاله>", blurb: "summarize long texts and articles" },
+  { fn: "buildCodeReviewPrompt", command: "/review", triggers: ["بررسی کد", "ممیزی کد"], group: "tools", title: "ممیزی امنیتی و بررسی کد", emoji: "🔍", usage: "<کد>", blurb: "security-focused code review" },
+  { fn: "optimizeUserPrompt", command: "/prompt", triggers: ["بهبود پرامپت"], group: "tools", title: "بهینه‌سازی پرامپت", emoji: "✨", usage: "<پرامپت خام>", blurb: "rewrite/optimize user prompts" },
+  { fn: "explainRegexPattern", command: "/regex", triggers: ["ریجکس"], group: "tools", title: "کالبدشکافی عبارت منظم", emoji: "🧩", usage: "<عبارت منظم>", blurb: "explain regular expressions" },
+  { fn: "generateCommitMessagePrompt", command: "/commit", triggers: ["کامیت بساز"], group: "tools", title: "پیشنهاد پیام کامیت گیت", emoji: "📌", usage: "<diff یا خلاصهٔ تغییرات>", blurb: "git commit message from a diff" },
+  { fn: "buildSqlOptimizerPrompt", command: "/sql", triggers: ["بهبود کوئری"], group: "tools", title: "تحلیل و بهینه‌سازی کوئری SQL", emoji: "🗄️", usage: "<کوئری SQL>", blurb: "SQL query analysis and optimization" },
+  { fn: "explainCronExpression", command: "/cron", triggers: ["کران", "زمان‌بندی"], group: "tools", title: "توضیح زمان‌بندی Cron", emoji: "🕒", usage: "<عبارت cron>", blurb: "explain cron schedules in plain words" },
+  { fn: "processEncodingDecoding", command: "/base64", triggers: ["انکود", "دیکود"], group: "tools", title: "انکود و دیکود Base64", emoji: "🔐", usage: "<متن>", blurb: "Base64 codec, Unicode-safe" },
+  { fn: "formatOrMinifyCode", command: "/minify", triggers: ["فشرده کن"], group: "tools", title: "فشرده‌سازی و پاکسازی کد", emoji: "🗜️", usage: "<کد>", blurb: "code formatter/minifier" },
+  { fn: "generateMarkdownTable", command: "/table", triggers: ["جدول بساز"], group: "tools", title: "ساخت جدول مارک‌داون از داده", emoji: "📊", usage: "<دادهٔ جدولی>", blurb: "build Markdown tables from data" },
+  { fn: "convertColorCode", command: "/color", triggers: ["کد رنگ"], group: "tools", title: "تبدیل کد رنگ و کنتراست", emoji: "🌈", usage: "<#RRGGBB>", blurb: "hex/rgb/hsl conversion + contrast check" },
+  { fn: "decodeJwtToken", command: "/jwt", triggers: ["توکن"], group: "tools", title: "کالبدشکافی توکن JWT", emoji: "🔎", usage: "<token>", blurb: "JWT dissection (signature NOT verified)" },
+  { fn: "analyzeIpAddress", command: "/ip", triggers: ["تحلیل آی پی"], group: "tools", title: "تحلیل شبکه، ساب‌نت و CIDR", emoji: "🛜", usage: "<IP یا CIDR>", blurb: "IP/subnet/CIDR calculator" },
   // Data utilities
-  { fn: "processJsonFormatting", command: "/json", triggers: ["فرمت کن"], group: "tools", title: "فرمت و اعتبارسنجی JSON", usage: "<JSON>", blurb: "JSON format/validate/minify" },
-  { fn: "analyzeSentimentAndTone", command: "/sentiment", triggers: ["تحلیل لحن"], group: "tools", title: "تحلیل لحن و بار عاطفی متن", usage: "<متن>", blurb: "sentiment and tone analysis" },
-  { fn: "processTimestampConversion", command: "/time", triggers: ["تایم‌استمپ"], group: "tools", title: "تبدیل تایم‌استمپ یونیکس", usage: "[تایم‌استمپ]", blurb: "Unix timestamp <-> ISO + Persian solar calendar" },
-  { fn: "generateSecureUuid", command: "/uuid", triggers: ["شناسه بساز"], group: "tools", title: "ساخت UUIDv4 امن", usage: "", blurb: "cryptographically-secure UUIDv4 generation" },
-  { fn: "calculateStringHash", command: "/hash", triggers: ["هش"], group: "tools", title: "محاسبهٔ هش SHA-256", usage: "<متن>", blurb: "SHA-256 hashing" },
-  { fn: "generateStrongPassword", command: "/password", triggers: ["رمز بساز"], group: "tools", title: "تولید گذرواژهٔ امن", usage: "[طول]", blurb: "CSPRNG strong passwords (rejection sampling)" },
-  { fn: "parseAndAnalyzeUrl", command: "/url", triggers: ["تحلیل لینک"], group: "tools", title: "آنالیز لینک و پارامترهای URL", usage: "<لینک>", blurb: "URL and query-string analyzer" },
-  { fn: "analyzeTextStatistics", command: "/stats", triggers: ["آمار متن"], group: "tools", title: "آمار کلمات و زمان مطالعه", usage: "<متن>", blurb: "word/char counts + reading-time estimate" },
-  { fn: "convertUnits", command: "/convert", triggers: ["تبدیل واحد"], group: "tools", title: "مبدل واحدهای فیزیکی و داده", usage: "<عدد واحد مبدا to واحد مقصد>", blurb: "length/mass/data/temperature converter" },
-  { fn: "compareTextDiff", command: "/diff", triggers: ["مقایسه متن"], group: "tools", title: "مقایسهٔ سطر‌به‌سطر دو متن", usage: "<متن الف --- متن ب>", blurb: "line-based text diff" },
-  { fn: "generateQrCodeUrl", command: "/qr", triggers: ["بارکد", "کیو آر"], group: "tools", title: "ساخت QR Code", usage: "<متن یا لینک>", blurb: "QR code image URLs" },
+  { fn: "processJsonFormatting", command: "/json", triggers: ["فرمت کن"], group: "tools", title: "فرمت و اعتبارسنجی JSON", emoji: "🧾", usage: "<JSON>", blurb: "JSON format/validate/minify" },
+  { fn: "analyzeSentimentAndTone", command: "/sentiment", triggers: ["تحلیل لحن"], group: "tools", title: "تحلیل لحن و بار عاطفی متن", emoji: "🎭", usage: "<متن>", blurb: "sentiment and tone analysis" },
+  { fn: "processTimestampConversion", command: "/time", triggers: ["تایم‌استمپ"], group: "tools", title: "تبدیل تایم‌استمپ یونیکس", emoji: "🕐", usage: "[تایم‌استمپ]", blurb: "Unix timestamp <-> ISO + Persian solar calendar" },
+  { fn: "generateSecureUuid", command: "/uuid", triggers: ["شناسه بساز"], group: "tools", title: "ساخت UUIDv4 امن", emoji: "🆔", usage: "", blurb: "cryptographically-secure UUIDv4 generation" },
+  { fn: "calculateStringHash", command: "/hash", triggers: ["هش"], group: "tools", title: "محاسبهٔ هش SHA-256", emoji: "#️⃣", usage: "<متن>", blurb: "SHA-256 hashing" },
+  { fn: "generateStrongPassword", command: "/password", triggers: ["رمز بساز"], group: "tools", title: "تولید گذرواژهٔ امن", emoji: "🔑", usage: "[طول]", blurb: "CSPRNG strong passwords (rejection sampling)" },
+  { fn: "parseAndAnalyzeUrl", command: "/url", triggers: ["تحلیل لینک"], group: "tools", title: "آنالیز لینک و پارامترهای URL", emoji: "🔗", usage: "<لینک>", blurb: "URL and query-string analyzer" },
+  { fn: "analyzeTextStatistics", command: "/stats", triggers: ["آمار متن"], group: "tools", title: "آمار کلمات و زمان مطالعه", emoji: "📈", usage: "<متن>", blurb: "word/char counts + reading-time estimate" },
+  { fn: "convertUnits", command: "/convert", triggers: ["تبدیل واحد"], group: "tools", title: "مبدل واحدهای فیزیکی و داده", emoji: "📐", usage: "<عدد واحد مبدا to واحد مقصد>", blurb: "length/mass/data/temperature converter" },
+  { fn: "compareTextDiff", command: "/diff", triggers: ["مقایسه متن"], group: "tools", title: "مقایسهٔ سطر‌به‌سطر دو متن", emoji: "🆚", usage: "<متن الف --- متن ب>", blurb: "line-based text diff" },
+  { fn: "generateQrCodeUrl", command: "/qr", triggers: ["بارکد", "کیو آر"], group: "tools", title: "ساخت QR Code", emoji: "📱", usage: "<متن یا لینک>", blurb: "QR code image URLs" },
   // Bot-level features (implemented in index.js, catalogued here for awareness)
-  { fn: null, command: "/remember", triggers: ["به خاطر بسپار"], group: "tools", title: "حافظهٔ بلندمدت (/memory، /forget)", usage: "<حقیقت>", blurb: "long-term memory: /remember stores a fact, /memory lists, /forget clears" },
-  { fn: null, command: "/fetch", triggers: ["/fetch"], group: "tools", title: "خواندن صفحهٔ عمومی وب", usage: "<url>", blurb: "fetch a public web page behind an SSRF guard" },
-  { fn: null, command: "/quote", triggers: ["سخن روز"], group: "tools", title: "سخن و اندیشهٔ روز", usage: "", blurb: "daily quote" },
-  { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
-  { fn: null, command: "/skills", triggers: ["مهارت‌ها"], group: "tools", title: "فهرست مهارت‌ها و ابزارها", usage: "", blurb: "deterministic catalog listing of all skills and tools" },
-  { fn: null, command: "/help", triggers: ["راهنما"], group: "tools", title: "راهنمای دستورات", usage: "", blurb: "this catalog rendered as the bot guide" },
+  { fn: null, command: "/remember", triggers: ["به خاطر بسپار"], group: "tools", title: "حافظهٔ بلندمدت (/memory، /forget)", emoji: "🧠", usage: "<حقیقت>", blurb: "long-term memory: /remember stores a fact, /memory lists, /forget clears" },
+  { fn: null, command: "/fetch", triggers: ["/fetch"], group: "tools", title: "خواندن صفحهٔ عمومی وب", emoji: "🌍", usage: "<url>", blurb: "fetch a public web page behind an SSRF guard" },
+  { fn: null, command: "/quote", triggers: ["سخن روز"], group: "tools", title: "سخن و اندیشهٔ روز", emoji: "💬", usage: "", blurb: "daily quote" },
+  { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", emoji: "🟢", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
+  { fn: null, command: "/skills", triggers: ["مهارت‌ها"], group: "tools", title: "فهرست مهارت‌ها و ابزارها", emoji: "🎯", usage: "", blurb: "deterministic catalog listing of all skills and tools" },
+  { fn: null, command: "/help", triggers: ["راهنما"], group: "tools", title: "راهنمای دستورات", emoji: "📖", usage: "", blurb: "this catalog rendered as the bot guide" },
 ];
 
 let capabilitiesCache = null;
@@ -249,6 +249,23 @@ export function buildSkillsText() {
     `<i>💡 با دکمه‌های منوی اصلی (/start) مهارت فعال را عوض کنید.</i>`;
   return skillsTextCache;
 }
+let botCommandsCache = null;
+
+// Telegram-native command menu payload (setMyCommands) generated from
+// the catalog: every entry with a /command becomes a BotCommand.
+// Telegram requires command names of 1-32 chars from [a-z0-9_] and
+// descriptions of 1-256 chars; at most 100 commands per list.
+export function buildBotCommands() {
+  if (botCommandsCache) return botCommandsCache;
+  botCommandsCache = TOOL_CATALOG
+    .filter((t) => t.command)
+    .map((t) => ({
+      command: t.command.replace(/^\//, ""),
+      description: t.title.slice(0, 256),
+    }));
+  return botCommandsCache;
+}
+
 
 
 
@@ -409,6 +426,26 @@ function parseDuckDuckGoLite(html) {
     if (title) lines.push(`• ${title}${snippet ? ` — ${snippet}` : ""} (${cleanUrl(hrefMatch[1])})`);
   }
   return lines.length ? lines.join("\n") : null;
+}
+
+// Shared web-search intent detection for chat messages and inline
+// queries: explicit commands ("سرچ کن X"), bare commands (default
+// headlines), and short news phrases ("چخبر", "آخرین اخبار").
+// Matching runs on normalized text (ZWNJ stripped, Arabic ي/ك folded
+// to Persian, trailing punctuation removed). Returns the cleaned
+// search query, or null when there is no search intent.
+export function detectSearchIntent(rawText) {
+  const text = String(rawText || "")
+    .replace(/[\u200c\u200d]/g, "")
+    .replace(/\u064a/g, "\u06cc")
+    .replace(/\u0643/g, "\u06a9")
+    .replace(/[؟?!.,:؛،\s]+$/g, "");
+  const match = text.match(/^\/?(?:search|سرچ کن|جستجو کن|سرچ|جستجو)(?:\s+(.*))?$/i);
+  const news = /^(چخبر|چه خبر|آخرین خبرها|آخرین اخبار|اخبار امروز|خبرهای امروز|خبر تازه|تازهترین خبرها|خبرها چیه|latest news|top news today)$/i.test(text);
+  if (!match && !news) return null;
+  const topic = (match?.[1] || "").trim();
+  if (topic) return topic;
+  return /[\u0600-\u06FF]/.test(text) ? "آخرین اخبار ایران و جهان" : "top news today";
 }
 
 export async function searchWeb(query) {
