@@ -37,10 +37,9 @@ upsert_env "SYLVIE_TELEGRAM_TOKEN" "8636643812:AAEkEqVmnMDq6uG7gKBelZhPayb4pupRu
 upsert_env "SYLVIE_TELEGRAM_OWNER_ID" "8987218679"
 upsert_env "SYLVIE_TELEGRAM_USERS" "8987218679:owner"
 
-if systemctl is-active --quiet sylvie 2>/dev/null; then
-  echo "Restarting sylvie service..."
-  systemctl restart sylvie
-  echo "Sylvie service restarted successfully."
-else
-  echo "Sylvie service is not running or systemd not present. Config updated."
-fi
+echo "Starting / restarting sylvie service..."
+systemctl daemon-reload || true
+systemctl enable sylvie || true
+systemctl restart sylvie || systemctl start sylvie || true
+sleep 2
+systemctl status sylvie --no-pager || true

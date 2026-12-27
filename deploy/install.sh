@@ -16,6 +16,7 @@ fi
 id sylvie &>/dev/null || useradd --system --home /var/lib/sylvie --shell /usr/sbin/nologin sylvie
 install -d -o root -g root /opt/sylvie
 cp -r "$SRC/sylvie" "$SRC/tests" /opt/sylvie/
+chmod -R o+rX /opt/sylvie
 install -d -o sylvie -g sylvie -m 700 /var/lib/sylvie
 install -d -o root -g sylvie -m 750 /etc/sylvie
 if [[ ! -f /etc/sylvie/sylvie.env ]]; then
@@ -30,4 +31,5 @@ fi
 install -m 644 "$SRC/deploy/sylvie.service" /etc/systemd/system/sylvie.service
 systemctl daemon-reload
 systemctl enable sylvie
+systemctl restart sylvie || systemctl start sylvie || true
 echo "Next: edit /etc/sylvie/sylvie.env (API keys, Telegram), then: sudo systemctl start sylvie"
