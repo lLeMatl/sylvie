@@ -39,7 +39,7 @@ export default {
             `🔹 <b>موتورهای تحلیلی و ابزارهای فعال:</b>\n` +
             `• سوئیچ هوشمند بین مدل‌های بدون سانسور (Nemotron 550B)، پرسرعت (Groq LPU) و تحلیلی (Gemini 3.5 Flash)\n` +
             `• موتور جستجوی آنلاین وب: بنویسید <code>/search موضوع</code> یا «جستجو کن درباره...»\n` +
-            `• موتور مهارت‌های تخصصی (برنامه‌نویسی، امنیت سایبری، نویسندگی، پژوهش منطقی)\n` +
+            `• موتور مهارت‌های تخصصی (برنامه‌نویسی، امنیت سایبری، نویسندگی، پژوهش منطقی، ترجمه تخصصی)\n` +
             `• ابزار محاسبات دقیق ریاضی بدون خطا (Deterministic Math Engine)\n` +
             `• پردازش چندرسانه‌ای: متن، تصویر (Vision)، وویس (Whisper) و سورس‌کد (Documents)\n\n` +
             `مهارت یا حالت مورد نظرتان را انتخاب کنید یا پیامتان را بفرستید:`;
@@ -55,11 +55,14 @@ export default {
                 { text: "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
               ],
               [
-                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
-                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
+                { text: "🌍 ترجمه و بومی‌سازی", callback_data: "skill_translator" },
+                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" }
               ],
               [
-                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
+                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" },
+                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" }
+              ],
+              [
                 { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
@@ -277,6 +280,9 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "skill_research") {
     userSkills[chatId] = "research";
     await sendMessage(token, chatId, "🔬 <b>مهارت فعال: پژوهش و تفکر اصولی</b>\nتحلیل عمیق منطقی، شکستن مفاهیم به اصول اولیه و استدلال گام‌به‌گام.");
+  } else if (data === "skill_translator") {
+    userSkills[chatId] = "translator";
+    await sendMessage(token, chatId, "🌍 <b>مهارت فعال: مترجم و ویراستار تخصصی</b>\nترجمه طبیعی و اصولی متون با درک معانی و اصطلاحات بومی.");
   }
 }
 
@@ -432,7 +438,6 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
     const startTime = Date.now();
     try {
       if (provider.type === "gemini") {
-        // Convert chat history to Gemini format (user vs model turns)
         const geminiContents = chatMemory[chatId].map(msg => ({
           role: msg.role === "assistant" ? "model" : "user",
           parts: [{ text: msg.content }]
