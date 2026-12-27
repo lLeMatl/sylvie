@@ -1,4 +1,4 @@
-import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken } from "./skills.js";
+import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, buildCapabilitiesPrompt, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, SKILL_PRESETS } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
@@ -26,6 +26,35 @@ function logEvent(level, event, fields = {}) {
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else console.log(line);
+}
+
+// Main-menu keyboard shared by /start and the callback menu. Skill
+// buttons are generated from SKILL_PRESETS (getSkillButtons), so a new
+// switchable skill shows up here without touching this file.
+function buildMainKeyboard(currentSkillKey, currentModeKey) {
+  const skillButtons = getSkillButtons(currentSkillKey);
+  const rows = [[
+    { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
+    { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
+  ]];
+  for (let i = 0; i < skillButtons.length; i += 2) {
+    rows.push(skillButtons.slice(i, i + 2));
+  }
+  const exportButton = { text: "📦 خروجی چت", callback_data: "cmd_export" };
+  const lastRow = rows[rows.length - 1];
+  if (lastRow.length === 1 && rows.length > 1) lastRow.push(exportButton);
+  else rows.push([exportButton]);
+  rows.push(
+    [
+      { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
+      { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
+    ],
+    [
+      { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
+      { text: "🧹 شروع گفتگوی جدید", callback_data: "cmd_clear" }
+    ]
+  );
+  return { inline_keyboard: rows };
 }
 
 export default {
@@ -110,34 +139,7 @@ export default {
           const currentSkillKey = userSkills[chatId] || "general";
           const currentModeKey = userModes[chatId] || "auto";
 
-          const keyboard = {
-            inline_keyboard: [
-              [
-                { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
-                { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
-              ],
-              [
-                { text: (currentSkillKey === "code" ? "🔘 " : "") + "💻 کدنویسی", callback_data: "skill_code" },
-                { text: (currentSkillKey === "security" ? "🔘 " : "") + "🛡 امنیت سایبری", callback_data: "skill_security" }
-              ],
-              [
-                { text: (currentSkillKey === "writer" ? "🔘 " : "") + "✍️ نویسندگی", callback_data: "skill_writer" },
-                { text: (currentSkillKey === "research" ? "🔘 " : "") + "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
-              ],
-              [
-                { text: (currentSkillKey === "translator" ? "🔘 " : "") + "🌍 ترجمه متون", callback_data: "skill_translator" },
-                { text: "📦 خروجی چت", callback_data: "cmd_export" }
-              ],
-              [
-                { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
-                { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
-              ],
-              [
-                { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
-                { text: "🧹 شروع گفتگوی جدید", callback_data: "cmd_clear" }
-              ]
-            ]
-          };
+          const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey);
 
           ctx.waitUntil(sendMessageWithKeyboard(token, chatId, welcome, keyboard));
           return new Response("OK", { status: 200 });
@@ -154,43 +156,15 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
+        // Skills & Tools Catalog Trigger (/skills, "مهارت‌ها")
+        if (text === "/skills" || text === "مهارت‌ها" || text === "چه مهارت‌هایی داری") {
+          ctx.waitUntil(sendMessage(token, chatId, buildSkillsText()));
+          return new Response("OK", { status: 200 });
+        }
+
         // Help / Documentation Trigger
         if (text === "/help" || text === "راهنما") {
-          const helpMsg = `📖 <b>راهنمای جامع دستورات Sylvie AI Pro</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-            `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n` +
-            `▫️ <code>/draw</code> : تولید تصویر هوش مصنوعی\n` +
-            `▫️ <code>/tts</code> : تبدیل متن به گفتار صوتی\n` +
-            `▫️ <code>/export</code> : دانلود تاریخچه چت\n` +
-            `▫️ <code>/search</code> : جستجوی زنده وب\n\n` +
-            `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n` +
-            `▫️ <code>/summarize</code> : خلاصه‌سازی متن و مقالات\n` +
-            `▫️ <code>/json</code> : فرمت‌دهی و اعتبارسنجی JSON\n` +
-            `▫️ <code>/sentiment</code> : تحلیل لحن و بار عاطفی\n` +
-            `▫️ <code>/review</code> : ممیزی امنیتی و بررسی کد\n` +
-            `▫️ <code>/prompt</code> : بهینه‌سازی پرامپت\n` +
-            `▫️ <code>/regex</code> : کالبدشکافی عبارات منظم\n` +
-            `▫️ <code>/commit</code> : پیشنهاد پیام کامیت گیت\n` +
-            `▫️ <code>/sql</code> : تحلیل و بهینه‌سازی کوئری\n` +
-            `▫️ <code>/cron</code> : ترجمه زمان‌بندی Cron Job\n` +
-            `▫️ <code>/base64</code> : انکود و دیکود بیس۶۴\n` +
-            `▫️ <code>/time</code> : تبدیل تایم‌استمپ یونیکس\n` +
-            `▫️ <code>/uuid</code> : ساخت شناسه امن UUIDv4\n` +
-            `▫️ <code>/minify</code> : فشرده‌سازی و پاکسازی کد\n` +
-            `▫️ <code>/table</code> : تبدیل داده به جدول مارک‌داون\n` +
-            `▫️ <code>/hash</code> : محاسبه هش امن SHA-256\n` +
-            `▫️ <code>/password</code> : تولید گذرواژه تصادفی امن\n` +
-            `▫️ <code>/url</code> : آنالیز و کالبدشکافی لینک وب\n` +
-            `▫️ <code>/stats</code> : آمار کلمات و زمان مطالعه\n` +
-            `▫️ <code>/convert</code> : مبدل واحدهای فیزیکی و داده\n` +
-            `▫️ <code>/diff</code> : مقایسه سطر به سطر دو متن\n` +
-            `▫️ <code>/ip</code> : محاسبه شبکه، ساب‌نت و CIDR\n` +
-            `▫️ <code>/jwt</code> : کالبدشکافی و آنالیز توکن JWT\n` +
-            `▫️ <code>/qr</code> : ساخت بارکد تصویری QR Code\n` +
-            `▫️ <code>/color</code> : تبدیل کدهای رنگ و کنتراست\n` +
-            `▫️ <code>/quote</code> : سخن و اندیشه روز بزرگان\n` +
-            `▫️ <code>محاسبه کن</code> : حل قطعی و فوری ریاضیات\n\n` +
-            `<i>💡 همچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
+          const helpMsg = buildHelpText();
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
           return new Response("OK", { status: 200 });
         }
@@ -711,41 +685,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "cmd_export") {
     await handleExportChatPipeline(token, chatId, env);
   } else if (data === "cmd_help") {
-    const helpMsg = `📖 <b>راهنمای جامع دستورات Sylvie AI Pro</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-      `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n` +
-      `▫️ <code>/draw</code> : تولید تصویر هوش مصنوعی\n` +
-      `▫️ <code>/tts</code> : تبدیل متن به گفتار صوتی\n` +
-      `▫️ <code>/export</code> : دانلود تاریخچه چت\n` +
-      `▫️ <code>/search</code> : جستجوی زنده وب\n\n` +
-      `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n` +
-      `▫️ <code>/summarize</code> : خلاصه‌سازی متن و مقالات\n` +
-      `▫️ <code>/json</code> : فرمت‌دهی و اعتبارسنجی JSON\n` +
-      `▫️ <code>/sentiment</code> : تحلیل لحن و بار عاطفی\n` +
-      `▫️ <code>/review</code> : ممیزی امنیتی و بررسی کد\n` +
-      `▫️ <code>/prompt</code> : بهینه‌سازی پرامپت\n` +
-      `▫️ <code>/regex</code> : کالبدشکافی عبارات منظم\n` +
-      `▫️ <code>/commit</code> : پیشنهاد پیام کامیت گیت\n` +
-      `▫️ <code>/sql</code> : تحلیل و بهینه‌سازی کوئری\n` +
-      `▫️ <code>/cron</code> : ترجمه زمان‌بندی Cron Job\n` +
-      `▫️ <code>/base64</code> : انکود و دیکود بیس۶۴\n` +
-      `▫️ <code>/time</code> : تبدیل تایم‌استمپ یونیکس\n` +
-      `▫️ <code>/uuid</code> : ساخت شناسه امن UUIDv4\n` +
-      `▫️ <code>/minify</code> : فشرده‌سازی و پاکسازی کد\n` +
-      `▫️ <code>/table</code> : تبدیل داده به جدول مارک‌داون\n` +
-      `▫️ <code>/hash</code> : محاسبه هش امن SHA-256\n` +
-      `▫️ <code>/password</code> : تولید گذرواژه تصادفی امن\n` +
-      `▫️ <code>/url</code> : آنالیز و کالبدشکافی لینک وب\n` +
-      `▫️ <code>/stats</code> : آمار کلمات و زمان مطالعه\n` +
-      `▫️ <code>/convert</code> : مبدل واحدهای فیزیکی و داده\n` +
-      `▫️ <code>/diff</code> : مقایسه سطر به سطر دو متن\n` +
-      `▫️ <code>/ip</code> : محاسبه شبکه، ساب‌نت و CIDR\n` +
-      `▫️ <code>/jwt</code> : کالبدشکافی و آنالیز توکن JWT\n` +
-      `▫️ <code>/qr</code> : ساخت بارکد تصویری QR Code\n` +
-      `▫️ <code>/color</code> : تبدیل کدهای رنگ و کنتراست\n` +
-      `▫️ <code>/quote</code> : سخن و اندیشه روز بزرگان\n` +
-      `▫️ <code>محاسبه کن</code> : حل قطعی و فوری ریاضیات\n\n` +
-      `<i>💡 همچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
+    const helpMsg = buildHelpText();
     await sendMessage(token, chatId, helpMsg);
   } else if (data === "set_mode_fast") {
     userModes[chatId] = "fast";
@@ -755,25 +695,12 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     userModes[chatId] = "uncensored";
     await sendMessage(token, chatId, "🔓 <b>حالت پردازش: بدون سانسور فعال شد</b>\nپاسخ‌ها با بهره‌گیری از مدل‌های نامحدود Nemotron 550B و Qwen4 تولید خواهند شد.");
     await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
-  } else if (data === "skill_code") {
-    userSkills[chatId] = "code";
-    await sendMessage(token, chatId, "💻 <b>مهارت فعال: مهندسی ارشد نرم‌افزار</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتمرکز بر معماری تمیز، امنیت، پیچیدگی Big-O و کدهای آماده پروداکشن.");
-    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
-  } else if (data === "skill_security") {
-    userSkills[chatId] = "security";
-    await sendMessage(token, chatId, "🛡 <b>مهارت فعال: امنیت سایبری و DevSecOps</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتمرکز بر ممیزی امنیتی، استانداردهای OWASP و کاهش سطح حمله.");
-    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
-  } else if (data === "skill_writer") {
-    userSkills[chatId] = "writer";
-    await sendMessage(token, chatId, "✍️ <b>مهارت فعال: نویسندگی خلاق و سناریونویسی</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتمرکز بر لحن جذاب، نگارش گیرا و ادبیات مخاطب‌پسند.");
-    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
-  } else if (data === "skill_research") {
-    userSkills[chatId] = "research";
-    await sendMessage(token, chatId, "🔬 <b>مهارت فعال: پژوهش و تفکر اصولی</b>\n━━━━━━━━━━━━━━━━━━━━━━\nتحلیل عمیق منطقی، استدلال از اصول اولیه و استخراج فکت‌های موثق.");
-    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
-  } else if (data === "skill_translator") {
-    userSkills[chatId] = "translator";
-    await sendMessage(token, chatId, "🌍 <b>مهارت فعال: مترجم و ویراستار تخصصی</b>\n━━━━━━━━━━━━━━━━━━━━━━\nترجمه طبیعی، روان و تطبیق اصطلاحات بومی با حفظ لحن زبان مبدا.");
+  } else if (data.startsWith("skill_") && SKILL_PRESETS[data.slice(6)]) {
+    const skillId = data.slice(6);
+    const preset = SKILL_PRESETS[skillId];
+    userSkills[chatId] = skillId;
+    const emoji = preset.buttonLabel ? preset.buttonLabel.split(" ")[0] : "🎯";
+    await sendMessage(token, chatId, `${emoji} <b>مهارت فعال: ${preset.name}</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${preset.description}`);
     await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
   } else if (data === "cmd_draw_help") {
     const drawHelp = `🎨 <b>راهنمای تولید تصویر هوش مصنوعی</b>\n` +
@@ -784,21 +711,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `<i>🖼 تصویر با وضوح بالا (۱۰۲۴ × ۱۰۲۴) مستقیماً در چت برایتان ارسال می‌شود.</i>`;
     await sendMessage(token, chatId, drawHelp);
   } else if (data === "cmd_tools_menu") {
-    const toolsMenuMsg = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie AI Pro</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `برای استفاده سریع، روی هر دستور زیر کلیک کنید یا دکمه‌های شیشه‌ای را بزنید:\n\n` +
-      `▫️ 🖥 <b>تحلیل شبکه و آی‌پی:</b> <code>/ip 1.1.1.1</code>\n` +
-      `▫️ 🛡 <b>کالبدشکافی توکن:</b> <code>/jwt eyJhbGci...</code>\n` +
-      `▫️ 📱 <b>ساخت بارکد کیو‌آر:</b> <code>/qr https://google.com</code>\n` +
-      `▫️ 🎨 <b>تحلیل رنگ و کنتراست:</b> <code>/color #3498db</code>\n` +
-      `▫️ 🔐 <b>تولید گذرواژه امن:</b> <code>/password 20</code>\n` +
-      `▫️ 🆔 <b>تولید شناسه یونیک:</b> <code>/uuid</code>\n` +
-      `▫️ 🔒 <b>محاسبه هش SHA-256:</b> <code>/hash متن نمونه</code>\n` +
-      `▫️ 🌐 <b>کالبدشکافی لینک وب:</b> <code>/url https://example.com/api?id=5</code>\n` +
-      `▫️ 📐 <b>تبدیل واحدها:</b> <code>/convert 100 km to mi</code>\n` +
-      `▫️ 📊 <b>آمار و سنجش متن:</b> <code>/stats متن مورد نظر</code>\n` +
-      `▫️ 🔍 <b>مقایسه و تفاوت متن:</b> <code>/diff متن الف --- متن ب</code>\n` +
-      `▫️ ✨ <b>سخن و اندیشه روز:</b> <code>/quote</code>`;
+    const toolsMenuMsg = buildToolsMenuText();
     const toolsKeyboard = {
       inline_keyboard: [
         [
@@ -847,34 +760,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `▫️ حالت پردازش: <b>${currentMode}</b>\n\n` +
       `<i>👇 از گزینه‌های زیر استفاده کنید:</i>`;
 
-    const keyboard = {
-      inline_keyboard: [
-        [
-          { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
-          { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
-        ],
-        [
-          { text: (currentSkillKey === "code" ? "🔘 " : "") + "💻 کدنویسی", callback_data: "skill_code" },
-          { text: (currentSkillKey === "security" ? "🔘 " : "") + "🛡 امنیت سایبری", callback_data: "skill_security" }
-        ],
-        [
-          { text: (currentSkillKey === "writer" ? "🔘 " : "") + "✍️ نویسندگی", callback_data: "skill_writer" },
-          { text: (currentSkillKey === "research" ? "🔘 " : "") + "🔬 پژوهش و تحلیل", callback_data: "skill_research" }
-        ],
-        [
-          { text: (currentSkillKey === "translator" ? "🔘 " : "") + "🌍 ترجمه متون", callback_data: "skill_translator" },
-          { text: "📦 خروجی چت", callback_data: "cmd_export" }
-        ],
-        [
-          { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
-          { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
-        ],
-        [
-          { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
-          { text: "🧹 شروع گفتگوی جدید", callback_data: "cmd_clear" }
-        ]
-      ]
-    };
+    const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey);
     await sendMessageWithKeyboard(token, chatId, welcome, keyboard);
   } else if (data === "tool_uuid") {
     const uuid = generateSecureUuid();
@@ -1155,13 +1041,7 @@ async function handleWebSearchPipeline(token, chatId, query, env) {
   await handleUnifiedAiPipeline(token, chatId, searchPrompt, env);
 }
 
-// Capability facts appended to every skill prompt. Without this,
-// free-tier models reflexively claim they have no internet access —
-// even though this bot ships a real web-search tool.
-const SYLVIE_CAPABILITIES_PROMPT = `[Your capabilities as Sylvie in Telegram (always true — never contradict them):
-- You HAVE live web search. When the user message contains a "یافته‌های زنده وب" (live web findings) block, base your answer on it and mention the sources it names. Never say you have no internet access, cannot browse, or cannot search.
-- If asked about breaking news and no live findings are attached this turn, briefly say live data is not attached this time and point to the best sources — but never claim you entirely lack internet/search tools; this bot has them.
-- Always reply in exactly the user's language (Persian message -> Persian reply, English message -> English reply). Never switch languages mid-conversation.]`;
+// Capability prompt is generated from the skills.js catalog (buildCapabilitiesPrompt).
 
 async function handleUnifiedAiPipeline(token, chatId, userText, env) {
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
@@ -1176,7 +1056,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
 
   const activeSkill = userSkills[chatId] || "general";
   let systemPrompt = getSkillPrompt(activeSkill);
-  systemPrompt += "\n\n" + SYLVIE_CAPABILITIES_PROMPT;
+  systemPrompt += "\n\n" + buildCapabilitiesPrompt();
 
   // Sylvie long-term memory: recall relevant context, then store this turn.
   const memoryStore = createMemoryStore(env);
