@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-27
+
+### Added
+- Self-diagnostics, self-repair, and guarded self-modification
+  (Cycle 14). A Worker has no filesystem, terminal, or package
+  manager, so these are the honest edge equivalents:
+  - `/doctor` — capability matrix (KV bound, webhook secret,
+    allowlist, owner mode, per-provider configured state), open
+    circuit breakers, quarantined-corrupt-data counts, recent
+    coarse error codes, and exact remediation hints naming the
+    missing configuration (secret names only, never values).
+  - KV self-repair: corrupt or wrong-shape stored JSON (memory
+    scopes, knowledge corpora, owner lists) is quarantined to
+    `sylvie:quarantine:<key>:<ts>` for forensics, the poisoned key
+    is deleted so the next save starts clean, and a persistent
+    counter is bumped — instead of failing silently on every turn.
+  - `/selfrule` / `/selfrules` / `/clearselfrules` — owner-only
+    persistent behavior rules injected into every system prompt
+    (bounded: 20 rules × 300 chars, injection-marker scanned at
+    write time, two-step confirm to clear). Gated fail-closed by
+    `SYLVIE_OWNER_CHAT_ID`; unset means the whole surface stays
+    disabled with setup guidance.
+  - `/term` — owner-only sandboxed utility terminal with a curated
+    deterministic allowlist (echo, sha256, base64, len/case/reverse,
+    JSON pretty-print, uuid, rand). No network, no filesystem, no
+    eval — unreachable by construction; input/output hard-capped.
+  - `/propose` / `/proposals` / `/delpropose` — owner-only
+    self-improvement queue persisted in KV across deploys.
+- Bare `/term`, `/selfrule`, `/propose` now reply with usage
+  examples instead of falling through to the AI pipeline.
+
+### Fixed
+- Telegram formatter: underscore emphasis now requires word
+  boundaries, so snake_case identifiers printed in <code>
+  (e.g. SYLVIE_OWNER_CHAT_ID) no longer render as italic fragments.
+
 ## [1.10.0] - 2026-12-27
 
 ### Added

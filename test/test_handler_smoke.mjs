@@ -346,6 +346,49 @@ console.log("✓ security submenu (touch path) works!");
 
 
 
+// 4h. Self-diagnostics + owner-gated self-modification (Cycle 14).
+calls.length = 0; providerBodies.length = 0;
+await send("/doctor");
+const doctorText = telegramTexts().join("\n");
+assert.ok(doctorText.includes("SYLVIE_OWNER_CHAT_ID"), "/doctor must show the owner-mode remediation hint");
+assert.ok(!doctorText.includes("SYLVIE<i>"), "env names inside <code> must not be italic-mangled");
+assert.ok(doctorText.includes("groq-gptoss"), "/doctor must list the provider matrix");
+assert.strictEqual(providerBodies.length, 0, "/doctor must not call providers");
+console.log("✓ /doctor self-diagnostics render cleanly!");
+
+calls.length = 0; providerBodies.length = 0;
+await send("/term echo salam");
+assert.ok(telegramTexts().join("\n").includes("SYLVIE_OWNER_CHAT_ID"), "/term without owner config must explain setup (fail-closed)");
+assert.strictEqual(providerBodies.length, 0, "/term must never call providers");
+console.log("✓ /term is owner-gated (fail-closed)!");
+
+const ownerEnv = { ...env, SYLVIE_OWNER_CHAT_ID: "555" };
+async function sendOwner(text) {
+  seq += 1;
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: { message_id: seq, chat: { id: 555 }, text },
+    }),
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, ownerEnv, ctx);
+  assert.strictEqual(res.status, 200, `owner handler must answer 200 for ${text}`);
+  await Promise.allSettled(pending.splice(before));
+}
+calls.length = 0;
+await sendOwner("/term hash abc");
+assert.ok(telegramTexts().join("\n").includes("ba7816bf"), "owner /term hash must compute sha256");
+calls.length = 0;
+await sendOwner("/selfrule همیشه پاسخ‌ها کوتاه باشند");
+assert.ok(telegramTexts().join("\n").includes("ثبت شد"), "owner /selfrule must persist");
+calls.length = 0; providerBodies.length = 0;
+await sendOwner("سلام");
+assert.ok(providerBodies.some((b) => b.includes("همیشه پاسخ‌ها کوتاه باشند")), "owner rule must reach the system prompt");
+console.log("✓ owner self-modification (/term, /selfrule) works end-to-end!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

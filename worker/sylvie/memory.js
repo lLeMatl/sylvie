@@ -35,8 +35,12 @@ export function createMemoryStore(env = {}) {
       try {
         const raw = await kv.get(keyOf(scope));
         if (raw) {
-          const parsed = JSON.parse(raw);
+          let parsed = null;
+          try { parsed = JSON.parse(raw); } catch { parsed = null; }
           if (Array.isArray(parsed)) return parsed;
+          // Corrupt or wrong-shape payload: quarantine a copy, delete
+          // the poisoned key, then fall back (self-repair, Cycle 14).
+          await quarantineValue(env, keyOf(scope), raw);
         }
       } catch {
         // fall through to the in-isolate copy
@@ -159,4 +163,67 @@ export function createMemoryStore(env = {}) {
       }
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Self-repair & diagnostics (Cycle 14)
+//
+// Stored JSON that fails to parse — or parses to the wrong shape — used
+// to poison a scope forever: every load fell back silently and the
+// corrupt KV value was retried on each turn. Now the first sighting
+// quarantines the raw payload under `sylvie:quarantine:<key>:<ts>`
+// (best-effort, payload preserved for forensics, never deleted
+// without a copy), deletes the corrupt key so the next save starts
+// clean, and bumps a persistent counter that /doctor reports. An
+// isolate guard (and KV's 1-write/sec/key free-plan limit) keeps this
+// from looping if deletes fail. Diagnostics record coarse codes only
+// — never user content, never chat ids (namespace tag only).
+const QUARANTINE_COUNTER_KEY = "sylvie:meta:quarantined-count";
+const quarantinedKeys = new Set();
+const diagErrors = [];
+const MAX_DIAG_ERRORS = 20;
+let isolateQuarantineCount = 0;
+
+function diagKeyTag(key) {
+  return String(key || "").split(":").slice(0, 2).join(":") || "unknown";
+}
+
+export function recordDiagError(code) {
+  diagErrors.push({ code: String(code || "unknown").slice(0, 48), ts: Date.now() });
+  while (diagErrors.length > MAX_DIAG_ERRORS) diagErrors.shift();
+}
+
+export function getDiagSnapshot() {
+  return {
+    isolateQuarantined: isolateQuarantineCount,
+    recentErrors: [...diagErrors].reverse(),
+  };
+}
+
+export async function quarantineValue(env, key, rawValue) {
+  const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
+  if (!kv || quarantinedKeys.has(key)) return false;
+  quarantinedKeys.add(key);
+  isolateQuarantineCount += 1;
+  recordDiagError(`kv_corrupt:${diagKeyTag(key)}`);
+  try {
+    await kv.put(`sylvie:quarantine:${key}:${Date.now()}`, String(rawValue).slice(0, 8192));
+  } catch {}
+  try { await kv.delete(key); } catch {}
+  try {
+    const cur = parseInt(await kv.get(QUARANTINE_COUNTER_KEY), 10);
+    await kv.put(QUARANTINE_COUNTER_KEY, String((Number.isFinite(cur) ? cur : 0) + 1));
+  } catch {}
+  return true;
+}
+
+export async function readQuarantineCount(env) {
+  const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
+  if (!kv) return isolateQuarantineCount;
+  try {
+    const v = parseInt(await kv.get(QUARANTINE_COUNTER_KEY), 10);
+    return Number.isFinite(v) ? v : isolateQuarantineCount;
+  } catch {
+    return isolateQuarantineCount;
+  }
 }

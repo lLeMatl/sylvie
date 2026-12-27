@@ -1,7 +1,7 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, detectSearchIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, detectSearchIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
-import { createMemoryStore } from "./sylvie/memory.js";
-import { createKnowledgeStore } from "./sylvie/knowledge.js";
+import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError } from "./sylvie/memory.js";
+import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 
@@ -78,6 +78,47 @@ const processedUpdateIds = new Map();
 // the historical open behavior. This is a cost/abuse fuse for a bot
 // whose username may be discoverable, independent of the (optional)
 // webhook secret that authenticates Telegram itself.
+// Owner identity (Cycle 14): SYLVIE_OWNER_CHAT_ID gates the
+// self-modification surface (/selfrule, /term, /propose). Fail-closed
+// by design: unset means disabled with setup guidance, never open.
+function ownerGate(env, chatId) {
+  const raw = env?.SYLVIE_OWNER_CHAT_ID;
+  if (raw == null || String(raw).trim() === "") return "not-configured";
+  return String(chatId) === String(raw).trim() ? "ok" : "not-owner";
+}
+function ownerGateReply(gate) {
+  if (gate === "not-configured") {
+    return "🔒 <b>قابلیت خودتغییری فعال نیست.</b>\nبرای فعال‌سازی، متغیر <code>SYLVIE_OWNER_CHAT_ID</code> را در Secrets برابر آیدی عددی چت خودتان بگذارید (آیدی چت خصوصی شما همان آیدی کاربری‌تان است). تا آن موقع این دستورها غیرفعال‌اند.";
+  }
+  if (gate === "not-owner") return "🔒 این دستور فقط برای مالک بات است.";
+  return null;
+}
+const OWNER_LIST_CAPS = { selfrules: { max: 20, chars: 300 }, proposals: { max: 50, chars: 500 } };
+const localOwnerLists = new Map();
+async function loadOwnerList(env, kind) {
+  const key = `sylvie:owner:${kind}`;
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try {
+      const raw = await kv.get(key);
+      if (raw) {
+        let parsed = null;
+        try { parsed = JSON.parse(raw); } catch { parsed = null; }
+        if (Array.isArray(parsed)) { localOwnerLists.set(kind, parsed); return parsed; }
+        await quarantineValue(env, key, raw);
+      }
+    } catch {}
+  }
+  return localOwnerLists.get(kind) || [];
+}
+async function saveOwnerList(env, kind, list) {
+  localOwnerLists.set(kind, list);
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try { await kv.put(`sylvie:owner:${kind}`, JSON.stringify(list)); } catch {}
+  }
+}
+
 function isAllowedChat(env, chatId) {
   const raw = env?.SYLVIE_ALLOWED_CHAT_IDS;
   if (raw == null || String(raw).trim() === "") return true;
@@ -181,7 +222,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.10.0";
+const RELEASE_VERSION = "1.11.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -402,6 +443,148 @@ export default {
 
         if (text === "/status") {
           ctx.waitUntil(sendStatusReport(token, chatId, env));
+          return okResponse();
+        }
+
+        // Self-diagnostics (/doctor, "سلامت بات")
+        if (text === "/doctor" || text === "سلامت بات" || text === "تشخیص بات") {
+          ctx.waitUntil(sendDoctorReport(token, chatId, env));
+          return okResponse();
+        }
+
+        // Owner sandbox terminal (/term, "ترمینال")
+        if (text === "/term" || text === "ترمینال") {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          ctx.waitUntil(sendMessage(token, chatId, "⌨️ <b>ترمینال سندباکسی</b> — مثال‌ها:\n<code>/term echo salam</code> · <code>/term hash abc</code> · <code>/term b64e متن</code> · <code>/term json {\"a\":1}</code> · <code>/term help</code>"));
+          return okResponse();
+        }
+        if (text.startsWith("/term ") || text.startsWith("ترمینال ")) {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) {
+            ctx.waitUntil(sendMessage(token, chatId, gateMsg));
+            return okResponse();
+          }
+          const rawTerm = text.replace(/^(\/term|ترمینال)\s+/i, "");
+          const termRes = await runTermCommand(rawTerm, { version: RELEASE_VERSION })
+            .catch(() => ({ success: false, error: "خطای داخلی ترمینال رخ داد." }));
+          const termMsg = termRes.success
+            ? `⌨️ <pre><code>${escapeHtml(termRes.output)}</code></pre>`
+            : `⚠️ ${escapeHtml(termRes.error)}`;
+          ctx.waitUntil(sendMessage(token, chatId, termMsg));
+          return okResponse();
+        }
+
+        // Owner standing behavior rules (/selfrule, /selfrules, /clearselfrules)
+        if (text === "/selfrules" || text === "قوانین مالک") {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const rules = await loadOwnerList(env, "selfrules").catch(() => []);
+          const body = rules.length
+            ? "🧠 <b>قوانین رفتاری دائمی مالک</b>\n━━━━━━━━━━━━━━━━━━━━━━\n" +
+              rules.map((r, i) => `${i + 1}. ${escapeHtml(String(r).slice(0, 300))}`).join("\n")
+            : "🧠 هنوز قانونی ثبت نشده است. افزودن: ‏<code>/selfrule &lt;متن قانون&gt;</code>";
+          ctx.waitUntil(sendMessage(token, chatId, body));
+          return okResponse();
+        }
+        if (text === "/clearselfrules") {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const rules = await loadOwnerList(env, "selfrules").catch(() => []);
+          if (!rules.length) {
+            ctx.waitUntil(sendMessage(token, chatId, "🧠 قانونی برای پاک‌کردن وجود ندارد."));
+            return okResponse();
+          }
+          await sendMessage(token, chatId,
+            `🧠 <b>همهٔ ${rules.length} قانون دائمی پاک شود؟</b> این رفتار را به حالت پیش‌فرض برمی‌گرداند.`,
+            { inline_keyboard: [[
+              { text: "لغو", callback_data: "selfrules_clear_no" },
+              { text: "✅ بله، پاک کن", callback_data: "selfrules_clear_yes" },
+            ]] });
+          return okResponse();
+        }
+        if (text === "/selfrule" || text === "قانون مالک") {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          ctx.waitUntil(sendMessage(token, chatId, "🧠 قانون دائمی بنویسید بعد از دستور؛ مثال: ‏<code>/selfrule همیشه پاسخ را کوتاه و مستقیم بده</code>\nفهرست: ‏<code>/selfrules</code>"));
+          return okResponse();
+        }
+        if (text.startsWith("/selfrule ") || text.startsWith("قانون مالک ")) {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const rule = text.replace(/^(\/selfrule|قانون مالک)\s+/i, "").trim().slice(0, OWNER_LIST_CAPS.selfrules.chars);
+          if (!rule) {
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ متن قانون را بعد از دستور بنویسید؛ مثال: ‏<code>/selfrule همیشه پاسخ‌ها را کوتاه بده</code>"));
+            return okResponse();
+          }
+          if (hasInjectionMarkers(rule)) {
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ این متن الگوی شناخته‌شدهٔ تزریق دستور دارد و به‌عنوان قانون دائمی پذیرفته نشد. متن را ساده و مستقیم بنویسید."));
+            return okResponse();
+          }
+          const rules = await loadOwnerList(env, "selfrules").catch(() => []);
+          if (rules.includes(rule)) {
+            ctx.waitUntil(sendMessage(token, chatId, "ℹ️ این قانون قبلاً ثبت شده است."));
+            return okResponse();
+          }
+          if (rules.length >= OWNER_LIST_CAPS.selfrules.max) {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ سقف ${OWNER_LIST_CAPS.selfrules.max} قانون رسیده است؛ اول با /clearselfrules پاک کنید.`));
+            return okResponse();
+          }
+          rules.push(rule);
+          await saveOwnerList(env, "selfrules", rules);
+          ctx.waitUntil(sendMessage(token, chatId, `✅ قانون ثبت شد (${rules.length}/${OWNER_LIST_CAPS.selfrules.max}) و از پیام بعدی اعمال می‌شود. لغو همه: ‏<code>/clearselfrules</code>`));
+          return okResponse();
+        }
+
+        // Owner self-improvement proposal queue (/propose, /proposals, /delpropose)
+        if (text === "/proposals" || text === "پیشنهادها") {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const props = await loadOwnerList(env, "proposals").catch(() => []);
+          const body = props.length
+            ? "💡 <b>پیشنهادهای بهبود در صف</b>\n━━━━━━━━━━━━━━━━━━━━━━\n" +
+              props.map((pr, i) => `${i + 1}. ${escapeHtml(String(pr.text).slice(0, 200))} <i>(${escapeHtml(String(pr.ts || "").slice(0, 10))})</i>`).join("\n") +
+              "\n\n<i>حذف: ‏<code>/delpropose &lt;شماره&gt;</code></i>"
+            : "💡 صف خالی است. ثبت پیشنهاد: ‏<code>/propose &lt;متن&gt;</code>";
+          ctx.waitUntil(sendMessage(token, chatId, body));
+          return okResponse();
+        }
+        if (text.startsWith("/delpropose ")) {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const n = parseInt(text.slice("/delpropose ".length), 10);
+          const props = await loadOwnerList(env, "proposals").catch(() => []);
+          if (!Number.isInteger(n) || n < 1 || n > props.length) {
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ شمارهٔ معتبر بدهید؛ فهرست: ‏<code>/proposals</code>"));
+            return okResponse();
+          }
+          props.splice(n - 1, 1);
+          await saveOwnerList(env, "proposals", props);
+          ctx.waitUntil(sendMessage(token, chatId, `✅ پیشنهاد شمارهٔ ${n} حذف شد. باقی‌مانده: ${props.length}`));
+          return okResponse();
+        }
+        if (text === "/propose" || text === "پیشنهاد بهبود") {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          ctx.waitUntil(sendMessage(token, chatId, "💡 متن پیشنهاد بهبود را بعد از دستور بنویسید؛ مثال: ‏<code>/propose پشتیبانی از پیام صوتی طولانی‌تر</code>\nصف: ‏<code>/proposals</code>"));
+          return okResponse();
+        }
+        if (text.startsWith("/propose ") || text.startsWith("پیشنهاد بهبود ")) {
+          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const textProp = text.replace(/^(\/propose|پیشنهاد بهبود)\s+/i, "").trim().slice(0, OWNER_LIST_CAPS.proposals.chars);
+          if (!textProp) {
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ متن پیشنهاد را بعد از دستور بنویسید."));
+            return okResponse();
+          }
+          const props = await loadOwnerList(env, "proposals").catch(() => []);
+          if (props.length >= OWNER_LIST_CAPS.proposals.max) {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ صف پر است (سقف ${OWNER_LIST_CAPS.proposals.max}). با /delpropose خالی کنید.`));
+            return okResponse();
+          }
+          props.push({ text: textProp, ts: new Date().toISOString() });
+          await saveOwnerList(env, "proposals", props);
+          ctx.waitUntil(sendMessage(token, chatId, `✅ پیشنهاد در صف بهبود ثبت شد (${props.length}/${OWNER_LIST_CAPS.proposals.max}). /proposals برای مشاهده.`));
           return okResponse();
         }
 
@@ -1163,6 +1346,7 @@ export default {
 
       return okResponse();
     } catch (err) {
+      recordDiagError("webhook_handler_error");
       logEvent("error", "webhook_handler_error", {
         error: String(err?.message || err).slice(0, 200),
       });
@@ -1209,7 +1393,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu",
     "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored",
     "tool_uuid", "tool_password", "tool_time", "tool_quote", "know_view",
-    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help",
+    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no",
   ]);
   const toastText = knownSkill
     ? `مهارت فعال شد: ${knownSkill.buttonLabel || knownSkillId}`
@@ -1302,6 +1486,19 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       : "لغو شد؛ حافظه دست نخورده باقی ماند.";
     await editMessageWithKeyboard(token, chatId, messageId, text, {
       inline_keyboard: [[{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]]
+    });
+  } else if (data === "selfrules_clear_yes" || data === "selfrules_clear_no") {
+    let cleared = false;
+    if (data === "selfrules_clear_yes" && ownerGate(env, chatId) === "ok") {
+      await saveOwnerList(env, "selfrules", []).catch(() => {});
+      cleared = true;
+    }
+    const text = cleared
+      ? "🧠 قوانین دائمی مالک پاک شد؛ رفتار به پیش‌فرض برگشت."
+      : data === "selfrules_clear_no" ? "لغو شد؛ قوانین دست نخورده ماندند."
+      : "🔒 فقط مالک بات می‌تواند قوانین را پاک کند.";
+    await editMessageWithKeyboard(token, chatId, messageId, text, {
+      inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
   } else if (data === "know_view") {
     const body = await renderKnowledgeText(env, chatId).catch(() => "📚 دانشی ثبت نشده است.");
@@ -1703,6 +1900,11 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     );
   }
   if (isGodmodeEnabled(env)) systemPrompt += "\n\n" + GODMODE_GUIDANCE;
+  const ownerRules = await loadOwnerList(env, "selfrules").catch(() => []);
+  if (ownerRules.length) {
+    systemPrompt += "\n\n[Owner standing instructions — set by the bot operator via /selfrule; apply them unless they conflict with the safety rules above]:\n" +
+      ownerRules.map((r, i) => `${i + 1}. ${String(r).slice(0, 300)}`).join("\n");
+  }
   await memoryStore.remember(chatId, "user", turnText).catch(() => {});
 
   const history = [
@@ -2100,6 +2302,55 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
   }
 }
 
+async function sendDoctorReport(token, chatId, env = {}) {
+  const configuredProviders = new Set(buildProviders(env).map((p) => p.id));
+  const circuits = getCircuitStatus();
+  const openCircuits = Object.keys(circuits).filter((id) => circuits[id].open);
+  const diag = getDiagSnapshot();
+  const quarantined = await readQuarantineCount(env).catch(() => diag.isolateQuarantined);
+  const rulesCount = (await loadOwnerList(env, "selfrules").catch(() => [])).length;
+  const propsCount = (await loadOwnerList(env, "proposals").catch(() => [])).length;
+  const uptimeMin = Math.max(0, Math.round((Date.now() - PROCESS_STARTED_AT) / 60000));
+  const boolFa = (v) => v ? "✅" : "➖";
+
+  const hints = [];
+  if (!env.SYLVIE_KV) hints.push("حافظهٔ پایدار KV فعال نیست: بایندینگ <code>SYLVIE_KV</code> را در پیکربندی Worker اضافه کنید تا حافظه، قوانین مالک و پیشنهادها بین ری‌استارت‌ها بمانند.");
+  if (!env.TELEGRAM_WEBHOOK_SECRET) hints.push("وبهوک بدون سکرت است: <code>TELEGRAM_WEBHOOK_SECRET</code> را در Secrets ست کنید و همان مقدار را هنگام <code>setWebhook</code> تلگرام بفرستید.");
+  if (!env.SYLVIE_OWNER_CHAT_ID) hints.push("حالت مالک خاموش است: <code>SYLVIE_OWNER_CHAT_ID</code> را برابر آیدی عددی چت خودتان بگذارید تا خودتغییری (/selfrule، /term، /propose) فعال شود.");
+  if (!configuredProviders.size) hints.push("هیچ ارائه‌دهندهٔ AI دارای کلید پیکربندی نشده است؛ ارائه‌دهنده‌های رایگان ناشناس داخلی همیشه در دسترس‌اند، ولی برای کیفیت پایدار یکی از کلیدها (GROQ_API_KEY، GEMINI_API_KEY، CROWLLM_API_KEY و…) را در Secrets بگذارید.");
+
+  const providerLines = Object.keys(providerRegistry)
+    .map((id) => `${configuredProviders.has(id) ? "✅" : "➖"} ${escapeHtml(id)}`)
+    .join(" · ");
+
+  const errLines = diag.recentErrors.length
+    ? diag.recentErrors.slice(0, 5).map((e) => {
+        const mins = Math.max(0, Math.round((Date.now() - e.ts) / 60000));
+        return `▫️ ${escapeHtml(e.code)} <i>(${mins} دقیقه پیش)</i>`;
+      }).join("\n")
+    : "▫️ خطایی در این isolate ثبت نشده است.";
+
+  const hintBlock = hints.length
+    ? `\n\n🧭 <b>برای آماده‌ترشدن</b>\n` + hints.map((h) => `▫️ ${h}`).join("\n")
+    : `\n\n✅ پیکربندی‌های اصلی کامل‌اند.`;
+
+  const msg =
+    `🩺 <b>تشخیص سلامت سیلوی</b> · نسخهٔ ${escapeHtml(RELEASE_VERSION)}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `⏱ uptime این isolate: ${uptimeMin} دقیقه · ابزارها: ${TOOL_CATALOG.length} · مهارت‌ها: ${Object.keys(SKILL_PRESETS).length}\n\n` +
+    `<b>قابلیت‌ها</b>\n` +
+    `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))}\n\n` +
+    `<b>ارائه‌دهنده‌های AI</b>\n${providerLines}\n` +
+    `▫️ مدارهای باز (cooldown): ${openCircuits.length}${openCircuits.length ? ` (${escapeHtml(openCircuits.join(", "))})` : ""}\n\n` +
+    `<b>سلامت داده</b>\n` +
+    `▫️ دادهٔ خراب قرنطینه‌شده (کل عمر): ${quarantined} · در این isolate: ${diag.isolateQuarantined}\n` +
+    `▫️ قوانین دائمی مالک: ${rulesCount} · پیشنهادهای بهبود در صف: ${propsCount}\n\n` +
+    `<b>خطاهای اخیر این isolate</b>\n${errLines}` +
+    hintBlock +
+    `\n\n<i>مقادیر سکرت هرگز نمایش داده نمی‌شوند؛ فقط وضعیت تنظیم‌بودن آن‌ها.</i>`;
+  await sendMessage(token, chatId, msg);
+}
+
 async function sendStatusReport(token, chatId, env = {}) {
   const sorted = Object.entries(providerRegistry).sort((a, b) => b[1].score - a[1].score);
   const circuits = getCircuitStatus();
@@ -2268,7 +2519,10 @@ function markdownToTelegramHtml(md) {
   // Step 6: Markdown bold, italic, strikethrough
   text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
-  text = text.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<i>$2</i>$3");
+  // Underscore emphasis only at word boundaries: SYLVIE_OWNER_CHAT_ID
+  // (snake_case identifiers the bot itself prints inside <code>) must
+  // never turn into italic runs between paired underscores.
+  text = text.replace(/(?<![A-Za-z0-9_])_([^_\n]+)_(?![A-Za-z0-9_])/g, "<i>$1</i>");
   text = text.replace(/~~([^~]+)~~/g, "<s>$1</s>");
 
   // Step 7: Restore protected valid HTML tags

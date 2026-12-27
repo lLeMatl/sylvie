@@ -543,6 +543,64 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Black-hat literacy tools (secret scan, code scan, lookalikes, MITRE map, preset)!");
 }
 
+// Test 39: Self-diagnostics, self-repair, sandboxed terminal (Cycle 14)
+{
+  const tsk = await import("../worker/skills.js");
+  const echo = await tsk.runTermCommand("echo salam donya");
+  assert(echo.success && echo.output === "salam donya", "term echo");
+  const sha = await tsk.runTermCommand("hash abc");
+  assert.strictEqual(sha.output, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "term sha256 known vector");
+  const b64 = await tsk.runTermCommand("b64e salam");
+  assert.strictEqual(b64.output, "c2FsYW0=", "term b64e");
+  const unb64 = await tsk.runTermCommand("b64d " + b64.output);
+  assert.strictEqual(unb64.output, "salam", "term b64d roundtrip");
+  assert.strictEqual((await tsk.runTermCommand("b64d !!!")).success, false, "term b64d rejects garbage");
+  assert.strictEqual((await tsk.runTermCommand("len سلام")).output, "4", "term len counts code points");
+  assert.strictEqual((await tsk.runTermCommand("upper abc")).output, "ABC", "term upper");
+  assert.strictEqual((await tsk.runTermCommand("rev abc")).output, "cba", "term rev");
+  const js = await tsk.runTermCommand('json {"a":1}');
+  assert(js.success && js.output.includes('"a": 1'), "term json pretty-prints");
+  assert.strictEqual((await tsk.runTermCommand("json {oops")).success, false, "term json rejects invalid");
+  const uuid = await tsk.runTermCommand("uuid");
+  assert(/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(uuid.output), "term uuid shape");
+  const rnd = await tsk.runTermCommand("rand 999");
+  assert.strictEqual(rnd.output.length, 128, "term rand clamps to 128");
+  assert.strictEqual((await tsk.runTermCommand("rm -rf /")).success, false, "term allowlist rejects shell verbs");
+  assert.strictEqual((await tsk.runTermCommand("x".repeat(1001))).success, false, "term input cap enforced");
+  assert.strictEqual((await tsk.runTermCommand("")).success, false, "term empty rejected");
+  const fixedNow = new Date("2026-01-01T00:00:00.000Z");
+  assert.strictEqual((await tsk.runTermCommand("date", { now: fixedNow })).output, "2026-01-01T00:00:00.000Z", "term date uses ctx clock");
+
+  // KV self-repair: corrupt memory + knowledge payloads quarantined
+  const memMod = await import("../worker/sylvie/memory.js");
+  const backing = new Map();
+  const fakeKv = {
+    get: async (k) => (backing.has(k) ? backing.get(k) : null),
+    put: async (k, v) => { backing.set(k, String(v)); },
+    delete: async (k) => { backing.delete(k); },
+  };
+  const envRepair = { SYLVIE_KV: fakeKv };
+  const before = await memMod.readQuarantineCount(envRepair);
+  backing.set("sylvie:mem:4242", "{not json");
+  const memStore = memMod.createMemoryStore(envRepair);
+  assert.deepStrictEqual(await memStore.recall("4242", "hello", 4), [], "corrupt memory scope falls back empty");
+  assert(!backing.has("sylvie:mem:4242"), "corrupt memory key deleted by self-repair");
+  assert([...backing.keys()].some((k) => k.startsWith("sylvie:quarantine:sylvie:mem:4242")), "corrupt payload preserved in quarantine");
+  assert.strictEqual(await memMod.readQuarantineCount(envRepair), before + 1, "quarantine counter increments");
+
+  backing.set("sylvie:knowledge:4242", '"wrong shape"');
+  const knowStore = (await import("../worker/sylvie/knowledge.js")).createKnowledgeStore(envRepair);
+  assert.deepStrictEqual(await knowStore.recall("4242", "hello", 3), [], "corrupt knowledge corpus falls back empty");
+  assert.strictEqual(await memMod.readQuarantineCount(envRepair), before + 2, "knowledge quarantine counted too");
+
+  await memStore.remember("4243", "user", "salam donya");
+  assert.strictEqual((await memStore.recall("4243", "salam", 4)).length, 1, "healthy path unaffected by repair");
+  const snap = memMod.getDiagSnapshot();
+  assert(snap.recentErrors.some((e) => e.code.startsWith("kv_corrupt:")), "diag ring records quarantine codes");
+  assert(!JSON.stringify(snap.recentErrors).includes("4242"), "diag codes never embed chat ids");
+  console.log("✓ Self-repair + sandboxed terminal (quarantine, diag ring, term allowlist)!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
