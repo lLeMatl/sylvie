@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -230,6 +230,18 @@ export default {
             `• <b>توضیح به زبان انسان:</b> ${cronInfo.description}\n` +
             `• <b>وضعیت فرمت:</b> ${cronInfo.isValidLength ? "✅ معتبر (Standard 5/6 fields)" : "⚠️ نیازمند بررسی ساختار ۵ فیلدی"}`;
           ctx.waitUntil(sendMessage(token, chatId, cronMsg));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Base64 Encoder / Decoder Trigger (/base64, /b64, "انکود", "دیکود")
+        if (text.startsWith("/base64 ") || text.startsWith("/b64 ") || text.startsWith("انکود ") || text.startsWith("دیکود ")) {
+          const rawPayload = text.replace(/^(\/base64|\/b64|انکود|دیکود)\s+/i, "").trim();
+          const codecResult = processEncodingDecoding(rawPayload);
+          const codecMsg = `🔐 <b>پردازش و تبدیل رشته (Base64 Codec):</b>\n\n` +
+            `• <b>عملیات:</b> <code>${codecResult.action === "decode" ? "دیکود (Decode)" : "انکود (Encode)"}</code>\n` +
+            `• <b>قالب:</b> <i>${codecResult.format}</i>\n\n` +
+            `• <b>نتیجه:</b>\n<code>${escapeHtml(codecResult.result)}</code>`;
+          ctx.waitUntil(sendMessage(token, chatId, codecMsg));
           return new Response("OK", { status: 200 });
         }
 

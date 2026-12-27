@@ -164,6 +164,17 @@ const everyMinuteCron = explainCronExpression("* * * * *");
 assert(everyMinuteCron.description.includes("یک دقیقه"), "Every minute cron human explanation failed");
 console.log("✓ Cron schedule explainer passed!");
 
+// Test 18: Base64 Encoder / Decoder Tool
+import { processEncodingDecoding } from "../worker/skills.js";
+const encodedTest = processEncodingDecoding("Sylvie AI Pro");
+assert(encodedTest.action === "encode", "Encoding action detection failed");
+assert(encodedTest.result === "U3lsdmllIEFJIFBybw==", "Base64 encoding mismatch");
+
+const decodedTest = processEncodingDecoding("U3lsdmllIEFJIFBybw==");
+assert(decodedTest.action === "decode", "Decoding action detection failed");
+assert(decodedTest.result === "Sylvie AI Pro", "Base64 decoding mismatch");
+console.log("✓ Base64 codec tool passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
