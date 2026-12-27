@@ -72,10 +72,11 @@ export default {
                 { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
               ],
               [
-                { text: "📖 راهنمای دستورات", callback_data: "cmd_help" },
-                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" }
+                { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
+                { text: "📖 راهنمای دستورات", callback_data: "cmd_help" }
               ],
               [
+                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
                 { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
@@ -655,6 +656,21 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `• <code>/regex الگوی ریجکس</code> : کالبدشکافی عبارات باقاعده و تست ReDoS\n` +
       `• <code>/commit تغییرات یا diff</code> : پیشنهاد پیام کامیت استاندارد\n` +
       `• <code>/sql کوئری دیتابیس</code> : بررسی هزینه اجرا و پیشنهاد ایندکس\n` +
+      `• <code>/cron الگوی زمان‌بندی</code> : تحلیل و ترجمه زمان‌بندی کران‌جاب\n` +
+      `• <code>/base64 رشته یا کد</code> : انکود و دیکود دوطرفه Base64 و یونیکد\n` +
+      `• <code>/time یا /timestamp</code> : تبدیل تایم‌استمپ یونیکس به تاریخ استاندارد\n` +
+      `• <code>/uuid</code> : تولید شناسه تصادفی امن رمزارزی (UUIDv4)\n` +
+      `• <code>/minify کد</code> : فشرده‌سازی و حذف فضای خالی و کامنت‌های کد\n` +
+      `• <code>/table هدرها و داده‌ها</code> : تبدیل ورودی به جدول مارک‌داون\n` +
+      `• <code>/hash متن یا عبارت</code> : محاسبه چکیده‌پیام رمزارزی SHA-256\n` +
+      `• <code>/password یا /pass</code> : تولید گذرواژه تصادفی امن و پیچیده\n` +
+      `• <code>/url آدرس وب</code> : کالبدشکافی پروتکل، هاست، مسیر و کوئری‌پارامترهای URL\n` +
+      `• <code>/stats یا /wc متن</code> : شمارش کلمات، حروف، پاراگراف و زمان تخمینی مطالعه\n` +
+      `• <code>/convert مقدار مبدا to مقصد</code> : تبدیل هوشمند واحدهای طول، جرم، دما و حجم داده\n` +
+      `• <code>/diff متن۱ --- متن۲</code> : مقایسه هوشمند دو متن و نمایش سطر به سطر تغییرات\n` +
+      `• <code>/ip آدرس آی‌پی یا CIDR</code> : تحلیل شبکه، ساب‌نت ماسک، برودکست و کلاس IP\n` +
+      `• <code>/qr متن یا لینک</code> : ساخت فوری و مستقیم بارکد تصویری QR Code\n` +
+      `• <code>/color کد رنگ (HEX یا RGB)</code> : تبدیل هوشمند کدهای رنگی و محاسبه کنتراست\n` +
       `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
       `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
     await sendMessage(token, chatId, helpMsg);
@@ -686,6 +702,20 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `• <code>عکس بساز از فضانوردی که روی مریخ چای می‌نوشد</code>\n\n` +
       `تصویر با وضوح بالا (1024x1024) و جدیدترین متدهای انتشار تولید و برایتان ارسال می‌گردد.`;
     await sendMessage(token, chatId, drawHelp);
+  } else if (data === "cmd_tools_menu") {
+    const toolsMenuMsg = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie AI Pro:</b>\n\n` +
+      `برای استفاده سریع، روی هر دستور کلیک کنید یا متن آن را بفرستید:\n\n` +
+      `• <b>تحلیل شبکه و آی‌پی:</b> <code>/ip 1.1.1.1</code>\n` +
+      `• <b>ساخت بارکد کیو‌آر:</b> <code>/qr https://google.com</code>\n` +
+      `• <b>کالبدشکافی رنگ و کنتراست:</b> <code>/color #3498db</code>\n` +
+      `• <b>تولید گذرواژه امن:</b> <code>/password 20</code>\n` +
+      `• <b>تولید شناسه یونیک:</b> <code>/uuid</code>\n` +
+      `• <b>محاسبه هش امن:</b> <code>/hash متن نمونه</code>\n` +
+      `• <b>کالبدشکافی لینک وب:</b> <code>/url https://example.com/api?id=5</code>\n` +
+      `• <b>تبدیل واحدها:</b> <code>/convert 100 km to mi</code>\n` +
+      `• <b>آمار و سنجش متن:</b> <code>/stats متن مورد نظر</code>\n` +
+      `• <b>مقایسه متن و دیف:</b> <code>/diff متن الف --- متن ب</code>`;
+    await sendMessage(token, chatId, toolsMenuMsg);
   } else if (data === "cmd_tts_help") {
     const ttsHelp = `🗣 <b>راهنمای تبدیل متن به گفتار صوتی (TTS):</b>\n\n` +
       `کافیست پیام خود را با یکی از عبارات زیر بنویسید:\n` +
