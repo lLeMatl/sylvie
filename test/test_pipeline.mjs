@@ -16,6 +16,9 @@ assert(mathRes3 !== null && mathRes3.result === 40, "Persian prefix math failed"
 const mathRes4 = trySolveCalculation("25 × 4 ÷ 2");
 assert(mathRes4 !== null && mathRes4.result === 50, "Unicode math symbols failed");
 
+const mathResPersianDigits = trySolveCalculation("محاسبه کن: ۵۰ * ۲ + ۱۰");
+assert(mathResPersianDigits !== null && mathResPersianDigits.result === 110, "Persian digits calculation failed");
+
 console.log("✓ Math unit tests passed!");
 
 // Test 2: Skill Presets

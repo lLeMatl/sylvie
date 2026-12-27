@@ -82,6 +82,7 @@ export function trySolveCalculation(query) {
     .replace(/[×✕]/g, "*")
     .replace(/[÷]/g, "/")
     .replace(/[\^]/g, "**")
+    .replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
     .trim();
   if (!/^[\d\s\+\-\*\/\%\^\(\)\.\,\e\E]+$/.test(clean)) {
     return null;
