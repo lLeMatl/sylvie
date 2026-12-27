@@ -261,6 +261,26 @@ jobs:
           print(f"::notice title=Secrets scan::{len(findings)} finding(s); see cloudflare/hermes/SECRETS-SCAN.md")
           PY
 
+      - name: Drop duplicate payloads and rebuild the Hermes index
+        run: |
+          set -uo pipefail
+          # A classic worker is served as one JS body, so script.multipart is the
+          # same bytes as code/worker.js. Keep one copy.
+          for d in cloudflare/hermes/workers/*/; do
+            m="$d/script.multipart"
+            c="$d/code/worker.js"
+            if [ -f "$m" ] && [ -f "$c" ] && [ "$(sha256sum "$m" | cut -d' ' -f1)" = "$(sha256sum "$c" | cut -d' ' -f1)" ]; then
+              rm -f "$m"
+              echo "deduped $(basename "$d")"
+            fi
+          done
+
+          if [ -f cloudflare/hermes/workers/sylvie/code/worker.js ]; then
+            python3 cloudflare/hermes/tools/extract-hermes.py
+          else
+            echo "::notice::The sylvie bundle was not part of this download; skipping the Hermes index."
+          fi
+
       - name: Write the provenance file
         run: |
           set -uo pipefail
@@ -308,6 +328,11 @@ jobs:
               "- Secret *values* are never returned by the API, only binding names; anything that",
               "  still looked like a credential was replaced with `REDACTED` and listed in",
               "  `SECRETS-SCAN.md`.",
+              "- `extracted/` is generated from the bundle by `tools/extract-hermes.py`:",
+              "  every Hermes reference with its byte offset, plus the engine/launch/skills",
+              "  structures lifted out verbatim.",
+              "- `./verify.sh` re-checks MANIFEST.sha256; `HERMES.md` explains what each part",
+              "  is and how it connects to the ZeroClaw deployment.",
               "- This is the deployed bundle, not the original source tree: a Worker is stored",
               "  minified or bundled as served. It is the authoritative record of what runs.",
               f"- {len(files)} files, manifest in `MANIFEST.sha256`.",

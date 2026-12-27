@@ -2,3 +2,9 @@
 # breakdown, but keep its diffs visible, because a diff against upstream is the
 # record of what we changed.
 source/zeroclaw/** linguist-vendored=true
+
+# The Cloudflare download: deployed, minified artefacts. Diffing a 27 MB bundle
+# is noise, so -diff keeps them out of review while staying byte-exact in git.
+cloudflare/hermes/workers/** linguist-vendored -diff
+cloudflare/hermes/_account/** linguist-vendored
+cloudflare/hermes/extracted/** linguist-generated=true

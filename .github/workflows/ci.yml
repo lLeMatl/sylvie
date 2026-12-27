@@ -99,6 +99,43 @@ jobs:
           grep -q '3dfe4a2932fcca1ba14b29137ecfdab5639ba048' source/UPSTREAM.md
           echo "provenance record present"
 
+  cloudflare:
+    name: Cloudflare archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the downloaded worker code against its manifest
+        run: |
+          set -uo pipefail
+          if [ ! -d cloudflare/hermes ]; then
+            echo "::notice::cloudflare/hermes is not in this branch; nothing to check."
+            exit 0
+          fi
+          set +e
+          ./cloudflare/hermes/verify.sh
+          code=$?
+          set -e
+          if [ "$code" -ne 0 ]; then
+            echo "::error::cloudflare/hermes no longer matches MANIFEST.sha256. Re-run the fetch workflow instead of editing the download by hand."
+            exit 1
+          fi
+
+      - name: The Hermes index is reproducible
+        run: |
+          # The index is generated from the bundle; regenerating it must not
+          # change a byte, or the citations in HERMES.md would drift.
+          set -uo pipefail
+          bundle=cloudflare/hermes/workers/sylvie/code/worker.js
+          [ -f "$bundle" ] || { echo "::notice::no sylvie bundle; skipping"; exit 0; }
+          python3 cloudflare/hermes/tools/extract-hermes.py
+          if [ -n "$(git status --porcelain cloudflare/hermes/extracted)" ]; then
+            echo "::error::cloudflare/hermes/extracted is stale: run tools/extract-hermes.py and commit the result."
+            git --no-pager diff --stat cloudflare/hermes/extracted
+            exit 1
+          fi
+          echo "index matches the bundle"
+
   config:
     name: Workflows and shell
     runs-on: ubuntu-latest

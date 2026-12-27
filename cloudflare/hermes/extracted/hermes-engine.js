@@ -1,0 +1,1 @@
+hermes:{id:"hermes",name:"Hermes Agent",summary:"general-purpose agent with skills, memory and a rich toolset",protocol:"acp",approvals:"risky",sylvieTools:"acp-unadvertised",license:"MIT",source:"agents/hermes-agent",envBin:"SYLVIE_HERMES_PYTHON"}
