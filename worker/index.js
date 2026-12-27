@@ -259,10 +259,11 @@ export default {
         if (text.startsWith("/cron ") || text.startsWith("کران ") || text.startsWith("زمان‌بندی ")) {
           const rawCron = text.replace(/^(\/cron|کران|زمان‌بندی)\s+/i, "").trim();
           const cronInfo = explainCronExpression(rawCron);
-          const cronMsg = `⏰ <b>تحلیل زمان‌بندی Cron Job:</b>\n\n` +
-            `• <b>الگوی ورودی:</b> <code>${escapeHtml(cronInfo.expression)}</code>\n` +
-            `• <b>توضیح به زبان انسان:</b> ${cronInfo.description}\n` +
-            `• <b>وضعیت فرمت:</b> ${cronInfo.isValidLength ? "✅ معتبر (Standard 5/6 fields)" : "⚠️ نیازمند بررسی ساختار ۵ فیلدی"}`;
+          const cronMsg = `⏰ <b>تحلیل زمان‌بندی Cron Job:</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `▫️ <b>الگوی ورودی:</b> <code>${escapeHtml(cronInfo.expression)}</code>\n` +
+            `▫️ <b>توضیح زمان‌بندی:</b> ${cronInfo.description}\n` +
+            `▫️ <b>وضعیت فرمت:</b> ${cronInfo.isValidLength ? "✅ معتبر (Standard 5/6 fields)" : "⚠️ نیازمند بررسی ساختار ۵ فیلدی"}`;
           ctx.waitUntil(sendMessage(token, chatId, cronMsg));
           return new Response("OK", { status: 200 });
         }
@@ -275,10 +276,11 @@ export default {
           if (codecResult.action === "error") {
             codecMsg = `⚠️ <b>خطا در پردازش Base64:</b>\n<code>${escapeHtml(codecResult.result)}</code>`;
           } else {
-            codecMsg = `🔐 <b>پردازش و تبدیل رشته (Base64 Codec):</b>\n\n` +
-              `• <b>عملیات:</b> <code>${codecResult.action === "decode" ? "دیکود (Decode)" : "انکود (Encode)"}</code>\n` +
-              `• <b>قالب:</b> <i>${codecResult.format}</i>\n\n` +
-              `• <b>نتیجه:</b>\n<code>${escapeHtml(codecResult.result)}</code>`;
+            codecMsg = `🔐 <b>پردازش و تبدیل رشته (Base64 Codec):</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              `▫️ <b>عملیات:</b> <code>${codecResult.action === "decode" ? "دیکود (Decode)" : "انکود (Encode)"}</code>\n` +
+              `▫️ <b>قالب داده:</b> <i>${codecResult.format}</i>\n\n` +
+              `▫️ <b>نتیجه:</b>\n<code>${escapeHtml(codecResult.result)}</code>`;
           }
           ctx.waitUntil(sendMessage(token, chatId, codecMsg));
           return new Response("OK", { status: 200 });
@@ -289,12 +291,13 @@ export default {
           const rawTime = text.replace(/^(\/time|\/timestamp|تایم‌استمپ|زمان)\s*/i, "").trim();
           const timeResult = processTimestampConversion(rawTime);
           if (timeResult.success) {
-            const timeMsg = `🕒 <b>تبدیل و تحلیل تایم‌استمپ یونیکس:</b>\n\n` +
-              `• <b>تقویم خورشیدی (تهران):</b> <code>${timeResult.localFaString}</code>\n` +
-              `• <b>ثانیه یونیکس (Epoch):</b> <code>${timeResult.unixSeconds}</code>\n` +
-              `• <b>میلی‌ثانیه:</b> <code>${timeResult.unixMillis}</code>\n` +
-              `• <b>فرمت استاندارد ISO:</b> <code>${timeResult.isoUtc}</code>\n` +
-              `• <b>فرمت جهانی UTC:</b> <code>${timeResult.utcString}</code>`;
+            const timeMsg = `🕒 <b>تبدیل و تحلیل تایم‌استمپ یونیکس:</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              `▫️ <b>تقویم خورشیدی (تهران):</b> <code>${timeResult.localFaString}</code>\n` +
+              `▫️ <b>ثانیه یونیکس (Epoch):</b> <code>${timeResult.unixSeconds}</code>\n` +
+              `▫️ <b>میلی‌ثانیه:</b> <code>${timeResult.unixMillis}</code>\n` +
+              `▫️ <b>فرمت استاندارد ISO:</b> <code>${timeResult.isoUtc}</code>\n` +
+              `▫️ <b>فرمت جهانی UTC:</b> <code>${timeResult.utcString}</code>`;
             ctx.waitUntil(sendMessage(token, chatId, timeMsg));
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا در تبدیل زمان:</b>\n${escapeHtml(timeResult.error)}`));
@@ -305,7 +308,10 @@ export default {
         // UUIDv4 Generator Trigger (/uuid, "شناسه بساز", "یویید")
         if (text === "/uuid" || text === "شناسه بساز" || text === "یویید") {
           const uuid = generateSecureUuid();
-          const uuidMsg = `🆔 <b>تولید شناسه استاندارد امن (UUIDv4):</b>\n\n<code>${uuid}</code>\n\n<i>تولید شده توسط مولد تصادفی امن رمزارزی (CSPRNG).</i>`;
+          const uuidMsg = `🆔 <b>تولید شناسه استاندارد امن (UUIDv4):</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `<code>${uuid}</code>\n\n` +
+            `<i>🔒 تولید شده توسط مولد تصادفی امن رمزارزی (CSPRNG).</i>`;
           ctx.waitUntil(sendMessage(token, chatId, uuidMsg));
           return new Response("OK", { status: 200 });
         }
@@ -314,10 +320,11 @@ export default {
         if (text.startsWith("/minify ") || text.startsWith("فشرده کن ")) {
           const rawCode = text.replace(/^(\/minify|فشرده کن)\s+/i, "").trim();
           const minResult = formatOrMinifyCode(rawCode, "minify");
-          const minMsg = `📦 <b>فشرده‌سازی کد (Code Minifier):</b>\n\n` +
-            `• <b>طول اولیه:</b> <code>${minResult.originalLength} کاراکتر</code>\n` +
-            `• <b>طول فشرده‌شده:</b> <code>${minResult.resultLength} کاراکتر</code>\n` +
-            `• <b>میزان بهینه‌سازی حجم:</b> <b>${minResult.savingsPercent}%</b>\n\n` +
+          const minMsg = `📦 <b>فشرده‌سازی کد (Code Minifier):</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `▫️ <b>طول اولیه:</b> <code>${minResult.originalLength} کاراکتر</code>\n` +
+            `▫️ <b>طول فشرده‌شده:</b> <code>${minResult.resultLength} کاراکتر</code>\n` +
+            `▫️ <b>میزان بهینه‌سازی حجم:</b> <b>${minResult.savingsPercent}%</b>\n\n` +
             `<pre><code>${escapeHtml(minResult.result)}</code></pre>`;
           ctx.waitUntil(sendMessage(token, chatId, minMsg));
           return new Response("OK", { status: 200 });
@@ -369,14 +376,15 @@ export default {
             const queryKeys = Object.keys(urlInfo.queryParams);
             let paramsText = "<i>(پارامتری ندارد)</i>";
             if (queryKeys.length > 0) {
-              paramsText = queryKeys.map(k => `• <code>${escapeHtml(k)}</code>: <code>${escapeHtml(urlInfo.queryParams[k])}</code>`).join("\n");
+              paramsText = queryKeys.map(k => `▫️ <code>${escapeHtml(k)}</code>: <code>${escapeHtml(urlInfo.queryParams[k])}</code>`).join("\n");
             }
-            const urlMsg = `🌐 <b>کالبدشکافی و آنالیز آدرس وب (URL Breakdown):</b>\n\n` +
-              `• <b>پروتکل:</b> <code>${urlInfo.protocol}</code>\n` +
-              `• <b>هاست و دامنه:</b> <code>${urlInfo.host}</code>\n` +
-              `• <b>پورت:</b> <code>${urlInfo.port}</code>\n` +
-              `• <b>مسیر (Path):</b> <code>${urlInfo.pathname}</code>\n` +
-              `• <b>قطعه هش (Anchor):</b> <code>${urlInfo.hash}</code>\n\n` +
+            const urlMsg = `🌐 <b>کالبدشکافی و آنالیز آدرس وب (URL Breakdown):</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              `▫️ <b>پروتکل:</b> <code>${urlInfo.protocol}</code>\n` +
+              `▫️ <b>هاست و دامنه:</b> <code>${urlInfo.host}</code>\n` +
+              `▫️ <b>پورت:</b> <code>${urlInfo.port}</code>\n` +
+              `▫️ <b>مسیر (Path):</b> <code>${urlInfo.pathname}</code>\n` +
+              `▫️ <b>قطعه هش (Anchor):</b> <code>${urlInfo.hash}</code>\n\n` +
               `📦 <b>پارامترهای جستجو (Query Params):</b>\n${paramsText}`;
             ctx.waitUntil(sendMessage(token, chatId, urlMsg));
           } else {
@@ -389,12 +397,13 @@ export default {
         if (text.startsWith("/stats ") || text.startsWith("/wc ") || text.startsWith("آمار متن ") || text.startsWith("شمارش کلمات ")) {
           const rawText = text.replace(/^(\/stats|\/wc|آمار متن|شمارش کلمات)\s+/i, "").trim();
           const stats = analyzeTextStatistics(rawText);
-          const statsMsg = `📊 <b>آمار و سنجش ابعاد متن (Text Statistics):</b>\n\n` +
-            `• <b>تعداد کلمات:</b> <code>${stats.wordCount}</code>\n` +
-            `• <b>حروف با فاصله:</b> <code>${stats.charCountWithSpaces}</code>\n` +
-            `• <b>حروف بدون فاصله:</b> <code>${stats.charCountWithoutSpaces}</code>\n` +
-            `• <b>تعداد پاراگراف‌ها:</b> <code>${stats.paragraphCount}</code>\n` +
-            `• <b>زمان تخمینی مطالعه:</b> <b>~${stats.estimatedReadingMinutes} دقیقه</b>`;
+          const statsMsg = `📊 <b>آمار و سنجش ابعاد متن (Text Statistics):</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `▫️ <b>تعداد کلمات:</b> <code>${stats.wordCount}</code>\n` +
+            `▫️ <b>حروف با فاصله:</b> <code>${stats.charCountWithSpaces}</code>\n` +
+            `▫️ <b>حروف بدون فاصله:</b> <code>${stats.charCountWithoutSpaces}</code>\n` +
+            `▫️ <b>تعداد پاراگراف‌ها:</b> <code>${stats.paragraphCount}</code>\n` +
+            `▫️ <b>زمان تخمینی مطالعه:</b> <b>~${stats.estimatedReadingMinutes} دقیقه</b>`;
           ctx.waitUntil(sendMessage(token, chatId, statsMsg));
           return new Response("OK", { status: 200 });
         }
@@ -404,7 +413,8 @@ export default {
           const rawQuery = text.replace(/^(\/convert|\/unit|تبدیل واحد)\s+/i, "").trim();
           const conv = convertUnits(rawQuery);
           if (conv.success) {
-            const convMsg = `📐 <b>نتیجه تبدیل واحد (${conv.category}):</b>\n\n` +
+            const convMsg = `📐 <b>نتیجه تبدیل واحد (${conv.category}):</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
               `<code>${conv.originalValue} ${conv.fromUnit}</code> = <b><code>${conv.convertedValue} ${conv.toUnit}</code></b>`;
             ctx.waitUntil(sendMessage(token, chatId, convMsg));
           } else {
@@ -419,7 +429,8 @@ export default {
           const parts = rawContent.split(/\n---\n|\s+VS\s+|\s+با\s+/i);
           if (parts.length >= 2) {
             const diffRes = compareTextDiff(parts[0].trim(), parts[1].trim());
-            const diffMsg = `🔍 <b>مقایسه و تفاوت متن‌ها (Text Diff):</b>\n\n` +
+            const diffMsg = `🔍 <b>مقایسه و تفاوت متن‌ها (Text Diff):</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
               `🟢 سطرهای افزوده: <b>${diffRes.addedCount}</b> | 🔴 سطرهای حذف شده: <b>${diffRes.removedCount}</b>\n\n` +
               `<pre><code class="language-diff">${escapeHtml(diffRes.diffText)}</code></pre>`;
             ctx.waitUntil(sendMessage(token, chatId, diffMsg));
