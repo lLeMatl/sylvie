@@ -722,6 +722,10 @@ async function handleCallbackQuery(token, callbackQuery, env) {
           { text: "🔐 پسورد امن", callback_data: "tool_password" }
         ],
         [
+          { text: "🕒 زمان و تقویم", callback_data: "tool_time" },
+          { text: "📊 وضعیت سیستم", callback_data: "cmd_status" }
+        ],
+        [
           { text: "📖 راهنمای کامل", callback_data: "cmd_help" },
           { text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }
         ]
@@ -770,6 +774,13 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "tool_password") {
     const pass = generateStrongPassword(18);
     await sendMessage(token, chatId, `🔐 <b>گذرواژه تصادفی امن و پیچیده:</b>\n\n<code>${escapeHtml(pass)}</code>\n\n<i>طول: ۱۸ کاراکتر</i>`);
+  } else if (data === "tool_time") {
+    const timeResult = processTimestampConversion("");
+    const timeMsg = `🕒 <b>زمان زنده و تبدیل تایم‌استمپ:</b>\n\n` +
+      `• <b>تقویم خورشیدی (تهران):</b> <code>${timeResult.localFaString}</code>\n` +
+      `• <b>ثانیه یونیکس (Epoch):</b> <code>${timeResult.unixSeconds}</code>\n` +
+      `• <b>فرمت استاندارد ISO:</b> <code>${timeResult.isoUtc}</code>`;
+    await sendMessage(token, chatId, timeMsg);
   } else if (data === "cmd_tts_help") {
     const ttsHelp = `🗣 <b>راهنمای تبدیل متن به گفتار صوتی (TTS):</b>\n\n` +
       `کافیست پیام خود را با یکی از عبارات زیر بنویسید:\n` +
