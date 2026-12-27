@@ -125,6 +125,10 @@ jobs:
           KEY=$(val ZC_PROVIDER_API_KEY)
           BASE=$(val ZC_PROVIDER_BASE_URL)
           MODEL=$(val ZC_PROVIDER_MODEL)
+          # The compose file supplies these defaults, so an empty .env value is
+          # normal and must not skip the measurement.
+          BASE=${BASE:-https://ahura.site/v1}
+          MODEL=${MODEL:-puta}
           TG_TOKEN=$(val TELEGRAM_BOT_TOKEN)
           PROXY=$(val TG_PROXY_URL)
           echo "model=$MODEL"
@@ -160,6 +164,12 @@ jobs:
           fi
           t=$(curl -sS -o /dev/null -w '%{time_total}' --max-time 10 "https://api.telegram.org/" 2>/dev/null)
           echo "telegram_direct_s=${t:-blocked}"
+          if [ -n "$TG_TOKEN" ]; then
+            read -r t code < <(curl -sS -o /dev/null -w '%{time_total} %{http_code}' --max-time 10 \
+              "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
+            echo "telegram_direct_getme_s=${t:-fail}"
+            echo "telegram_direct_getme_http=${code:-fail}"
+          fi
 
           # ---- provider ----
           if [ -z "$KEY" ] || [ -z "$BASE" ]; then
@@ -296,7 +306,12 @@ jobs:
           # Annotations are the only way to read a run back (the log download is
           # unreliable here), and a check run keeps ten of them: four grouped
           # notices instead of forty lines.
-          echo "::notice title=Provider latency::model $model @ $provider | non-streaming total ${ns_total}s | streaming first token ${best_stream:-n/a}s | max_tokens:16 total ${capped}s"
+          key_present=$(get key_present); key_present=${key_present:-no}
+          direct_getme=$(get telegram_direct_getme_s); direct_getme=${direct_getme:-n/a}
+          direct_http=$(get telegram_direct_getme_http); direct_http=${direct_http:-n/a}
+
+          echo "::notice title=Provider latency::model $model @ $provider | key in env: $key_present | non-streaming total ${ns_total}s | streaming first token ${best_stream:-n/a}s | max_tokens:16 total ${capped}s"
+          echo "::notice title=Relay vs direct::relay getMe ${relay_g}s | direct getMe ${direct_getme}s (http ${direct_http}) | healthz ${relay_h}s"
           echo "::notice title=Provider variants::reasoning-off http $nothink_http ttfb ${nothink_ttfb}s | reasoning_effort=none http $noeffort_http ttfb ${noeffort_ttfb}s | native tools http $tools_http tool_calls=$tools_calls | models http $models_http list=$models_list"
           echo "::notice title=Relay and host::relay healthz ${relay_h}s getMe ${relay_g}s | telegram direct $tg_direct | image $image | $state | $stats | load $loadavg | mem ${mem_avail}/${mem_total} MB"
           echo "::notice title=Reply delivery::stream_mode=$stream_mode draft_update_interval_ms=$draft_ms native_tools=$native_tools"
@@ -311,7 +326,8 @@ jobs:
             echo "| host | load $loadavg, ${mem_avail} MB free of ${mem_total} MB |"
             echo "| relay /healthz | ${relay_h} s |"
             echo "| relay getMe | ${relay_g} s |"
-            echo "| telegram direct | ${tg_direct} s |"
+            echo "| direct getMe (no relay) | ${direct_getme} s, http ${direct_http} |"
+            echo "| telegram direct, plain HTTP | ${tg_direct} s |"
             echo "| provider, non-streaming | ${ns_total} s for the whole reply |"
             echo "| provider, streaming | ${best_stream:-n/a} s to the first token |"
             echo "| provider, max_tokens 16 | ${capped} s total |"
