@@ -217,6 +217,12 @@ jobs:
           body=$(curl -fsS --max-time 20 "$PROXY_URL/healthz")
           echo "$body"
           echo "$body" | jq -e '.ok == true' >/dev/null
+          # Whether the token gate is armed is the one thing worth reading
+          # off a run without its log bundle.
+          echo "::notice title=Worker healthz::$body"
+          if [ "$(echo "$body" | jq -r '.bot_api_configured')" != "true" ]; then
+            echo "::warning::The Worker has no TELEGRAM_BOT_TOKEN yet, so it rejects every Bot API call."
+          fi
 
       - name: Prepare SSH
         env:
@@ -277,7 +283,13 @@ jobs:
 
           chmod 600 "$key"
           echo "Parsed a $(ssh-keygen -y -f "$key" | cut -d' ' -f1) private key from the '$chosen' variant."
-          echo "Local key fingerprint: $(ssh-keygen -lf "$key" | cut -d' ' -f2)"
+          fingerprint=$(ssh-keygen -lf "$key" | cut -d' ' -f2)
+          echo "Local key fingerprint: $fingerprint"
+          # The public half is not a secret, and having it in an annotation is
+          # what lets an operator paste the exact line this deployment uses
+          # into ~/.ssh/authorized_keys.
+          pubkey=$(ssh-keygen -y -f "$key")
+          echo "::notice title=Public half of VPS_SSH_KEY ($fingerprint)::$pubkey zeroclaw-deploy"
 
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"

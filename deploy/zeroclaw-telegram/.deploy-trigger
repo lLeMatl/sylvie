@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 10 - 2026-12-27T09:52Z after the user fixed the host side
+rollout: 11 - publish the public half of the deploy key + worker gate status
