@@ -862,13 +862,95 @@ export function generateQrCodeUrl(data, size = 300) {
   }
   const validSize = (typeof size === "number" && size >= 100 && size <= 1000) ? size : 300;
   const encoded = encodeURIComponent(clean);
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${validSize}x${validSize}&data=${encoded}`;
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${validSize}x${validSize}&data=${encoded}&margin=10`;
 
   return {
     success: true,
     data: clean,
     size: validSize,
     qrUrl
+  };
+}
+
+/**
+ * Color Code Converter & Palette Inspector (HEX, RGB, HSL)
+ */
+export function convertColorCode(input) {
+  if (!input || typeof input !== "string") {
+    return { success: false, error: "کد رنگ ورودی معتبر نیست." };
+  }
+  const clean = input.replace(/^(\/color|\/hex|\/rgb|تحلیل رنگ|کد رنگ)\s*/i, "").trim();
+
+  let r = 0, g = 0, b = 0;
+
+  // Check HEX format (#fff or #ffffff or fff or ffffff)
+  const hexMatch = clean.match(/^#?([a-f\d]{3}|[a-f\d]{6})$/i);
+  if (hexMatch) {
+    let hex = hexMatch[1];
+    if (hex.length === 3) {
+      hex = hex.split("").map(c => c + c).join("");
+    }
+    r = parseInt(hex.substring(0, 2), 16);
+    g = parseInt(hex.substring(2, 4), 16);
+    b = parseInt(hex.substring(4, 6), 16);
+  } else {
+    // Check RGB format rgb(r, g, b) or r, g, b
+    const rgbMatch = clean.match(/^(?:rgb\s*\(\s*)?(\d{1,3})\s*[\s,]\s*(\d{1,3})\s*[\s,]\s*(\d{1,3})\s*\)?$/i);
+    if (rgbMatch) {
+      r = parseInt(rgbMatch[1], 10);
+      g = parseInt(rgbMatch[2], 10);
+      b = parseInt(rgbMatch[3], 10);
+      if ([r, g, b].some(v => v < 0 || v > 255)) {
+        return { success: false, error: "مقادیر کانال‌های RGB باید بین 0 تا 255 باشند." };
+      }
+    } else {
+      return {
+        success: false,
+        error: "فرمت رنگ نامعتبر است. نمونه‌های معتبر: <code>#3498db</code>، <code>#ff5722</code> یا <code>rgb(52, 152, 219)</code>"
+      };
+    }
+  }
+
+  // Convert to HEX string
+  const toHex = (n) => n.toString(16).padStart(2, "0");
+  const hexStr = `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+  const rgbStr = `rgb(${r}, ${g}, ${b})`;
+
+  // Convert to HSL
+  const rf = r / 255;
+  const gf = g / 255;
+  const bf = b / 255;
+  const max = Math.max(rf, gf, bf);
+  const min = Math.min(rf, gf, bf);
+  let h = 0, s = 0, l = (max + min) / 2;
+
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case rf: h = (gf - bf) / d + (gf < bf ? 6 : 0); break;
+      case gf: h = (bf - rf) / d + 2; break;
+      case bf: h = (rf - gf) / d + 4; break;
+    }
+    h /= 6;
+  }
+
+  const hDeg = Math.round(h * 360);
+  const sPct = Math.round(s * 100);
+  const lPct = Math.round(l * 100);
+  const hslStr = `hsl(${hDeg}, ${sPct}%, ${lPct}%)`;
+
+  // Calculate Relative Luminance & Contrast text color
+  const luminance = 0.2126 * rf + 0.7152 * gf + 0.0722 * bf;
+  const recommendedTextColor = luminance > 0.5 ? "مشکی (#000000)" : "سفید (#FFFFFF)";
+
+  return {
+    success: true,
+    hex: hexStr,
+    rgb: rgbStr,
+    hsl: hslStr,
+    luminance: Number(luminance.toFixed(3)),
+    recommendedTextColor
   };
 }
 
