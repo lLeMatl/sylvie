@@ -47,7 +47,25 @@ jobs:
           if [ -n "${{ secrets.TELEGRAM_RELAY_SECRET }}" ]; then
             echo "${{ secrets.TELEGRAM_RELAY_SECRET }}" | wrangler secret put SYLVIE_GATEWAY_SECRET || true
           fi
-          wrangler deploy
+          if [ -n "${{ secrets.TELEGRAM_BOT_TOKEN }}" ]; then
+            echo "${{ secrets.TELEGRAM_BOT_TOKEN }}" | wrangler secret put TELEGRAM_BOT_TOKEN || true
+          fi
+          echo "8987218679" | wrangler secret put SYLVIE_TELEGRAM_OWNER_ID || true
+          echo "sk-ahura2232" | wrangler secret put AI_API_KEY || true
+          echo "https://ahura.site/v1" | wrangler secret put AI_BASE_URL || true
+          echo "puta" | wrangler secret put AI_MODEL || true
+
+          # Deploy Cloudflare Worker
+          DEPLOY_OUTPUT=$(wrangler deploy)
+          echo "$DEPLOY_OUTPUT"
+
+          # Automatically configure Telegram Webhook to point directly to Cloudflare Worker!
+          WORKER_HOST=$(echo "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)
+          if [ -n "$WORKER_HOST" ] && [ -n "${{ secrets.TELEGRAM_BOT_TOKEN }}" ]; then
+            echo "Registering Telegram webhook directly to Cloudflare Worker at $WORKER_HOST/webhook..."
+            curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/setWebhook"               -H "Content-Type: application/json"               -d "{"url": "$WORKER_HOST/webhook", "drop_pending_updates": true}" || true
+            curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/setMyDescription"               -H "Content-Type: application/json"               -d "{"description": "سلام! من Sylvie هستم 🌱 دستیار هوش مصنوعی شما روی Cloudflare Serverless Edge."}" || true
+          fi
 
   deploy-vps:
     name: Deploy Backend to VPS
