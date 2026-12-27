@@ -18,18 +18,33 @@ jobs:
           cd rust/sylvie-fast
           cargo build --release
           cd ../..
-      - name: Run unittests verbose and emit failures as annotations
+      - name: Diagnose CI-only failures
         run: |
           set +e
           export SYLVIE_FAST_LIB="$PWD/rust/sylvie-fast/target/release/libsylvie_fast.so"
-          python3 -c "import sylvie.fastpath as f; print('BACKEND_IS', f.BACKEND)" | sed 's/^/::error::INFO /'
-          which ffmpeg bwrap | sed 's/^/::error::INFO WHICH /'
-          ffmpeg -version 2>/dev/null | head -1 | sed 's/^/::error::INFO /'
-          python3 -m unittest discover -s tests -t . -v > /tmp/out.txt 2>&1
+          python3 --version | sed 's/^/::error::DIAG PY /'
+          python3 -c "
+          import socket, ipaddress
+          try:
+              infos = socket.getaddrinfo('api.github.com', 443, proto=socket.IPPROTO_TCP)
+              for info in infos:
+                  ip = ipaddress.ip_address(info[4][0].split('%')[0])
+                  print('::error::DNSINFO fam=%s ip=%s global=%s mapped=%s' % (info[0], ip, ip.is_global, getattr(ip, 'ipv4_mapped', None)))
+          except Exception as exc:
+              print('::error::DNSINFOERR %r' % (exc,))
+          "
+          python3 -m unittest tests.test_fastpath.FastPathTests.test_cosine_match_reference tests.test_hermes_hunter.HunterTests.test_probe_records_endpoint tests.test_security.SecurityTests.test_ssrf_ipv4_mapped_classified_by_embedded_ipv4 -v > /tmp/out2.txt 2>&1
           code=$?
-          echo "::error::UNITTEST_EXIT_CODE $code"
-          grep -E "^(FAIL|ERROR): " /tmp/out.txt | sed 's/^/::error::RESULT /'
-          sed -n '/^FAIL:/,$p' /tmp/out.txt | head -70 | sed 's/^/::error::DBGTXT /'
-          sed -n '/^ERROR:/,$p' /tmp/out.txt | head -70 | sed 's/^/::error::DBGTXT /'
-          tail -25 /tmp/out.txt | sed 's/^/::error::TAIL /'
+          echo "::error::TARGETED_EXIT $code"
+          python3 -c "
+          import re
+          txt = open('/tmp/out2.txt', errors='replace').read()
+          parts = re.split(r'\n(?=(?:FAIL|ERROR): )', txt)
+          for part in parts:
+              if part.startswith(('FAIL:', 'ERROR:')):
+                  lines = [l.strip() for l in part.splitlines() if l.strip()]
+                  print('::error::CASE ' + ' || '.join(lines)[:1400])
+          if txt.strip().endswith('OK'):
+              print('::error::CASE ALL-TARGETED-OK')
+          "
           exit $code

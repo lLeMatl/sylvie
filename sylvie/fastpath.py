@@ -96,6 +96,12 @@ if _lib is not None:  # pragma: no cover - needs a compiled library
             return py_terms(text)
 
     def cosine(a, b) -> float:  # type: ignore[misc]
+        if len(a) != len(b):
+            # The C ABI takes a single n for both buffers, so a mismatched
+            # vector must never reach it: ctypes would zero-fill/truncate
+            # the other buffer into a bogus score. Match cosine_impl and
+            # py_cosine instead: mismatched lengths score 0.0.
+            return 0.0
         n = len(a)
         arr_a = (ctypes.c_double * n)(*a)
         arr_b = (ctypes.c_double * n)(*b)

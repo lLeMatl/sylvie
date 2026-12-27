@@ -1,8 +1,10 @@
+import socket
 import sqlite3
 import threading
 import time
 import unittest
 import zipfile
+from unittest import mock
 
 from sylvie.execution.sandbox import Sandbox, SandboxUnavailable
 from sylvie.learning.ingest import UnsupportedSource, safe_unzip
@@ -32,6 +34,20 @@ class SecurityTests(unittest.TestCase):
                     "http://user:pw@example.com"):
             with self.assertRaises(BlockedURL, msg=url):
                 check_url(url)
+
+    def test_ssrf_ipv4_mapped_classified_by_embedded_ipv4(self):
+        # getaddrinfo may return IPv4-mapped IPv6 (::ffff:a.b.c.d); classification
+        # must follow the embedded IPv4 on every interpreter version.
+        def fake(infos):
+            return lambda *a, **k: infos
+
+        public = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::ffff:140.82.121.6", 443, 0, 0))]
+        private = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::ffff:10.0.0.1", 443, 0, 0))]
+        with mock.patch("sylvie.learning.netguard.socket.getaddrinfo", side_effect=fake(public)):
+            self.assertEqual(check_url("https://api.github.com/zen"), "https://api.github.com/zen")
+        with mock.patch("sylvie.learning.netguard.socket.getaddrinfo", side_effect=fake(private)):
+            with self.assertRaises(BlockedURL):
+                check_url("https://api.github.com/zen")
 
     def test_git_learning_blocks_private_hosts(self):
         with self.assertRaises(BlockedURL):
