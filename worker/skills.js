@@ -1,7 +1,7 @@
 /**
- * Sylvie Pro Skills & Agentic Tools Engine
- * Inspired by LangChain, AutoGPT, ReAct, and Open-WebSearch paradigms.
- * Includes specialized domain prompts, sandboxed math solver, and multi-source web intelligence.
+ * Sylvie Pro Skills, Memory & Agentic Tools Engine
+ * Inspired by LangChain, AutoGPT, ReAct, Open-WebSearch, and Claude Code paradigms.
+ * Includes domain prompts, math solver, multi-source web intelligence, and multi-step reasoning.
  */
 
 export const SKILL_PRESETS = {
@@ -9,7 +9,7 @@ export const SKILL_PRESETS = {
     id: "general",
     name: "دستیار جامع",
     description: "پاسخ‌دهی متوازن، دقیق و چندمنظوره برای پرسش‌های عمومی",
-    systemPrompt: `You are Sylvie, an elite and highly articulate AI assistant. Deliver comprehensive, structured, and insightful answers. Use clear formatting and bullet points where appropriate. Always respond directly in the user's language without filler.`
+    systemPrompt: `You are Sylvie, an elite and highly articulate AI assistant. Deliver comprehensive, structured, and insightful answers. Use clear formatting, bullet points, and code blocks where appropriate. Always respond directly in the user's language without filler.`
   },
   code: {
     id: "code",
@@ -49,6 +49,16 @@ When assessing systems, architectures, or code:
 1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
 2. Provide defensive hardening guidelines, secure configuration samples, and remediation steps.
 3. Emphasize robust authentication, encryption, input sanitization, and defense-in-depth.`
+  },
+  translator: {
+    id: "translator",
+    name: "مترجم و ویراستار تخصصی چندزبانه",
+    description: "ترجمه تخصصی و بومی‌سازی متون علمی، فنی و ادبی با حفظ اصالت معنا",
+    systemPrompt: `You are Sylvie acting as an Expert Multilingual Translator and Localization Specialist.
+When translating or polishing text:
+1. Preserve technical accuracy, domain terminology, and cultural context.
+2. Provide natural, idiomatic phrasings rather than word-for-word translations.
+3. Offer alternative nuances or cultural notes when significant ambiguity exists.`
   }
 };
 
@@ -58,14 +68,12 @@ export function getSkillPrompt(skillId) {
 
 /**
  * Sandboxed math & unit calculator (ReAct Tool pattern)
- * Robust parsing for expressions like "25 * 140", "(1850 / 12) * 1.09", "12^2 + 5", etc.
  */
 export function trySolveCalculation(query) {
   const clean = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "").trim();
   if (!/^[\d\s\+\-\*\/\%\^\(\)\.\,\e\E]+$/.test(clean)) {
     return null;
   }
-  // Must contain at least one arithmetic operator
   if (!/[\+\-\*\/\%\^]/.test(clean)) {
     return null;
   }
