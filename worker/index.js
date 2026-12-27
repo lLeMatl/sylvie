@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -123,6 +123,7 @@ export default {
             `• <code>/password یا /pass</code> : تولید گذرواژه تصادفی امن و پیچیده\n` +
             `• <code>/url آدرس وب</code> : کالبدشکافی پروتکل، هاست، مسیر و کوئری‌پارامترهای URL\n` +
             `• <code>/stats یا /wc متن</code> : شمارش کلمات، حروف، پاراگراف و زمان تخمینی مطالعه\n` +
+            `• <code>/convert مقدار مبدا to مقصد</code> : تبدیل هوشمند واحدهای طول، جرم، دما و حجم داده\n` +
             `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -372,6 +373,20 @@ export default {
             `• <b>تعداد پاراگراف‌ها:</b> <code>${stats.paragraphCount}</code>\n` +
             `• <b>زمان تخمینی مطالعه:</b> <b>~${stats.estimatedReadingMinutes} دقیقه</b>`;
           ctx.waitUntil(sendMessage(token, chatId, statsMsg));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Unit Converter Trigger (/convert, /unit, "تبدیل واحد")
+        if (text.startsWith("/convert ") || text.startsWith("/unit ") || text.startsWith("تبدیل واحد ")) {
+          const rawQuery = text.replace(/^(\/convert|\/unit|تبدیل واحد)\s+/i, "").trim();
+          const conv = convertUnits(rawQuery);
+          if (conv.success) {
+            const convMsg = `📐 <b>نتیجه تبدیل واحد (${conv.category}):</b>\n\n` +
+              `<code>${conv.originalValue} ${conv.fromUnit}</code> = <b><code>${conv.convertedValue} ${conv.toUnit}</code></b>`;
+            ctx.waitUntil(sendMessage(token, chatId, convMsg));
+          } else {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${conv.error}`));
+          }
           return new Response("OK", { status: 200 });
         }
 
