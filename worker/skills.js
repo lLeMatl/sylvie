@@ -559,6 +559,7 @@ export function trySolveCalculation(query) {
     .replace(/[\^]/g, "**")
     .replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
     .trim();
+  if (clean.length > 500) return null; // bound recursion depth on adversarial nesting
   if (!/^[\d\s\+\-\*\/\%\^\(\)\.\,\e\E]+$/.test(clean)) {
     return null;
   }

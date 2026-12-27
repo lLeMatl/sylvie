@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-27
+
+### Added
+- Full security audit hardening (Cycle 11):
+  - RAG prompt-injection scan at knowledge recall (OWASP): chunks
+    with injection markers — English or Persian phrasings, fake
+    framing fences, invisible-Unicode smuggles — are excluded from
+    prompts, remain stored, and are marked ⚠️ in `/knowledge`.
+    Invisible characters are also stripped at ingest.
+  - CI security gates: secret-shaped string scan and
+    `npm audit --audit-level=high` on every run; Dependabot weekly
+    updates for npm (`/worker`) and GitHub Actions.
+  - Log scrubbing: token-shaped substrings (Telegram bot URLs,
+    provider keys) are redacted from every log field.
+  - Security headers on all HTTP responses: `Referrer-Policy:
+    no-referrer` and `X-Frame-Options: DENY` alongside the existing
+    `nosniff`/`no-store`.
+- Two-step confirmation for destructive commands: `/forget` and
+  `/forgetknowledge` ask first, with the safe choice (لغو) as the
+  leftmost button; cancelling preserves data.
+
+### Changed
+- Knowledge corpus now has a reachable byte budget (256 KiB of
+  chunk text per chat, oldest evicted first) in addition to the
+  300-chunk cap.
+- Arithmetic evaluator input capped at 500 characters to bound
+  recursion depth on adversarial nesting.
+- README security section documents third-party processors (QR,
+  image, TTS and search tools send content to external APIs).
+
+### Notes
+- Audit residuals (documented, accepted): the webhook secret and
+  chat allowlist remain owner-configured (MASTER ENV flow sets
+  them); the in-isolate AI rate limiter is approximate across
+  isolates (Cloudflare Rate Limiting binding / Durable Object is
+  the upgrade path); phrase scanners cannot catch every paraphrase
+  — framing and deterministic dispatch remain the primary boundary.
+
 ## [1.7.0] - 2026-12-27
 
 ### Added
