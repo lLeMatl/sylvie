@@ -604,7 +604,7 @@ export function convertUnits(query) {
   }
   const clean = query.replace(/^(\/convert|\/unit|تبدیل واحد)\s*/i, "").trim();
   // Regex pattern: <value> <from_unit> to/به <to_unit>
-  const match = clean.match(/^([\d\.]+)\s*([a-zA-Zآ-ی°]+)\s*(?:to|به|\->|=)\s*([a-zA-Zآ-ی°]+)$/i);
+  const match = clean.match(/^([\d\.\-]+)\s*([a-zA-Zآ-ی°]+)\s*(?:to|به|\->|=)\s*([a-zA-Zآ-ی°]+)$/i);
   if (!match) {
     return {
       success: false,
@@ -717,6 +717,51 @@ export function convertUnits(query) {
   return {
     success: false,
     error: `واحدهای مشخص شده قابل تطبیق یا تبدیل به یکدیگر نیستند (${from} به ${to}).`
+  };
+}
+
+/**
+ * Text Difference and Comparator (Diff Tool)
+ */
+export function compareTextDiff(textA, textB) {
+  if (typeof textA !== "string" || typeof textB !== "string") {
+    return { success: false, error: "متن‌های ورودی جهت مقایسه معتبر نیستند." };
+  }
+  const linesA = textA.split("\n");
+  const linesB = textB.split("\n");
+
+  const diff = [];
+  const maxLines = Math.max(linesA.length, linesB.length);
+
+  let addedCount = 0;
+  let removedCount = 0;
+  let unchangedCount = 0;
+
+  for (let i = 0; i < maxLines; i++) {
+    const lineA = linesA[i];
+    const lineB = linesB[i];
+
+    if (lineA === lineB) {
+      diff.push(`  ${lineA || ""}`);
+      unchangedCount++;
+    } else {
+      if (lineA !== undefined && (lineB === undefined || !linesB.includes(lineA))) {
+        diff.push(`- ${lineA}`);
+        removedCount++;
+      }
+      if (lineB !== undefined && (lineA === undefined || !linesA.includes(lineB))) {
+        diff.push(`+ ${lineB}`);
+        addedCount++;
+      }
+    }
+  }
+
+  return {
+    success: true,
+    addedCount,
+    removedCount,
+    unchangedCount,
+    diffText: diff.join("\n")
   };
 }
 

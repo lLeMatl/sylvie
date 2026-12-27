@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -124,6 +124,7 @@ export default {
             `• <code>/url آدرس وب</code> : کالبدشکافی پروتکل، هاست، مسیر و کوئری‌پارامترهای URL\n` +
             `• <code>/stats یا /wc متن</code> : شمارش کلمات، حروف، پاراگراف و زمان تخمینی مطالعه\n` +
             `• <code>/convert مقدار مبدا to مقصد</code> : تبدیل هوشمند واحدهای طول، جرم، دما و حجم داده\n` +
+            `• <code>/diff متن۱ --- متن۲</code> : مقایسه هوشمند دو متن و نمایش سطر به سطر تغییرات\n` +
             `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -386,6 +387,22 @@ export default {
             ctx.waitUntil(sendMessage(token, chatId, convMsg));
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${conv.error}`));
+          }
+          return new Response("OK", { status: 200 });
+        }
+
+        // Text Diff Tool (/diff, "مقایسه متن", "تفاوت متن")
+        if (text.startsWith("/diff ") || text.startsWith("مقایسه متن ") || text.startsWith("تفاوت متن ")) {
+          const rawContent = text.replace(/^(\/diff|مقایسه متن|تفاوت متن)\s+/i, "").trim();
+          const parts = rawContent.split(/\n---\n|\s+VS\s+|\s+با\s+/i);
+          if (parts.length >= 2) {
+            const diffRes = compareTextDiff(parts[0].trim(), parts[1].trim());
+            const diffMsg = `🔍 <b>مقایسه و تفاوت متن‌ها (Text Diff):</b>\n\n` +
+              `🟢 سطرهای افزوده: <b>${diffRes.addedCount}</b> | 🔴 سطرهای حذف شده: <b>${diffRes.removedCount}</b>\n\n` +
+              `<pre><code class="language-diff">${escapeHtml(diffRes.diffText)}</code></pre>`;
+            ctx.waitUntil(sendMessage(token, chatId, diffMsg));
+          } else {
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ لطفا دو متن را با علامت <code>---</code> در خط جدید یا کلمه <code>VS</code> از هم تفکیک کنید."));
           }
           return new Response("OK", { status: 200 });
         }
