@@ -797,7 +797,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `برای تولید تصویر هنری دلخواه، پیام خود را با فرمت زیر بنویسید:\n\n` +
       `▫️ <code>/draw منظره غروب خورشید در کوهستان سایبرپانک</code>\n` +
       `▫️ <code>عکس بساز از فضانوردی که روی مریخ چای می‌نوشد</code>\n\n` +
-      `<i>🖼 تصویر با وضوح بالا (1024x1024) مستقیماً در چت برایتان ارسال می‌شود.</i>`;
+      `<i>🖼 تصویر با وضوح بالا (۱۰۲۴ × ۱۰۲۴) مستقیماً در چت برایتان ارسال می‌شود.</i>`;
     await sendMessage(token, chatId, drawHelp);
   } else if (data === "cmd_tools_menu") {
     const toolsMenuMsg = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie AI Pro</b>\n` +
