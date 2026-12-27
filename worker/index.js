@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -117,6 +117,8 @@ export default {
             `• <code>/base64 رشته یا کد</code> : انکود و دیکود دوطرفه Base64 و یونیکد\n` +
             `• <code>/time یا /timestamp</code> : تبدیل تایم‌استمپ یونیکس به تاریخ استاندارد\n` +
             `• <code>/uuid</code> : تولید شناسه تصادفی امن رمزارزی (UUIDv4)\n` +
+            `• <code>/minify کد</code> : فشرده‌سازی و حذف فضای خالی و کامنت‌های کد\n` +
+            `• <code>/table هدرها و داده‌ها</code> : تبدیل ورودی به جدول مارک‌داون\n` +
             `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -260,6 +262,7 @@ export default {
           const timeResult = processTimestampConversion(rawTime);
           if (timeResult.success) {
             const timeMsg = `🕒 <b>تبدیل و تحلیل تایم‌استمپ یونیکس:</b>\n\n` +
+              `• <b>تقویم خورشیدی (تهران):</b> <code>${timeResult.localFaString}</code>\n` +
               `• <b>ثانیه یونیکس (Epoch):</b> <code>${timeResult.unixSeconds}</code>\n` +
               `• <b>میلی‌ثانیه:</b> <code>${timeResult.unixMillis}</code>\n` +
               `• <b>فرمت استاندارد ISO:</b> <code>${timeResult.isoUtc}</code>\n` +
@@ -276,6 +279,34 @@ export default {
           const uuid = generateSecureUuid();
           const uuidMsg = `🆔 <b>تولید شناسه استاندارد امن (UUIDv4):</b>\n\n<code>${uuid}</code>\n\n<i>تولید شده توسط مولد تصادفی امن رمزارزی (CSPRNG).</i>`;
           ctx.waitUntil(sendMessage(token, chatId, uuidMsg));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Code Minifier Trigger (/minify, "فشرده کن")
+        if (text.startsWith("/minify ") || text.startsWith("فشرده کن ")) {
+          const rawCode = text.replace(/^(\/minify|فشرده کن)\s+/i, "").trim();
+          const minResult = formatOrMinifyCode(rawCode, "minify");
+          const minMsg = `📦 <b>فشرده‌سازی کد (Code Minifier):</b>\n\n` +
+            `• <b>طول اولیه:</b> <code>${minResult.originalLength} کاراکتر</code>\n` +
+            `• <b>طول فشرده‌شده:</b> <code>${minResult.resultLength} کاراکتر</code>\n` +
+            `• <b>میزان بهینه‌سازی حجم:</b> <b>${minResult.savingsPercent}%</b>\n\n` +
+            `<pre><code>${escapeHtml(minResult.result)}</code></pre>`;
+          ctx.waitUntil(sendMessage(token, chatId, minMsg));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Markdown Table Generator Trigger (/table, "جدول بساز")
+        if (text.startsWith("/table ") || text.startsWith("جدول بساز ")) {
+          const rawTable = text.replace(/^(\/table|جدول بساز)\s+/i, "").trim();
+          const lines = rawTable.split("\n").filter(Boolean);
+          if (lines.length >= 2) {
+            const headers = lines[0].split(",").map(h => h.trim());
+            const rows = lines.slice(1).map(line => line.split(",").map(c => c.trim()));
+            const tableMd = generateMarkdownTable(headers, rows);
+            ctx.waitUntil(sendMessage(token, chatId, `📊 <b>جدول ساختاریافته مارک‌داون:</b>\n\n<pre><code>${escapeHtml(tableMd)}</code></pre>`));
+          } else {
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ لطفاً سطر اول را هدرها و سطرهای بعد را مقادیر با ویرگول (CSV) جدا کنید.\nمثال:\n<code>/table نام, سن, شغل\nعلی, ۲۵, مهندس\nسارا, ۲۸, مدیر</code>"));
+          }
           return new Response("OK", { status: 200 });
         }
 

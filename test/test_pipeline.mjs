@@ -193,16 +193,34 @@ const sampleTs = processTimestampConversion("1700000000");
 assert(sampleTs.success === true, "Timestamp conversion failed");
 assert(sampleTs.unixSeconds === 1700000000, "Unix seconds mismatch");
 assert(sampleTs.isoUtc.startsWith("2023-11-14"), "ISO string calculation mismatch");
+assert(sampleTs.localFaString !== undefined && sampleTs.localFaString.length > 5, "Persian solar date string missing");
 
 const invalidTs = processTimestampConversion("not_a_date_at_all");
 assert(invalidTs.success === false, "Invalid date should fail");
-console.log("✓ Timestamp converter tool passed!");
+console.log("✓ Timestamp converter tool passed with Persian solar calendar support!");
 
 // Test 21: Secure UUIDv4 Generator Tool
 import { generateSecureUuid } from "../worker/skills.js";
 const sampleUuid = generateSecureUuid();
 assert(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sampleUuid), "UUIDv4 regex validation failed");
 console.log("✓ Secure UUIDv4 generator tool passed!");
+
+// Test 22: Code Minifier Tool
+import { formatOrMinifyCode } from "../worker/skills.js";
+const sampleCodeToMinify = "function add(a, b) {\n  // return sum\n  return a + b;\n}";
+const minified = formatOrMinifyCode(sampleCodeToMinify, "minify");
+assert(minified.savingsPercent > 0, "Minification should reduce length");
+assert(!minified.result.includes("// return sum"), "Comments should be stripped");
+console.log("✓ Code minifier tool passed!");
+
+// Test 23: Markdown Table Generator Tool
+import { generateMarkdownTable } from "../worker/skills.js";
+const sampleHeaders = ["نام", "نقش"];
+const sampleRows = [["سارا", "توسعه‌دهنده"], ["علی", "طراح"]];
+const mdTable = generateMarkdownTable(sampleHeaders, sampleRows);
+assert(mdTable.includes("| نام | نقش |"), "Table header generation failed");
+assert(mdTable.includes("| سارا | توسعه‌دهنده |"), "Table row generation failed");
+console.log("✓ Markdown table generator passed!");
 
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
