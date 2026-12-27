@@ -25,9 +25,15 @@ uri = "https://ahura.site/v1"
 model = "puta"
 wire_api = "chat_completions"
 # `custom` defaults to text-fallback tool calling: ZeroClaw describes its tools
-# in the system prompt and parses <tool_call> XML out of the reply. Turn this on
-# if the endpoint accepts OpenAI `tools` payloads and native calls work better.
-# native_tools = true
+# in the system prompt and parses <tool_call> XML out of the reply. This endpoint
+# was measured accepting a real OpenAI `tools` payload (streaming, http 200), so
+# native calls are on: tool schemas travel as structured JSON instead of prose in
+# the system prompt, and no reply has to be re-parsed for a <tool_call> block.
+native_tools = true
+# Hard cap on a single answer. It does not make the first token arrive sooner,
+# it bounds the worst case (a rambling answer is the slowest thing that can
+# happen on this path).
+max_tokens = 1500
 # api_key arrives as ZEROCLAW_providers__models__custom__ahura__api_key.
 
 # ------------------------------------------------------------------- agent
@@ -49,6 +55,22 @@ path = "/zeroclaw-data/workspace"
 level = "supervised"
 
 [runtime_profiles.default]
+# Latency knobs. Every turn re-sends the conversation and the tool surface, so a
+# shorter request is a faster first token - and the bill is smaller too.
+#
+# Trim the proactive context budget from the legacy 32k to 12k tokens and keep
+# 20 history messages instead of 50. Raise these on an agent that needs long
+# contexts more than it needs to be quick.
+max_context_tokens = 12000
+max_history_messages = 20
+# Independent tool calls of one turn run together instead of one after another.
+parallel_tools = true
+
+[runtime_profiles.default.thinking]
+# `medium` (the default) asks the model to deliberate before answering, which on
+# a chat bot reads as a pause before the first word. `low` answers short things
+# short; raise it for a research-style agent.
+default_level = "low"
 
 # --------------------------------------------------------------- telegram
 # `home` is the channel alias referenced by the agent above. `enabled` and
@@ -60,6 +82,14 @@ bot_token = ""
 # Overridden to https://<worker-host> at runtime; the official endpoint is
 # unreachable from an Iranian host.
 api_base_url = "https://api.telegram.org"
+# Show the answer while it is being written instead of only when it is finished:
+# with `off` (the default) the whole reply has to complete before anything
+# appears; with `partial` the first words show up at the provider's first token.
+stream_mode = "partial"
+# One edit per 600 ms. Every edit is a Bot API call through the relay (~0.3 s
+# measured), so going lower mostly risks Telegram's rate limit without anything
+# new to show.
+draft_update_interval_ms = 600
 
 # ------------------------------------------------------------------ peers
 # Who is allowed to talk to the agent. An empty peer set authorizes nobody: the

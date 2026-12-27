@@ -238,12 +238,24 @@ jobs:
           for candidate in puta puta-agent openai/gpt-oss-120b deepseek-v4.1-flash \
                            gemini-3-flash-preview @cf/meta/llama-3.3-70b-instruct-fp8-fast auto; do
             slug=$(echo "$candidate" | tr -c 'a-zA-Z0-9' '_')
-            read -r ttfb total code < <(curl -sS -o /dev/null -w '%{time_starttransfer} %{time_total} %{http_code}' \
-              --max-time 60 "${auth[@]}" \
-              -d "$(printf '{"model":"%s","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"Reply with the single word: ok"}]}' "$candidate")" \
-              "$BASE/chat/completions" 2>/dev/null)
-            echo "sweep_${slug}_ttfb_s=${ttfb:-fail}"
-            echo "sweep_${slug}_http=${code:-fail}"
+            # Three calls per model, report the best: one slow sample says more
+            # about the queue in front of the model than about the model.
+            best=""; last_http=""
+            for rep in 1 2 3; do
+              read -r ttfb total code < <(curl -sS -o /dev/null -w '%{time_starttransfer} %{time_total} %{http_code}' \
+                --max-time 60 "${auth[@]}" \
+                -d "$(printf '{"model":"%s","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"Reply with the single word: ok"}]}' "$candidate")" \
+                "$BASE/chat/completions" 2>/dev/null)
+              last_http=${code:-fail}
+              case "$ttfb" in
+                ''|*[!0-9.]*) continue ;;
+              esac
+              if [ -z "$best" ] || awk -v a="$ttfb" -v b="$best" 'BEGIN{exit !(a<b)}'; then
+                best=$ttfb
+              fi
+            done
+            echo "sweep_${slug}_ttfb_s=${best:-fail}"
+            echo "sweep_${slug}_http=${last_http:-fail}"
           done
 
           # tool traffic in the log, without any message content
