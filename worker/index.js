@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -127,6 +127,7 @@ export default {
             `• <code>/diff متن۱ --- متن۲</code> : مقایسه هوشمند دو متن و نمایش سطر به سطر تغییرات\n` +
             `• <code>/ip آدرس آی‌پی یا CIDR</code> : تحلیل شبکه، ساب‌نت ماسک، برودکست و کلاس IP\n` +
             `• <code>/qr متن یا لینک</code> : ساخت فوری و مستقیم بارکد تصویری QR Code\n` +
+            `• <code>/color کد رنگ (HEX یا RGB)</code> : تبدیل هوشمند کدهای رنگی و محاسبه کنتراست\n` +
             `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
@@ -437,6 +438,24 @@ export default {
             ctx.waitUntil(sendPhoto(token, chatId, qrRes.qrUrl, caption));
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${qrRes.error}`));
+          }
+          return new Response("OK", { status: 200 });
+        }
+
+        // Color Code Converter (/color, /hex, /rgb, "کد رنگ", "تحلیل رنگ")
+        if (text.startsWith("/color ") || text.startsWith("/hex ") || text.startsWith("/rgb ") || text.startsWith("کد رنگ ") || text.startsWith("تحلیل رنگ ")) {
+          const rawColor = text.replace(/^(\/color|\/hex|\/rgb|کد رنگ|تحلیل رنگ)\s+/i, "").trim();
+          const colorData = convertColorCode(rawColor);
+          if (colorData.success) {
+            const colorMsg = `🎨 <b>مشخصات و تبدیل کد رنگ (Color Inspector):</b>\n\n` +
+              `• <b>فرمت HEX:</b> <code>${colorData.hex}</code>\n` +
+              `• <b>فرمت RGB:</b> <code>${colorData.rgb}</code>\n` +
+              `• <b>فرمت HSL:</b> <code>${colorData.hsl}</code>\n` +
+              `• <b>روشنایی نسبی (Luminance):</b> <code>${colorData.luminance}</code>\n` +
+              `• <b>رنگ متن پیشنهادی برای کنتراست:</b> <b>${colorData.recommendedTextColor}</b>`;
+            ctx.waitUntil(sendMessage(token, chatId, colorMsg));
+          } else {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${colorData.error}`));
           }
           return new Response("OK", { status: 200 });
         }

@@ -320,10 +320,27 @@ const qrResult = generateQrCodeUrl("https://example.com/test");
 assert(qrResult.success === true, "QR code generation failed");
 assert(qrResult.qrUrl.includes("api.qrserver.com"), "QR URL host incorrect");
 assert(qrResult.qrUrl.includes("https%3A%2F%2Fexample.com%2Ftest"), "URL encoding in QR failed");
+assert(qrResult.qrUrl.includes("margin=10"), "QR margin parameter missing");
 
 const emptyQr = generateQrCodeUrl("");
 assert(emptyQr.success === false, "Empty QR data should fail");
 console.log("✓ QR Code generator URL builder tool passed!");
+
+// Test 32: Color Code Converter & Palette Inspector
+import { convertColorCode } from "../worker/skills.js";
+const hexRes = convertColorCode("#3498db");
+assert(hexRes.success === true, "Color conversion failed for hex");
+assert(hexRes.rgb === "rgb(52, 152, 219)", "RGB conversion mismatch");
+assert(hexRes.hsl.includes("hsl(204"), "HSL conversion mismatch");
+
+const rgbRes = convertColorCode("rgb(255, 255, 255)");
+assert(rgbRes.success === true, "Color conversion failed for rgb");
+assert(rgbRes.hex === "#FFFFFF", "HEX conversion mismatch");
+assert(rgbRes.recommendedTextColor.includes("مشکی"), "Contrast calculation failed for white");
+
+const invalidColor = convertColorCode("invalid_color");
+assert(invalidColor.success === false, "Invalid color should fail");
+console.log("✓ Color code converter and palette inspector tool passed!");
 
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
