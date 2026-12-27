@@ -859,9 +859,11 @@ function markdownToTelegramHtml(md) {
     return placeholder;
   });
 
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, '<a href="$2">$1</a>');
   text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
   text = text.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<i>$2</i>$3");
+  text = text.replace(/~~([^~]+)~~/g, "<s>$1</s>");
 
   inlineCodes.forEach((c, idx) => {
     text = text.replace(`__INLINE_CODE_${idx}__`, c);
