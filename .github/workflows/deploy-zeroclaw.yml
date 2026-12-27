@@ -748,8 +748,11 @@ jobs:
 
           case "$report" in
             *provider_models_http=200*) ;;
-            *provider_models_http=skipped_no_key*) ;;
-            *) echo "::warning::The model endpoint did not answer 200 to a key-authenticated /models call. Check AI_BASE_URL/AI_API_KEY, or route the provider through the Worker /llm path." ;;
+            # 401 with no key is the healthy answer: the endpoint is reachable
+            # from Iran and only the key is missing.
+            *provider_models_http_no_key=401*) echo "::notice::The model endpoint answers from the host (401 without a key), so no /llm proxy route is needed." ;;
+            *provider_models_http_no_key=000*|*provider_models_http_no_key=*) echo "::warning::The model endpoint did not answer from the host at all. Route it through the Worker /llm path (PROVIDER_UPSTREAM + extra_headers)." ;;
+            *) echo "::warning::The model endpoint rejected a key-authenticated /models call. Check AI_BASE_URL/AI_API_KEY." ;;
           esac
 
       - name: Deployment summary
