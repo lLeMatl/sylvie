@@ -1,7 +1,7 @@
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
-      return new Response("Sylvie Pro Ultra Fast Bot", { status: 200 });
+      return new Response("Sylvie Pro Enterprise Ultra Fast AI", { status: 200 });
     }
 
     try {
@@ -19,12 +19,12 @@ export default {
       if (!token) return new Response("OK", { status: 200 });
 
       if (userText === "/start") {
-        ctx.waitUntil(sendMessage(token, chatId, "سلام! به دستیار هوش مصنوعی پرسرعت و حرفه‌ای خوش آمدید. هر سوالی دارید بفرمایید:"));
+        ctx.waitUntil(sendMessage(token, chatId, "سلام! من دستیار هوش مصنوعی فوق‌سریع و حرفه‌ای شما هستم. هر پرسش یا دستوری دارید بفرمایید:"));
         return new Response("OK", { status: 200 });
       }
 
-      // Delegate to ultra-fast progressive streaming handler
-      ctx.waitUntil(handleUltraFastStreaming(token, chatId, userText, env));
+      // Delegate to ultra-low latency progressive streaming pipeline
+      ctx.waitUntil(handleEnterpriseStreaming(token, chatId, userText, env));
 
       // Instant 200 OK acknowledgment to Telegram Webhook
       return new Response("OK", { status: 200 });
@@ -34,8 +34,8 @@ export default {
   }
 };
 
-async function handleUltraFastStreaming(token, chatId, userText, env) {
-  // Fire-and-forget immediate typing status
+async function handleEnterpriseStreaming(token, chatId, userText, env) {
+  // Fire typing status in parallel
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -50,6 +50,8 @@ async function handleUltraFastStreaming(token, chatId, userText, env) {
   let accumulatedText = "";
   let lastEditTime = 0;
   let isInitialSent = false;
+  let isEditing = false;
+  let hasPendingEdit = false;
 
   try {
     const streamResp = await fetch(`${baseUrl}/chat/completions`, {
@@ -64,11 +66,11 @@ async function handleUltraFastStreaming(token, chatId, userText, env) {
         messages: [
           {
             role: "system",
-            content: "You are an expert, articulate AI assistant. Provide high-quality, comprehensive, and well-structured answers with natural language. Respond directly and clearly in the user's language."
+            content: "You are an elite, highly intelligent AI assistant. Provide articulate, well-structured, insightful, and comprehensive answers. Use clear formatting, bullet points, and code blocks where appropriate. Always respond directly in the user's language without unnecessary filler."
           },
           { role: "user", content: userText }
         ],
-        temperature: 0.7,
+        temperature: 0.65,
         stream: true
       })
     });
@@ -77,6 +79,21 @@ async function handleUltraFastStreaming(token, chatId, userText, env) {
       const reader = streamResp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+
+      const queueEdit = async () => {
+        if (isEditing || !messageId) {
+          hasPendingEdit = true;
+          return;
+        }
+        isEditing = true;
+        hasPendingEdit = false;
+        lastEditTime = Date.now();
+        await editMessage(token, chatId, messageId, accumulatedText + " ✍️").catch(() => {});
+        isEditing = false;
+        if (hasPendingEdit && Date.now() - lastEditTime >= 850) {
+          queueEdit();
+        }
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -97,11 +114,10 @@ async function handleUltraFastStreaming(token, chatId, userText, env) {
             const delta = parsed?.choices?.[0]?.delta?.content;
             if (delta) {
               accumulatedText += delta;
-
               const now = Date.now();
 
-              // Send the initial placeholder message as soon as first 30 characters arrive
-              if (!isInitialSent && accumulatedText.length >= 30) {
+              // Trigger initial message immediately on first 15 characters
+              if (!isInitialSent && accumulatedText.length >= 15) {
                 isInitialSent = true;
                 lastEditTime = now;
                 const sendRes = await sendMessage(token, chatId, accumulatedText + " ✍️");
@@ -109,20 +125,18 @@ async function handleUltraFastStreaming(token, chatId, userText, env) {
                 if (sendData?.result?.message_id) {
                   messageId = sendData.result.message_id;
                 }
-              }
-              // Progressively update message every ~900ms to stay within Telegram rate limits while giving live typing effect
-              else if (messageId && now - lastEditTime >= 950) {
-                lastEditTime = now;
-                editMessage(token, chatId, messageId, accumulatedText + " ✍️").catch(() => {});
+              } else if (messageId && now - lastEditTime >= 850) {
+                queueEdit();
               }
             }
           } catch {}
         }
       }
 
-      // Final finalize update
+      // Final finalize update without the typing indicator
       if (accumulatedText.trim()) {
         if (messageId) {
+          // ensure any pending edit finishes before final polish
           await editMessage(token, chatId, messageId, accumulatedText.trim());
         } else {
           await sendMessage(token, chatId, accumulatedText.trim());
@@ -131,7 +145,7 @@ async function handleUltraFastStreaming(token, chatId, userText, env) {
       }
     }
 
-    // Fallback if stream was empty or failed
+    // Fallback if streaming endpoint is unavailable
     const fallbackResp = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -143,11 +157,11 @@ async function handleUltraFastStreaming(token, chatId, userText, env) {
         messages: [
           {
             role: "system",
-            content: "You are an expert, articulate AI assistant. Provide high-quality, comprehensive, and well-structured answers directly in the user's language."
+            content: "You are an elite, highly intelligent AI assistant. Provide articulate, well-structured, insightful, and comprehensive answers directly in the user's language."
           },
           { role: "user", content: userText }
         ],
-        temperature: 0.7,
+        temperature: 0.65,
         stream: false
       })
     });
@@ -157,60 +171,89 @@ async function handleUltraFastStreaming(token, chatId, userText, env) {
       const reply = data?.choices?.[0]?.message?.content || "پاسخی دریافت نشد.";
       await sendMessage(token, chatId, reply);
     } else {
-      await sendMessage(token, chatId, "سرور هوش مصنوعی در حال حاضر شلوغ است. لطفاً چند لحظه دیگر تلاش کنید.");
+      await sendMessage(token, chatId, "سرور هوش مصنوعی در دسترس نیست، لطفاً لحظاتی دیگر تلاش فرمایید.");
     }
   } catch (err) {
-    await sendMessage(token, chatId, "خطا در برقراری ارتباط سریع: " + err.message);
+    await sendMessage(token, chatId, "خطا در پردازش سریع پیام: " + err.message);
   }
 }
 
+function escapeHtml(str) {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function markdownToTelegramHtml(md) {
+  let text = escapeHtml(md);
+
+  // Triple backtick code blocks: ```lang ... ```
+  text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (match, lang, code) => {
+    return `<pre><code>${code}</code></pre>`;
+  });
+
+  // Inline code: `code`
+  text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
+
+  // Bold: **text**
+  text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+
+  // Italic: *text* or _text_
+  text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
+  text = text.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<i>$2</i>$3");
+
+  return text;
+}
+
 async function sendMessage(token, chatId, text) {
-  return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+  const html = markdownToTelegramHtml(text);
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId,
-      text: text,
-      parse_mode: "Markdown"
+      text: html,
+      parse_mode: "HTML"
     })
-  }).then(res => {
-    // If Markdown parsing fails due to special characters, fallback to plain text
-    if (!res.ok) {
-      return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: text
-        })
-      });
-    }
-    return res;
   });
+
+  if (!res.ok) {
+    return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: text
+      })
+    });
+  }
+  return res;
 }
 
 async function editMessage(token, chatId, messageId, text) {
-  return fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
+  const html = markdownToTelegramHtml(text);
+  const res = await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId,
       message_id: messageId,
-      text: text,
-      parse_mode: "Markdown"
+      text: html,
+      parse_mode: "HTML"
     })
-  }).then(res => {
-    if (!res.ok) {
-      return fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          message_id: messageId,
-          text: text
-        })
-      });
-    }
-    return res;
   });
+
+  if (!res.ok) {
+    return fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: messageId,
+        text: text
+      })
+    });
+  }
+  return res;
 }
