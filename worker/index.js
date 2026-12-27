@@ -284,7 +284,7 @@ function agentGateReply(env, chatId) {
   const ownerMsg = ownerGateReply(ownerGate(env, chatId));
   if (ownerMsg) return ownerMsg;
   if (!env?.SYLVIE_KV) return "🔒 پل VPS به KV نیاز دارد: بایندینگ <code>SYLVIE_KV</code> در این Worker فعال نیست، پس صف کارها بین isolateها نمی‌ماند. آن را در پیکربندی Worker اضافه کنید.";
-  if (!agentTokenConfigured(env)) return "🔒 پل VPS در سمت Worker فعال نیست: سکرت <code>SYLVIE_AGENT_TOKEN</code> تنظیم نشده است. همان توکن را در ایجنت VPS هم بگذارید (راهنما: agent/README.md). برای وضعیت کلی: ‏<code>/vpsstatus</code>";
+  if (!agentTokenConfigured(env)) return "🔒 پل VPS در سمت Worker فعال نیست: سکرت <code>SYLVIE_AGENT_TOKEN</code> تنظیم نشده است. ورک‌فلو «Deploy VPS agent» در گیت‌هاب این توکن را خودکار تولید و در هر دو طرف ست می‌کند (راهنما: agent/README.md). برای وضعیت کلی: ‏<code>/vpsstatus</code>";
   return null;
 }
 
@@ -391,7 +391,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.12.0";
+const RELEASE_VERSION = "1.12.1";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -2592,7 +2592,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
   if (!env.SYLVIE_KV) hints.push("حافظهٔ پایدار KV فعال نیست: بایندینگ <code>SYLVIE_KV</code> را در پیکربندی Worker اضافه کنید تا حافظه، قوانین مالک و پیشنهادها بین ری‌استارت‌ها بمانند.");
   if (!env.TELEGRAM_WEBHOOK_SECRET) hints.push("وبهوک بدون سکرت است: <code>TELEGRAM_WEBHOOK_SECRET</code> را در Secrets ست کنید و همان مقدار را هنگام <code>setWebhook</code> تلگرام بفرستید.");
   if (!env.SYLVIE_OWNER_CHAT_ID) hints.push("حالت مالک خاموش است: <code>SYLVIE_OWNER_CHAT_ID</code> را برابر آیدی عددی چت خودتان بگذارید تا خودتغییری (/selfrule، /term، /propose) فعال شود.");
-  if (agentTokenConfigured(env) && !agentHb) hints.push("توکن VPS ست شده ولی ایجنتی وصل نشده: روی VPS پوشهٔ <code>agent/</code> ریپو را نصب کنید (راهنما: agent/README.md)؛ با <code>/vpsstatus</code> وضعیت را چک کنید.");
+  if (agentTokenConfigured(env) && !agentHb) hints.push("توکن VPS ست شده ولی ایجنتی وصل نشده: ورک‌فلو «Deploy VPS agent» را در گیت‌هاب اجرا کنید یا <code>agent/</code> را روی VPS نصب کنید (راهنما: agent/README.md)؛ با <code>/vpsstatus</code> وضعیت را چک کنید.");
   if (!configuredProviders.size) hints.push("هیچ ارائه‌دهندهٔ AI دارای کلید پیکربندی نشده است؛ ارائه‌دهنده‌های رایگان ناشناس داخلی همیشه در دسترس‌اند، ولی برای کیفیت پایدار یکی از کلیدها (GROQ_API_KEY، GEMINI_API_KEY، CROWLLM_API_KEY و…) را در Secrets بگذارید.");
 
   const providerLines = Object.keys(providerRegistry)

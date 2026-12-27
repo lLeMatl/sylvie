@@ -1,22 +1,31 @@
 name: Deploy VPS agent
 
 # Manual-dispatch installer for the Sylvie VPS agent (agent/).
+# The agent token is GENERATED here and provisioned to both sides
+# (Worker secret + agent.env), so no SYLVIE_AGENT_TOKEN repo secret
+# is needed; the Worker URL is resolved from the wrangler deploy
+# output with a Cloudflare API subdomain fallback.
+#
 # Required repository secrets:
 #   VPS_HOST              VPS hostname or IP
-#   VPS_SSH_KEY           private SSH key for the deploy user
-#   SYLVIE_AGENT_TOKEN    shared Worker <-> agent token (also set as
-#                         the Worker secret of the same name)
-#   SYLVIE_WORKER_URL     e.g. https://sylvie.<subdomain>.workers.dev
-# Optional dispatch input `proxy`: local filter-bypass HTTP proxy on
+#   VPS_USER              SSH user (dispatch input vps_user overrides)
+#   VPS_SSH_KEY           private SSH key for that user
+#   VPS_KNOWN_HOSTS       optional pinned host key lines; when set,
+#                         strict host-key checking is enforced
+#   CLOUDFLARE_API_TOKEN  Worker deploy + secret management (same
+#                         token deploy-bot uses)
+#   CLOUDFLARE_ACCOUNT_ID Cloudflare account id
+#
+# Optional dispatch input `proxy`: filter-bypass HTTP proxy URL on
 # the VPS, e.g. http://127.0.0.1:8118 (leave empty for a direct link).
 
 on:
   workflow_dispatch:
     inputs:
       vps_user:
-        description: "SSH user on the VPS"
-        required: true
-        default: "root"
+        description: "SSH user (empty = VPS_USER secret)"
+        required: false
+        default: ""
       vps_port:
         description: "SSH port"
         required: true
@@ -29,81 +38,207 @@ on:
         description: "Filter-bypass HTTP proxy on the VPS (optional, e.g. http://127.0.0.1:8118)"
         required: false
         default: ""
+      owner_chat_id:
+        description: "Your numeric Telegram chat id (optional; enables /vps owner commands)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-agent
+  cancel-in-progress: false
 
 jobs:
   deploy-agent:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
 
-      - name: Check required secrets are present
+      - name: Resolve settings and check required secrets
+        id: cfg
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER_SECRET: ${{ secrets.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          AGENT_TOKEN: ${{ secrets.SYLVIE_AGENT_TOKEN }}
-          WORKER_URL: ${{ secrets.SYLVIE_WORKER_URL }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          INPUT_USER: ${{ inputs.vps_user }}
         run: |
           set -euo pipefail
-          for v in VPS_HOST VPS_SSH_KEY AGENT_TOKEN WORKER_URL; do
+          RESOLVED_USER="${INPUT_USER:-$VPS_USER_SECRET}"
+          if [ -z "$RESOLVED_USER" ]; then
+            echo "::error::VPS user missing: set the VPS_USER secret or the vps_user dispatch input"; exit 1
+          fi
+          for v in VPS_HOST VPS_SSH_KEY CF_TOKEN CF_ACCOUNT; do
             if [ -z "${!v}" ]; then
-              echo "::error::missing required secret: $v (see agent/README.md)"
-              exit 1
+              echo "::error::missing required secret: $v (see agent/README.md)"; exit 1
             fi
           done
+          echo "user=$RESOLVED_USER" >> "$GITHUB_OUTPUT"
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then echo "host_key_mode=checked" >> "$GITHUB_OUTPUT"; else echo "host_key_mode=accept-new" >> "$GITHUB_OUTPUT"; fi
 
-      - name: Install SSH key
+      - name: Install locked Wrangler (package-lock.json)
+        run: npm --prefix worker ci --no-audit --no-fund
+
+      - name: Generate agent token, provision Worker secrets, deploy, resolve URL
+        id: prov
         env:
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OWNER_CHAT_ID: ${{ inputs.owner_chat_id }}
         run: |
           set -euo pipefail
-          mkdir -p ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_key
-          chmod 600 ~/.ssh/id_key
+          TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$TOKEN"
+          printf '%s' "$TOKEN" > /tmp/agent-token.txt
+          cd worker
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          printf '%s' "$TOKEN" | wrangler secret put SYLVIE_AGENT_TOKEN
+          if [ -n "$OWNER_CHAT_ID" ]; then
+            printf '%s' "$OWNER_CHAT_ID" | wrangler secret put SYLVIE_OWNER_CHAT_ID
+            echo "owner_set=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "owner_set=no" >> "$GITHUB_OUTPUT"
+          fi
+          DEPLOY_OUTPUT="$(wrangler deploy 2>&1)"
+          echo "$DEPLOY_OUTPUT"
+          WORKER_URL="$(printf '%s' "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)"
+          if [ -z "$WORKER_URL" ]; then
+            SUB="$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])')"
+            WORKER_URL="https://telegram-bot.${SUB}.workers.dev"
+          fi
+          if [ -z "$WORKER_URL" ]; then
+            echo "::error::could not resolve the Worker URL"; exit 1
+          fi
+          echo "worker_url=$WORKER_URL" >> "$GITHUB_OUTPUT"
+          echo "Worker URL resolved: $WORKER_URL"
+
+      - name: Verify the Worker accepts the fresh agent token
+        run: |
+          set -euo pipefail
+          CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $(cat /tmp/agent-token.txt)" \
+            -H 'Content-Type: application/json' \
+            -d '{"version":"workflow-probe","uptimeSec":0}' \
+            "${{ steps.prov.outputs.worker_url }}/agent/poll")"
+          echo "poll HTTP status: $CODE"
+          [ "$CODE" = "200" ]
+
+      - name: Prepare SSH (key + pinned known_hosts when provided)
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_key && chmod 600 ~/.ssh/id_key
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+          fi
 
       - name: Copy agent files to the VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ inputs.vps_user }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
           VPS_PORT: ${{ inputs.vps_port }}
           WORKSPACE: ${{ inputs.workspace }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
         run: |
           set -euo pipefail
-          SSH="ssh -i ~/.ssh/id_key -p $VPS_PORT -o StrictHostKeyChecking=accept-new"
-          SCP="scp -i ~/.ssh/id_key -P $VPS_PORT -o StrictHostKeyChecking=accept-new"
-          $SSH "$VPS_USER@$VPS_HOST" "mkdir -p /opt/sylvie-agent '$WORKSPACE'"
-          $SCP agent/sylvie_agent.py agent/sylvie-agent.service agent/README.md \
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          SSH="ssh -i ~/.ssh/id_key -p $VPS_PORT $HK -o ConnectTimeout=15"
+          SUDO=""
+          if $SSH "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
+          ok=""
+          for attempt in 1 2; do
+            if $SSH "$VPS_USER@$VPS_HOST" "$SUDO mkdir -p /opt/sylvie-agent '$WORKSPACE' && $SUDO chown -R $VPS_USER:$VPS_USER /opt/sylvie-agent '$WORKSPACE'"; then ok=1; break; fi
+            echo "ssh attempt $attempt failed; retrying"; sleep 5
+          done
+          [ -n "$ok" ] || { echo "::error::cannot SSH to the VPS (check VPS_HOST/VPS_USER/VPS_SSH_KEY/VPS_KNOWN_HOSTS)"; exit 1; }
+          scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 \
+            agent/sylvie_agent.py agent/sylvie-agent.service agent/README.md \
             "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/"
 
-      - name: Write env file and install the systemd service
+      - name: Write agent env, install and start the service
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ inputs.vps_user }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
           VPS_PORT: ${{ inputs.vps_port }}
           WORKSPACE: ${{ inputs.workspace }}
           PROXY: ${{ inputs.proxy }}
-          AGENT_TOKEN: ${{ secrets.SYLVIE_AGENT_TOKEN }}
-          WORKER_URL: ${{ secrets.SYLVIE_WORKER_URL }}
+          WORKER_URL: ${{ steps.prov.outputs.worker_url }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
         run: |
           set -euo pipefail
-          # Build agent.env locally (nothing secret printed), ship via stdin.
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
           {
             echo "SYLVIE_WORKER_URL=$WORKER_URL"
-            echo "SYLVIE_AGENT_TOKEN=$AGENT_TOKEN"
+            echo "SYLVIE_AGENT_TOKEN=$(cat /tmp/agent-token.txt)"
             echo "SYLVIE_AGENT_WORKSPACE=$WORKSPACE"
             if [ -n "$PROXY" ]; then echo "SYLVIE_AGENT_PROXY=$PROXY"; fi
           } > /tmp/agent.env
-          scp -i ~/.ssh/id_key -P "$VPS_PORT" -o StrictHostKeyChecking=accept-new \
+          scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 \
             /tmp/agent.env "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/agent.env"
-          ssh -i ~/.ssh/id_key -p "$VPS_PORT" -o StrictHostKeyChecking=accept-new \
+          SUDO=""
+          if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 \
             "$VPS_USER@$VPS_HOST" \
-            "chmod 600 /opt/sylvie-agent/agent.env && cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/sylvie-agent.service && systemctl daemon-reload && systemctl enable --now sylvie-agent && sleep 2 && systemctl is-active sylvie-agent"
+            "chmod 600 /opt/sylvie-agent/agent.env && $SUDO cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/sylvie-agent.service && $SUDO systemctl daemon-reload && $SUDO systemctl enable --now sylvie-agent && sleep 3 && systemctl is-active sylvie-agent"
 
-      - name: Show first log lines
+      - name: Smoke-check agent connectivity from its journal
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ inputs.vps_user }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
           VPS_PORT: ${{ inputs.vps_port }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
         run: |
-          ssh -i ~/.ssh/id_key -p "$VPS_PORT" -o StrictHostKeyChecking=accept-new \
-            "$VPS_USER@$VPS_HOST" "journalctl -u sylvie-agent --no-pager -n 20" || true
-          echo "Now check in Telegram: /vpsstatus (heartbeat should appear within a minute)."
+          set -euo pipefail
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          sleep 12
+          LOG="$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "journalctl -u sylvie-agent --no-pager -n 40" || true)"
+          echo "$LOG"
+          if printf '%s' "$LOG" | grep -qiE 'HTTPError|poll failed'; then
+            echo "::warning::agent poll problems in the journal above. If this VPS needs a filter bypass to reach Cloudflare, re-run this workflow with the proxy input set (e.g. http://127.0.0.1:8118)."
+          else
+            echo "No poll failures in the first journal lines."
+          fi
+
+      - name: Write job summary
+        if: always()
+        env:
+          WORKER_URL: ${{ steps.prov.outputs.worker_url }}
+          OWNER_SET: ${{ steps.prov.outputs.owner_set }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+          PROXY: ${{ inputs.proxy }}
+        run: |
+          {
+            echo "## 🖥 Sylvie VPS agent — deployment summary"
+            echo ""
+            echo "| Item | Status |"
+            echo "|---|---|"
+            echo "| Worker URL | \`$WORKER_URL\` |"
+            echo "| Agent token | provisioned to Worker + VPS (value never printed; rotated on every dispatch) |"
+            if [ "$OWNER_SET" = "yes" ]; then
+              echo "| SYLVIE_OWNER_CHAT_ID | ✅ set from dispatch input |"
+            else
+              echo "| SYLVIE_OWNER_CHAT_ID | ⚠️ not set — /vps stays owner-locked off. Re-run with owner_chat_id, or: \`wrangler secret put SYLVIE_OWNER_CHAT_ID\` |"
+            fi
+            echo "| VPS user | \`$VPS_USER\` |"
+            echo "| SSH host key | $HOST_KEY_MODE |"
+            if [ -n "$PROXY" ]; then echo "| Filter-bypass proxy | \`$PROXY\` |"; else echo "| Filter-bypass proxy | none (direct) |"; fi
+            echo ""
+            echo "### Next steps in Telegram"
+            echo "1. \`/vpsstatus\` — heartbeat should show a fresh agent"
+            echo "2. \`/vps uptime\` — first real command (owner chat only)"
+            echo "3. If the journal above shows poll failures, re-run this workflow with the \`proxy\` input set to your local bypass client (e.g. \`http://127.0.0.1:8118\`)."
+          } >> "$GITHUB_STEP_SUMMARY"

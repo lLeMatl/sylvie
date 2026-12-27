@@ -89,6 +89,7 @@ jobs:
               "POLLINATIONS_BASE_URL", "POLLINATIONS_MODEL",
               "KILO_BASE_URL", "KILO_MODEL",
               "SYLVIE_GODMODE", "SYLVIE_ALLOWED_CHAT_IDS",
+              "SYLVIE_AGENT_TOKEN", "SYLVIE_OWNER_CHAT_ID",
           }
           parsed = {}
           for raw_line in os.environ.get("SYLVIE_MASTER_ENV", "").splitlines():
