@@ -103,6 +103,17 @@ assert(invalidJson.success === false, "Invalid JSON should be rejected");
 assert(invalidJson.error !== undefined, "Invalid JSON should return error message");
 console.log("✓ JSON formatter and validator passed!");
 
+// Test 11: Sentiment & Tone Analyzer Tool
+import { analyzeSentimentAndTone } from "../worker/skills.js";
+const posAnalysis = analyzeSentimentAndTone("این کار فوق‌العاده و بسیار عالی بود، ممنون");
+assert(posAnalysis.score > 0, "Positive sentiment score should be > 0");
+assert(posAnalysis.sentiment.includes("مثبت"), "Positive sentiment label mismatch");
+
+const negAnalysis = analyzeSentimentAndTone("این برنامه خراب و بسیار بد و پر از باگ است");
+assert(negAnalysis.score < 0, "Negative sentiment score should be < 0");
+assert(negAnalysis.sentiment.includes("منفی"), "Negative sentiment label mismatch");
+console.log("✓ Sentiment and tone analyzer passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

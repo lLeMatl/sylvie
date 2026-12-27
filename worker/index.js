@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -139,6 +139,19 @@ export default {
             const errorMsg = `⚠️ <b>خطا در ساختار JSON:</b>\n<code>${escapeHtml(jsonResult.error)}</code>\n\n<i>لطفاً از صحت علامت‌های نقل‌قول دوتایی، آکولادها و ویرگول‌ها اطمینان حاصل فرمایید.</i>`;
             ctx.waitUntil(sendMessage(token, chatId, errorMsg));
           }
+          return new Response("OK", { status: 200 });
+        }
+
+        // Sentiment & Tone Analyzer Trigger (/sentiment, "تحلیل لحن", "تحلیل حس")
+        if (text.startsWith("/sentiment ") || text.startsWith("تحلیل لحن ") || text.startsWith("تحلیل حس ")) {
+          const targetText = text.replace(/^(\/sentiment|تحلیل لحن|تحلیل حس)\s+/i, "").trim();
+          const analysis = analyzeSentimentAndTone(targetText);
+          const sentimentMsg = `📊 <b>آنالیز هوشمند لحن و احساسات متن:</b>\n\n` +
+            `• <b>نتیجه ارزیابی:</b> ${analysis.sentiment}\n` +
+            `• <b>امتیاز توازن واژگانی:</b> <code>${analysis.score}</code>\n` +
+            `• <b>تعداد کلمات:</b> <code>${analysis.wordCount}</code>\n` +
+            `• <b>طول متن:</b> <code>${analysis.textLength} کاراکتر</code>`;
+          ctx.waitUntil(sendMessage(token, chatId, sentimentMsg));
           return new Response("OK", { status: 200 });
         }
 
