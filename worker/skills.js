@@ -95,8 +95,15 @@ export function trySolveCalculation(query) {
     const fn = new Function(`"use strict"; return (${clean});`);
     const val = fn();
     if (typeof val === "number" && !isNaN(val) && isFinite(val)) {
-      // Format expression for beautiful human-friendly display (using × and ÷)
-      const displayExpr = clean.replace(/\*/g, " × ").replace(/\//g, " ÷ ").replace(/\s+/g, " ").trim();
+      // Format expression for beautiful human-friendly display (using ×, ÷, +, - with clean spacing)
+      const displayExpr = clean
+        .replace(/\*\*/g, " ^ ")
+        .replace(/\*/g, " × ")
+        .replace(/\//g, " ÷ ")
+        .replace(/\+/g, " + ")
+        .replace(/\-/g, " - ")
+        .replace(/\s+/g, " ")
+        .trim();
       return {
         expression: displayExpr,
         result: val
