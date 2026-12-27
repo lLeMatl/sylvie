@@ -93,6 +93,29 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
+        // Help / Documentation Trigger
+        if (text === "/help" || text === "راهنما") {
+          const helpMsg = `📖 <b>راهنمای جامع قابلیت‌ها و دستورات Sylvie AI Pro:</b>\n\n` +
+            `🔹 <b>ابزارهای رسانه‌ای و ارتباطی:</b>\n` +
+            `• <code>/draw توصیف تصویر</code> : تولید تصاویر هنری باکیفیت\n` +
+            `• <code>/tts متن دلخواه</code> : تبدیل متن به وویس و گفتار صوتی\n` +
+            `• <code>/export</code> : دانلود تاریخچه مکالمه در قالب فایل مارک‌داون\n` +
+            `• <code>/search کلمه یا عبارت</code> : جستجوی زنده در وب و دانشنامه‌ها\n\n` +
+            `🔹 <b>ابزارهای تخصصی مهندسی و هوش مصنوعی:</b>\n` +
+            `• <code>/summarize متن طولانی</code> : خلاصه‌سازی حرفه‌ای و استخراج نکات کلیدی\n` +
+            `• <code>/json کد یا داده</code> : اعتبارسنجی نحو، مرتب‌سازی و لینت جیسون\n` +
+            `• <code>/sentiment متن مورد نظر</code> : تحلیل لحن، احساسات و بار واژگانی\n` +
+            `• <code>/review قطعه کد</code> : ممیزی امنیتی، تحلیل Big-O و ریفکتور کد\n` +
+            `• <code>/prompt ایده اولیه</code> : بهینه‌سازی و بازنویسی حرفه‌ای پرامپت\n` +
+            `• <code>/regex الگوی ریجکس</code> : کالبدشکافی عبارات باقاعده و تست ReDoS\n` +
+            `• <code>/commit تغییرات یا diff</code> : پیشنهاد پیام کامیت استاندارد\n` +
+            `• <code>/sql کوئری دیتابیس</code> : بررسی هزینه اجرا و پیشنهاد ایندکس\n` +
+            `• <code>محاسبه کن: ۵۰ * ۲ + ۱۰</code> : حل قطعی و فوری ریاضیات\n\n` +
+            `<i>همچنین می‌توانید بدون دستورات بالا، سوالات عمومی، متن، وویس، عکس یا اسناد خود را بفرستید.</i>`;
+          ctx.waitUntil(sendMessage(token, chatId, helpMsg));
+          return new Response("OK", { status: 200 });
+        }
+
         // Chat Export Trigger (/export or "خروجی چت")
         if (text === "/export" || text === "خروجی چت" || text === "دانلود چت") {
           ctx.waitUntil(handleExportChatPipeline(token, chatId));
