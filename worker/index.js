@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -36,15 +36,16 @@ export default {
 
         if (text === "/start") {
           const welcome = `<b>سلام! به Sylvie AI Pro Suite خوش آمدید ⚡️</b>\n\n` +
-            `🔹 <b>موتورهای تحلیلی، مهارتی و چندرسانه‌ای فعال:</b>\n` +
+            `🔹 <b>موتورهای تحلیلی، مهارتی و ابزارهای هوشمند فعال:</b>\n` +
             `• سوئیچ هوشمند بین مدل‌های بدون سانسور (Nemotron 550B)، پرسرعت (Groq LPU) و تحلیلی (Gemini 3.5 Flash)\n` +
+            `• 📦 <b>خروجی گرفتن از گفتگو</b>: بنویسید <code>/export</code> تا فایل کامل گفتگو را دریافت کنید\n` +
             `• 🗣 <b>تبدیل متن به گفتار (TTS)</b>: بنویسید <code>/tts متن دلخواه</code> یا «بخوان متن»\n` +
             `• 🎨 <b>تولید تصویر با هوش مصنوعی</b>: بنویسید <code>/draw توصیف تصویر</code> یا «عکس بساز از...»\n` +
             `• 🌐 <b>موتور جستجوی آنلاین وب</b>: بنویسید <code>/search موضوع</code> یا «جستجو کن درباره...»\n` +
             `• 🧠 <b>موتور مهارت‌های تخصصی</b> (برنامه‌نویسی، امنیت، نویسندگی، پژوهش، ترجمه)\n` +
             `• 🧮 <b>ابزار محاسبات دقیق ریاضی</b> بدون خطا (Deterministic Math Engine)\n` +
             `• 🎙 <b>چندرسانه‌ای جامع</b>: متن، تصویر (Vision)، وویس (Whisper) و کد (Documents)\n\n` +
-            `مهارت یا حالت مورد نظرتان را انتخاب کنید یا پیامتان را بنویسید:`;
+            `مهارت یا ابزار مورد نظرتان را برگزینید یا پیامتان را بفرستید:`;
 
           const keyboard = {
             inline_keyboard: [
@@ -58,17 +59,18 @@ export default {
               ],
               [
                 { text: "🌍 ترجمه و بومی‌سازی", callback_data: "skill_translator" },
-                { text: "🗣 راهنمای صوت (TTS)", callback_data: "cmd_tts_help" }
+                { text: "📦 خروجی فایل چت", callback_data: "cmd_export" }
               ],
               [
-                { text: "🎨 راهنمای نقاشی و عکس", callback_data: "cmd_draw_help" },
-                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" }
+                { text: "🗣 راهنمای صوت (TTS)", callback_data: "cmd_tts_help" },
+                { text: "🎨 راهنمای نقاشی", callback_data: "cmd_draw_help" }
               ],
               [
-                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" },
-                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" }
+                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
+                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
               ],
               [
+                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
                 { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
@@ -86,6 +88,12 @@ export default {
         if (text === "/clear") {
           chatMemory[chatId] = [];
           ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه با موفقیت پاکسازی شد."));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Chat Export Trigger (/export or "خروجی چت")
+        if (text === "/export" || text === "خروجی چت" || text === "دانلود چت") {
+          ctx.waitUntil(handleExportChatPipeline(token, chatId));
           return new Response("OK", { status: 200 });
         }
 
@@ -282,6 +290,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "cmd_clear") {
     chatMemory[chatId] = [];
     await sendMessage(token, chatId, "🧹 حافظه گفتگو پاکسازی شد.");
+  } else if (data === "cmd_export") {
+    await handleExportChatPipeline(token, chatId);
   } else if (data === "set_mode_fast") {
     userModes[chatId] = "fast";
     await sendMessage(token, chatId, "⚡️ حالت روی <b>سرعت توربو</b> (Groq LPU) تنظیم شد.");
@@ -419,6 +429,21 @@ async function handleInlineQuery(token, inlineQuery, env) {
       })
     });
   } catch {}
+}
+
+async function handleExportChatPipeline(token, chatId) {
+  const history = chatMemory[chatId] || [];
+  const mdContent = exportChatHistoryAsMarkdown(chatId, history);
+
+  const formData = new FormData();
+  formData.append("chat_id", chatId.toString());
+  formData.append("document", new Blob([mdContent], { type: "text/markdown" }), `chat_history_${chatId}.md`);
+  formData.append("caption", "📦 <b>فایل تاریخچه کامل گفتگو آماده شد.</b>", "HTML");
+
+  await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+    method: "POST",
+    body: formData
+  });
 }
 
 async function handleTtsPipeline(token, chatId, text) {

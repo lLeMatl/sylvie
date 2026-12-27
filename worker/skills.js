@@ -1,8 +1,6 @@
 /**
- * Sylvie Pro Skills, Memory, Agentic Tools, Media Synthesis & TTS Engine
- * Inspired by LangChain, AutoGPT, ReAct, Open-WebSearch, Pollinations OSS, and Edge-TTS.
- * Includes domain prompts, sandboxed math solver, multi-source web intelligence,
- * generative AI image synthesis, and text-to-speech audio synthesis.
+ * Sylvie Pro Skills, Memory, Agentic Tools, Media Synthesis, TTS & Document Export Engine
+ * Inspired by LangChain, AutoGPT, ReAct, Open-WebSearch, Pollinations OSS, Edge-TTS, and Markdown-Exporters.
  */
 
 export const SKILL_PRESETS = {
@@ -153,10 +151,29 @@ export function buildImageGenerationUrl(prompt) {
 
 /**
  * Generative Text-to-Speech (TTS) Audio Synthesis URL Constructor
- * Builds high-fidelity audio stream from natural text.
  */
 export function buildTtsAudioUrl(text, lang = "fa") {
   const cleanText = text.replace(/^(بخوان|تلفظ کن|صدا بساز|speak|say|tts)\s*[:=]?\s*/i, "").trim().slice(0, 300);
   const encoded = encodeURIComponent(cleanText);
   return `https://translate.google.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encoded}`;
+}
+
+/**
+ * Format conversation history into clean Markdown export
+ */
+export function exportChatHistoryAsMarkdown(chatId, history) {
+  let md = `# گزارش و تاریخچه گفتگو با هوش مصنوعی Sylvie Pro\n\n`;
+  md += `تاریخ ثبت: ${new Date().toISOString()}\n`;
+  md += `شناسه گفتگو: \`${chatId}\`\n\n---\n\n`;
+
+  if (!history || history.length === 0) {
+    md += `_تاریخچه‌ای ثبت نشده است._\n`;
+    return md;
+  }
+
+  for (const msg of history) {
+    const roleTitle = msg.role === "user" ? "👤 کاربر" : "🤖 دستیار Sylvie AI";
+    md += `### ${roleTitle}:\n\n${msg.content}\n\n---\n\n`;
+  }
+  return md;
 }
