@@ -29,6 +29,7 @@ jobs:
           fi
       - name: Run unit tests and surface failures as annotations
         run: |
+          set +e
           python3 -m unittest discover -s tests -t . -v > /tmp/ut.log 2>&1
           echo "unittest-exit:$?"
           python3 - <<'PYEOF'
