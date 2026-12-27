@@ -704,12 +704,20 @@ jobs:
           provider_key=$(sed -n 's/^ZC_PROVIDER_API_KEY=//p' .env 2>/dev/null | head -1)
           provider_base=$(sed -n 's/^ZC_PROVIDER_BASE_URL=//p' .env 2>/dev/null | head -1)
           [ -n "$provider_base" ] || provider_base="https://ahura.site/v1"
-          if [ -n "$provider_key" ] && command -v curl >/dev/null 2>&1; then
-            code=$($SUDO curl -s -o /dev/null -m 25 -w '%{http_code}' \
-              -H "Authorization: Bearer $provider_key" "${provider_base%/}/models")
-            echo "provider_models_http=$code"
+          if command -v curl >/dev/null 2>&1; then
+            if [ -n "$provider_key" ]; then
+              # 200 = the key is accepted; 401/403 = key rejected; 000 = no TLS
+              # path at all, which would mean the endpoint is filtered.
+              code=$($SUDO curl -s -o /dev/null -m 25 -w '%{http_code}' \
+                -H "Authorization: Bearer $provider_key" "${provider_base%/}/models")
+              echo "provider_models_http=$code"
+            else
+              # No key yet: 401 still proves the endpoint answers from Iran.
+              code=$($SUDO curl -s -o /dev/null -m 25 -w '%{http_code}' "${provider_base%/}/models")
+              echo "provider_models_http_no_key=$code"
+            fi
           else
-            echo "provider_models_http=skipped_no_key"
+            echo "provider_models_http=skipped_no_curl"
           fi
 
           echo "telegram_log_lines=$($SUDO docker logs --tail 300 zeroclaw < /dev/null 2>&1 | grep -ci telegram)"
