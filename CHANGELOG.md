@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-27
+
+### Added
+- Black-hat branch, implemented as defensive attacker-technique
+  literacy (Cycle 13): authorized testing, labs/CTFs, and hardening
+  only — no offensive tooling against third-party systems.
+  - `/secretscan <code/text>` — gitleaks-style secret-pattern scan
+    (PEM keys, AWS/GitHub/Stripe/Slack/Google/npm tokens, URL
+    credentials, JWTs, generic assignments). Findings are masked,
+    located by line/column, placeholder-filtered, and capped;
+    replies lead with "rotate/revoke first".
+  - `/codescan <code>` — heuristic dangerous-pattern scan (eval,
+    Function constructor, innerHTML, SQL string concatenation and
+    f-strings, pickle, unsafe YAML load, shell execution, TLS
+    verification off, weak password hashing, Math.random secrets,
+    wildcard CORS), each finding with severity and a fix hint.
+    Explicitly not a taint analysis.
+  - `/lookalike <your-domain>` — local typosquat permutation
+    generator (omission, transposition, keyboard neighbors,
+    homoglyphs, vowel swaps, hyphenation, TLD swaps, brand combos)
+    for monitoring your own brand. Generation only — no DNS probing.
+  - `/attack <description>` — attack description mapped to curated
+    MITRE ATT&CK techniques with Persian defensive guidance.
+- Security preset enrichment: `blackhat`/بلک‌هت aliases, attacker-
+  mindset routing keywords, the four new tools, and a focused-prompt
+  rule scoping offensive knowledge to defense/authorized labs.
+- Header audit: Cross-Origin-Opener-Policy check and deprecated-
+  header warnings (HPKP, Expect-CT, legacy Feature-Policy).
+- Password audit: leet normalization now also folds `4` to `a`.
+
+### Fixed
+- Lookalike generator: round-robin category selection so the capped
+  display covers every permutation family; registrable-brand
+  extraction now handles subdomains and multi-part suffixes (co.uk).
+- Secret scan: the AWS documentation example key is allowlisted
+  (matching upstream gitleaks behavior).
+
 ## [1.9.0] - 2026-12-27
 
 ### Added

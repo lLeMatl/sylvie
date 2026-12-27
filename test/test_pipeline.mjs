@@ -481,6 +481,68 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Grey-hat security tools (JWT flags, password audit, hash id, headers, URL risk)!");
 }
 
+// Test 38: Black-hat literacy tools (Cycle 13)
+{
+  const sk = await import("../worker/skills.js");
+  // Secret scan: runtime-built fakes (never literal in repo)
+  const fakeAws = "AKIA" + "IOSFODNN7REAL123";
+  const fakeGh = "ghp_" + "Ab3dEf7hJk1mNoP4qRsT6vWxYz0123456789";
+  const scan = sk.scanSecrets(`const a = "${fakeAws}";\nconst g = "${fakeGh}";`);
+  assert(scan.success && scan.findings.length >= 2, "secretscan finds AWS + GitHub tokens");
+  assert(scan.findings.some((f) => f.rule === "aws-access-key"), "AWS rule fires");
+  assert(scan.findings.some((f) => f.rule === "github-token"), "GitHub rule fires");
+  const scanJson = JSON.stringify(scan);
+  assert(!scanJson.includes(fakeAws) && !scanJson.includes(fakeGh), "secretscan never returns full secrets");
+  assert(scan.findings.every((f) => f.masked && f.line >= 1), "findings carry masked values + locations");
+  const docsKey = sk.scanSecrets('const example = "' + "AKIA" + "IOSFODNN7" + "EXAMPLE" + '";');
+  assert.strictEqual(docsKey.findings.length, 0, "AWS doc example key is allowlisted");
+  const cleanScan = sk.scanSecrets('const r = await fetch(url, { headers: { "Content-Type": "application/json" } });');
+  assert.strictEqual(cleanScan.findings.length, 0, "benign fetch code has no secret findings");
+  const fakePemBody = "MIIEow" + "IBAAKCAQEAsecretbody";
+  const pem = sk.scanSecrets(["-----BEGIN RSA PRIVATE KEY-----", fakePemBody, "-----END RSA PRIVATE KEY-----"].join("\n"));
+  assert(pem.findings.some((f) => f.rule === "private-key"), "PEM private key detected");
+  assert(!JSON.stringify(pem).includes(fakePemBody), "PEM body never echoed");
+
+  // Dangerous-code scan
+  const bad = sk.scanDangerousCode("eval(userInput);\nconst q = \"SELECT * FROM users WHERE id=\" + id;\nobj.innerHTML = name;");
+  assert(bad.success && bad.findings.length >= 3, "codescan flags eval + SQL + innerHTML");
+  assert(bad.findings.some((f) => f.rule === "eval"), "eval rule fires");
+  assert(bad.findings.some((f) => f.rule === "sql-string-concat"), "SQL concat rule fires");
+  assert(bad.findings.every((f) => f.hint), "every finding carries a fix hint");
+  const good = sk.scanDangerousCode("el.textContent = name;\nconst v = await db.query(\"SELECT * FROM t WHERE id=?\", [id]);");
+  assert.strictEqual(good.findings.length, 0, "parameterized query + textContent are clean");
+
+  // Lookalike generator
+  const gen = sk.generateLookalikes("example.com");
+  assert(gen.success && gen.total >= 50, "lookalike generates a useful candidate set");
+  assert(gen.variants.includes("exmaple.com"), "transposition variant present");
+  assert(gen.variants.includes("example.net"), "TLD-swap variant present");
+  assert(gen.variants.includes("xample.com"), "omission variant present");
+  assert(Object.keys(gen.counts).length >= 6, "multiple permutation families covered");
+  assert(!gen.variants.includes("example.com"), "original domain excluded");
+  assert.strictEqual(sk.generateLookalikes("not a domain").success, false, "invalid domain rejected");
+  const uk = sk.generateLookalikes("shop.example.co.uk");
+  assert(uk.success && uk.suffix === "co.uk", "multi-part public suffix preserved");
+
+  // MITRE mapping
+  const mapped = sk.mapAttackTechniques("مهاجم با رمزهای لورفته از نشت‌های قبلی وارد حساب‌ها شد credential stuffing");
+  assert(mapped.success && mapped.matches[0].id === "T1110.004", "credential stuffing maps to T1110.004");
+  assert(mapped.matches[0].defense, "mapping carries a defense");
+  assert.strictEqual(sk.mapAttackTechniques("").success, false, "empty attack description rejected");
+  const none = sk.mapAttackTechniques("یک گزارش عادی دربارهٔ هوا");
+  assert(none.success && none.matches.length === 0, "unknown text maps to no technique");
+
+  // Black-hat preset surface
+  assert.strictEqual(sk.resolveSkill({ text: "/blackhat scan" }).skillId, "security", "/blackhat one-shot routes to security");
+  const secPreset = sk.getSkillPreset("security");
+  assert(secPreset.systemPrompt.includes("Black-hat literacy"), "security prompt carries black-hat defensive rule");
+  for (const t of ["scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques"]) {
+    assert(secPreset.tools.includes(t), `security preset lists ${t}`);
+  }
+  assert(secPreset.aliases.includes("blackhat"), "blackhat alias registered");
+  console.log("✓ Black-hat literacy tools (secret scan, code scan, lookalikes, MITRE map, preset)!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
