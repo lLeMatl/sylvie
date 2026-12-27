@@ -138,6 +138,14 @@ assert(regexPrompt.includes("تحلیل جزءبه‌جزء ساختار الگ�
 assert(regexPrompt.includes("فاجعه بازگشتی"), "Regex prompt missing ReDoS section");
 console.log("✓ Regex explainer prompt builder passed!");
 
+// Test 15: Conventional Commit Message Generator Tool
+import { generateCommitMessagePrompt } from "../worker/skills.js";
+const testDiff = "Fixed memory leak in WebSocket connection pool and updated error handling";
+const commitPrompt = generateCommitMessagePrompt(testDiff);
+assert(commitPrompt.includes("Conventional Commits"), "Commit prompt missing Conventional Commits standard");
+assert(commitPrompt.includes("پیشنهاد اول"), "Commit prompt missing detailed option");
+console.log("✓ Conventional commit generator passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

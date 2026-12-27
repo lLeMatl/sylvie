@@ -308,6 +308,37 @@ ${clean}
 \`\`\``;
 }
 
+/**
+ * Intelligent Git & Conventional Commit Message Generator (DevOps Tool)
+ */
+export function generateCommitMessagePrompt(diffOrSummary) {
+  const clean = diffOrSummary.replace(/^(کامیت بساز|commit|generate commit)\s*[:=]?\s*/i, "").trim();
+  return `به عنوان یک مهندس ارشد DevOps و راهبر فنی گیت، بر اساس تغییرات کد (Diff) یا توضیحات زیر، ۳ پیشنهاد پیام کامیت استاندارد و حرفه‌ای مطابق قرارداد Conventional Commits بنویس:
+
+تغییرات کد یا خلاصه کار:
+"""
+${clean}
+"""
+
+خروجی باید به صورت زیر باشد:
+1. 📌 **پیشنهاد اول (کامل و تفصیلی با Body):**
+\`\`\`
+type(scope): concise imperative title
+
+- detailed bullet point of change 1
+- detailed bullet point of change 2
+\`\`\`
+2. ⚡️ **پیشنهاد دوم (تک‌خطی فشرده):**
+\`\`\`
+type(scope): concise imperative title
+\`\`\`
+3. 🎯 **پیشنهاد سوم (با برچسب جایگزین مناسب):**
+\`\`\`
+type(scope): alternative concise title
+\`\`\``;
+}
+
+
 
 
 

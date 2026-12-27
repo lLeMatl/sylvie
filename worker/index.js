@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -176,6 +176,14 @@ export default {
           const rawRegex = text.replace(/^(\/regex|ریجکس|تحلیل ریجکس)\s+/i, "").trim();
           const regexPrompt = explainRegexPattern(rawRegex);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, regexPrompt, env));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Conventional Commit Generator Trigger (/commit, "کامیت بساز", "پیام کامیت")
+        if (text.startsWith("/commit ") || text.startsWith("کامیت بساز ") || text.startsWith("پیام کامیت ")) {
+          const summaryOrDiff = text.replace(/^(\/commit|کامیت بساز|پیام کامیت)\s+/i, "").trim();
+          const commitPrompt = generateCommitMessagePrompt(summaryOrDiff);
+          ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, commitPrompt, env));
           return new Response("OK", { status: 200 });
         }
 
