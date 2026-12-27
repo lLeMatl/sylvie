@@ -256,5 +256,22 @@ export function analyzeSentimentAndTone(text) {
   };
 }
 
+/**
+ * Intelligent Code Refactoring & Security Linter Prompt Constructor (DevSecOps / Code Review)
+ */
+export function buildCodeReviewPrompt(codeSnippet, language = "auto") {
+  return `به عنوان یک معمار ارشد سیستم و کارشناس امنیت نرم‌افزار (DevSecOps)، قطعه کد زیر را ممیزی کن و تحلیل کاملی در قالب‌های زیر ارائه بده:
+1. 🛡 **بررسی آسیب‌پذیری‌ها و امنیت (Security & Vulnerabilities):** بررسی خطرات امنیتی (نظیر تزریق، race condition، نشت حافظه یا اطلاعات).
+2. ⚡️ **بهینه‌سازی و پیچیدگی زمانی/فضایی (Performance & Big-O):** تحلیل کارایی و گلوگاه‌ها.
+3. 💻 **کد بازنویسی‌شده و تمیز (Refactored Production Code):** پیاده‌سازی نسخه بهینه‌شده با استانداردهای تمیز (Clean Code).
+
+زبان مورد بررسی: ${language}
+کد ورودی:
+\`\`\`
+${codeSnippet.trim()}
+\`\`\``;
+}
+
+
 
 

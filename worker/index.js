@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -152,6 +152,14 @@ export default {
             `• <b>تعداد کلمات:</b> <code>${analysis.wordCount}</code>\n` +
             `• <b>طول متن:</b> <code>${analysis.textLength} کاراکتر</code>`;
           ctx.waitUntil(sendMessage(token, chatId, sentimentMsg));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Code Review & DevSecOps Auditor Trigger (/review, /audit, "بررسی کد", "ممیزی کد")
+        if (text.startsWith("/review ") || text.startsWith("/audit ") || text.startsWith("بررسی کد ") || text.startsWith("ممیزی کد ")) {
+          const rawCode = text.replace(/^(\/review|\/audit|بررسی کد|ممیزی کد)\s+/i, "").trim();
+          const reviewPrompt = buildCodeReviewPrompt(rawCode);
+          ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, reviewPrompt, env));
           return new Response("OK", { status: 200 });
         }
 
