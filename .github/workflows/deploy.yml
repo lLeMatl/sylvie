@@ -84,6 +84,7 @@ jobs:
           USER="${{ secrets.VPS_USER }}"
           [ -z "$USER" ] && USER="root"
           HOST="${{ secrets.VPS_HOST }}"
-          ssh "$USER@$HOST" "mkdir -p /opt/sylvie"
-          rsync -avz --exclude='.git' --exclude='.venv' ./ "$USER@$HOST:/opt/sylvie/"
-          ssh "$USER@$HOST" "cd /opt/sylvie && bash deploy/install.sh"
+          # Stage to a user-writable directory first
+          ssh "$USER@$HOST" "mkdir -p ~/sylvie-deploy"
+          rsync -avz --delete --exclude='.git' --exclude='.venv' ./ "$USER@$HOST:~/sylvie-deploy/"
+          ssh "$USER@$HOST" "cd ~/sylvie-deploy && (sudo bash deploy/install.sh || bash deploy/install.sh)"
