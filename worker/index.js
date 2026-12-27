@@ -839,10 +839,12 @@ function arrayBufferToBase64(buffer) {
 }
 
 function escapeHtml(str) {
+  if (typeof str !== "string") return "";
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function markdownToTelegramHtml(md) {
+  if (typeof md !== "string") return "";
   let text = escapeHtml(md);
 
   const codeBlocks = [];
@@ -859,7 +861,7 @@ function markdownToTelegramHtml(md) {
     return placeholder;
   });
 
-  // Convert markdown links
+  // Convert markdown links safely
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, '<a href="$2">$1</a>');
 
   // Convert headers (###, ##, #) to bold header styling with clear section separation
@@ -875,10 +877,10 @@ function markdownToTelegramHtml(md) {
   text = text.replace(/~~([^~]+)~~/g, "<s>$1</s>");
 
   inlineCodes.forEach((c, idx) => {
-    text = text.replace(`__INLINE_CODE_${idx}__`, c);
+    text = text.replaceAll(`__INLINE_CODE_${idx}__`, c);
   });
   codeBlocks.forEach((c, idx) => {
-    text = text.replace(`__CODE_BLOCK_${idx}__`, c);
+    text = text.replaceAll(`__CODE_BLOCK_${idx}__`, c);
   });
 
   return text;
