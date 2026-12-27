@@ -1348,51 +1348,57 @@ function escapeHtml(str) {
 function markdownToTelegramHtml(md) {
   if (typeof md !== "string") return "";
 
-  // If text already contains Telegram HTML tags, do not escape or double-process tags
-  const containsHtmlTags = /<\/?(?:b|i|code|pre|a|blockquote|s|u)\b/i.test(md);
-  if (containsHtmlTags) {
-    return md;
-  }
-
-  let text = escapeHtml(md);
-
+  // Step 1: Protect code blocks and inline codes first
   const codeBlocks = [];
-  text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (m, l, code) => {
-    const placeholder = `__CODE_BLOCK_${codeBlocks.length}__`;
-    codeBlocks.push(`<pre><code>${code}</code></pre>`);
+  let text = md.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (m, l, code) => {
+    const placeholder = `@@@CODEBLOCK${codeBlocks.length}@@@`;
+    codeBlocks.push(`<pre><code>${code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code></pre>`);
     return placeholder;
   });
 
   const inlineCodes = [];
   text = text.replace(/`([^`]+)`/g, (m, code) => {
-    const placeholder = `__INLINE_CODE_${inlineCodes.length}__`;
-    inlineCodes.push(`<code>${code}</code>`);
+    const placeholder = `@@@INLINECODE${inlineCodes.length}@@@`;
+    inlineCodes.push(`<code>${code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code>`);
     return placeholder;
   });
 
-  // Convert markdown links safely
+  // Step 2: Protect pre-existing valid Telegram HTML tags
+  const validHtmlTags = [];
+  text = text.replace(/<\/?(?:b|strong|i|em|code|pre|a|blockquote|s|strike|u)\b[^>]*>/gi, (tag) => {
+    const placeholder = `@@@HTMLTAG${validHtmlTags.length}@@@`;
+    validHtmlTags.push(tag);
+    return placeholder;
+  });
+
+  // Step 3: Escape raw HTML entities (&, <, >) that are not protected tags
+  text = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  // Step 4: Markdown link formatting
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, '<a href="$2">$1</a>');
 
-  // Convert headers (###, ##, #) to bold header styling with clear section separation
+  // Step 5: Headers, blockquotes, bullet points
   text = text.replace(/^#{1,4}\s+(.+)$/gm, "<b>$1</b>");
-
-  // Convert blockquotes (> quote)
   text = text.replace(/^>\s+(.+)$/gm, "<blockquote>$1</blockquote>");
-
-  // Convert bullet points (- or *) to clean Unicode bullet characters
   text = text.replace(/^[*-]\s+(.+)$/gm, "• $1");
 
-  // Convert bold, italic and strikethrough
+  // Step 6: Markdown bold, italic, strikethrough
   text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
   text = text.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<i>$2</i>$3");
   text = text.replace(/~~([^~]+)~~/g, "<s>$1</s>");
 
+  // Step 7: Restore protected valid HTML tags
+  validHtmlTags.forEach((t, idx) => {
+    text = text.replaceAll(`@@@HTMLTAG${idx}@@@`, t);
+  });
+
+  // Step 8: Restore codes
   inlineCodes.forEach((c, idx) => {
-    text = text.replaceAll(`__INLINE_CODE_${idx}__`, c);
+    text = text.replaceAll(`@@@INLINECODE${idx}@@@`, c);
   });
   codeBlocks.forEach((c, idx) => {
-    text = text.replaceAll(`__CODE_BLOCK_${idx}__`, c);
+    text = text.replaceAll(`@@@CODEBLOCK${idx}@@@`, c);
   });
 
   return text;
