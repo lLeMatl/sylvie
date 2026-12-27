@@ -1,19 +1,19 @@
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
-      return new Response("Sylvie Pro Ultimate AI Bot is running", { status: 200 });
+      return new Response("Sylvie Pro Elite Multi-Engine AI Gateway is active", { status: 200 });
     }
 
     try {
       const update = await request.json();
 
-      // Support inline queries
+      // 1. Inline Queries
       if (update.inline_query) {
         ctx.waitUntil(handleInlineQuery(env.TELEGRAM_BOT_TOKEN, update.inline_query, env));
         return new Response("OK", { status: 200 });
       }
 
-      // Support callback queries (interactive buttons)
+      // 2. Callback Queries (Buttons)
       if (update.callback_query) {
         ctx.waitUntil(handleCallbackQuery(env.TELEGRAM_BOT_TOKEN, update.callback_query, env));
         return new Response("OK", { status: 200 });
@@ -28,30 +28,32 @@ export default {
       const token = env.TELEGRAM_BOT_TOKEN;
       if (!token) return new Response("OK", { status: 200 });
 
-      // Handle text messages and commands
+      // 3. Text Message & Commands
       if (message.text) {
         const text = message.text.trim();
 
         if (text === "/start") {
-          const welcome = `<b>سلام! به Sylvie Ultimate AI خوش آمدید 🚀</b>\n\n` +
-            `من یک دستیار هوش مصنوعی چندحالته (Multimodal) با معماری توزیع‌شده هستم.\n\n` +
-            `🔹 <b>امکانات ویژه:</b>\n` +
-            `• پاسخ‌دهی استریم زنده متنی با مدل‌های فوق‌سریع\n` +
-            `• تحلیل تصاویر (Vision) با ارسال هر عکس\n` +
-            `• تبدیل صوت به متن (Whisper Turbo)\n` +
-            `• حالت درون‌برنامه‌ای (Inline Mode): در هر چتی تایپ کنید <code>@BotUsername سوال</code>\n` +
-            `• کلیدهای تعاملی هوشمند جهت کنترل سریع گفتگو\n\n` +
-            `از منوی زیر استفاده کنید یا پیام خود را بنویسید:`;
+          const welcome = `<b>سلام! به دستیار هوش مصنوعی پیشرفته Sylvie AI خوش آمدید 🚀</b>\n\n` +
+            `🔹 <b>موتورهای فعال:</b>\n` +
+            `• سوئیچ هوشمند و انطباقی بین مدل‌های Uncensored و استدلالی برتر\n` +
+            `• استریم کلمه به کلمه و بلادرنگ بدون تاخیر شبکه\n` +
+            `• سیستم هوشمند تغییر مدل دستی یا خودکار\n` +
+            `• تحلیل چندرسانه‌ای: متن، وویس و تصویر\n\n` +
+            `یکی از گزینه‌ها را انتخاب کنید یا پیام خود را بنویسید:`;
 
           const keyboard = {
             inline_keyboard: [
               [
-                { text: "📊 پایش زنده و یادگیری مدل‌ها", callback_data: "cmd_status" },
-                { text: "🧹 ریست حافظه مکالمه", callback_data: "cmd_clear" }
+                { text: "⚡️ حالت: خودکار هوشمند", callback_data: "set_mode_auto" },
+                { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
               ],
               [
-                { text: "💡 پیشنهاد موضوع گفتگو", callback_data: "cmd_ideas" },
-                { text: "ℹ️ راهنما و قابلیت‌ها", callback_data: "cmd_help" }
+                { text: "⚡️ سرعت توربو (Groq)", callback_data: "set_mode_fast" },
+                { text: "🧠 تفکر عمیق و منطق", callback_data: "set_mode_smart" }
+              ],
+              [
+                { text: "📊 پایش زنده و تاخیر", callback_data: "cmd_status" },
+                { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
           };
@@ -67,7 +69,7 @@ export default {
 
         if (text === "/clear") {
           chatMemory[chatId] = [];
-          ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه شما با موفقیت پاکسازی شد."));
+          ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه جاری با موفقیت پاکسازی شد."));
           return new Response("OK", { status: 200 });
         }
 
@@ -75,15 +77,15 @@ export default {
         return new Response("OK", { status: 200 });
       }
 
-      // Handle photos (Vision)
+      // 4. Photos (Vision)
       if (message.photo && message.photo.length > 0) {
         const highestResPhoto = message.photo[message.photo.length - 1];
-        const caption = message.caption || "این تصویر را به طور جامع، ساختاریافته و با دقت بالا تحلیل و شرح بده.";
+        const caption = message.caption || "این تصویر را با جزییات کامل، استدلال دقیق و ساختاربندی تمیز تحلیل و تشریح کن.";
         ctx.waitUntil(handleVisionPipeline(token, chatId, highestResPhoto.file_id, caption, env));
         return new Response("OK", { status: 200 });
       }
 
-      // Handle voice and audio (STT)
+      // 5. Audio / Voice (STT)
       if (message.voice || message.audio) {
         const fileId = message.voice?.file_id || message.audio?.file_id;
         ctx.waitUntil(handleVoicePipeline(token, chatId, fileId, env));
@@ -98,20 +100,21 @@ export default {
 };
 
 const chatMemory = {};
+const userModes = {}; // 'auto' | 'uncensored' | 'fast' | 'smart'
 
 const providerRegistry = {
-  "groq-gptoss":      { name: "Groq LPU (GPT-OSS 20B)", score: 112, latency: 410, ok: 0, fail: 0 },
-  "crowllm-nemotron": { name: "CrowLLM Nemotron 550B", score: 106, latency: 740, ok: 0, fail: 0 },
-  "gemini-flash":     { name: "Google Gemini 3.5 Flash",score: 104, latency: 530, ok: 0, fail: 0 },
-  "crowllm-particle": { name: "CrowLLM Particle 1",    score: 100, latency: 800, ok: 0, fail: 0 },
-  "kitani-qwen4":     { name: "Kitani Qwen4 35B",      score: 95, latency: 850, ok: 0, fail: 0 },
-  "kitani-qwen38":    { name: "Kitani Qwen3.8 27B",    score: 92, latency: 890, ok: 0, fail: 0 },
-  "infercom-gptoss":  { name: "Infercom GPT-OSS 120B", score: 85, latency: 780, ok: 0, fail: 0 },
-  "pollinations":     { name: "Pollinations AI",       score: 72, latency: 1100, ok: 0, fail: 0 },
-  "kilo-free":        { name: "Kilo Gateway",          score: 68, latency: 1250, ok: 0, fail: 0 }
+  "groq-gptoss":      { name: "Groq LPU (GPT-OSS 20B)", tier: "fast", score: 115, latency: 390, ok: 0, fail: 0 },
+  "crowllm-nemotron": { name: "CrowLLM Nemotron 550B", tier: "uncensored", score: 108, latency: 710, ok: 0, fail: 0 },
+  "gemini-flash":     { name: "Google Gemini 3.5 Flash", tier: "smart", score: 105, latency: 510, ok: 0, fail: 0 },
+  "crowllm-particle": { name: "CrowLLM Particle 1",    tier: "uncensored", score: 100, latency: 790, ok: 0, fail: 0 },
+  "kitani-qwen4":     { name: "Kitani Qwen4 35B",      tier: "uncensored", score: 96, latency: 840, ok: 0, fail: 0 },
+  "kitani-qwen38":    { name: "Kitani Qwen3.8 27B",    tier: "uncensored", score: 92, latency: 870, ok: 0, fail: 0 },
+  "infercom-gptoss":  { name: "Infercom GPT-OSS 120B", tier: "smart", score: 86, latency: 760, ok: 0, fail: 0 },
+  "pollinations":     { name: "Pollinations AI",       tier: "backup", score: 72, latency: 1050, ok: 0, fail: 0 },
+  "kilo-free":        { name: "Kilo Gateway",          tier: "backup", score: 68, latency: 1200, ok: 0, fail: 0 }
 };
 
-function getOrderedProviders(env) {
+function getOrderedProviders(env, targetMode = "auto") {
   const crowKeys = [
     "sk-VTdUE2FX722zOuWQxHXzIHr2sgypOqrpiBTFq5VGcVjnfqvD",
     "sk-pypknKEVEzQhpt4kzlouxUDWBf8P67b1vDMAgUiZZbsaY5qS",
@@ -120,9 +123,10 @@ function getOrderedProviders(env) {
   ];
   const activeCrowKey = crowKeys[Math.floor(Math.random() * crowKeys.length)];
 
-  const providers = [
+  const allProviders = [
     {
       id: "groq-gptoss",
+      tier: "fast",
       type: "openai",
       url: "https://api.groq.com/openai/v1/chat/completions",
       key: env.GROQ_API_KEY || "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",
@@ -130,6 +134,7 @@ function getOrderedProviders(env) {
     },
     {
       id: "crowllm-nemotron",
+      tier: "uncensored",
       type: "openai",
       url: "https://crowllm.com/v1/chat/completions",
       key: activeCrowKey,
@@ -137,6 +142,7 @@ function getOrderedProviders(env) {
     },
     {
       id: "gemini-flash",
+      tier: "smart",
       type: "gemini",
       url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA"}`,
       key: env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA",
@@ -144,6 +150,7 @@ function getOrderedProviders(env) {
     },
     {
       id: "crowllm-particle",
+      tier: "uncensored",
       type: "openai",
       url: "https://crowllm.com/v1/chat/completions",
       key: activeCrowKey,
@@ -151,6 +158,7 @@ function getOrderedProviders(env) {
     },
     {
       id: "kitani-qwen4",
+      tier: "uncensored",
       type: "openai",
       url: "https://api.kitani.ai/v1/chat/completions",
       key: env.KITANI_API_KEY || "sk_kitani_p41M3cdzsDFUoKG9qrM-sh3ICEMJEpQ2cfGJxldB_78",
@@ -158,6 +166,7 @@ function getOrderedProviders(env) {
     },
     {
       id: "kitani-qwen38",
+      tier: "uncensored",
       type: "openai",
       url: "https://api.kitani.ai/v1/chat/completions",
       key: env.KITANI_API_KEY || "sk_kitani_p41M3cdzsDFUoKG9qrM-sh3ICEMJEpQ2cfGJxldB_78",
@@ -165,6 +174,7 @@ function getOrderedProviders(env) {
     },
     {
       id: "infercom-gptoss",
+      tier: "smart",
       type: "openai",
       url: "https://api.infercom.ai/v1/chat/completions",
       key: env.INFERCOM_API_KEY || "1a354356-a3e7-4431-ada4-ba5278d812a7",
@@ -172,6 +182,7 @@ function getOrderedProviders(env) {
     },
     {
       id: "pollinations",
+      tier: "backup",
       type: "openai",
       url: "https://text.pollinations.ai/openai/chat/completions",
       key: null,
@@ -179,6 +190,7 @@ function getOrderedProviders(env) {
     },
     {
       id: "kilo-free",
+      tier: "backup",
       type: "openai",
       url: "https://ai-gateway.kilo.ai/api/v1/chat/completions",
       key: null,
@@ -186,7 +198,16 @@ function getOrderedProviders(env) {
     }
   ];
 
-  return providers.sort((a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0));
+  if (targetMode === "uncensored") {
+    return allProviders.filter(p => p.tier === "uncensored").concat(allProviders.filter(p => p.tier !== "uncensored"));
+  } else if (targetMode === "fast") {
+    return allProviders.filter(p => p.tier === "fast").concat(allProviders.filter(p => p.tier !== "fast"));
+  } else if (targetMode === "smart") {
+    return allProviders.filter(p => p.tier === "smart").concat(allProviders.filter(p => p.tier !== "smart"));
+  }
+
+  // Auto mode sorts by live performance score
+  return allProviders.sort((a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0));
 }
 
 async function handleCallbackQuery(token, callbackQuery, env) {
@@ -194,7 +215,6 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const chatId = callbackQuery.message?.chat?.id;
   const queryId = callbackQuery.id;
 
-  // Acknowledge callback immediately
   fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -207,21 +227,19 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await sendStatusReport(token, chatId);
   } else if (data === "cmd_clear") {
     chatMemory[chatId] = [];
-    await sendMessage(token, chatId, "🧹 حافظه گفتگو با موفقیت پاکسازی شد.");
-  } else if (data === "cmd_ideas") {
-    const ideas = `💡 <b>چند ایده جذاب برای گفتگو:</b>\n\n` +
-      `1️⃣ «یک ایده استارتاپی مقیاس‌پذیر در حوزه هوش مصنوعی پیشنهاد بده»\n` +
-      `2️⃣ «یک اسکریپت پایتون برای تحلیل بازار بنویس»\n` +
-      `3️⃣ «مهم‌ترین ترفندهای افزایش امنیت سرورهای لینوکس چیست؟»\n` +
-      `4️⃣ همچنین می‌توانید هر تصویری را بفرستید تا برایتان تحلیل شود!`;
-    await sendMessage(token, chatId, ideas);
-  } else if (data === "cmd_help") {
-    const help = `ℹ️ <b>راهنمای قابلیت‌های Sylvie AI:</b>\n\n` +
-      `• <b>استریم زنده:</b> پاسخ‌ها همزمان با تولید نوشته می‌شوند.\n` +
-      `• <b>وویس:</b> برای ربات وویس بفرستید تا بشنود و پاسخ دهد.\n` +
-      `• <b>عکس:</b> هر عکسی را بفرستید تا هوش مصنوعی آن را شرح دهد.\n` +
-      `• <b>اینلاین:</b> در هر گروه یا چت بنویسید <code>@BotUserName متن</code> تا همان‌جا پاسخ دهد.`;
-    await sendMessage(token, chatId, help);
+    await sendMessage(token, chatId, "🧹 حافظه گفتگو با موفقیت ریست شد.");
+  } else if (data === "set_mode_auto") {
+    userModes[chatId] = "auto";
+    await sendMessage(token, chatId, "✅ <b>حالت روی 'خودکار هوشمند' تنظیم شد:</b> سیستم بر اساس سرعت و نرخ موفقیت، بهترین مدل را انتخاب می‌کند.");
+  } else if (data === "set_mode_uncensored") {
+    userModes[chatId] = "uncensored";
+    await sendMessage(token, chatId, "🔓 <b>حالت روی 'بدون سانسور' تنظیم شد:</b> اولویت پاسخ با مدل‌های Nemotron 550B و Qwen4 بدون محدودیت اخلاقی.");
+  } else if (data === "set_mode_fast") {
+    userModes[chatId] = "fast";
+    await sendMessage(token, chatId, "⚡️ <b>حالت روی 'سرعت توربو' تنظیم شد:</b> پاسخ با موتور فوق‌سریع سخت‌افزاری Groq LPU.");
+  } else if (data === "set_mode_smart") {
+    userModes[chatId] = "smart";
+    await sendMessage(token, chatId, "🧠 <b>حالت روی 'تفکر عمیق' تنظیم شد:</b> اولویت با مدل‌های منطقی پیشرفته نظیر Gemini 3.5 Flash و GPT-OSS 120B.");
   }
 }
 
@@ -238,11 +256,11 @@ async function handleInlineQuery(token, inlineQuery, env) {
         results: [
           {
             type: "article",
-            id: "help",
-            title: "پرسش از Sylvie AI",
-            description: "سوال خود را پس از نام کاربری ربات تایپ کنید...",
+            id: "guide",
+            title: "پرسش هوشمند از Sylvie AI",
+            description: "سوال یا متن خود را تایپ کنید تا پاسخ داده شود...",
             input_message_content: {
-              message_text: "💡 برای پرسش از هوش مصنوعی، سوال خود را بعد از تگ ربات بنویسید.",
+              message_text: "💡 برای پرسش کافیست متن خود را بعد از نام ربات تایپ کنید.",
               parse_mode: "HTML"
             }
           }
@@ -253,7 +271,6 @@ async function handleInlineQuery(token, inlineQuery, env) {
     return;
   }
 
-  // Fast one-shot response with Groq for inline mode
   try {
     const groqKey = env.GROQ_API_KEY || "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";
     const aiRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -265,15 +282,15 @@ async function handleInlineQuery(token, inlineQuery, env) {
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
         messages: [
-          { role: "system", content: "پاسخ را بسیار دقیق، فشرده، جذاب و مفید به زبان کاربر بنویس." },
+          { role: "system", content: "پاسخ را بسیار سریع، منسجم، دقیق و تمیز به زبان کاربر بنویس." },
           { role: "user", content: query }
         ],
         temperature: 0.6,
-        max_tokens: 350
+        max_tokens: 400
       })
     });
 
-    let answer = "پاسخی تولید نشد.";
+    let answer = "پاسخی دریافت نشد.";
     if (aiRes.ok) {
       const data = await aiRes.json();
       answer = data?.choices?.[0]?.message?.content || answer;
@@ -287,11 +304,11 @@ async function handleInlineQuery(token, inlineQuery, env) {
         results: [
           {
             type: "article",
-            id: "res_1",
-            title: "پاسخ هوش مصنوعی",
+            id: "res_inline",
+            title: "ارسال پاسخ هوش مصنوعی",
             description: answer.slice(0, 100) + "...",
             input_message_content: {
-              message_text: `<b>پرسش:</b> <i>${escapeHtml(query)}</i>\n\n<b>پاسخ Sylvie AI:</b>\n${escapeHtml(answer)}`,
+              message_text: `<b>پرسش:</b> <i>${escapeHtml(query)}</i>\n\n<b>پاسخ هوش مصنوعی:</b>\n${escapeHtml(answer)}`,
               parse_mode: "HTML"
             }
           }
@@ -316,12 +333,13 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
   const history = [
     {
       role: "system",
-      content: "You are Sylvie, an elite, highly intelligent AI assistant. Provide articulate, well-structured, insightful, and comprehensive answers. Use clear formatting and code blocks where appropriate. Respond directly in the user's language."
+      content: "You are Sylvie, an elite, highly intelligent AI assistant. Provide articulate, well-structured, insightful, and comprehensive answers. Use clear formatting, bullet points, and code blocks where appropriate. Respond directly in the user's language."
     },
     ...chatMemory[chatId]
   ];
 
-  const providers = getOrderedProviders(env);
+  const mode = userModes[chatId] || "auto";
+  const providers = getOrderedProviders(env, mode);
 
   let messageId = null;
   let accumulatedText = "";
@@ -364,7 +382,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
         continue;
       }
 
-      // OpenAI stream
+      // OpenAI streaming providers
       const headers = { "Content-Type": "application/json", "Accept": "text/event-stream" };
       if (provider.key) headers["Authorization"] = `Bearer ${provider.key}`;
 
@@ -451,7 +469,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
 }
 
 async function handleVisionPipeline(token, chatId, fileId, caption, env) {
-  await sendMessage(token, chatId, "👁 <i>تصویر دریافت شد؛ در حال پردازش با هوش مصنوعی...</i>");
+  await sendMessage(token, chatId, "👁 <i>تصویر دریافت شد؛ در حال پردازش بینایی ماشین...</i>");
 
   try {
     const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`).then(r => r.json());
@@ -492,7 +510,7 @@ async function handleVisionPipeline(token, chatId, fileId, caption, env) {
       }
     }
 
-    await sendMessage(token, chatId, "متاسفانه سرویس بینایی ماشین در این لحظه پاسخگو نبود.");
+    await sendMessage(token, chatId, "سرویس بینایی ماشین در این لحظه در دسترس نبود.");
   } catch (err) {
     await sendMessage(token, chatId, "خطا در پردازش تصویر: " + err.message);
   }
@@ -523,7 +541,7 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
     });
 
     if (!sttResp.ok) {
-      await sendMessage(token, chatId, "خطا در تبدیل صوت به متن.");
+      await sendMessage(token, chatId, "خطا در تبدیل گفتار به متن.");
       return;
     }
 
@@ -544,13 +562,13 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
 
 async function sendStatusReport(token, chatId) {
   const sorted = Object.entries(providerRegistry).sort((a, b) => b[1].score - a[1].score);
-  let report = "📊 <b>جدول پایش و یادگیری زنده ارائه‌دهنده‌ها:</b>\n\n";
+  let report = "📊 <b>جدول پایش عملکرد و یادگیری ارائه‌دهنده‌ها:</b>\n\n";
 
   for (const [, data] of sorted) {
-    report += `• <b>${data.name}</b>\n   امتیاز: <code>${data.score}</code> | تاخیر: <code>${data.latency}ms</code> | موفق: ${data.ok} | خطا: ${data.fail}\n`;
+    report += `• <b>${data.name}</b> [<i>${data.tier}</i>]\n   امتیاز: <code>${data.score}</code> | تاخیر: <code>${data.latency}ms</code> | موفق: ${data.ok} | خطا: ${data.fail}\n`;
   }
 
-  report += `\n<i>ربات به شکل پویا ارائه‌دهنده‌های برتر و پایدارتر را در اولویت اول قرار می‌دهد.</i>`;
+  report += `\n<i>سیستم بر مبنای سرعت زنده و سلامت اتصالات، همواره برترین ارائه‌دهنده را در اولویت قرار می‌دهد.</i>`;
   await sendMessage(token, chatId, report);
 }
 
