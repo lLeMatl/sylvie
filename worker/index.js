@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -168,6 +168,14 @@ export default {
           const rawPrompt = text.replace(/^(\/prompt|بهبود پرامپت|پرامپت بساز)\s+/i, "").trim();
           const optimized = optimizeUserPrompt(rawPrompt);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, optimized, env));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Regex Explainer Trigger (/regex, "ریجکس", "تحلیل ریجکس")
+        if (text.startsWith("/regex ") || text.startsWith("ریجکس ") || text.startsWith("تحلیل ریجکس ")) {
+          const rawRegex = text.replace(/^(\/regex|ریجکس|تحلیل ریجکس)\s+/i, "").trim();
+          const regexPrompt = explainRegexPattern(rawRegex);
+          ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, regexPrompt, env));
           return new Response("OK", { status: 200 });
         }
 

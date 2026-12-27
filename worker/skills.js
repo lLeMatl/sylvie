@@ -291,6 +291,24 @@ ${clean}
 4. 🚀 **پرامپت نهایی بهینه‌شده (Ready-to-Use Prompt):** در یک بلوک کد آماده کپی و استفاده.`;
 }
 
+/**
+ * Intelligent Regex Explainer & Test Sandbox Builder (Dev Tool)
+ */
+export function explainRegexPattern(regexString) {
+  const clean = regexString.replace(/^(ریجکس|regex|explain regex)\s*[:=]?\s*/i, "").trim();
+  return `به عنوان یک مهندس ارشد کامپایلر و تطبیق الگو (Regular Expressions Expert)، عبارت باقاعده (Regex) زیر را کالبدشکافی کن و موارد زیر را بنویس:
+1. 🔍 **تحلیل جزءبه‌جزء ساختار الگو (Token Breakdown):** مفهوم هر کاراکتر، گروه‌ها (Capturing Groups)، لنگرها (Anchors) و تکرارکننده‌ها (Quantifiers).
+2. 🧪 **نمونه‌های منطبق و ردشده (Test Match & Non-Match Cases):** ۳ مثال که الگو آن‌ها را می‌پذیرد و ۳ مثال که رد می‌شوند.
+3. ⚡️ **بررسی کارایی و جلوگیری از فاجعه بازگشتی (Catastrophic Backtracking / ReDoS).**
+4. 💡 **پیشنهاد بهینه‌سازی یا نسخه خواناتر در صورت وجود.**
+
+الگوی ریجکس ورودی:
+\`\`\`regex
+${clean}
+\`\`\``;
+}
+
+
 
 
 
