@@ -10,6 +10,7 @@ console.log("--- Running Handler Smoke Tests (mocked Telegram + providers) ---")
 
 const calls = [];
 const providerBodies = [];
+let stubReply = null;
 
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
@@ -24,8 +25,12 @@ globalThis.fetch = async (url, init = {}) => {
     const enc = new TextEncoder();
     const stream = new ReadableStream({
       start(controller) {
-        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"پاسخ تستی"}}]}\n\n'));
-        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":" از مدل"}}]}\n\ndata: [DONE]\n\n'));
+        if (stubReply !== null) {
+          controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: stubReply } }] })}\n\ndata: [DONE]\n\n`));
+        } else {
+          controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"پاسخ تستی"}}]}\n\n'));
+          controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":" از مدل"}}]}\n\ndata: [DONE]\n\n'));
+        }
         controller.close();
       },
     });
@@ -114,5 +119,18 @@ await send("/fetch http://127.0.0.1/admin");
 assert.ok(!calls.some((c) => c.url.includes("127.0.0.1")), "loopback URL must never be fetched");
 assert.ok(telegramTexts().some((t) => t.includes("خطا")), "/fetch must report the guard error");
 console.log("✓ /fetch blocks loopback via netguard!");
+
+// 7. Markdown tables render as clean titled lines (no pipe noise,
+//    placeholder link cells dropped, Latin cells LTR-wrapped).
+stubReply =
+  "اخبار کوتاه:\n\n| حوزه | خلاصه | لینک |\n| --- | --- | --- |\n| سیاسی | ایالات متحده: تصمیم جدید اعلام شد | — |\n| بورس | شاخص S&P 500 رشد کرد | https://example.com/a |";
+calls.length = 0;
+await send("آخرین اخبار را بگو");
+const rendered = telegramTexts().join("\n");
+assert.ok(rendered.includes("<b>سیاسی</b>"), "table first cell must become a bold title");
+assert.ok(rendered.includes("<code>https://example.com/a</code>"), "pure-Latin cells must be LTR-wrapped");
+assert.ok(!rendered.includes("| حوزه |"), "raw table header must not leak");
+assert.ok(!rendered.includes("| — |"), "separator/placeholder rows must not leak");
+console.log("✓ markdown tables render as clean Telegram lines!");
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

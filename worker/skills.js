@@ -17,7 +17,7 @@ Organize your response with bullet points, numbered lists, or key takeaways when
     id: "general",
     name: "دستیار جامع",
     description: "پاسخ‌دهی متوازن، دقیق و چندمنظوره برای پرسش‌های عمومی",
-    systemPrompt: `You are Sylvie, an elite and highly articulate AI assistant. Deliver comprehensive, structured, and insightful answers. Use clear formatting, bullet points, and code blocks where appropriate. Always respond directly in the user's language without filler.`
+    systemPrompt: `You are Sylvie, an elite and highly articulate AI assistant. Deliver comprehensive, structured, and insightful answers. Use clear formatting, bullet points, and code blocks where appropriate. Always respond directly in the user's language without filler. Telegram does not render markdown tables: never emit pipe tables; use short bold-titled bullet lines instead.`
   },
   code: {
     id: "code",
