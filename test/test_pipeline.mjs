@@ -600,5 +600,19 @@ console.log("✓ Edge cases and security tests passed!");
   console.log("✓ focused skill prompt (progressive disclosure)!");
 }
 
+{
+  // Help text is actionable (usage shown per command) and every
+  // user-facing catalog text fits Telegram's 4096-char message cap.
+  const m = await import("../worker/skills.js");
+  const help = m.buildHelpText();
+  assert.ok(help.includes("/draw <توصیف تصویر>"), "/help must show usage, not just labels");
+  assert.ok(help.includes("/tts <متن>"), "/help must show usage for /tts too");
+  for (const [label, text] of [["help", help], ["skills", m.buildSkillsText()], ["toolsMenu", m.buildToolsMenuText()]]) {
+    assert.ok(text.length < 4096, `${label} text (${text.length}) must fit Telegram's 4096-char cap`);
+  }
+  assert.ok(m.buildSkillsText().length <= 1400, "/skills must stay scannable (one line per skill)");
+  console.log("✓ help carries usage + catalog texts fit limits!");
+}
+
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

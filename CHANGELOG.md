@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-27
+
+### Changed
+- Telegram UI/UX hardening from two evidence-based persona audits
+  (UI review and UX journey review, complaints verified by rendered
+  probes before fixing):
+- One welcome builder for `/start` and the callback menu; returning
+  to the menu mid-conversation now shows a compact status-only
+  welcome (~160 chars) instead of repeating the full greeting +
+  examples (~770 chars).
+- Processing-mode keyboard gains the missing way back: an explicit
+  "auto" button next to fast/uncensored.
+- Skill/mode selection taps now send exactly one message
+  (confirmation with the updated keyboard attached) instead of a
+  confirmation plus a full repeated menu, and answer the callback
+  with a toast naming the choice.
+- Image/TTS help screens are reachable from the tools menu (their
+  callbacks existed but no button pointed at them).
+- `/help` lines now carry each command's usage; the tools menu
+  hints at `/skill`; `/skills` is one scannable line per skill
+  (1756 -> 1298 chars); `/status` gives healthy providers a single
+  line each (2615 chars/64 lines -> ~1565/34) while failures and
+  open circuits keep their detail lines.
+- Welcome makes the automatic skill state explicit when no sticky
+  skill is pinned; the status/clear row sits above the mode row.
+
+
 ## [1.4.0] - 2026-12-27
 
 ### Changed
