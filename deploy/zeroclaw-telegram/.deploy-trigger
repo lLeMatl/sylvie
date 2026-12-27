@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 11 - publish the public half of the deploy key + worker gate status
+rollout: 12 - VPS_USER=root, deploy key added to root authorized_keys
