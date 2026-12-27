@@ -91,6 +91,18 @@ assert(summarizerPrompt.includes("چکیده اجرایی (TL;DR)"), "Summarizer
 assert(summarizerPrompt.includes("نکات کلیدی"), "Summarizer prompt missing Key Takeaways section");
 console.log("✓ Summarizer prompt generator passed!");
 
+// Test 10: JSON Validator & Formatter Tool
+import { processJsonFormatting } from "../worker/skills.js";
+const validJson = processJsonFormatting('{"name": "Sylvie", "version": 2.5, "skills": ["vision", "audio", "code"]}');
+assert(validJson.success === true, "Valid JSON failed formatting");
+assert(validJson.type === "object", "JSON type detection failed");
+assert(validJson.formatted.includes('"name": "Sylvie"'), "JSON pretty print failed");
+
+const invalidJson = processJsonFormatting('{name: "Sylvie", broken}');
+assert(invalidJson.success === false, "Invalid JSON should be rejected");
+assert(invalidJson.error !== undefined, "Invalid JSON should return error message");
+console.log("✓ JSON formatter and validator passed!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

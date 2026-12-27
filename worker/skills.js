@@ -208,3 +208,27 @@ ${text.trim()}
 """`;
 }
 
+/**
+ * Intelligent JSON Validator, Formatter & Schema Sanitizer (Developer Tool)
+ */
+export function processJsonFormatting(rawInput) {
+  const clean = rawInput.replace(/^(فرمت کن|جیسون کن|json|format json|lint json)\s*[:=]?\s*/i, "").trim();
+  try {
+    const parsed = JSON.parse(clean);
+    const pretty = JSON.stringify(parsed, null, 2);
+    const keysCount = typeof parsed === "object" && parsed !== null ? Object.keys(parsed).length : 1;
+    return {
+      success: true,
+      formatted: pretty,
+      type: Array.isArray(parsed) ? "Array" : typeof parsed,
+      elementsCount: keysCount
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: err.message
+    };
+  }
+}
+
+
