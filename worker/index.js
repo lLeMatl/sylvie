@@ -215,9 +215,18 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
-        // Web Search Trigger
-        if (text.startsWith("/search ") || text.startsWith("سرچ کن ") || text.startsWith("جستجو کن ")) {
-          const searchQuery = text.replace(/^(\/search|سرچ کن|جستجو کن)\s+/i, "").trim();
+        // Web Search Trigger: explicit topic ("سرچ کن قیمت دلار"), bare
+        // command ("سرچ کن" alone -> default headlines), and short
+        // news-intent phrases ("چخبر", "آخرین اخبار") all route to live
+        // search so answers come from real web results, not caveats.
+        // Matching runs on a normalized copy (ZWNJ removed, Arabic
+        // ي/ك folded to Persian ی/ک) so typing variants still trigger.
+        const intentText = text.replace(/[\u200c\u200d]/g, "").replace(/\u064a/g, "\u06cc").replace(/\u0643/g, "\u06a9");
+        const searchMatch = intentText.match(/^\/?(?:search|سرچ کن|جستجو کن|سرچ|جستجو)(?:\s+(.*))?$/i);
+        const isNewsIntent = /^(چخبر|چه خبر|آخرین خبرها|آخرین اخبار|اخبار امروز|خبرهای امروز|خبر تازه|تازهترین خبرها|خبرها چیه|latest news|top news today)$/i.test(intentText);
+        if (searchMatch || isNewsIntent) {
+          const rawQuery = (searchMatch?.[1] || "").trim();
+          const searchQuery = rawQuery || (/[\u0600-\u06FF]/.test(intentText) ? "آخرین اخبار ایران و جهان" : "top news today");
           ctx.waitUntil(handleWebSearchPipeline(token, chatId, searchQuery, env));
           return new Response("OK", { status: 200 });
         }
@@ -968,7 +977,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
 
   const answerViaProviders = async () => {
     const messages = [
-      { role: "system", content: "پاسخ را بسیار دقیق، خوانا، جذاب و فشرده به زبان کاربر بنویس." },
+      { role: "system", content: "پاسخ را بسیار دقیق، خوانا، جذاب و فشرده، دقیقاً به زبان کاربر بنویس. هرگز ادعا نکن به اینترنت/جستجو دسترسی نداری؛ این بات جستجوی زندهٔ وب دارد." },
       { role: "user", content: query }
     ];
     const providers = getOrderedProviders(env, "auto").slice(0, 3);
@@ -1141,10 +1150,18 @@ async function handleWebSearchPipeline(token, chatId, query, env) {
   const webResults = await searchWeb(query);
   const searchPrompt = webResults
     ? `یافته‌های زنده وب:\n"""\n${webResults}\n"""\n\nبا تکیه بر اطلاعات زنده فوق و دانش خود، پاسخ مستند، جامع و ساختاریافته به این موضوع بده:\n${query}`
-    : query;
+    : `${query}\n\n[جستجوی زندهٔ وب برای این پرسش نتیجه‌ای برنگرداند. بر اساس دانش خودت پاسخ بده و در یک جملهٔ کوتاه اشاره کن که دادهٔ لحظه‌ای این بار در دسترس نبود — اما هرگز نگو به اینترنت دسترسی نداری.]`;
 
   await handleUnifiedAiPipeline(token, chatId, searchPrompt, env);
 }
+
+// Capability facts appended to every skill prompt. Without this,
+// free-tier models reflexively claim they have no internet access —
+// even though this bot ships a real web-search tool.
+const SYLVIE_CAPABILITIES_PROMPT = `[Your capabilities as Sylvie in Telegram (always true — never contradict them):
+- You HAVE live web search. When the user message contains a "یافته‌های زنده وب" (live web findings) block, base your answer on it and mention the sources it names. Never say you have no internet access, cannot browse, or cannot search.
+- If asked about breaking news and no live findings are attached this turn, briefly say live data is not attached this time and point to the best sources — but never claim you entirely lack internet/search tools; this bot has them.
+- Always reply in exactly the user's language (Persian message -> Persian reply, English message -> English reply). Never switch languages mid-conversation.]`;
 
 async function handleUnifiedAiPipeline(token, chatId, userText, env) {
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
@@ -1159,6 +1176,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
 
   const activeSkill = userSkills[chatId] || "general";
   let systemPrompt = getSkillPrompt(activeSkill);
+  systemPrompt += "\n\n" + SYLVIE_CAPABILITIES_PROMPT;
 
   // Sylvie long-term memory: recall relevant context, then store this turn.
   const memoryStore = createMemoryStore(env);
