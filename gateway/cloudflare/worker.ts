@@ -182,9 +182,10 @@ export default {
       const senderId = String(msg.from?.id || chatId);
       const ownerId = String(env.SYLVIE_TELEGRAM_OWNER_ID || "8987218679");
 
-      // Verify owner authorization
-      if (senderId !== ownerId && String(chatId) !== ownerId) {
-        return new Response("ok"); // Ignore unauthorized callers silently
+      // Check authorization (if owner configured, restrict; else allow and report ID)
+      if (ownerId && senderId !== ownerId && String(chatId) !== ownerId) {
+        await sendTelegram(token, chatId, `⛔ دسترسی غیرمجاز. شناسه تلگرام شما: ${senderId}`);
+        return new Response("ok");
       }
 
       const text = (msg.text || "").trim();
