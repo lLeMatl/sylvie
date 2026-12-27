@@ -303,6 +303,14 @@ assert.ok(menuCall, "main menu must contain generated skill buttons");
 assert.ok(String(menuCall.init.body).includes("🔘"), "active skill button must be marked");
 console.log("✓ skill callback activates preset and marks its button!");
 
+// /status renders the provider dashboard (all registry entries).
+calls.length = 0;
+await send("/status");
+const statusRendered = telegramTexts().join("\n");
+assert.ok(statusRendered.includes("داشبورد پایش"), "/status must render the dashboard");
+assert.ok(statusRendered.includes("Groq"), "/status must list registry providers");
+console.log("✓ /status dashboard renders!");
+
 // /help renders the full generated catalog.
 calls.length = 0;
 await send("/help");
@@ -339,6 +347,8 @@ console.log("✓ document pipeline reads with a hard cap!");
   assert.ok(ready.skills >= 5, "/health must report the skill count");
   assert.ok(ready.providers >= 4, "/health must report configured providers");
   assert.ok(ready.commands >= 38, "/health must report native-menu command count");
+  assert.match(ready.catalogHash, /^[0-9a-f]{8}$/, "/health must carry a catalog fingerprint");
+  assert.ok(Number.isFinite(ready.uptimeMs) && ready.uptimeMs >= 0, "/health must report isolate uptime");
   assert.strictEqual(ready.circuitsOpen, 0);
   console.log("✓ health endpoints report public-safe status!");
 }
@@ -402,6 +412,77 @@ console.log("✓ /start displays preset skill names!");
   const malformedRes = await sendRawBody("not-json");
   assert.strictEqual(malformedRes.status, 200, "malformed JSON must be acknowledged, not 500");
   console.log("✓ webhook body cap + duplicate update suppression!");
+}
+
+// Optional chat allowlist: with SYLVIE_ALLOWED_CHAT_IDS set, other
+// chats are dropped on message/callback/inline paths while listed
+// chats keep working. Unset (all scenarios above) keeps open behavior.
+{
+  const allowedEnv = { ...env, SYLVIE_ALLOWED_CHAT_IDS: "999" };
+  const mkMessage = (chatId, text, updateId) => new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ update_id: updateId, message: { message_id: updateId, chat: { id: chatId }, text } }),
+  });
+  const flush = () => Promise.allSettled(pending.splice(0));
+
+  calls.length = 0;
+  let res = await worker.fetch(mkMessage(555, "/start", 910001), allowedEnv, ctx);
+  await flush();
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(calls.length, 0, "non-allowlisted chat message must be dropped");
+
+  calls.length = 0;
+  res = await worker.fetch(mkMessage(999, "/start", 910002), allowedEnv, ctx);
+  await flush();
+  assert.ok(calls.some((c) => c.url.includes("sendMessage")), "allowlisted chat must be served");
+
+  calls.length = 0;
+  res = await worker.fetch(new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: 910003,
+      callback_query: { id: "cb-allow", data: "cmd_status", message: { message_id: 1, chat: { id: 555 } } },
+    }),
+  }), allowedEnv, ctx);
+  await flush();
+  assert.strictEqual(res.status, 200);
+  assert.ok(!calls.some((c) => c.url.includes("sendMessage")), "non-allowlisted callback must not run commands");
+
+  calls.length = 0;
+  res = await worker.fetch(new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ update_id: 910004, inline_query: { id: "iq-allow", from: { id: 555 }, query: "سلام" } }),
+  }), allowedEnv, ctx);
+  await flush();
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(calls.length, 0, "non-allowlisted inline query must be dropped");
+  console.log("✓ optional chat allowlist enforced!");
+}
+
+// AI rate limiter: 60 provider calls/minute per chat (sliding window).
+{
+  const rateChat = 777001;
+  providerBodies.length = 0;
+  calls.length = 0;
+  for (let i = 0; i < 61; i++) {
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: 920000 + i,
+        message: { message_id: 920000 + i, chat: { id: rateChat }, text: "سلام" },
+      }),
+    });
+    const r = await worker.fetch(req, env, ctx);
+    assert.strictEqual(r.status, 200);
+    await Promise.allSettled(pending.splice(0));
+  }
+  assert.strictEqual(providerBodies.length, 60, "61st AI call in a minute must be blocked before providers");
+  assert.ok(telegramTexts().some((t) => t.includes("محدودیت موقت نرخ درخواست")), "rate-limited user must get a clear message");
+  console.log("✓ AI rate limiter (60/min per chat)!");
 }
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

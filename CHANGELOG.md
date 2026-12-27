@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-27
+
+### Security
+- Gemini API keys are no longer sent in request URLs; all Gemini calls
+  use the `x-goog-api-key` header (router, unified pipeline, inline
+  query, vision) — keys stay out of URLs, proxies and error paths.
+- Optional owner allowlist `SYLVIE_ALLOWED_CHAT_IDS`: when set, only
+  listed Telegram chats are served (message, callback and inline
+  paths); deploy workflow passes it through like the other secrets.
+- Per-chat AI rate limit (60 provider calls/minute, sliding window)
+  on the unified and inline paths, with a clear user notice.
+- Telegram file downloads (document, vision, voice) are capped at
+  20 MiB using a streamed, cancel-on-overflow reader, with a
+  `file_size` precheck before downloading.
+- Every Telegram send and file fetch now has a bounded timeout.
+
+### Changed
+- `/health` reports `catalogHash` and `uptimeMs`; `/status` shows the
+  last failure kind when a provider's last call was not a success.
+- All plain `OK` webhook responses (plus 401/413) go through one
+  helper with `Cache-Control: no-store` and `X-Content-Type-Options:
+  nosniff` headers.
+- Pipeline error messages shown to users are generic; details stay in
+  structured logs with capped error strings.
+- GitHub Actions are pinned to full commit SHAs.
+- `compatibility_date` moved from 2024-01-01 to 2025-01-01 after
+  reviewing every flag in between; none affects an API used here.
+
+### Fixed
+- Hung Telegram/provider sockets can no longer hold the pipeline
+  forever (bounded `fetchWithTimeout` on all awaited sends/fetches).
+
+
 ## [1.2.0] - 2026-12-27
 
 ### Added

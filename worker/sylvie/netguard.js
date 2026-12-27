@@ -128,6 +128,37 @@ export async function readTextCapped(resp, maxChars) {
   return out.slice(0, maxChars);
 }
 
+// Binary counterpart of readTextCapped: stream a response body into
+// memory but cancel and throw as soon as maxBytes is exceeded, so a
+// hostile/huge file download cannot exhaust isolate memory.
+export async function readBytesCapped(resp, maxBytes) {
+  if (!resp || !resp.body) return new Uint8Array(0);
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch {}
+        throw new Error("فایل بیش از حد مجاز بزرگ است");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000, maxRedirects = 3 } = {}) {
   let url = assertPublicUrl(raw);
   const controller = new AbortController();
