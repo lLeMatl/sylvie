@@ -859,7 +859,16 @@ function markdownToTelegramHtml(md) {
     return placeholder;
   });
 
+  // Convert markdown links
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, '<a href="$2">$1</a>');
+
+  // Convert headers (###, ##, #) to bold header styling with clear section separation
+  text = text.replace(/^#{1,4}\s+(.+)$/gm, "<b>$1</b>");
+
+  // Convert blockquotes (> quote)
+  text = text.replace(/^>\s+(.+)$/gm, "<blockquote>$1</blockquote>");
+
+  // Convert bold, italic and strikethrough
   text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
   text = text.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<i>$2</i>$3");
