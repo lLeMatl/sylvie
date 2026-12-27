@@ -231,4 +231,30 @@ export function processJsonFormatting(rawInput) {
   }
 }
 
+/**
+ * Intelligent Text Sentiment & Tone Analyzer (NLP Pipeline)
+ */
+export function analyzeSentimentAndTone(text) {
+  const clean = text.replace(/^(تحلیل حس|تحلیل لحن|sentiment|analyze sentiment)\s*[:=]?\s*/i, "").trim();
+  const positiveWords = ["عالی", "خوب", "فوق‌العاده", "ممنون", "تشکر", "عاشق", "بینظیر", "موفق", "شاد", "زیبا", "perfect", "good", "great", "excellent", "love", "happy"];
+  const negativeWords = ["بد", "افتضاح", "خراب", "ناراحت", "ضعیف", "مشکل", "باگ", "متاسف", "خسته", "شکست", "bad", "terrible", "sad", "fail", "broken", "bug", "hate"];
+
+  let score = 0;
+  const lower = clean.toLowerCase();
+  positiveWords.forEach(w => { if (lower.includes(w)) score++; });
+  negativeWords.forEach(w => { if (lower.includes(w)) score--; });
+
+  let sentimentLabel = "خنثی یا متعادل ⚖️";
+  if (score > 0) sentimentLabel = "مثبت و رضایت‌بخش 🌟";
+  else if (score < 0) sentimentLabel = "منفی یا چالش‌برانگیز ⚠️";
+
+  return {
+    textLength: clean.length,
+    wordCount: clean.split(/\s+/).filter(Boolean).length,
+    sentiment: sentimentLabel,
+    score
+  };
+}
+
+
 
