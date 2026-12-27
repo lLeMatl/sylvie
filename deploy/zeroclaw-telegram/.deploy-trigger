@@ -1,1 +1,1 @@
-rollout: 20 - report the running image, CI and build workflow on main
+rollout: 21 - running image in the summary, quieter annotations, checkout v5

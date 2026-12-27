@@ -28,9 +28,9 @@ jobs:
     name: Relay worker
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
 
@@ -45,7 +45,7 @@ jobs:
     name: Vendored source
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Check the pristine manifest
         run: |
@@ -103,7 +103,7 @@ jobs:
     name: Workflows and shell
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Parse workflow YAML and lint every run block
         run: |
