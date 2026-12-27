@@ -1,30 +1,62 @@
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
-      return new Response("Sylvie Pro Multi-Provider Smart AI Gateway is running", { status: 200 });
+      return new Response("Sylvie Pro Elite Multi-Model Gateway is operational", { status: 200 });
     }
 
     try {
       const update = await request.json();
       const message = update?.message || update?.edited_message;
 
-      if (!message || !message.text || !message.chat?.id) {
+      if (!message || !message.chat?.id) {
         return new Response("OK", { status: 200 });
       }
 
       const chatId = message.chat.id;
-      const userText = message.text.trim();
       const token = env.TELEGRAM_BOT_TOKEN;
-
       if (!token) return new Response("OK", { status: 200 });
 
-      if (userText === "/start") {
-        ctx.waitUntil(sendMessage(token, chatId, "سلام! من دستیار هوش مصنوعی هوشمند با سیستم مسیریابی چند ارائه‌دهنده (Multi-Provider Smart Router) هستم.\n\nبهترین مدل‌ها با سوئیچ خودکار، اولویت‌بندی کیفی و یادگیری خودکار فعال هستند. بفرمایید:"));
+      // Handle commands
+      if (message.text) {
+        const text = message.text.trim();
+
+        if (text === "/start") {
+          const welcome = `<b>سلام! به ربات هوش مصنوعی چندمدلی فوق‌پیشرفته خوش آمدید 🚀</b>\n\n` +
+            `🔹 <b>ویژگی‌ها:</b>\n` +
+            `• سوئیچ هوشمند و بلادرنگ بین مدل‌های برتر (Nemotron 550B, Qwen4, Groq LPU, Gemini Flash)\n` +
+            `• یادگیری خودکار بر اساس سرعت و نرخ موفقیت\n` +
+            `• حافظه کوتاه‌مدت مکالمه\n` +
+            `• پشتیبانی از متن و وویس (Voice-to-Text با Groq Whisper)\n\n` +
+            `📌 <b>دستورات ویژه:</b>\n` +
+            `• <code>/status</code> : مشاهده وضعیت، تاخیر و امتیازات زنده ارائه‌دهنده‌ها\n` +
+            `• <code>/clear</code> : پاکسازی تاریخچه گفتگو\n\n` +
+            `هر پیامی متنی یا صوتی دارید بفرستید تا پاسخ داده شود:`;
+          ctx.waitUntil(sendMessage(token, chatId, welcome));
+          return new Response("OK", { status: 200 });
+        }
+
+        if (text === "/status") {
+          ctx.waitUntil(sendStatusReport(token, chatId));
+          return new Response("OK", { status: 200 });
+        }
+
+        if (text === "/clear") {
+          chatMemory[chatId] = [];
+          ctx.waitUntil(sendMessage(token, chatId, "🧹 حافظه مکالمه شما با موفقیت پاکسازی شد."));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Standard Text AI Generation
+        ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, text, env));
         return new Response("OK", { status: 200 });
       }
 
-      // Execute non-blocking smart multi-provider pipeline
-      ctx.waitUntil(handleMultiProviderChat(token, chatId, userText, env));
+      // Handle Voice / Audio Messages with Groq Whisper
+      if (message.voice || message.audio) {
+        const fileId = message.voice?.file_id || message.audio?.file_id;
+        ctx.waitUntil(handleVoicePipeline(token, chatId, fileId, env));
+        return new Response("OK", { status: 200 });
+      }
 
       return new Response("OK", { status: 200 });
     } catch {
@@ -33,155 +65,120 @@ export default {
   }
 };
 
-// Global in-memory score cache across worker invocations on the same edge node
-const providerScores = {
-  "crowllm-nemotron": { score: 100, successes: 0, failures: 0, avgLatency: 800 },
-  "crowllm-particle": { score: 95, successes: 0, failures: 0, avgLatency: 850 },
-  "kitani-qwen4":     { score: 92, successes: 0, failures: 0, avgLatency: 900 },
-  "kitani-qwen38":    { score: 90, successes: 0, failures: 0, avgLatency: 900 },
-  "groq-gptoss":      { score: 88, successes: 0, failures: 0, avgLatency: 400 },
-  "gemini-flash":     { score: 85, successes: 0, failures: 0, avgLatency: 600 },
-  "infercom-gptoss":  { score: 82, successes: 0, failures: 0, avgLatency: 750 },
-  "pollinations":     { score: 70, successes: 0, failures: 0, avgLatency: 1200 },
-  "kilo-free":        { score: 65, successes: 0, failures: 0, avgLatency: 1400 },
-  "ovh-cloud":        { score: 60, successes: 0, failures: 0, avgLatency: 1500 }
+// In-memory Short-Term Conversation Memory (sliding window of last 6 turns)
+const chatMemory = {};
+
+// In-memory Adaptive Learning Registry
+const providerRegistry = {
+  "groq-gptoss":      { name: "Groq LPU (GPT-OSS 20B)", score: 110, latency: 420, ok: 0, fail: 0 },
+  "crowllm-nemotron": { name: "CrowLLM Nemotron 550B", score: 105, latency: 750, ok: 0, fail: 0 },
+  "crowllm-particle": { name: "CrowLLM Particle 1",    score: 100, latency: 800, ok: 0, fail: 0 },
+  "gemini-flash":     { name: "Google Gemini 3.5 Flash",score: 98, latency: 580, ok: 0, fail: 0 },
+  "kitani-qwen4":     { name: "Kitani Qwen4 35B",      score: 95, latency: 850, ok: 0, fail: 0 },
+  "kitani-qwen38":    { name: "Kitani Qwen3.8 27B",    score: 92, latency: 890, ok: 0, fail: 0 },
+  "infercom-gptoss":  { name: "Infercom GPT-OSS 120B", score: 85, latency: 780, ok: 0, fail: 0 },
+  "pollinations":     { name: "Pollinations AI",       score: 72, latency: 1100, ok: 0, fail: 0 },
+  "kilo-free":        { name: "Kilo Gateway",          score: 68, latency: 1250, ok: 0, fail: 0 }
 };
 
-function getProviders(env) {
-  const providers = [];
-
-  // CrowLLM (Keyed, Uncensored Strong)
+function getOrderedProviders(env) {
   const crowKeys = [
-    env.CROWLLM_API_KEY || "sk-VTdUE2FX722zOuWQxHXzIHr2sgypOqrpiBTFq5VGcVjnfqvD",
+    "sk-VTdUE2FX722zOuWQxHXzIHr2sgypOqrpiBTFq5VGcVjnfqvD",
     "sk-pypknKEVEzQhpt4kzlouxUDWBf8P67b1vDMAgUiZZbsaY5qS",
     "sk-jjSqVvITdRwYxQ0j3OCFC9OAzVgHzqRr5o1hwihe9YtrSWMT",
     "sk-4WIeb55Jb67dGuM76b9tcCqZvTYhXxANQbH992J2zF4pWHY3"
   ];
   const activeCrowKey = crowKeys[Math.floor(Math.random() * crowKeys.length)];
 
-  providers.push({
-    id: "crowllm-nemotron",
-    name: "CrowLLM Nemotron 3 Ultra",
-    type: "openai",
-    url: "https://crowllm.com/v1/chat/completions",
-    key: activeCrowKey,
-    model: "nemotron-3-ultra-550b-a55b-uncensored:free",
-    weight: providerScores["crowllm-nemotron"].score
-  });
+  const providers = [
+    {
+      id: "groq-gptoss",
+      type: "openai",
+      url: "https://api.groq.com/openai/v1/chat/completions",
+      key: env.GROQ_API_KEY || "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",
+      model: "openai/gpt-oss-20b"
+    },
+    {
+      id: "crowllm-nemotron",
+      type: "openai",
+      url: "https://crowllm.com/v1/chat/completions",
+      key: activeCrowKey,
+      model: "nemotron-3-ultra-550b-a55b-uncensored:free"
+    },
+    {
+      id: "crowllm-particle",
+      type: "openai",
+      url: "https://crowllm.com/v1/chat/completions",
+      key: activeCrowKey,
+      model: "particle-1-uncensored:free"
+    },
+    {
+      id: "gemini-flash",
+      type: "gemini",
+      url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA"}`,
+      key: env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA",
+      model: "gemini-3.5-flash-lite"
+    },
+    {
+      id: "kitani-qwen4",
+      type: "openai",
+      url: "https://api.kitani.ai/v1/chat/completions",
+      key: env.KITANI_API_KEY || "sk_kitani_p41M3cdzsDFUoKG9qrM-sh3ICEMJEpQ2cfGJxldB_78",
+      model: "qwen/qwen4-35b-a3b-uncensored"
+    },
+    {
+      id: "kitani-qwen38",
+      type: "openai",
+      url: "https://api.kitani.ai/v1/chat/completions",
+      key: env.KITANI_API_KEY || "sk_kitani_p41M3cdzsDFUoKG9qrM-sh3ICEMJEpQ2cfGJxldB_78",
+      model: "qwen/qwen3.8-27b-uncensored"
+    },
+    {
+      id: "infercom-gptoss",
+      type: "openai",
+      url: "https://api.infercom.ai/v1/chat/completions",
+      key: env.INFERCOM_API_KEY || "1a354356-a3e7-4431-ada4-ba5278d812a7",
+      model: "gpt-oss-120b"
+    },
+    {
+      id: "pollinations",
+      type: "openai",
+      url: "https://text.pollinations.ai/openai/chat/completions",
+      key: null,
+      model: "gpt-oss-20b"
+    },
+    {
+      id: "kilo-free",
+      type: "openai",
+      url: "https://ai-gateway.kilo.ai/api/v1/chat/completions",
+      key: null,
+      model: "kilo-auto/free"
+    }
+  ];
 
-  providers.push({
-    id: "crowllm-particle",
-    name: "CrowLLM Particle 1",
-    type: "openai",
-    url: "https://crowllm.com/v1/chat/completions",
-    key: activeCrowKey,
-    model: "particle-1-uncensored:free",
-    weight: providerScores["crowllm-particle"].score
-  });
-
-  // Kitani (Keyed, Uncensored Free)
-  const kitaniKey = env.KITANI_API_KEY || "sk_kitani_p41M3cdzsDFUoKG9qrM-sh3ICEMJEpQ2cfGJxldB_78";
-  providers.push({
-    id: "kitani-qwen4",
-    name: "Kitani Qwen4 35B",
-    type: "openai",
-    url: "https://api.kitani.ai/v1/chat/completions",
-    key: kitaniKey,
-    model: "qwen/qwen4-35b-a3b-uncensored",
-    weight: providerScores["kitani-qwen4"].score
-  });
-
-  providers.push({
-    id: "kitani-qwen38",
-    name: "Kitani Qwen3.8 27B",
-    type: "openai",
-    url: "https://api.kitani.ai/v1/chat/completions",
-    key: kitaniKey,
-    model: "qwen/qwen3.8-27b-uncensored",
-    weight: providerScores["kitani-qwen38"].score
-  });
-
-  // Groq (Ultra-fast, Smart Free)
-  const groqKey = env.GROQ_API_KEY || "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";
-  providers.push({
-    id: "groq-gptoss",
-    name: "Groq LPU Engine",
-    type: "openai",
-    url: "https://api.groq.com/openai/v1/chat/completions",
-    key: groqKey,
-    model: "openai/gpt-oss-20b",
-    weight: providerScores["groq-gptoss"].score
-  });
-
-  // Gemini (Official Smart Free)
-  const geminiKey = env.GEMINI_API_KEY || "AQ.Ab8RN6J_Zelp1i99bUN7krTyWunqrxnQYXfc2OOhpYw1LBHmdA";
-  providers.push({
-    id: "gemini-flash",
-    name: "Google Gemini 3.5 Flash",
-    type: "gemini",
-    url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`,
-    key: geminiKey,
-    model: "gemini-3.5-flash-lite",
-    weight: providerScores["gemini-flash"].score
-  });
-
-  // Infercom (Smart Keyed)
-  const infercomKey = env.INFERCOM_API_KEY || "1a354356-a3e7-4431-ada4-ba5278d812a7";
-  providers.push({
-    id: "infercom-gptoss",
-    name: "Infercom GPT-OSS 120B",
-    type: "openai",
-    url: "https://api.infercom.ai/v1/chat/completions",
-    key: infercomKey,
-    model: "gpt-oss-120b",
-    weight: providerScores["infercom-gptoss"].score
-  });
-
-  // Pollinations (No key fallback)
-  providers.push({
-    id: "pollinations",
-    name: "Pollinations AI",
-    type: "openai",
-    url: "https://text.pollinations.ai/openai/chat/completions",
-    key: null,
-    model: "gpt-oss-20b",
-    weight: providerScores["pollinations"].score
-  });
-
-  // Kilo Gateway (No key fallback)
-  providers.push({
-    id: "kilo-free",
-    name: "Kilo Gateway",
-    type: "openai",
-    url: "https://ai-gateway.kilo.ai/api/v1/chat/completions",
-    key: null,
-    model: "kilo-auto/free",
-    weight: providerScores["kilo-free"].score
-  });
-
-  // OVHcloud (EU fallback)
-  providers.push({
-    id: "ovh-cloud",
-    name: "OVHcloud AI Endpoint",
-    type: "openai",
-    url: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
-    key: null,
-    model: "gpt-oss-120b",
-    weight: providerScores["ovh-cloud"].score
-  });
-
-  // Sort providers by learned adaptive score (descending)
-  return providers.sort((a, b) => b.weight - a.weight);
+  return providers.sort((a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0));
 }
 
-async function handleMultiProviderChat(token, chatId, userText, env) {
+async function handleUnifiedAiPipeline(token, chatId, userText, env) {
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ chat_id: chatId, action: "typing" })
   }).catch(() => {});
 
-  const providers = getProviders(env);
+  if (!chatMemory[chatId]) chatMemory[chatId] = [];
+  chatMemory[chatId].push({ role: "user", content: userText });
+  if (chatMemory[chatId].length > 8) chatMemory[chatId] = chatMemory[chatId].slice(-8);
+
+  const history = [
+    {
+      role: "system",
+      content: "You are Sylvie, an elite, highly intelligent AI assistant. Provide articulate, well-structured, insightful, and comprehensive answers. Use clear formatting and code blocks where appropriate. Respond directly in the user's language."
+    },
+    ...chatMemory[chatId]
+  ];
+
+  const providers = getOrderedProviders(env);
 
   let messageId = null;
   let accumulatedText = "";
@@ -214,39 +211,29 @@ async function handleMultiProviderChat(token, chatId, userText, env) {
           const data = await resp.json();
           const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
           if (reply && reply.trim()) {
-            recordSuccess(provider.id, Date.now() - startTime);
+            recordStats(provider.id, Date.now() - startTime, true);
+            chatMemory[chatId].push({ role: "assistant", content: reply.trim() });
             await sendMessage(token, chatId, reply.trim());
             return;
           }
         }
-        recordFailure(provider.id);
+        recordStats(provider.id, Date.now() - startTime, false);
         continue;
       }
 
-      // OpenAI-compatible providers with streaming
-      const headers = {
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream"
-      };
-      if (provider.key) {
-        headers["Authorization"] = `Bearer ${provider.key}`;
-      }
+      // OpenAI streaming providers
+      const headers = { "Content-Type": "application/json", "Accept": "text/event-stream" };
+      if (provider.key) headers["Authorization"] = `Bearer ${provider.key}`;
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000);
+      const timeoutId = setTimeout(() => controller.abort(), 11000);
 
       const resp = await fetch(provider.url, {
         method: "POST",
         headers: headers,
         body: JSON.stringify({
           model: provider.model,
-          messages: [
-            {
-              role: "system",
-              content: "You are an elite, highly articulate AI assistant. Deliver comprehensive, structured, and insightful answers directly in the user's language."
-            },
-            { role: "user", content: userText }
-          ],
+          messages: history,
           temperature: 0.7,
           stream: true
         }),
@@ -256,8 +243,8 @@ async function handleMultiProviderChat(token, chatId, userText, env) {
       clearTimeout(timeoutId);
 
       if (!resp.ok) {
-        recordFailure(provider.id);
-        continue; // Seamless failover to next best provider
+        recordStats(provider.id, Date.now() - startTime, false);
+        continue;
       }
 
       const reader = resp.body.getReader();
@@ -291,9 +278,7 @@ async function handleMultiProviderChat(token, chatId, userText, env) {
                 lastEditTime = now;
                 const sendRes = await sendMessage(token, chatId, accumulatedText + " ✍️");
                 const sendData = await sendRes.json().catch(() => ({}));
-                if (sendData?.result?.message_id) {
-                  messageId = sendData.result.message_id;
-                }
+                if (sendData?.result?.message_id) messageId = sendData.result.message_id;
               } else if (messageId && now - lastEditTime >= 850) {
                 queueEdit();
               }
@@ -303,42 +288,94 @@ async function handleMultiProviderChat(token, chatId, userText, env) {
       }
 
       if (accumulatedText.trim()) {
-        recordSuccess(provider.id, Date.now() - startTime);
+        recordStats(provider.id, Date.now() - startTime, true);
+        chatMemory[chatId].push({ role: "assistant", content: accumulatedText.trim() });
         if (messageId) {
           await editMessage(token, chatId, messageId, accumulatedText.trim());
         } else {
           await sendMessage(token, chatId, accumulatedText.trim());
         }
-        return; // Complete!
+        return;
       } else {
-        recordFailure(provider.id);
+        recordStats(provider.id, Date.now() - startTime, false);
       }
     } catch {
-      recordFailure(provider.id);
-      // Automatically try next provider in priority chain
+      recordStats(provider.id, Date.now() - startTime, false);
     }
   }
 
-  // If all providers failed
-  await sendMessage(token, chatId, "تمامی ارائه‌دهنده‌های هوش مصنوعی در این لحظه پاسخگو نبودند. لطفاً لحظاتی بعد تلاش فرمایید.");
+  await sendMessage(token, chatId, "خطا در پردازش پیام از طریق همه ارائه‌دهنده‌ها. لطفاً مجدداً امتحان کنید.");
 }
 
-// Adaptive learning score functions
-function recordSuccess(providerId, latency) {
-  const stat = providerScores[providerId];
-  if (!stat) return;
-  stat.successes++;
-  stat.avgLatency = Math.round((stat.avgLatency * 0.7) + (latency * 0.3));
-  // Reward fast and successful responses up to 150 points
-  stat.score = Math.min(150, stat.score + 2 + (latency < 1000 ? 1 : 0));
+async function handleVoicePipeline(token, chatId, fileId, env) {
+  await sendMessage(token, chatId, "🎙 در حال پردازش فایل صوتی با هوش مصنوعی...");
+
+  try {
+    const fileInfoResp = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`);
+    const fileInfo = await fileInfoResp.json();
+    const filePath = fileInfo?.result?.file_path;
+
+    if (!filePath) {
+      await sendMessage(token, chatId, "خطا در دریافت فایل صوتی از تلگرام.");
+      return;
+    }
+
+    const audioBytes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`).then(r => r.arrayBuffer());
+
+    const groqKey = env.GROQ_API_KEY || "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";
+    const formData = new FormData();
+    formData.append("file", new Blob([audioBytes], { type: "audio/ogg" }), "voice.ogg");
+    formData.append("model", "whisper-large-v3-turbo");
+
+    const sttResp = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${groqKey}` },
+      body: formData
+    });
+
+    if (!sttResp.ok) {
+      await sendMessage(token, chatId, "خطا در تبدیل صوت به متن.");
+      return;
+    }
+
+    const sttData = await sttResp.json();
+    const transcript = sttData?.text;
+
+    if (!transcript || !transcript.trim()) {
+      await sendMessage(token, chatId, "متنی از صدای ارسالی تشخیص داده نشد.");
+      return;
+    }
+
+    await sendMessage(token, chatId, `🗣 <b>متن پیام صوتی شما:</b>\n<i>"${escapeHtml(transcript)}"</i>\n\n🤖 <i>در حال تولید پاسخ هوشمند...</i>`);
+    await handleUnifiedAiPipeline(token, chatId, transcript, env);
+  } catch (err) {
+    await sendMessage(token, chatId, "خطا در پردازش صوت: " + err.message);
+  }
 }
 
-function recordFailure(providerId) {
-  const stat = providerScores[providerId];
-  if (!stat) return;
-  stat.failures++;
-  // Penalize failures so next requests choose faster/healthier alternatives
-  stat.score = Math.max(10, stat.score - 12);
+async function sendStatusReport(token, chatId) {
+  const sorted = Object.entries(providerRegistry).sort((a, b) => b[1].score - a[1].score);
+  let report = "📊 <b>وضعیت زنده ارائه‌دهنده‌ها و جدول یادگیری:</b>\n\n";
+
+  for (const [, data] of sorted) {
+    report += `• <b>${data.name}</b>\n   امتیاز: <code>${data.score}</code> | تاخیر: <code>${data.latency}ms</code> | موفق: ${data.ok} | خطا: ${data.fail}\n`;
+  }
+
+  report += `\n<i>سیستم به صورت خودکار برترین و کم‌تاخیرترین مدل‌ها را اولویت‌بندی می‌کند.</i>`;
+  await sendMessage(token, chatId, report);
+}
+
+function recordStats(id, latency, isSuccess) {
+  const p = providerRegistry[id];
+  if (!p) return;
+  if (isSuccess) {
+    p.ok++;
+    p.latency = Math.round((p.latency * 0.7) + (latency * 0.3));
+    p.score = Math.min(160, p.score + 2 + (latency < 900 ? 1 : 0));
+  } else {
+    p.fail++;
+    p.score = Math.max(10, p.score - 15);
+  }
 }
 
 function escapeHtml(str) {
@@ -347,7 +384,7 @@ function escapeHtml(str) {
 
 function markdownToTelegramHtml(md) {
   let text = escapeHtml(md);
-  text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (match, lang, code) => `<pre><code>${code}</code></pre>`);
+  text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (m, l, code) => `<pre><code>${code}</code></pre>`);
   text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
   text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
