@@ -1,0 +1,49 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies (Ubuntu 24.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap ffmpeg libseccomp-dev
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build and test Rust fastpath module
+        run: |
+          cd rust/sylvie-fast
+          cargo test --verbose
+          cargo build --release
+          cd ../..
+          # Test with compiled Rust shared library
+          export SYLVIE_FAST_LIB="$PWD/rust/sylvie-fast/target/release/libsylvie_fast.so"
+          python3 -c "import sylvie.fastpath as f; assert f.BACKEND == 'rust', f'Expected rust, got {f.BACKEND}'"
+      - name: Compile (syntax check)
+        run: python3 -m compileall -q sylvie tests
+      - name: Lint and type check
+        run: |
+          python3 -m venv .venv && . .venv/bin/activate && pip install ruff mypy
+          ruff check --select F,E9 sylvie tests
+          mypy sylvie --ignore-missing-imports || echo "::warning::mypy reported issues"
+      - name: Unit and integration tests (isolated sandbox & ffmpeg present)
+        run: |
+          export SYLVIE_FAST_LIB="$PWD/rust/sylvie-fast/target/release/libsylvie_fast.so"
+          python3 -m unittest discover -s tests -t . -v
+      - name: Benchmarks
+        run: python3 -m sylvie bench
+      - name: Load and long-term stability test
+        run: python3 scripts/load_test.py --rounds 150 --concurrency 4
+      - name: Gateway contract test
+        run: npm i -g esbuild@0.25 && node scripts/test_gateway.mjs
+      - name: Security scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scanners: vuln,secret,misconfig
+          exit-code: "1"
+          severity: CRITICAL,HIGH

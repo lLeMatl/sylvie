@@ -1,0 +1,1219 @@
+{
+ "note": "Generated from the real upstream repositories; 'sylvie skills sync' verifies completeness.",
+ "sources": {
+  "hermes": {
+   "repo": "https://github.com/NousResearch/hermes-agent.git",
+   "commit": "95e707d1a2d73f8624480957e192a7bdb4cb6e5b",
+   "license": "MIT",
+   "skills": [
+    {
+     "name": "agent-merge-conflict-arbiter",
+     "path": "optional-skills/autonomous-ai-agents/agent-merge-conflict-arbiter/SKILL.md",
+     "description": "Neutral arbiter for merge conflicts between two agents.",
+     "sha256": "f8b1a0cf2392a1da0d3890e1ebc6429b1edb83a8f076e104b8f7c8cb7465d1be"
+    },
+    {
+     "name": "antigravity-cli",
+     "path": "optional-skills/autonomous-ai-agents/antigravity-cli/SKILL.md",
+     "description": "Operate the Antigravity CLI (agy): plugins, auth, sandbox.",
+     "sha256": "d697957e832c0c17c807464d106a471b8be15f573049b1f008c700ff89506e4a"
+    },
+    {
+     "name": "blackbox",
+     "path": "optional-skills/autonomous-ai-agents/blackbox/SKILL.md",
+     "description": "Delegate coding tasks to the Blackbox AI multi-model CLI.",
+     "sha256": "6cd96ccabb85c4abd7a325ecf7d12678f7e7ce39194920136865bb69ad98cd3c"
+    },
+    {
+     "name": "dynamic-workflow",
+     "path": "optional-skills/autonomous-ai-agents/dynamic-workflow/SKILL.md",
+     "description": "Plan-in-code fan-outs, adversarial verification, waves.",
+     "sha256": "41d5207cf235bc84c97e64d7ee35d10226b8924335b7cdb379125f3161af8083"
+    },
+    {
+     "name": "grok",
+     "path": "optional-skills/autonomous-ai-agents/grok/SKILL.md",
+     "description": "Delegate coding to xAI Grok Build CLI (features, PRs).",
+     "sha256": "51623f5627eb62c739497f158267f6192c952a2ba73c6ed4591856561f3b207b"
+    },
+    {
+     "name": "opencode",
+     "path": "optional-skills/autonomous-ai-agents/opencode/SKILL.md",
+     "description": "Delegate coding to OpenCode CLI (features, PR review).",
+     "sha256": "885582e6f2d5b88f431c5a0bc3b69b88f5aab701774f91572487a6f4e4679a0b"
+    },
+    {
+     "name": "openhands",
+     "path": "optional-skills/autonomous-ai-agents/openhands/SKILL.md",
+     "description": "Delegate coding to OpenHands CLI (model-agnostic, LiteLLM).",
+     "sha256": "7abd61ab5c9be09f20c7f15caace5f7ee95722bc179fcca4bc4c730ea64dc598"
+    },
+    {
+     "name": "evm",
+     "path": "optional-skills/blockchain/evm/SKILL.md",
+     "description": "Read-only EVM client: wallets, tokens, gas across 8 chains.",
+     "sha256": "11a5ad5e76a00594347810c7fc61a52a5b166be963a51e0599c7f37966856538"
+    },
+    {
+     "name": "hyperliquid",
+     "path": "optional-skills/blockchain/hyperliquid/SKILL.md",
+     "description": "Hyperliquid market data, account history, trade review.",
+     "sha256": "34a8fbb3da27c634420539b47d4773c65ddbaac925ed02b25497e91795e8dfdd"
+    },
+    {
+     "name": "solana",
+     "path": "optional-skills/blockchain/solana/SKILL.md",
+     "description": "Query Solana wallets, tokens, txs, and NFTs in USD.",
+     "sha256": "d6b383f6932800f9efda0311f51778fed4cac85f788235d30d1745e272f940d0"
+    },
+    {
+     "name": "one-three-one-rule",
+     "path": "optional-skills/communication/one-three-one-rule/SKILL.md",
+     "description": "1-3-1 decision briefs: problem, three options, one pick.",
+     "sha256": "31ae7d7c5fc127d7f49d3282c3f93e3e3c3afa295f9bbd6660cc88ca9248248b"
+    },
+    {
+     "name": "ai-presenter-video",
+     "path": "optional-skills/creative/ai-presenter-video/SKILL.md",
+     "description": "Make a verified AI presenter video from script + image.",
+     "sha256": "243d99e90872c7b27de40d31332d17687dcc6fe0a06a53f15f18077cd23c5f47"
+    },
+    {
+     "name": "anatomy",
+     "path": "optional-skills/creative/anatomy/SKILL.md",
+     "description": "Explain an idea as an interactive isometric machine figure.",
+     "sha256": "1ebf9b727367fd99a62f6c5182b62254e1eb3f28f6574853a277f2fddfac5f81"
+    },
+    {
+     "name": "archify",
+     "path": "optional-skills/creative/archify/SKILL.md",
+     "description": "Validated interactive HTML diagrams, upstream-maintained.",
+     "sha256": "34fb98942ef067cfe4acfb78a80fcd04e75c5e20d7b5de06f0433aa5f6aa523b"
+    },
+    {
+     "name": "ascii-art",
+     "path": "optional-skills/creative/ascii-art/SKILL.md",
+     "description": "ASCII art: pyfiglet, cowsay, boxes, image-to-ascii.",
+     "sha256": "4863e641e63ce1e2fee28b623a82264e1ad1699bc67af46f0eb4b02716a346b2"
+    },
+    {
+     "name": "auteur",
+     "path": "optional-skills/creative/auteur/SKILL.md",
+     "description": "Design and build cinematic, award-level web pages.",
+     "sha256": "51988bc97cf00b15fcde05294f71c71402a4ef3dd469325711523517d13e98a8"
+    },
+    {
+     "name": "baoyu-article-illustrator",
+     "path": "optional-skills/creative/baoyu-article-illustrator/SKILL.md",
+     "description": "Article illustrations: type × style × palette consistency.",
+     "sha256": "a35f48b18cc561511af570c0ddcc50e270de02951bc99892ef298c86365927fc"
+    },
+    {
+     "name": "baoyu-comic",
+     "path": "optional-skills/creative/baoyu-comic/SKILL.md",
+     "description": "Knowledge comics (知识漫画): educational, biography, tutorial.",
+     "sha256": "f90f4d8eb7f05563dcdfca928a2691cfb4f061bafb369d3ffb06bd49f80f9565"
+    },
+    {
+     "name": "brag",
+     "path": "optional-skills/creative/brag/SKILL.md",
+     "description": "Project launch video via Hyperframes, upstream-maintained.",
+     "sha256": "4dffb3e3d053bb8ab0abcd0973731adf259e2a1ba2cd07d4ad7b28ab19d166d8"
+    },
+    {
+     "name": "brag-slim",
+     "path": "optional-skills/creative/brag-slim/SKILL.md",
+     "description": "Launch video from a project or URL, upstream-maintained.",
+     "sha256": "3726b48278409ec62ba0a480ad0bf0edc3f429beed053714faa5c7010278613b"
+    },
+    {
+     "name": "comfyui",
+     "path": "optional-skills/creative/comfyui/SKILL.md",
+     "description": "Generate images, video, and audio via diffusion workflows.",
+     "sha256": "460c4d93b94b9eb021499fa020dcb59c59479b664563253a6dc59017ca90eef3"
+    },
+    {
+     "name": "concept-diagrams",
+     "path": "optional-skills/creative/concept-diagrams/SKILL.md",
+     "description": "Generate flat, minimal educational SVG visuals as HTML.",
+     "sha256": "ae9bea1de66fb6e10a03520356458f7b3abf10fee5bd74d056f9ffce408bd558"
+    },
+    {
+     "name": "creative-ideation",
+     "path": "optional-skills/creative/creative-ideation/SKILL.md",
+     "description": "Generate ideas via named methods from creative practice.",
+     "sha256": "b0b2a36387ecdf363550a341ee6941fe4fae0443564d730c0121a6a66114f36c"
+    },
+    {
+     "name": "design-md",
+     "path": "optional-skills/creative/design-md/SKILL.md",
+     "description": "Author/validate/export Google's DESIGN.md token spec files.",
+     "sha256": "7ed56bba40ffc9573fa51b33b2424f37fb5f774e9ecb7e76e737797afd0b62ae"
+    },
+    {
+     "name": "draw-your-font",
+     "path": "optional-skills/creative/draw-your-font/SKILL.md",
+     "description": "Turn a handwriting photo into an installable TTF font.",
+     "sha256": "4af4d74f055d789b4b8a1bf770f0e9633e709dfeef64a5b77e2097d9ffca6ea2"
+    },
+    {
+     "name": "dream-loop",
+     "path": "optional-skills/creative/dream-loop/SKILL.md",
+     "description": "Build stunning 3D scenes via a concept-art fidelity loop.",
+     "sha256": "90cd89f6df5ce0bbb328790faa0f134be3cd9135ae68c74f6a223028c8bf8ee6"
+    },
+    {
+     "name": "excalidraw",
+     "path": "optional-skills/creative/excalidraw/SKILL.md",
+     "description": "Hand-drawn Excalidraw JSON diagrams (arch, flow, seq).",
+     "sha256": "cb0558445251fc1087a99dd85b445b83565a98aef6d3e0874641000f7e89e253"
+    },
+    {
+     "name": "heartmula",
+     "path": "optional-skills/creative/heartmula/SKILL.md",
+     "description": "HeartMuLa: Suno-like song generation from lyrics + tags.",
+     "sha256": "0254c28d19fa9ae209fee0f224b120a050623a27f5fb5680237d3778c9459d50"
+    },
+    {
+     "name": "hyperframes",
+     "path": "optional-skills/creative/hyperframes/SKILL.md",
+     "description": "Render MP4/WebM videos from HTML compositions.",
+     "sha256": "65f32ac7049ce5cf2fd6f70290597f13a17817e093dbc6d2c3bc020355693728"
+    },
+    {
+     "name": "impeccable",
+     "path": "optional-skills/creative/impeccable/SKILL.md",
+     "description": "Frontend design guidance, upstream-maintained (impeccable).",
+     "sha256": "c4dae781ecd9c850f514c9327eea6fa7aff2136c87be47454861ac3ce921164d"
+    },
+    {
+     "name": "ip-as-logo",
+     "path": "optional-skills/creative/ip-as-logo/SKILL.md",
+     "description": "Design minimal cute IP mascot marks readable at 32px.",
+     "sha256": "70089da302baaadf9f6f9e250970e656acc0a58f746ce1a1b550eb32db41b931"
+    },
+    {
+     "name": "kanban-video-orchestrator",
+     "path": "optional-skills/creative/kanban-video-orchestrator/SKILL.md",
+     "description": "Plan and run multi-agent video production pipelines.",
+     "sha256": "a30d5a1f4267ceebb054a79a25d985875141bf5e11bf72c36ace5d19daaaf499"
+    },
+    {
+     "name": "meme-generation",
+     "path": "optional-skills/creative/meme-generation/SKILL.md",
+     "description": "Create meme PNGs from templates with Pillow text overlay.",
+     "sha256": "bd43e558ebca6d31d87a0eba0bacd39e0f02f750596ede59b1a10fe0f967a669"
+    },
+    {
+     "name": "mono-color",
+     "path": "optional-skills/creative/mono-color/SKILL.md",
+     "description": "Generate one- or two-ink editorial print poster images.",
+     "sha256": "71c7b67ffc20732f0ef69f6250780effe20667b65bb2285330a071503e5a7cb5"
+    },
+    {
+     "name": "pixel-art",
+     "path": "optional-skills/creative/pixel-art/SKILL.md",
+     "description": "Pixel art w/ era palettes (NES, Game Boy, PICO-8).",
+     "sha256": "eae06833ec560c7061e5c168a83fb564832c58f14c13c836c585fa013fd07aed"
+    },
+    {
+     "name": "pretext",
+     "path": "optional-skills/creative/pretext/SKILL.md",
+     "description": "Build creative browser demos with DOM-free text layout.",
+     "sha256": "e86cac81da3ad49138a914f8d48f0888fcdb7a861d3dcde005d814b3dd48a3c6"
+    },
+    {
+     "name": "simple-english",
+     "path": "optional-skills/creative/simple-english/SKILL.md",
+     "description": "Rewrite text to ASD-STE100 Simplified Technical English.",
+     "sha256": "9d43d7ce95a09e9e65e04e9f99d46f223d3f0d4ec620f37fd8495536bca87a42"
+    },
+    {
+     "name": "sketch",
+     "path": "optional-skills/creative/sketch/SKILL.md",
+     "description": "Throwaway HTML mockups: 2-3 design variants to compare.",
+     "sha256": "4137245d0dcdd69c477d35ae30d10ddce6411f9c411aee68301b43644a31b008"
+    },
+    {
+     "name": "social-media-content-calendar",
+     "path": "optional-skills/creative/social-media-content-calendar/SKILL.md",
+     "description": "Plan multi-platform social campaigns: briefs to posting.",
+     "sha256": "f12b235ea3eedf611022c0a89a967f08a5dc25bbd1531572f1c37f7545177298"
+    },
+    {
+     "name": "system-atlas",
+     "path": "optional-skills/creative/system-atlas/SKILL.md",
+     "description": "Build explorable isometric architecture atlases as HTML.",
+     "sha256": "118c2701d8471a7e41c2ee1e0d0bc6d849b9c728b111b9fd7b082107e58e0c6c"
+    },
+    {
+     "name": "tldraw-offline",
+     "path": "optional-skills/creative/tldraw-offline/SKILL.md",
+     "description": "Drive and script tldraw offline canvases with an agent.",
+     "sha256": "a3c4ce28121ef2c76dc853ae91a69658cd66e07c62c6e4caf033a7c52568af27"
+    },
+    {
+     "name": "unreal-mcp",
+     "path": "optional-skills/creative/unreal-mcp/SKILL.md",
+     "description": "Automate Unreal Engine editor scenes, actors, and renders.",
+     "sha256": "1c801168df6f43b9ec44c2c138d6e81345dd94d00a45546fdb84d6e43a0c8c4e"
+    },
+    {
+     "name": "jupyter-notebook",
+     "path": "optional-skills/data-science/jupyter-notebook/SKILL.md",
+     "description": "Iterative Python via live Jupyter kernel (hamelnb).",
+     "sha256": "d6cde84618f8c741f8f61eeb3100afdbd2a8b5485ea2e0b1a28d8b6880eefa37"
+    },
+    {
+     "name": "actual-setup",
+     "path": "optional-skills/devops/actual-setup/SKILL.md",
+     "description": "Set up Actual Computer (actual.inc) inference in Hermes.",
+     "sha256": "1b9e6bbfc5f45be775efff004471b48285a7a56cf177dd1ed73dc5d596be617d"
+    },
+    {
+     "name": "docker-management",
+     "path": "optional-skills/devops/docker-management/SKILL.md",
+     "description": "Manage Docker containers, images, volumes, and Compose.",
+     "sha256": "6425a2cf3f682f4b6812522dcb7ceaea7dab9ba0fbf159fb900280edc5f69e50"
+    },
+    {
+     "name": "hermes-s6-container-supervision",
+     "path": "optional-skills/devops/hermes-s6-container-supervision/SKILL.md",
+     "description": "Modify or debug s6 services in the Hermes Docker image.",
+     "sha256": "2e408a6f3fdfae9df8e03219334358c739126b09ca0c62bc4d9b9eaf37e6d45f"
+    },
+    {
+     "name": "inference-sh-cli",
+     "path": "optional-skills/devops/inference-sh-cli/SKILL.md",
+     "description": "Run 150+ AI apps (image, video, LLM) via inference.sh CLI.",
+     "sha256": "85fba85372930c17ce35d87e1d07fc4b7758078725ff649add1cebb61a6ca39e"
+    },
+    {
+     "name": "pinggy-tunnel",
+     "path": "optional-skills/devops/pinggy-tunnel/SKILL.md",
+     "description": "Zero-install localhost tunnels over SSH via Pinggy.",
+     "sha256": "a373db99ce1280a7ac7d7d07782429f66a705645b21bc605a315159f8a1ff415"
+    },
+    {
+     "name": "setup-wizard-generator",
+     "path": "optional-skills/devops/setup-wizard-generator/SKILL.md",
+     "description": "Generate a bash wizard guiding a human through manual setup.",
+     "sha256": "987c638600e6ba05cd91a1c5bd8a771980f5e2a83844d7ea7329ad222717b5f5"
+    },
+    {
+     "name": "watchers",
+     "path": "optional-skills/devops/watchers/SKILL.md",
+     "description": "Poll RSS, JSON APIs, and GitHub with watermark dedup.",
+     "sha256": "505b5de8640fc997139b3582c46606692db1af2d7ab32de5407c8a4a4280683b"
+    },
+    {
+     "name": "adversarial-ux-test",
+     "path": "optional-skills/dogfood/adversarial-ux-test/SKILL.md",
+     "description": "Roleplay a hostile user to find and triage UX pain points.",
+     "sha256": "d687ee7727174fd58acbe638038b207f7fb86ea27603a34cb3b0f1b0889b0dd7"
+    },
+    {
+     "name": "agentmail",
+     "path": "optional-skills/email/agentmail/SKILL.md",
+     "description": "Use when an agent needs AgentMail CLI email inboxes.",
+     "sha256": "9d7f5cb6ff4271c713bf30c37957fbe0a2a07cee92f5c8b638ee0d4f89448dd1"
+    },
+    {
+     "name": "3-statement-model",
+     "path": "optional-skills/finance/3-statement-model/SKILL.md",
+     "description": "Build integrated IS/BS/CF financial workbooks in Excel.",
+     "sha256": "157f7c8a3ffce31280853d31dc4dcb5af0872165a8b6f5dd340c328e9190a85d"
+    },
+    {
+     "name": "comps-analysis",
+     "path": "optional-skills/finance/comps-analysis/SKILL.md",
+     "description": "Build comparable-company valuation workbooks in Excel.",
+     "sha256": "e2f8bef4c256c053e0a482704a5c4dfed5df2a1f37dffb1c663a3fd0c90273d7"
+    },
+    {
+     "name": "dcf-model",
+     "path": "optional-skills/finance/dcf-model/SKILL.md",
+     "description": "Build discounted cash flow valuation workbooks in Excel.",
+     "sha256": "280d0ac364df6d0d0da6bd8b1c12f5db62ea4d36507e13c5cd25fc09169c09a2"
+    },
+    {
+     "name": "excel-author",
+     "path": "optional-skills/finance/excel-author/SKILL.md",
+     "description": "Build auditable financial workbooks headless via openpyxl.",
+     "sha256": "224a910093bd8f593e935fff8281e65ffcd75bdbe592f85746c2e55922e056eb"
+    },
+    {
+     "name": "lbo-model",
+     "path": "optional-skills/finance/lbo-model/SKILL.md",
+     "description": "Build leveraged buyout workbooks with IRR/MOIC in Excel.",
+     "sha256": "57e90190be3c405d8eb4b30698180aaeed82f5d10469ba507534a1e4730b7099"
+    },
+    {
+     "name": "merger-model",
+     "path": "optional-skills/finance/merger-model/SKILL.md",
+     "description": "Build M&A accretion/dilution workbooks in Excel.",
+     "sha256": "947c68f8e9d31c124ae37fc5da95a794c0e206e4a4f577f26ca2fe0512e44755"
+    },
+    {
+     "name": "polymarket",
+     "path": "optional-skills/finance/polymarket/SKILL.md",
+     "description": "Query Polymarket: markets, prices, orderbooks, history.",
+     "sha256": "6a7288650ad7c40cd590703b67502b63a90e7ff98820b142600a46cfd021c287"
+    },
+    {
+     "name": "pptx-author",
+     "path": "optional-skills/finance/pptx-author/SKILL.md",
+     "description": "Build PowerPoint decks headless with python-pptx.",
+     "sha256": "adfeda75a2cc61910056631b5cc497852d4057198d39ff5cf2695e3111017177"
+    },
+    {
+     "name": "stocks",
+     "path": "optional-skills/finance/stocks/SKILL.md",
+     "description": "Stock quotes, history, search, compare, crypto via Yahoo.",
+     "sha256": "6321095d5501cdd22a90e17ccae09efccbf9ad3d435961272bdd7c5947f73c64"
+    },
+    {
+     "name": "minecraft-modpack-server",
+     "path": "optional-skills/gaming/minecraft-modpack-server/SKILL.md",
+     "description": "Host modded Minecraft servers (CurseForge, Modrinth).",
+     "sha256": "733febf3a1b599b9ac2d767220f84372d48add63bef9ce9672a75c03eff30bcf"
+    },
+    {
+     "name": "pokemon-player",
+     "path": "optional-skills/gaming/pokemon-player/SKILL.md",
+     "description": "Play Pokemon via headless emulator + RAM reads.",
+     "sha256": "498793d8a6ea97dd29a41e185cfb07cfbf76560a371707361067f0ca244b82aa"
+    },
+    {
+     "name": "fitness-nutrition",
+     "path": "optional-skills/health/fitness-nutrition/SKILL.md",
+     "description": "Workout planning, macros, and body metrics via wger/USDA.",
+     "sha256": "cadfe2928cef65fb6f41836c96741eeee571c433f1bce822569f9f4abaf15532"
+    },
+    {
+     "name": "neuroskill-bci",
+     "path": "optional-skills/health/neuroskill-bci/SKILL.md",
+     "description": "Use live BCI cognitive and mood state from NeuroSkill.",
+     "sha256": "0b7aad0d0987928c973eb24a6504bf27e0264c7485606ae2b0e029825856d917"
+    },
+    {
+     "name": "fastmcp",
+     "path": "optional-skills/mcp/fastmcp/SKILL.md",
+     "description": "Build, test, and deploy Python MCP servers.",
+     "sha256": "f4072408b8b5e4bf170deae0db48534ea838f45200f86c8735f595331180cc08"
+    },
+    {
+     "name": "mcp-oauth-remote-gateway",
+     "path": "optional-skills/mcp/mcp-oauth-remote-gateway/SKILL.md",
+     "description": "Manual OAuth for remote MCP servers on headless gateways.",
+     "sha256": "3c1afeaada533eccbced215258cc019018b304d7076a12224ac077a7090a4a35"
+    },
+    {
+     "name": "mcporter",
+     "path": "optional-skills/mcp/mcporter/SKILL.md",
+     "description": "List, auth, and call MCP servers/tools from the terminal.",
+     "sha256": "39be15caad8f01f0e32ace926807876c772796d04e128739b250a442f5772305"
+    },
+    {
+     "name": "gif-search",
+     "path": "optional-skills/media/gif-search/SKILL.md",
+     "description": "Search/download GIFs from Tenor via curl + jq.",
+     "sha256": "a8349043740a8805d4ebfeb3a21f67ec0e9a9733a84f96403ca142c88a312b5d"
+    },
+    {
+     "name": "songsee",
+     "path": "optional-skills/media/songsee/SKILL.md",
+     "description": "Audio spectrograms/features (mel, chroma, MFCC) via CLI.",
+     "sha256": "d9d8d1394c630bd83329cd54cd8f18e0e3cd140debe31c3ccf5d9667f054de07"
+    },
+    {
+     "name": "accelerate",
+     "path": "optional-skills/mlops/accelerate/SKILL.md",
+     "description": "Run PyTorch training across GPUs with minimal changes.",
+     "sha256": "eb28b6e06c1e7a3b14304ff94f28197ea1bddbb3ade674dc8a17a1c25809f972"
+    },
+    {
+     "name": "chroma",
+     "path": "optional-skills/mlops/chroma/SKILL.md",
+     "description": "Embedding database for RAG and semantic search.",
+     "sha256": "c51f4db1e6f4888d22815e01a1cdc86e421940b0a2af6012df10ff40454115c0"
+    },
+    {
+     "name": "evaluating-llms-harness",
+     "path": "optional-skills/mlops/evaluation/evaluating-llms-harness/SKILL.md",
+     "description": "lm-eval-harness: benchmark LLMs (MMLU, GSM8K, etc.).",
+     "sha256": "9a021e8e64fdc2f76f734d6e4ec99eda4624971720b5f52a90e6938ebeb5f3fc"
+    },
+    {
+     "name": "faiss",
+     "path": "optional-skills/mlops/faiss/SKILL.md",
+     "description": "Fast vector similarity search at billion scale.",
+     "sha256": "b85efbef93c4885b25ca97a0b461449d65fddc58973377af23ce742a9f6b6dfb"
+    },
+    {
+     "name": "flash-attention",
+     "path": "optional-skills/mlops/flash-attention/SKILL.md",
+     "description": "Speed up long-sequence transformer training and inference.",
+     "sha256": "d45849457af34ac332f2748b76b5dc530c422f9fd50263d5024c6857e7eb5e2c"
+    },
+    {
+     "name": "llama-cpp",
+     "path": "optional-skills/mlops/inference/llama-cpp/SKILL.md",
+     "description": "llama.cpp local GGUF inference + HF Hub model discovery.",
+     "sha256": "9c1ef45f6197fbc08b643416d5f2c2e5469dbd45fb01e17cf48a0406ffacf8c2"
+    },
+    {
+     "name": "serving-llms-vllm",
+     "path": "optional-skills/mlops/inference/serving-llms-vllm/SKILL.md",
+     "description": "vLLM: high-throughput LLM serving, OpenAI API, quantization.",
+     "sha256": "1c64cbeec7e77ffc682da5fcf06d03741f1ecd7055a8f5c2fa12408716644c17"
+    },
+    {
+     "name": "lambda-labs",
+     "path": "optional-skills/mlops/lambda-labs/SKILL.md",
+     "description": "On-demand GPU cloud instances for ML training.",
+     "sha256": "7cfe3a21940cfc299664461b52553ea4605c66c0fa73b5d1663a6d66e6e562bd"
+    },
+    {
+     "name": "modal",
+     "path": "optional-skills/mlops/modal/SKILL.md",
+     "description": "Serverless GPU cloud for ML jobs and model APIs.",
+     "sha256": "93da9443caef0605769d727c308b8b9fb48d4159e330db5f2a74fdd16d1fe68e"
+    },
+    {
+     "name": "segment-anything-model",
+     "path": "optional-skills/mlops/models/segment-anything-model/SKILL.md",
+     "description": "SAM: zero-shot image segmentation via points, boxes, masks.",
+     "sha256": "fd89c3c5b477141d13afd5fa1e2f829891d92cdeda9f0a7339a954a6899c9f4f"
+    },
+    {
+     "name": "nemo-curator",
+     "path": "optional-skills/mlops/nemo-curator/SKILL.md",
+     "description": "Curate LLM training data: dedupe, filter, PII redaction.",
+     "sha256": "f77bfa870bca7253aeb56bc16b6df2327dece5980f4b1842671ba34eec620ebf"
+    },
+    {
+     "name": "obliteratus",
+     "path": "optional-skills/mlops/obliteratus/SKILL.md",
+     "description": "OBLITERATUS: abliterate LLM refusals (diff-in-means).",
+     "sha256": "df3a0dc110723dbb9d2f5bb1beaaf61e7fb3dbef0d615df5a814cc5a0af4aac9"
+    },
+    {
+     "name": "peft",
+     "path": "optional-skills/mlops/peft/SKILL.md",
+     "description": "Fine-tune large LLMs with LoRA on limited GPU memory.",
+     "sha256": "9c9dea66a3e774e0821ef50765dbaec2bc561111a0b87ebb09c93ea504bf6d22"
+    },
+    {
+     "name": "pytorch-fsdp",
+     "path": "optional-skills/mlops/pytorch-fsdp/SKILL.md",
+     "description": "Fully sharded data-parallel training for large models.",
+     "sha256": "b83b96daf42281fa96faa860e9d828826e7912b45cfcd53a1a86344abae41e41"
+    },
+    {
+     "name": "pytorch-lightning",
+     "path": "optional-skills/mlops/pytorch-lightning/SKILL.md",
+     "description": "Clean training loops with built-in distributed support.",
+     "sha256": "7f35d8b7bed8dde58a13616c26b7128de305e5ab532bce45ad74c150bd875b54"
+    },
+    {
+     "name": "dspy",
+     "path": "optional-skills/mlops/research/dspy/SKILL.md",
+     "description": "DSPy: declarative LM programs, auto-optimize prompts, RAG.",
+     "sha256": "67410a6b216d79eb257eba1c5d0fa945080b98998ffc131e2cf873bee77e3dd0"
+    },
+    {
+     "name": "saelens",
+     "path": "optional-skills/mlops/saelens/SKILL.md",
+     "description": "Train sparse autoencoders to interpret model features.",
+     "sha256": "3824d601010487764e8c1bd22689d490a8481a1a042f4e0a58ff84e2b52726e9"
+    },
+    {
+     "name": "simpo",
+     "path": "optional-skills/mlops/simpo/SKILL.md",
+     "description": "Reference-free preference alignment, simpler than DPO.",
+     "sha256": "b17535b2c78605a0ba70ed18fec9bf6326273410286c7a8fc38358cd97d96b03"
+    },
+    {
+     "name": "slime",
+     "path": "optional-skills/mlops/slime/SKILL.md",
+     "description": "RL post-training for LLMs with Megatron and SGLang.",
+     "sha256": "2ce3104dce3072af78a1e8460cef787baedba14351fc11f3e6daad0f2b928a68"
+    },
+    {
+     "name": "tensorrt-llm",
+     "path": "optional-skills/mlops/tensorrt-llm/SKILL.md",
+     "description": "High-throughput LLM inference on NVIDIA GPUs.",
+     "sha256": "97b60d50ae7e74598ce831098d26e71661addb26e6e2b83e41e87bec4898808f"
+    },
+    {
+     "name": "torchtitan",
+     "path": "optional-skills/mlops/torchtitan/SKILL.md",
+     "description": "Pretrain LLMs at scale with PyTorch 4D parallelism.",
+     "sha256": "9457edf13839b0f273bedcff4d57aef1dbd2d01c83794b0dbcd4e208b7e4c680"
+    },
+    {
+     "name": "axolotl",
+     "path": "optional-skills/mlops/training/axolotl/SKILL.md",
+     "description": "Axolotl: YAML LLM fine-tuning (LoRA, DPO, GRPO).",
+     "sha256": "10fcf7cb9234818373d21df7cb50e9f089adc2d9d335fc45a149b18dbefbd3ad"
+    },
+    {
+     "name": "unsloth",
+     "path": "optional-skills/mlops/training/unsloth/SKILL.md",
+     "description": "Unsloth: 2-5x faster LoRA/QLoRA fine-tuning, less VRAM.",
+     "sha256": "967497adab1910c2d1bdb3ff54526e84beb362ab4933fbf9d6aee01fb7e7299a"
+    },
+    {
+     "name": "stripe-link-cli",
+     "path": "optional-skills/payments/stripe-link-cli/SKILL.md",
+     "description": "Agent payments via Stripe Link — cards, SPT, approvals.",
+     "sha256": "5072018424d6a4e3d1cec5deb3a1807b9ef778f895510888fc52a55be5e915b9"
+    },
+    {
+     "name": "stripe-projects",
+     "path": "optional-skills/payments/stripe-projects/SKILL.md",
+     "description": "Provision SaaS services + sync creds via Stripe Projects.",
+     "sha256": "c2325c2901b2562bd75f18eaf00595c6e49a4243181c65819e8ef987dc840797"
+    },
+    {
+     "name": "box",
+     "path": "optional-skills/productivity/box/SKILL.md",
+     "description": "Box manages cloud files, sharing, search, and metadata.",
+     "sha256": "b16bed4539634ab3f8745db8396b9512d9b69b0f05da1bf5082d0dacefea6653"
+    },
+    {
+     "name": "canvas",
+     "path": "optional-skills/productivity/canvas/SKILL.md",
+     "description": "Fetch Canvas LMS courses and assignments via API token.",
+     "sha256": "e2335a4e635a018dab2918eb3ad9dd3450203e885b4582aa2670d46607c56130"
+    },
+    {
+     "name": "decision-questionnaire",
+     "path": "optional-skills/productivity/decision-questionnaire/SKILL.md",
+     "description": "Turn an unanswerable decision into a questionnaire doc.",
+     "sha256": "84a781708b86a797e41d4a0b9234d4da48f95d14fc9cee23a0eb2cf8574e8ca2"
+    },
+    {
+     "name": "google-workspace",
+     "path": "optional-skills/productivity/google-workspace/SKILL.md",
+     "description": "Gmail, Calendar, Drive, Docs, Sheets via gws CLI or Python.",
+     "sha256": "26c3ba1047c3c61f0a629d6db4d3e7abff549804465d1e9abd02cb56bff05cf3"
+    },
+    {
+     "name": "here-now",
+     "path": "optional-skills/productivity/here-now/SKILL.md",
+     "description": "Publish sites to {slug}.here.now and store files in Drives.",
+     "sha256": "f684f55fed57e0cdbe8bef4c6fc4d58bd97079056b15d30d37b3fa6dd2c1505b"
+    },
+    {
+     "name": "live-dashboard",
+     "path": "optional-skills/productivity/live-dashboard/SKILL.md",
+     "description": "Build self-updating dashboards from live sources.",
+     "sha256": "0d360f3122b3fe5775b31d40ab651304fe93fd6ea73211f6f618b5907b6d2fc9"
+    },
+    {
+     "name": "memento-flashcards",
+     "path": "optional-skills/productivity/memento-flashcards/SKILL.md",
+     "description": "Spaced-repetition flashcards: create, review, quiz, export.",
+     "sha256": "a28e6853a66f2be4facb555aba6d72a9b525118b31bbf790a16311af5a799329"
+    },
+    {
+     "name": "property-listings",
+     "path": "optional-skills/productivity/property-listings/SKILL.md",
+     "description": "Present property and rental listings as desktop cards.",
+     "sha256": "5f701fc0837997ed2b0d34f2d2b14cff8ef027388d970afa3b3cb577e52e4070"
+    },
+    {
+     "name": "shop",
+     "path": "optional-skills/productivity/shop/SKILL.md",
+     "description": "Shop catalog search, checkout, order tracking, returns.",
+     "sha256": "bed6886d46b3736494f2122ae287c8b66b02c29c15db5b0d630cc4ccb21f30f5"
+    },
+    {
+     "name": "siyuan",
+     "path": "optional-skills/productivity/siyuan/SKILL.md",
+     "description": "Query and edit a SiYuan knowledge base via its API.",
+     "sha256": "7c7843c2623b8791101a18510b24bd929a36f61d77f8bd5b6aff1b5c7e2cb1c1"
+    },
+    {
+     "name": "telephony",
+     "path": "optional-skills/productivity/telephony/SKILL.md",
+     "description": "Provision Twilio numbers, SMS/MMS, and AI outbound calls.",
+     "sha256": "41ec6380adce44ffe76259a6642412b121ca1de0fd5381acc6d501f1f4334d12"
+    },
+    {
+     "name": "bioinformatics",
+     "path": "optional-skills/research/bioinformatics/SKILL.md",
+     "description": "Gateway to 400+ genomics and computational biology skills.",
+     "sha256": "a9f62408fa852521eac827722fbd845678a315256b10d2cbf8518d76feba7d10"
+    },
+    {
+     "name": "blogwatcher",
+     "path": "optional-skills/research/blogwatcher/SKILL.md",
+     "description": "Monitor blogs and RSS/Atom feeds via blogwatcher-cli tool.",
+     "sha256": "5f77f5d2e0405d7b6ccf7882bff40ae6b4fe1d3960308d39113b114009631805"
+    },
+    {
+     "name": "darwinian-evolver",
+     "path": "optional-skills/research/darwinian-evolver/SKILL.md",
+     "description": "Evolve prompts/regex/SQL/code with Imbue's evolution loop.",
+     "sha256": "1039b9559f13f90d9b413a4b442f600366c6b580fbdac80a2167df2cab9ac6e3"
+    },
+    {
+     "name": "domain-intel",
+     "path": "optional-skills/research/domain-intel/SKILL.md",
+     "description": "Passive recon of subdomains, SSL certs, WHOIS, and DNS.",
+     "sha256": "a212e30bced6fd3260f94d9a4c3de8d2e305371629ffb8551da3b526daf56556"
+    },
+    {
+     "name": "drug-discovery",
+     "path": "optional-skills/research/drug-discovery/SKILL.md",
+     "description": "Drug discovery: ChEMBL search, drug-likeness, interactions.",
+     "sha256": "83ce85111e3a5bf2ca140866450717c5a432a8396b021d030440611ce09f3bda"
+    },
+    {
+     "name": "gitnexus-explorer",
+     "path": "optional-skills/research/gitnexus-explorer/SKILL.md",
+     "description": "Serve an interactive codebase knowledge graph web UI.",
+     "sha256": "fb24130722526e79615c96024336a01e3c75aee67b76d69dfc7919bee43a16cf"
+    },
+    {
+     "name": "llm-wiki",
+     "path": "optional-skills/research/llm-wiki/SKILL.md",
+     "description": "Karpathy's LLM Wiki: build/query interlinked markdown KB.",
+     "sha256": "9daba3ad70e63a13e3d59a5a076e784411853de289f1596335cc482842ced758"
+    },
+    {
+     "name": "osint-investigation",
+     "path": "optional-skills/research/osint-investigation/SKILL.md",
+     "description": "Follow the money via public records and sanctions data.",
+     "sha256": "d37c6b069be57e6212765ba0aa6aa2c3555ceb89edab12c9edf6c4d397038399"
+    },
+    {
+     "name": "parallel-cli",
+     "path": "optional-skills/research/parallel-cli/SKILL.md",
+     "description": "Agent-native web search, deep research, and enrichment.",
+     "sha256": "500a04b050be4aa9a917ccae0c107d35477d28c37ba4514d36e7a9a33d565ab0"
+    },
+    {
+     "name": "qmd",
+     "path": "optional-skills/research/qmd/SKILL.md",
+     "description": "Hybrid local search over notes, docs, and transcripts.",
+     "sha256": "4826a599d28462d21701564f00b987be0f2813d3d7ea04c12e28f89628de0525"
+    },
+    {
+     "name": "research-paper-writing",
+     "path": "optional-skills/research/research-paper-writing/SKILL.md",
+     "description": "Write ML papers for NeurIPS/ICML/ICLR: design→submit.",
+     "sha256": "0de1a9ead3f9cc70a9c0ea4836a25ac81389499e7a04bb8f212ddadc9917339d"
+    },
+    {
+     "name": "rss-feeds",
+     "path": "optional-skills/research/rss-feeds/SKILL.md",
+     "description": "Read RSS, Atom, JSON feeds; discover feeds behind a page.",
+     "sha256": "9a0186e5507bf3fc605aab907249e3fc52188ad8fc80e44a8ac34ca4cc6c92a7"
+    },
+    {
+     "name": "scrapling",
+     "path": "optional-skills/research/scrapling/SKILL.md",
+     "description": "Scrape sites with stealth browsing and Cloudflare bypass.",
+     "sha256": "53c328136a5f88d85becfca993ce408d1fad8414233345f6293600cab866c24d"
+    },
+    {
+     "name": "1password",
+     "path": "optional-skills/security/1password/SKILL.md",
+     "description": "Set up op CLI, sign in, and read or inject secrets.",
+     "sha256": "b5cbb0b5f35695cb636ece2a6c29f16a34ba06e22d828861a30b922f5563a99b"
+    },
+    {
+     "name": "godmode",
+     "path": "optional-skills/security/godmode/SKILL.md",
+     "description": "Jailbreak LLMs: Parseltongue, GODMODE, ULTRAPLINIAN.",
+     "sha256": "ab9c1beb335cd950403f9d5df9419f08898658ec527e1e896dbfd84da34131a8"
+    },
+    {
+     "name": "oss-forensics",
+     "path": "optional-skills/security/oss-forensics/SKILL.md",
+     "description": "GitHub supply-chain forensics: recovery, IOCs, reporting.",
+     "sha256": "31fb63369010bd153dc9616d2a510875478dffd565c2cf186db7587f13ff4810"
+    },
+    {
+     "name": "sherlock",
+     "path": "optional-skills/security/sherlock/SKILL.md",
+     "description": "Find accounts for a username across 400+ platforms.",
+     "sha256": "2438794f4699d7f3758b8c82dfd2f8509196f7968aeb670cb0eecedf656564f1"
+    },
+    {
+     "name": "unbroker",
+     "path": "optional-skills/security/unbroker/SKILL.md",
+     "description": "Remove your info from data-broker sites, by name or phone.",
+     "sha256": "510b760b2134e6a75ce7b734471e86c6dd81ef93bcdac628c9f79a7ccc59f81a"
+    },
+    {
+     "name": "web-pentest",
+     "path": "optional-skills/security/web-pentest/SKILL.md",
+     "description": "Authorized web pentest: recon, proof-based exploits, report.",
+     "sha256": "d9633f78dcb284edb5a1a15f7c70fdd6e181b9ddf455e5e87fdc439c30b5b2d4"
+    },
+    {
+     "name": "openhue",
+     "path": "optional-skills/smart-home/openhue/SKILL.md",
+     "description": "Control Philips Hue lights, scenes, rooms via OpenHue CLI.",
+     "sha256": "252844f95f6a4b4dec7fffc593ca187d51bc1216882fadd2f5e5d86634f749d9"
+    },
+    {
+     "name": "reddit-reading",
+     "path": "optional-skills/social-media/reddit-reading/SKILL.md",
+     "description": "Read Reddit: subreddits, search, threads, users. No browser.",
+     "sha256": "e97bc4c1bae5302ed1e00c18e2f60181e9ea29489705ed979cdac077c2955cc6"
+    },
+    {
+     "name": "ast-grep",
+     "path": "optional-skills/software-development/ast-grep/SKILL.md",
+     "description": "AST-aware structural code search and rewrite via ast-grep.",
+     "sha256": "3da41c6f92396be372250d5cde994642337a281c1c7661d0cd562772c5081082"
+    },
+    {
+     "name": "code-wiki",
+     "path": "optional-skills/software-development/code-wiki/SKILL.md",
+     "description": "Generate wiki docs + Mermaid diagrams for any codebase.",
+     "sha256": "dbf00a9861001200a7484355a264a8eec7632f142c2db655cd2eb827948c782c"
+    },
+    {
+     "name": "grill-me",
+     "path": "optional-skills/software-development/grill-me/SKILL.md",
+     "description": "Adversarial plan interview before implementation.",
+     "sha256": "6e3b3b81c1ad3a0b3ba3d36ec725e376d225e7867bfbf23a5129cf245e94bb0c"
+    },
+    {
+     "name": "hermes-agent-skill-authoring",
+     "path": "optional-skills/software-development/hermes-agent-skill-authoring/SKILL.md",
+     "description": "Author in-repo SKILL.md files: frontmatter and structure.",
+     "sha256": "3e8d41d10b654ff2b2c7a6f023092b5993b78b8c021dab03128f4436391f2c09"
+    },
+    {
+     "name": "inspecting-hermes-desktop-dom",
+     "path": "optional-skills/software-development/inspecting-hermes-desktop-dom/SKILL.md",
+     "description": "Read the live Hermes desktop DOM/CSS over CDP.",
+     "sha256": "0990cae15d6ce8b88b8340ca061842cf3868b70d04c5b054feb445d9b4f53bb7"
+    },
+    {
+     "name": "node-inspect-debugger",
+     "path": "optional-skills/software-development/node-inspect-debugger/SKILL.md",
+     "description": "Debug Node.js via --inspect + Chrome DevTools Protocol CLI.",
+     "sha256": "a6f45d5ebb7e2669743943759ab17513acc844a187f7ea17e8efa79ee26109d8"
+    },
+    {
+     "name": "pr-lens",
+     "path": "optional-skills/software-development/pr-lens/SKILL.md",
+     "description": "Draw code changes as animated architecture/data-flow SVGs.",
+     "sha256": "b11e1eba1f74fd91d8b7c4d4462dde741b1883332c7059fcded88c986a1f19b5"
+    },
+    {
+     "name": "python-debugpy",
+     "path": "optional-skills/software-development/python-debugpy/SKILL.md",
+     "description": "Debug Python: pdb REPL + debugpy remote (DAP).",
+     "sha256": "2bde9c62f2d34fb5ab614217989644b0992404457c5d3081532da042ccb6c245"
+    },
+    {
+     "name": "rest-graphql-debug",
+     "path": "optional-skills/software-development/rest-graphql-debug/SKILL.md",
+     "description": "Debug REST/GraphQL APIs: status codes, auth, schemas, repro.",
+     "sha256": "18228139612c555dbb4a53b74039dadb53cb1163507dd9325a4fcfa3326e475d"
+    },
+    {
+     "name": "subagent-driven-development",
+     "path": "optional-skills/software-development/subagent-driven-development/SKILL.md",
+     "description": "Execute plans via delegate_task subagents (2-stage review).",
+     "sha256": "52bf4892e66d9307fcbfa0c6e524be7f562273ba91921fc213e3b418d26082c9"
+    },
+    {
+     "name": "cloudflare-temporary-deploy",
+     "path": "optional-skills/web-development/cloudflare-temporary-deploy/SKILL.md",
+     "description": "Deploy a Worker live, no account, via wrangler --temporary.",
+     "sha256": "ec695df0ee006fac524fed07dd3ab0c47c5d4419cbf503525d3b325153c3ac53"
+    },
+    {
+     "name": "har-derived-api-client",
+     "path": "optional-skills/web-development/har-derived-api-client/SKILL.md",
+     "description": "Record a site's XHR into a HAR, derive an HTTP client.",
+     "sha256": "f1bae3c06d447293e1d1e53dedc16ad7ae0214046e468fedbaeb87c773b05dc0"
+    },
+    {
+     "name": "page-agent",
+     "path": "optional-skills/web-development/page-agent/SKILL.md",
+     "description": "Embed an in-page natural-language GUI copilot in web apps.",
+     "sha256": "310a6179c09de9202787eb009a5a066acc81c0e98746011f2d55885dd7d0eb8f"
+    },
+    {
+     "name": "publish-site",
+     "path": "optional-skills/web-development/publish-site/SKILL.md",
+     "description": "Versioned site deploys to GitHub/Cloudflare/Netlify Pages.",
+     "sha256": "93d4ff92abb0a8534b4a2cc30c0320b379166ff6b011b978a79c11e15791fbcb"
+    },
+    {
+     "name": "scrollcraft",
+     "path": "optional-skills/web-development/scrollcraft/SKILL.md",
+     "description": "Premium scroll-driven landing pages; scroll = timeline.",
+     "sha256": "420751cb04da5b586e0b7cb77a4a2c9fba28da6a720c226d9d436e5302d9f4ea"
+    },
+    {
+     "name": "apple-notes",
+     "path": "skills/apple/apple-notes/SKILL.md",
+     "description": "Manage Apple Notes via memo CLI: create, search, edit.",
+     "sha256": "1ba042cb17e3aca06a68415526e926ada464bf873c8592c3326125cd72cb397f"
+    },
+    {
+     "name": "apple-reminders",
+     "path": "skills/apple/apple-reminders/SKILL.md",
+     "description": "Apple Reminders via remindctl: add, list, complete.",
+     "sha256": "ee5084f2d7ec196488bef2c74248fb3d8328d1b2e3277ddda3f0de9da6fc7131"
+    },
+    {
+     "name": "findmy",
+     "path": "skills/apple/findmy/SKILL.md",
+     "description": "Track Apple devices/AirTags via FindMy.app on macOS.",
+     "sha256": "e35d4d165daadfd066661df59a202a4159c5df41b77642884d3656830054d6bc"
+    },
+    {
+     "name": "imessage",
+     "path": "skills/apple/imessage/SKILL.md",
+     "description": "Send and receive iMessages/SMS via the imsg CLI on macOS.",
+     "sha256": "bc68b1648e301409bc25b1084ec26766213ca9f3c1b2fd3d3d6ebe3dbde9e967"
+    },
+    {
+     "name": "claude-code",
+     "path": "skills/autonomous-ai-agents/claude-code/SKILL.md",
+     "description": "Delegate coding to Claude Code CLI (features, PRs).",
+     "sha256": "5a5cc2dca7d600700c7c182c5b54a2e427c5d1ec37f70ca84a28d28c83cb44ac"
+    },
+    {
+     "name": "codex",
+     "path": "skills/autonomous-ai-agents/codex/SKILL.md",
+     "description": "Delegate coding to OpenAI Codex CLI (features, PRs).",
+     "sha256": "1b15b57bcaba128b83ebe9f050b6873958198a1570bc801d4ca0406fb7e3271d"
+    },
+    {
+     "name": "computer-use",
+     "path": "skills/autonomous-ai-agents/computer-use/SKILL.md",
+     "description": "Drive desktop apps using screenshots and UI controls.",
+     "sha256": "3acc2caf4d0cd4519f47e44d34b9da6d988086f58cf126a5d62933d1261685bf"
+    },
+    {
+     "name": "hermes-agent",
+     "path": "skills/autonomous-ai-agents/hermes-agent/SKILL.md",
+     "description": "Use, configure, theme, extend, and orchestrate Hermes Agent.",
+     "sha256": "7a846fdea4ef208c90f9756d2950a14227c2228430b183b76ed011434393e5c4"
+    },
+    {
+     "name": "architecture-diagram",
+     "path": "skills/creative/architecture-diagram/SKILL.md",
+     "description": "Dark-themed SVG architecture/cloud/infra diagrams as HTML.",
+     "sha256": "0e7e2736aafe052e409c2ad27863d51ef3007c116711e584033787ccb5d99d3f"
+    },
+    {
+     "name": "ascii-video",
+     "path": "skills/creative/ascii-video/SKILL.md",
+     "description": "ASCII video: convert video/audio to colored ASCII MP4/GIF.",
+     "sha256": "3bd3f39985a52954e2693866608bd8105f4dc0efbca5b6baa3045c2b641bda26"
+    },
+    {
+     "name": "baoyu-infographic",
+     "path": "skills/creative/baoyu-infographic/SKILL.md",
+     "description": "Infographics: 21 layouts x 21 styles (信息图, 可视化).",
+     "sha256": "2922677ca6d3c75646cc7bc455ea4f5f6314fc148060ca84d679d624bfdc52ee"
+    },
+    {
+     "name": "claude-design",
+     "path": "skills/creative/claude-design/SKILL.md",
+     "description": "Design one-off HTML artifacts (landing, deck, prototype).",
+     "sha256": "7f298ce7f6b6c8bec086821fde283f41b02b10b15caa587c739ad0fe80e96ce7"
+    },
+    {
+     "name": "humanizer",
+     "path": "skills/creative/humanizer/SKILL.md",
+     "description": "Humanize text: strip AI-isms and add real voice.",
+     "sha256": "887d5e3467a682da9b166e5293007f8bbbc299f8a6718ae00f26161b7d062b04"
+    },
+    {
+     "name": "manim-video",
+     "path": "skills/creative/manim-video/SKILL.md",
+     "description": "Manim CE animations: 3Blue1Brown math/algo videos.",
+     "sha256": "1d01dac6609458644c857adc8f800354ea15ea976ca6ad9e395572470d7298bf"
+    },
+    {
+     "name": "p5js",
+     "path": "skills/creative/p5js/SKILL.md",
+     "description": "p5.js sketches: gen art, shaders, interactive, 3D.",
+     "sha256": "27b5a715bdcfbb5a323a4211905bf247f9c027445faff451a99fb26ac8df6ba4"
+    },
+    {
+     "name": "popular-web-designs",
+     "path": "skills/creative/popular-web-designs/SKILL.md",
+     "description": "54 real design systems (Stripe, Linear, Vercel) as HTML/CSS.",
+     "sha256": "3551eba639022a414cce013b96458bd595bfd6fa1d4c71ad819d36ae8b03edfc"
+    },
+    {
+     "name": "songwriting-and-ai-music",
+     "path": "skills/creative/songwriting-and-ai-music/SKILL.md",
+     "description": "Songwriting craft and Suno AI music prompts.",
+     "sha256": "5dbf92dc336e9b17be45c35c92a5bb307e4655e39a86617f07b7654678f92583"
+    },
+    {
+     "name": "sdlc-review",
+     "path": "skills/devops/sdlc-review/SKILL.md",
+     "description": "Review Kanban handoffs and route verified outcomes.",
+     "sha256": "ce90e8a3e145cce69c62880dc85921700110879f9290952d6cec28218503155f"
+    },
+    {
+     "name": "email-inbox-triage",
+     "path": "skills/email/email-inbox-triage/SKILL.md",
+     "description": "Triage an inbox: prioritize threads, draft replies safely.",
+     "sha256": "24d6729f777b92f4bacbb78f98b38483da826101e3d83a1b04ff6014d13b1ac6"
+    },
+    {
+     "name": "himalaya",
+     "path": "skills/email/himalaya/SKILL.md",
+     "description": "Himalaya CLI: IMAP/SMTP email from terminal.",
+     "sha256": "0f6c9bb4c0a5c4f4627e139b6beb2b1ba0addd7145895196528b8125929e3837"
+    },
+    {
+     "name": "youtube-content",
+     "path": "skills/media/youtube-content/SKILL.md",
+     "description": "YouTube transcripts to summaries, threads, blogs.",
+     "sha256": "2a5ec59af2c7ed8a8c90002d99c6a1cba1e781e7f6c1061c0a50bf0bf959c1b2"
+    },
+    {
+     "name": "obsidian",
+     "path": "skills/note-taking/obsidian/SKILL.md",
+     "description": "Read, search, create, and edit notes in the Obsidian vault.",
+     "sha256": "7aea4e8f89f94ab2876d79898d10a5d4cdab31390c53f72ad6934b071179f826"
+    },
+    {
+     "name": "document-to-action-items",
+     "path": "skills/productivity/document-to-action-items/SKILL.md",
+     "description": "Extract cited obligations, deadlines, tasks from documents.",
+     "sha256": "033f65062760ad4a58e6e4fc12340d4fef1c9556dbb075ad93fb4edb333a80ad"
+    },
+    {
+     "name": "maps",
+     "path": "skills/productivity/maps/SKILL.md",
+     "description": "Geocode, POIs, routes, timezones via OpenStreetMap/OSRM.",
+     "sha256": "775ef9f79be9cd147bc81e0c4a4ef952230a04736a6082f44dbac78554ef89ab"
+    },
+    {
+     "name": "meeting-action-items",
+     "path": "skills/productivity/meeting-action-items/SKILL.md",
+     "description": "Turn meeting notes into cited decisions, owners, tickets.",
+     "sha256": "6ded7a0670631fac9b968b3a0568e4b86b7432f5990f6b72cc1e64476c8c596a"
+    },
+    {
+     "name": "microsoft-office",
+     "path": "skills/productivity/microsoft-office/SKILL.md",
+     "description": "Create, read, and edit Word, PowerPoint, and Excel files.",
+     "sha256": "5301e989c03f570bb92e17a3bb008031bac560536b45563a476d5540458bc766"
+    },
+    {
+     "name": "pdf",
+     "path": "skills/productivity/pdf/SKILL.md",
+     "description": "PDF files: create, read, merge, fill, OCR, edit text.",
+     "sha256": "a61bbe3f2b42cc45fe571ce18e8cbf59827739201cabf4e7360bd84689a8438f"
+    },
+    {
+     "name": "product-price-monitor",
+     "path": "skills/productivity/product-price-monitor/SKILL.md",
+     "description": "Watch product, flight, or listing prices; alert on target.",
+     "sha256": "34f52bd40d41e9713918fd88a831d2b457f147e51e1f67a0a07d1d2e05a6917a"
+    },
+    {
+     "name": "teams-meeting-pipeline",
+     "path": "skills/productivity/teams-meeting-pipeline/SKILL.md",
+     "description": "Teams meeting summaries, job replay, Graph subscriptions.",
+     "sha256": "2bb51b45d68d81eac5f7f267d2d987d5210edf171da167e13f220d201c329a67"
+    },
+    {
+     "name": "weekly-review-planning",
+     "path": "skills/productivity/weekly-review-planning/SKILL.md",
+     "description": "Weekly reset: commitments, stalled work, next-week plan.",
+     "sha256": "982a8b6f626574e3715e9fb4236b94791979034dd8641bff73006174bb637684"
+    },
+    {
+     "name": "arxiv",
+     "path": "skills/research/arxiv/SKILL.md",
+     "description": "Search arXiv papers by keyword, author, category, or ID.",
+     "sha256": "f748e9affbbfc511c77766c9d2d572ff7efc736e0e29cdc1249b717b0fd4ab52"
+    },
+    {
+     "name": "competitor-news-monitor",
+     "path": "skills/research/competitor-news-monitor/SKILL.md",
+     "description": "Watch named companies for material news; cited digests.",
+     "sha256": "d8fd2a3a26ff45455709595132a092825a48f6c9dd3bcc98b06c1a43eaa7fcca"
+    },
+    {
+     "name": "grounded-citations",
+     "path": "skills/research/grounded-citations/SKILL.md",
+     "description": "Ground answers and documents in cited, verifiable sources.",
+     "sha256": "8b99e1beb11aa1b2ff22bb6b259d68e4fb053e534d88d36f4414a780eeb4b1eb"
+    },
+    {
+     "name": "xurl",
+     "path": "skills/social-media/xurl/SKILL.md",
+     "description": "X/Twitter via xurl CLI: raw post search, posting, DM, media.",
+     "sha256": "5457319ee337284b1152dc9f60146c72685ade489299afed08e0b46ca5a97080"
+    },
+    {
+     "name": "codebase-inspection",
+     "path": "skills/software-development/codebase-inspection/SKILL.md",
+     "description": "Inspect codebases w/ pygount: LOC, languages, ratios.",
+     "sha256": "d62554263461919dff7d77c3c0c284c2190c894f312a84d7a770a030dab642dc"
+    },
+    {
+     "name": "dogfood",
+     "path": "skills/software-development/dogfood/SKILL.md",
+     "description": "Exploratory QA of web apps: find bugs, evidence, reports.",
+     "sha256": "b0c93d87d160da63ad489743880bdcee634ccb7f5b68c15a668ef80048b37916"
+    },
+    {
+     "name": "github",
+     "path": "skills/software-development/github/SKILL.md",
+     "description": "GitHub via gh CLI: PRs, issues, reviews, repos, auth.",
+     "sha256": "9d70e7c842fe7db75b5a50526552a69862f5bcfc1e59aa93785241649a09d5a3"
+    },
+    {
+     "name": "requesting-code-review",
+     "path": "skills/software-development/requesting-code-review/SKILL.md",
+     "description": "Pre-commit review: security scan, quality gates, auto-fix.",
+     "sha256": "1e26ced9f05e357950e035b93ad1a937dd8a9e578a44d3c8d4fa734a09b7f814"
+    },
+    {
+     "name": "simplify-code",
+     "path": "skills/software-development/simplify-code/SKILL.md",
+     "description": "Parallel 4-agent cleanup of recent code changes.",
+     "sha256": "cccb4606a8e156f420707fc82d3bc16b6377967519792f53da599260899bd27a"
+    },
+    {
+     "name": "spike",
+     "path": "skills/software-development/spike/SKILL.md",
+     "description": "Throwaway experiments to validate an idea before build.",
+     "sha256": "573d8fc0d6699eaf5308e742402bc02c883152ffeebe14607f164c6c538495c2"
+    },
+    {
+     "name": "systematic-debugging",
+     "path": "skills/software-development/systematic-debugging/SKILL.md",
+     "description": "4-phase root cause debugging: understand bugs before fixing.",
+     "sha256": "bd480f51a2e9969c88544003c30b7539b7df0b7358703f99b0495514c2dd878a"
+    },
+    {
+     "name": "test-driven-development",
+     "path": "skills/software-development/test-driven-development/SKILL.md",
+     "description": "TDD: enforce RED-GREEN-REFACTOR, tests before code.",
+     "sha256": "649e6ab89bd8aaad2f9b162c60321f227cff8a8cda56393f07a81d1c6825a692"
+    },
+    {
+     "name": "blocked-page-recovery",
+     "path": "skills/web/blocked-page-recovery/SKILL.md",
+     "description": "Use when a fetch fails: 403/429, paywall, WAF, bot wall.",
+     "sha256": "b71179e82ff27c002e6593e792d9a64dad9a444901b8938f30204fa115592061"
+    }
+   ]
+  },
+  "superpowers": {
+   "repo": "https://github.com/obra/superpowers.git",
+   "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+   "license": "MIT",
+   "skills": [
+    {
+     "name": "brainstorming",
+     "path": "skills/brainstorming/SKILL.md",
+     "description": "You MUST use this before any creative work - creating features, building components, adding functionality, modifying behavior, or planning anything new, in software or out of it (a talk, a business, a",
+     "sha256": "76fc1645fc9f1d0945e523808d7cbcc4df5edc03dfa6b634f52bc20d7f7733d3"
+    },
+    {
+     "name": "diagnosing-superpowers",
+     "path": "skills/diagnosing-superpowers/SKILL.md",
+     "description": "Use when a superpowers session went wrong and your human partner wants to know why — repeated work, ignored plans, stumbles, poor results, a skill that didn't fire, \"it took too long\", \"why is it so e",
+     "sha256": "ab305a571efeeaf0273c2401328e8ab87caf99747664360da4b420846260b601"
+    },
+    {
+     "name": "dispatching-parallel-agents",
+     "path": "skills/dispatching-parallel-agents/SKILL.md",
+     "description": "Use when facing 2+ independent tasks that can be worked on without shared state or sequential dependencies",
+     "sha256": "1968923066f3b707eb01d1992cdf4c42284c3855f70253b9cd5000ff45fca13c"
+    },
+    {
+     "name": "executing-plans",
+     "path": "skills/executing-plans/SKILL.md",
+     "description": "Use when executing an implementation plan in the current session as the implementer yourself — your human partner chose inline execution, or no subagent tool is available",
+     "sha256": "a567f05258a0613e5dce5f00c4e56a0d1be10f58278f8de0855365135890f45e"
+    },
+    {
+     "name": "finishing-a-development-branch",
+     "path": "skills/finishing-a-development-branch/SKILL.md",
+     "description": "Use when implementation is complete, all tests pass, and you need to decide how to integrate the work",
+     "sha256": "7824c297fbe22e14d21d7622c7ebdc24c23aac3e2887762586ab2de860a8f9b9"
+    },
+    {
+     "name": "receiving-code-review",
+     "path": "skills/receiving-code-review/SKILL.md",
+     "description": "Use when receiving code review feedback, before implementing suggestions, especially if feedback seems unclear or technically questionable - requires technical rigor and verification, not performative",
+     "sha256": "091df1629510af1b92fc4abd6f96732ebedb4cb2c0f3457e8f2740b0504a2438"
+    },
+    {
+     "name": "requesting-code-review",
+     "path": "skills/requesting-code-review/SKILL.md",
+     "description": "Use when completing tasks, implementing major features, or before merging to verify work meets requirements",
+     "sha256": "945314838339f49893344b64a86a3efc6cefba961a369595d46d7c16ca82d331"
+    },
+    {
+     "name": "subagent-driven-development",
+     "path": "skills/subagent-driven-development/SKILL.md",
+     "description": "Use when executing implementation plans with independent tasks in the current session",
+     "sha256": "f1fb1d55d7d3b98b35c6991851fbdcb8183ea9c72fa95e87513e3e643eb6d25c"
+    },
+    {
+     "name": "systematic-debugging",
+     "path": "skills/systematic-debugging/SKILL.md",
+     "description": "Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes",
+     "sha256": "4dde5f76c1be1fa303299b7396dfe628ea91ed46e77287886894192647ef7ea8"
+    },
+    {
+     "name": "test-driven-development",
+     "path": "skills/test-driven-development/SKILL.md",
+     "description": "Use when implementing any feature or bugfix, before writing implementation code",
+     "sha256": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d"
+    },
+    {
+     "name": "using-git-worktrees",
+     "path": "skills/using-git-worktrees/SKILL.md",
+     "description": "Use when starting feature work that needs isolation from current workspace or before executing implementation plans - ensures an isolated workspace exists via native tools or git worktree fallback",
+     "sha256": "6bbbcfc3efe0babb016239d0a9faa487a5dc4714e4a20f45994c19950a3ecdd0"
+    },
+    {
+     "name": "using-superpowers",
+     "path": "skills/using-superpowers/SKILL.md",
+     "description": "Use when starting any conversation - establishes how to find and use skills, requiring skill invocation before ANY response including clarifying questions",
+     "sha256": "82c5c8866ad7f5dd4440ce66bd7806ba48a2f13771beae5cf112e53f08fe36ba"
+    },
+    {
+     "name": "verification-before-completion",
+     "path": "skills/verification-before-completion/SKILL.md",
+     "description": "Use when about to claim work is complete, fixed, or passing, before committing or creating PRs - requires running verification commands and confirming output before making any success claims; evidence",
+     "sha256": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3"
+    },
+    {
+     "name": "writing-plans",
+     "path": "skills/writing-plans/SKILL.md",
+     "description": "Use when you have a spec or requirements for a multi-step task, before touching code",
+     "sha256": "8b9dc99f47da6f61983203fe4dc0f47d4ca7bdb75bfe81964b2ccbf3b32e3b3b"
+    },
+    {
+     "name": "writing-skills",
+     "path": "skills/writing-skills/SKILL.md",
+     "description": "Use when creating new skills, editing existing skills, or verifying skills work before deployment",
+     "sha256": "cbcc3623470fe1a73b81c5f67fd61856e7fe9318129661949355976872bab233"
+    }
+   ]
+  }
+ }
+}
