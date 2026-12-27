@@ -192,17 +192,45 @@ export function trySolveCalculation(query) {
 /**
  * Live Web Search Tool with multi-provider fallbacks (DuckDuckGo + Wikipedia API)
  */
+// In-isolate search-result cache (short TTL): repeated questions in a
+// burst reuse the first fetch instead of re-hitting search providers.
+const searchCache = new Map();
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const SEARCH_CACHE_MAX = 100;
+
 export async function searchWeb(query) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 6000);
+  const cacheKey = String(query || "").trim().toLowerCase();
+  const cachedHit = cacheKey ? searchCache.get(cacheKey) : null;
+  if (cachedHit && cachedHit.expires > Date.now()) return cachedHit.text;
+  const rememberResult = (text) => {
+    if (cacheKey && text) {
+      searchCache.set(cacheKey, { text, expires: Date.now() + SEARCH_CACHE_TTL_MS });
+      while (searchCache.size > SEARCH_CACHE_MAX) {
+        searchCache.delete(searchCache.keys().next().value);
+      }
+    }
+    return text;
+  };
+
+  // Per-attempt timeouts: a slow first provider must not poison the
+  // fallback attempt with an already-aborted signal.
+  const fetchWithTimeout = async (url) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      return await fetch(url, {
+        headers: { "User-Agent": "SylvieAI/2.0" },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   // 1. DuckDuckGo Instant Answers
   try {
     const encoded = encodeURIComponent(query);
-    const ddgRes = await fetch(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`, {
-      headers: { "User-Agent": "SylvieAI/2.0" },
-      signal: controller.signal
-    });
+    const ddgRes = await fetchWithTimeout(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`);
     if (ddgRes.ok) {
       const data = await ddgRes.json();
       const snippets = [];
@@ -212,30 +240,20 @@ export async function searchWeb(query) {
           if (item.Text) snippets.push(item.Text);
         }
       }
-      if (snippets.length > 0) {
-        clearTimeout(timeoutId);
-        return snippets.join("\n\n");
-      }
+      if (snippets.length > 0) return rememberResult(snippets.join("\n\n"));
     }
   } catch {}
 
   // 2. Wikipedia Summary Fallback (Try Persian first, then English)
   try {
     const wikiLang = /[\u0600-\u06FF]/.test(query) ? "fa" : "en";
-    const wikiRes = await fetch(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`, {
-      headers: { "User-Agent": "SylvieAI/2.0" },
-      signal: controller.signal
-    });
+    const wikiRes = await fetchWithTimeout(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`);
     if (wikiRes.ok) {
       const wikiData = await wikiRes.json();
-      if (wikiData.extract) {
-        clearTimeout(timeoutId);
-        return wikiData.extract;
-      }
+      if (wikiData.extract) return rememberResult(wikiData.extract);
     }
   } catch {}
 
-  clearTimeout(timeoutId);
   return null;
 }
 
@@ -262,19 +280,28 @@ export function buildTtsAudioUrl(text, lang = "fa") {
 /**
  * Format conversation history into clean Markdown export
  */
-export function exportChatHistoryAsMarkdown(chatId, history) {
+export function exportChatHistoryAsMarkdown(chatId, history, memories) {
   let md = `# گزارش و تاریخچه گفتگو با هوش مصنوعی Sylvie Pro\n\n`;
   md += `تاریخ ثبت: ${new Date().toISOString()}\n`;
   md += `شناسه گفتگو: \`${chatId}\`\n\n---\n\n`;
 
   if (!history || history.length === 0) {
     md += `_تاریخچه‌ای ثبت نشده است._\n`;
-    return md;
+  } else {
+    for (const msg of history) {
+      const roleTitle = msg.role === "user" ? "👤 کاربر" : "🤖 دستیار Sylvie AI";
+      md += `### ${roleTitle}:\n\n${msg.content}\n\n---\n\n`;
+    }
   }
 
-  for (const msg of history) {
-    const roleTitle = msg.role === "user" ? "👤 کاربر" : "🤖 دستیار Sylvie AI";
-    md += `### ${roleTitle}:\n\n${msg.content}\n\n---\n\n`;
+  if (Array.isArray(memories) && memories.length > 0) {
+    md += `## 🧠 حافظه بلندمدت ذخیره‌شده\n\n`;
+    for (const entry of memories) {
+      const when = entry && entry.ts ? new Date(entry.ts).toISOString() : "";
+      const role = entry && entry.role === "assistant" ? "دستیار" : "کاربر";
+      md += `- (${role}${when ? ` — ${when}` : ""}) ${entry?.text || ""}\n`;
+    }
+    md += `\n`;
   }
   return md;
 }
@@ -686,6 +713,9 @@ export function parseAndAnalyzeUrl(urlString) {
  * Text Statistics & Reading Time Estimator (NLP & Writer Tool)
  */
 export function analyzeTextStatistics(text) {
+  if (typeof text !== "string") {
+    return { wordCount: 0, charCountWithSpaces: 0, charCountWithoutSpaces: 0, paragraphCount: 0, estimatedReadingMinutes: 0 };
+  }
   const clean = text.replace(/^(آمار متن|تحلیل کلمات|text stats|word count)\s*[:=]?\s*/i, "").trim();
   const words = clean.split(/\s+/).filter(Boolean);
   const wordCount = words.length;
@@ -835,8 +865,11 @@ export function compareTextDiff(textA, textB) {
   if (typeof textA !== "string" || typeof textB !== "string") {
     return { success: false, error: "متن‌های ورودی جهت مقایسه معتبر نیستند." };
   }
-  const linesA = textA.split(/\r?\n/);
-  const linesB = textB.split(/\r?\n/);
+  const MAX_CHARS = 200000;
+  const linesA = textA.slice(0, MAX_CHARS).split(/\r?\n/);
+  const linesB = textB.slice(0, MAX_CHARS).split(/\r?\n/);
+  const setA = new Set(linesA);
+  const setB = new Set(linesB);
 
   const diff = [];
   const maxLines = Math.max(linesA.length, linesB.length);
@@ -853,11 +886,11 @@ export function compareTextDiff(textA, textB) {
       diff.push(`  ${lineA || ""}`);
       unchangedCount++;
     } else {
-      if (lineA !== undefined && (lineB === undefined || !linesB.includes(lineA))) {
+      if (lineA !== undefined && (lineB === undefined || !setB.has(lineA))) {
         diff.push(`- ${lineA}`);
         removedCount++;
       }
-      if (lineB !== undefined && (lineA === undefined || !linesA.includes(lineB))) {
+      if (lineB !== undefined && (lineA === undefined || !setA.has(lineB))) {
         diff.push(`+ ${lineB}`);
         addedCount++;
       }

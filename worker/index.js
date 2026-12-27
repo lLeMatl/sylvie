@@ -1,13 +1,50 @@
 import { getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken } from "./skills.js";
-import { getOrderedProviders, recordStats, providerRegistry } from "./sylvie/router.js";
+import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { fetchPublicText } from "./sylvie/netguard.js";
+
+// Constant-time secret comparison: hash both values with SHA-256 and
+// XOR-fold the digests, so neither length nor content leaks via timing.
+async function secretTokenMatches(received, expected) {
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(String(received || ""))),
+    crypto.subtle.digest("SHA-256", enc.encode(String(expected || ""))),
+  ]);
+  const ua = new Uint8Array(a);
+  const ub = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < ua.length; i++) diff |= ua[i] ^ ub[i];
+  return diff === 0;
+}
+
+// Structured JSON logging for Workers Logs / Observability: one JSON
+// object per line so dashboard queries can filter by event + fields.
+function logEvent(level, event, fields = {}) {
+  const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...fields });
+  if (level === "error") console.error(line);
+  else if (level === "warn") console.warn(line);
+  else console.log(line);
+}
 
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
       return new Response("Sylvie Pro Enterprise Multi-Engine AI Gateway is active", { status: 200 });
+    }
+
+    // Optional Telegram webhook authentication: when the owner sets
+    // TELEGRAM_WEBHOOK_SECRET (Worker secret + setWebhook secret_token),
+    // only requests carrying the matching X-Telegram-Bot-Api-Secret-Token
+    // header are processed. Unset = previous behavior (zero config).
+    if (env.TELEGRAM_WEBHOOK_SECRET) {
+      const provided = request.headers.get("x-telegram-bot-api-secret-token") || "";
+      const valid = await secretTokenMatches(provided, env.TELEGRAM_WEBHOOK_SECRET);
+      if (!valid) {
+        logEvent("warn", "webhook_secret_rejected");
+        return new Response("Unauthorized", { status: 401 });
+      }
     }
 
     try {
@@ -160,7 +197,7 @@ export default {
 
         // Chat Export Trigger (/export or "خروجی چت")
         if (text === "/export" || text === "خروجی چت" || text === "دانلود چت") {
-          ctx.waitUntil(handleExportChatPipeline(token, chatId));
+          ctx.waitUntil(handleExportChatPipeline(token, chatId, env));
           return new Response("OK", { status: 200 });
         }
 
@@ -502,10 +539,10 @@ export default {
               `▫️ <b>فرمت RGB:</b> <code>${colorData.rgb}</code>\n` +
               `▫️ <b>فرمت HSL:</b> <code>${colorData.hsl}</code>\n` +
               `▫️ <b>روشنایی نسبی (Luminance):</b> <code>${colorData.luminance}</code>\n` +
-              `▫️ <b>رنگ متن پیشنهادی برای کنتراست:</b> <b>${colorData.recommendedTextColor}</b>`;
+              `▫️ <b>رنگ متن پیشنهادی برای کنتراست:</b> <b>${escapeHtml(colorData.recommendedTextColor)}</b>`;
             ctx.waitUntil(sendMessage(token, chatId, colorMsg));
           } else {
-            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${colorData.error}`));
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${escapeHtml(colorData.error)}`));
           }
           return new Response("OK", { status: 200 });
         }
@@ -518,7 +555,7 @@ export default {
             const expStatus = jwtInfo.expDate ? (jwtInfo.isExpired ? `🔴 منقضی شده (${jwtInfo.expDate})` : `🟢 از نظر تاریخ انقضا معتبر (${jwtInfo.expDate})`) : "<i>ندارد</i>";
             const jwtMsg = `🛡 <b>کالبدشکافی JWT</b> <i>(فقط خواندن داده‌ها؛ امضا بررسی نمی‌شود)</i>:\n` +
               `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-              `▫️ <b>الگوریتم:</b> <code>${jwtInfo.algorithm}</code> | <b>نوع:</b> <code>${jwtInfo.type}</code>\n` +
+              `▫️ <b>الگوریتم:</b> <code>${escapeHtml(jwtInfo.algorithm)}</code> | <b>نوع:</b> <code>${escapeHtml(jwtInfo.type)}</code>\n` +
               `▫️ <b>وضعیت انقضا:</b> ${expStatus}\n\n` +
               `📦 <b>محتوای پی‌لود (Payload):</b>\n` +
               `<pre><code class="language-json">${escapeHtml(JSON.stringify(jwtInfo.payload, null, 2))}</code></pre>`;
@@ -663,7 +700,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     chatMemory[chatId] = [];
     await sendMessage(token, chatId, "✨ <b>حافظه گفتگو با موفقیت پاکسازی شد.</b>\nاکنون می‌توانید موضوع جدیدی را آغاز کنید.");
   } else if (data === "cmd_export") {
-    await handleExportChatPipeline(token, chatId);
+    await handleExportChatPipeline(token, chatId, env);
   } else if (data === "cmd_help") {
     const helpMsg = `📖 <b>راهنمای جامع دستورات Sylvie AI Pro</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -929,30 +966,66 @@ async function handleInlineQuery(token, inlineQuery, env) {
     return;
   }
 
-  try {
-    const groqKey = env.GROQ_API_KEY;
-    const aiRes = groqKey ? await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${groqKey}`
-      },
-      body: JSON.stringify({
-        model: "openai/gpt-oss-20b",
-        messages: [
-          { role: "system", content: "پاسخ را بسیار دقیق، خوانا، جذاب و فشرده به زبان کاربر بنویس." },
-          { role: "user", content: query }
-        ],
-        temperature: 0.6,
-        max_tokens: 400
-      })
-    }) : null;
-
-    let answer = "پاسخی دریافت نشد.";
-    if (aiRes && aiRes.ok) {
-      const data = await aiRes.json();
-      answer = data?.choices?.[0]?.message?.content || answer;
+  const answerViaProviders = async () => {
+    const messages = [
+      { role: "system", content: "پاسخ را بسیار دقیق، خوانا، جذاب و فشرده به زبان کاربر بنویس." },
+      { role: "user", content: query }
+    ];
+    const providers = getOrderedProviders(env, "auto").slice(0, 3);
+    for (const provider of providers) {
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        if (provider.type === "gemini") {
+          const resp = await fetch(provider.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: messages[0].content }] },
+              contents: [{ role: "user", parts: [{ text: query }] }],
+              generationConfig: { temperature: 0.6, maxOutputTokens: 400 }
+            }),
+            signal: controller.signal
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (text && text.trim()) {
+              recordStats(provider.id, Date.now() - startedAt, true);
+              return text.trim();
+            }
+          }
+        } else {
+          const headers = { "Content-Type": "application/json" };
+          if (provider.key) headers["Authorization"] = `Bearer ${provider.key}`;
+          const resp = await fetch(provider.url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ model: provider.model, messages, temperature: 0.6, max_tokens: 400 }),
+            signal: controller.signal
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            const text = data?.choices?.[0]?.message?.content;
+            if (text && text.trim()) {
+              recordStats(provider.id, Date.now() - startedAt, true);
+              return text.trim();
+            }
+          }
+        }
+      } catch {
+        // fall through to the next provider
+      } finally {
+        clearTimeout(timer);
+      }
+      recordStats(provider.id, Date.now() - startedAt, false);
     }
+    return null;
+  };
+
+  try {
+    const answer = (await answerViaProviders()) || "پاسخی دریافت نشد. لطفاً کمی بعد دوباره تلاش کنید.";
 
     await fetch(`https://api.telegram.org/bot${token}/answerInlineQuery`, {
       method: "POST",
@@ -974,23 +1047,38 @@ async function handleInlineQuery(token, inlineQuery, env) {
         cache_time: 5
       })
     });
-  } catch {}
+  } catch (err) {
+    logEvent("warn", "inline_query_failed", { error: String(err?.message || err) });
+  }
 }
 
-async function handleExportChatPipeline(token, chatId) {
-  const history = chatMemory[chatId] || [];
-  const mdContent = exportChatHistoryAsMarkdown(chatId, history);
+async function handleExportChatPipeline(token, chatId, env) {
+  try {
+    const history = chatMemory[chatId] || [];
+    let memories = [];
+    try {
+      memories = await createMemoryStore(env || {}).list(chatId, 200);
+    } catch {}
+    const mdContent = exportChatHistoryAsMarkdown(chatId, history, memories);
 
-  const formData = new FormData();
-  formData.append("chat_id", chatId.toString());
-  formData.append("document", new Blob([mdContent], { type: "text/markdown; charset=utf-8" }), `chat_history_${chatId}.md`);
-  formData.append("caption", "📦 <b>فایل تاریخچه کامل گفتگو آماده شد.</b>");
-  formData.append("parse_mode", "HTML");
+    const formData = new FormData();
+    formData.append("chat_id", chatId.toString());
+    formData.append("document", new Blob([mdContent], { type: "text/markdown; charset=utf-8" }), `chat_history_${chatId}.md`);
+    formData.append("caption", "📦 <b>فایل تاریخچه کامل گفتگو آماده شد.</b>");
+    formData.append("parse_mode", "HTML");
 
-  await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
-    method: "POST",
-    body: formData
-  });
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+      method: "POST",
+      body: formData
+    });
+    if (!res.ok) {
+      logEvent("warn", "export_send_failed", { status: res.status });
+      await sendMessage(token, chatId, "⚠️ خطا در ارسال فایل تاریخچه گفتگو.");
+    }
+  } catch (err) {
+    logEvent("warn", "export_failed", { error: String(err?.message || err) });
+    await sendMessage(token, chatId, "⚠️ خطا در ساخت فایل تاریخچه گفتگو.").catch(() => {});
+  }
 }
 
 async function handleTtsPipeline(token, chatId, text) {
@@ -1111,7 +1199,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
     isEditing = false;
   };
 
+  const pipelineStartedAt = Date.now();
+  const PIPELINE_BUDGET_MS = 90000;
   for (const provider of providers) {
+    if (Date.now() - pipelineStartedAt > PIPELINE_BUDGET_MS) break;
     const startTime = Date.now();
     try {
       if (provider.type === "gemini") {
@@ -1120,6 +1211,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
           parts: [{ text: msg.content }]
         }));
 
+        const geminiController = new AbortController();
+        const geminiTimeoutId = setTimeout(() => geminiController.abort(), 11000);
         const resp = await fetch(provider.url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1127,8 +1220,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: geminiContents.length > 0 ? geminiContents : [{ role: "user", parts: [{ text: userText }] }],
             generationConfig: { temperature: 0.7 }
-          })
+          }),
+          signal: geminiController.signal
         });
+        clearTimeout(geminiTimeoutId);
 
         if (resp.ok) {
           const data = await resp.json();
@@ -1170,6 +1265,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
       });
 
       clearTimeout(timeoutId);
+      const streamDeadline = Date.now() + 30000;
 
       if (!resp.ok) {
         recordStats(provider.id, Date.now() - startTime, false);
@@ -1184,6 +1280,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (Date.now() > streamDeadline) {
+          try { await reader.cancel(); } catch {}
+          break;
+        }
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
@@ -1392,14 +1492,21 @@ async function handleVoicePipeline(token, chatId, fileId, env) {
 
 async function sendStatusReport(token, chatId) {
   const sorted = Object.entries(providerRegistry).sort((a, b) => b[1].score - a[1].score);
+  const circuits = getCircuitStatus();
   let report = `📊 <b>داشبورد پایش زنده و وضعیت مدل‌ها</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
-  for (const [, data] of sorted) {
-    const healthIcon = data.fail === 0 ? "🟢" : "🟡";
+  for (const [id, data] of sorted) {
+    const circuit = circuits[id];
+    const circuitOpen = !!(circuit && circuit.open);
+    const healthIcon = circuitOpen ? "🔴" : (data.fail === 0 ? "🟢" : "🟡");
+    const circuitLine = circuitOpen
+      ? `   ⛔ مدار باز است — تلاش مجدد تا <code>${Math.ceil(circuit.retryInMs / 1000)}s</code> دیگر\n`
+      : "";
     report += `${healthIcon} <b>${data.name}</b> · <code>${data.tier}</code>\n` +
       `   ⚡️ تاخیر: <b>${data.latency}ms</b>  |  🎯 امتیاز: <code>${data.score}</code>\n` +
-      `   ✅ موفق: <code>${data.ok}</code>  |  ❌ خطا: <code>${data.fail}</code>\n\n`;
+      `   ✅ موفق: <code>${data.ok}</code>  |  ❌ خطا: <code>${data.fail}</code>\n` +
+      circuitLine + `\n`;
   }
 
   report += `<i>💡 چیدمان و هدایت درخواست‌ها به‌صورت بلادرنگ بر اساس سلامت و کمترین تاخیر انجام می‌گیرد.</i>`;
@@ -1537,45 +1644,45 @@ function markdownToTelegramHtml(md) {
   return text;
 }
 
-async function sendMessage(token, chatId, text) {
-  const html = markdownToTelegramHtml(text);
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+// POST to the Telegram Bot API with one bounded retry on HTTP 429:
+// Telegram reports the flood-control wait in parameters.retry_after;
+// we honor it (capped at 15s) plus a small jitter, then repeat once.
+async function telegramPost(token, method, payload) {
+  const url = `https://api.telegram.org/bot${token}/${method}`;
+  const init = {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text: html, parse_mode: "HTML" })
-  });
+    body: JSON.stringify(payload)
+  };
+  let res = await fetch(url, init);
+  if (res.status === 429) {
+    const data = await res.json().catch(() => null);
+    const waitSec = Math.min(Math.max(Number(data?.parameters?.retry_after) || 1, 0), 15);
+    await new Promise((resolve) => setTimeout(resolve, waitSec * 1000 + Math.floor(Math.random() * 250)));
+    res = await fetch(url, init);
+  }
+  return res;
+}
+
+async function sendMessage(token, chatId, text) {
+  const html = markdownToTelegramHtml(text);
+  const res = await telegramPost(token, "sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML" });
   if (!res.ok) {
-    return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text: stripTelegramHtml(text) })
-    });
+    return telegramPost(token, "sendMessage", { chat_id: chatId, text: stripTelegramHtml(text) });
   }
   return res;
 }
 
 async function sendMessageWithKeyboard(token, chatId, text, keyboard) {
   const html = markdownToTelegramHtml(text);
-  return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text: html, parse_mode: "HTML", reply_markup: keyboard })
-  });
+  return telegramPost(token, "sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML", reply_markup: keyboard });
 }
 
 async function editMessage(token, chatId, messageId, text) {
   const html = markdownToTelegramHtml(text);
-  const res = await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML" })
-  });
+  const res = await telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML" });
   if (!res.ok) {
-    return fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text) })
-    });
+    return telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text) });
   }
   return res;
 }

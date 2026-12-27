@@ -11,11 +11,19 @@ console.log("--- Running Handler Smoke Tests (mocked Telegram + providers) ---")
 const calls = [];
 const providerBodies = [];
 let stubReply = null;
+let floodOnce = false;
 
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   calls.push({ url: u, init });
   if (u.includes("api.telegram.org")) {
+    if (floodOnce && u.includes("/sendMessage")) {
+      floodOnce = false;
+      return new Response(JSON.stringify({ ok: false, error_code: 429, parameters: { retry_after: 0 } }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     return new Response(JSON.stringify({ ok: true, result: { message_id: 9001 } }), {
       headers: { "Content-Type": "application/json" },
     });
@@ -132,5 +140,34 @@ assert.ok(rendered.includes("<code>https://example.com/a</code>"), "pure-Latin c
 assert.ok(!rendered.includes("| حوزه |"), "raw table header must not leak");
 assert.ok(!rendered.includes("| — |"), "separator/placeholder rows must not leak");
 console.log("✓ markdown tables render as clean Telegram lines!");
+
+// Webhook secret: when TELEGRAM_WEBHOOK_SECRET is configured, requests
+// without the matching header are rejected (401) before body parsing.
+const secretEnv = { ...env, TELEGRAM_WEBHOOK_SECRET: "s3cr3t-value" };
+async function sendRaw(headers, envToUse) {
+  seq += 1;
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify({
+      update_id: seq,
+      message: { message_id: seq, chat: { id: 555 }, text: "/start" },
+    }),
+  });
+  return worker.fetch(req, envToUse, ctx);
+}
+assert.strictEqual((await sendRaw({}, secretEnv)).status, 401, "missing webhook secret must be rejected");
+assert.strictEqual((await sendRaw({ "x-telegram-bot-api-secret-token": "wrong" }, secretEnv)).status, 401, "wrong webhook secret must be rejected");
+assert.strictEqual((await sendRaw({ "x-telegram-bot-api-secret-token": "s3cr3t-value" }, secretEnv)).status, 200, "correct webhook secret must be accepted");
+await Promise.allSettled(pending.splice(0));
+console.log("✓ webhook secret token enforced when configured!");
+
+// Telegram 429: sendMessage honors retry_after and retries exactly once.
+calls.length = 0;
+floodOnce = true;
+await send("/start");
+const sendAttempts = calls.filter((c) => c.url.includes("/sendMessage"));
+assert.ok(sendAttempts.length >= 2, "429 on sendMessage must be retried once");
+console.log("✓ Telegram 429 retry honors retry_after!");
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

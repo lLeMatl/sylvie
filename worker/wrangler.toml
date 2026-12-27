@@ -20,3 +20,8 @@ SYLVIE_GODMODE = "1"
 # [[kv_namespaces]]
 # binding = "SYLVIE_KV"
 # id = "<namespace-id>"
+
+# Workers Logs / Observability: structured JSON log lines (logEvent
+# in index.js) are queryable in the Cloudflare dashboard.
+[observability]
+enabled = true

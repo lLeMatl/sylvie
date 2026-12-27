@@ -31,16 +31,65 @@ export const providerRegistry = {
   "aihorde":          { name: "AI Horde (anonymous)",  tier: "backup", score: 58, latency: 2500, ok: 0, fail: 0 },
 };
 
+// Per-provider circuit breaker (lite): after CIRCUIT_FAIL_THRESHOLD
+// consecutive failures a provider is skipped for a cooldown that
+// doubles on every re-trip (capped); any success fully resets it.
+// State is per-isolate, like the ok/fail counters above — enough to
+// stop hammering a sick provider during an outage window.
+const CIRCUIT_FAIL_THRESHOLD = 3;
+const CIRCUIT_BASE_COOLDOWN_MS = 30000;
+const CIRCUIT_MAX_COOLDOWN_MS = 240000;
+const breakers = new Map();
+
+function breakerFor(id) {
+  let b = breakers.get(id);
+  if (!b) {
+    b = { consecFail: 0, trips: 0, openUntil: 0 };
+    breakers.set(id, b);
+  }
+  return b;
+}
+
+export function isCircuitOpen(id, now = Date.now()) {
+  const b = breakers.get(id);
+  return !!b && b.openUntil > now;
+}
+
+export function getCircuitStatus() {
+  const now = Date.now();
+  const status = {};
+  for (const [id, b] of breakers) {
+    status[id] = {
+      open: b.openUntil > now,
+      retryInMs: Math.max(0, b.openUntil - now),
+      trips: b.trips,
+    };
+  }
+  return status;
+}
+
 export function recordStats(id, latency, isSuccess) {
   const p = providerRegistry[id];
   if (!p) return;
+  const b = breakerFor(id);
   if (isSuccess) {
     p.ok++;
     p.latency = Math.round((p.latency * 0.7) + (latency * 0.3));
     p.score = Math.min(160, p.score + 2 + (latency < 900 ? 1 : 0));
+    b.consecFail = 0;
+    b.trips = 0;
+    b.openUntil = 0;
   } else {
     p.fail++;
     p.score = Math.max(10, p.score - 15);
+    b.consecFail++;
+    if (b.consecFail >= CIRCUIT_FAIL_THRESHOLD) {
+      b.trips++;
+      const cooldown = Math.min(CIRCUIT_BASE_COOLDOWN_MS * 2 ** (b.trips - 1), CIRCUIT_MAX_COOLDOWN_MS);
+      b.openUntil = Date.now() + cooldown;
+      b.consecFail = 0;
+      console.warn(JSON.stringify({ level: "warn", event: "circuit_open", provider: id, cooldownMs: cooldown }));
+    }
   }
 }
 
@@ -168,12 +217,20 @@ export function buildProviders(env = {}) {
 
 export function getOrderedProviders(env, targetMode = "auto") {
   const allProviders = buildProviders(env);
+  let ordered;
   if (targetMode === "uncensored") {
-    return allProviders.filter(p => p.tier === "uncensored").concat(allProviders.filter(p => p.tier !== "uncensored"));
+    ordered = allProviders.filter(p => p.tier === "uncensored").concat(allProviders.filter(p => p.tier !== "uncensored"));
   } else if (targetMode === "fast") {
-    return allProviders.filter(p => p.tier === "fast").concat(allProviders.filter(p => p.tier !== "fast"));
+    ordered = allProviders.filter(p => p.tier === "fast").concat(allProviders.filter(p => p.tier !== "fast"));
   } else if (targetMode === "smart") {
-    return allProviders.filter(p => p.tier === "smart").concat(allProviders.filter(p => p.tier !== "smart"));
+    ordered = allProviders.filter(p => p.tier === "smart").concat(allProviders.filter(p => p.tier !== "smart"));
+  } else {
+    ordered = allProviders.sort((a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0));
   }
-  return allProviders.sort((a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0));
+  // Fail fast around sick providers: skip any whose circuit is open.
+  // If every provider is open, fall back to the full ordered list as a
+  // last resort (a cooled-down provider may have recovered meanwhile).
+  const now = Date.now();
+  const closed = ordered.filter(p => !isCircuitOpen(p.id, now));
+  return closed.length ? closed : ordered;
 }
