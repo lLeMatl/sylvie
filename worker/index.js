@@ -168,6 +168,48 @@ function jsonResponse(data, status = 200) {
 // Main-menu keyboard shared by /start and the callback menu. Skill
 // buttons are generated from SKILL_PRESETS (getSkillButtons), so a new
 // switchable skill shows up here without touching this file.
+const MODE_NAMES = {
+  auto: "هوشمند و خودکار",
+  fast: "سرعت توربو (Groq)",
+  uncensored: "بدون سانسور"
+};
+function getModeName(modeKey) {
+  return MODE_NAMES[modeKey] || MODE_NAMES.auto;
+}
+
+// One welcome text for /start and the callback main menu, so the two
+// can never drift (the callback version previously lacked the
+// examples block). Reads the per-chat skill/mode stores directly.
+function buildWelcomeText(chatId, compact = false) {
+  const currentSkill = userSkills[chatId]
+    ? getSkillName(userSkills[chatId])
+    : `خودکار (پیش‌فرض: ${getSkillName("general")})`;
+  const currentMode = getModeName(userModes[chatId] || "auto");
+  const welcomeExamples = ["buildTtsAudioUrl", "buildImageGenerationUrl", "buildSummarizerPrompt", "trySolveCalculation", "searchWeb"]
+    .map((fn) => TOOL_CATALOG.find((t) => t.fn === fn))
+    .filter(Boolean)
+    .map((t) => `▫️ ${t.emoji || "🔹"} <b>${t.title}:</b> <code>${t.command || t.triggers[0]}${t.usage ? ` ${t.usage}` : ""}</code>`)
+    .join("\n");
+  if (compact) {
+    // Returning to the menu mid-conversation: status only, no
+    // repeated greeting/examples (return-visit friction).
+    return `✨ <b>Sylvie</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `▫️ مهارت فعال: <b>${currentSkill}</b>\n` +
+      `▫️ حالت پردازش: <b>${currentMode}</b>\n\n` +
+      `<i>👇 یک گزینه انتخاب کنید:</i>`;
+  }
+  return `✨ <b>سلام! من Sylvie هستم؛ دستیار هوش مصنوعی شما.</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `💡 <i>هر سوالی دارید بنویسید، یا عکس، ویس و کدهایتان را ارسال کنید.</i>\n\n` +
+    `⚙️ <b>وضعیت کنونی:</b>\n` +
+    `▫️ مهارت فعال: <b>${currentSkill}</b>\n` +
+    `▫️ حالت پردازش: <b>${currentMode}</b>\n\n` +
+    `🔹 <b>نمونه کارهایی که برایتان انجام می‌دهم:</b>\n` +
+    `${welcomeExamples}\n\n` +
+    `<i>👇 از دکمه‌های زیر برای انتخاب تخصص یا باز کردن جعبه‌ابزار استفاده کنید:</i>`;
+}
+
 function buildMainKeyboard(currentSkillKey, currentModeKey) {
   const skillButtons = getSkillButtons(currentSkillKey);
   const rows = [[
@@ -183,12 +225,13 @@ function buildMainKeyboard(currentSkillKey, currentModeKey) {
   else rows.push([exportButton]);
   rows.push(
     [
-      { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ حالت پرسرعت", callback_data: "set_mode_fast" },
-      { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 حالت نامحدود", callback_data: "set_mode_uncensored" }
-    ],
-    [
       { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
       { text: "🧹 شروع گفتگوی جدید", callback_data: "cmd_clear" }
+    ],
+    [
+      { text: (currentModeKey === "auto" ? "🔘 " : "") + "🤖 خودکار", callback_data: "set_mode_auto" },
+      { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ پرسرعت", callback_data: "set_mode_fast" },
+      { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 نامحدود", callback_data: "set_mode_uncensored" }
     ]
   );
   return { inline_keyboard: rows };
@@ -293,30 +336,7 @@ export default {
 
         if (text === "/start") {
           await loadPersistedSkill(env, chatId);
-          const activeSkill = userSkills[chatId] || "general";
-          const modeNames = {
-            auto: "هوشمند و خودکار",
-            fast: "سرعت توربو (Groq)",
-            uncensored: "بدون سانسور"
-          };
-          const currentMode = modeNames[userModes[chatId] || "auto"];
-          const currentSkill = SKILL_PRESETS[activeSkill]?.name || SKILL_PRESETS.general.name;
-
-          const welcomeExamples = ["buildTtsAudioUrl", "buildImageGenerationUrl", "buildSummarizerPrompt", "trySolveCalculation", "searchWeb"]
-            .map((fn) => TOOL_CATALOG.find((t) => t.fn === fn))
-            .filter(Boolean)
-            .map((t) => `▫️ ${t.emoji || "🔹"} <b>${t.title}:</b> <code>${t.command || t.triggers[0]}${t.usage ? ` ${t.usage}` : ""}</code>`)
-            .join("\n");
-
-          const welcome = `✨ <b>سلام! من Sylvie هستم؛ دستیار هوش مصنوعی شما.</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `💡 <i>هر سوالی دارید بنویسید، یا عکس، ویس و کدهایتان را ارسال کنید.</i>\n\n` +
-            `⚙️ <b>وضعیت کنونی:</b>\n` +
-            `▫️ مهارت فعال: <b>${currentSkill}</b>\n` +
-            `▫️ حالت پردازش: <b>${currentMode}</b>\n\n` +
-            `🔹 <b>نمونه کارهایی که برایتان انجام می‌دهم:</b>\n` +
-            `${welcomeExamples}\n\n` +
-            `<i>👇 از دکمه‌های زیر برای انتخاب تخصص یا باز کردن جعبه‌ابزار استفاده کنید:</i>`;
+          const welcome = buildWelcomeText(chatId);
 
           const currentSkillKey = userSkills[chatId] || "general";
           const currentModeKey = userModes[chatId] || "auto";
@@ -898,11 +918,17 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const chatId = callbackQuery.message?.chat?.id;
   const queryId = callbackQuery.id;
 
+  const toastText = String(data || "").startsWith("skill_") && SKILL_PRESETS[String(data).slice(6)]
+    ? (SKILL_PRESETS[String(data).slice(6)].buttonLabel || String(data).slice(6))
+    : data === "set_mode_auto" ? "🤖 حالت خودکار"
+    : data === "set_mode_fast" ? "⚡️ حالت پرسرعت"
+    : data === "set_mode_uncensored" ? "🔓 حالت نامحدود"
+    : null;
   fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
     method: "POST",
     signal: AbortSignal.timeout(10000),
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ callback_query_id: queryId })
+    body: JSON.stringify({ callback_query_id: queryId, ...(toastText ? { text: toastText } : {}) })
   }).catch(() => {});
 
   if (!chatId) return;
@@ -922,22 +948,22 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "cmd_help") {
     const helpMsg = buildHelpText();
     await sendMessage(token, chatId, helpMsg);
+  } else if (data === "set_mode_auto") {
+    userModes[chatId] = "auto";
+    await sendMessageWithKeyboard(token, chatId, "🤖 <b>حالت پردازش: هوشمند و خودکار</b>\nمسیریابی بین مدل‌ها بر اساس سرعت و سلامت انجام می‌شود.", buildMainKeyboard(userSkills[chatId] || "general", "auto"));
   } else if (data === "set_mode_fast") {
     userModes[chatId] = "fast";
-    await sendMessage(token, chatId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.");
-    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
+    await sendMessageWithKeyboard(token, chatId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.", buildMainKeyboard(userSkills[chatId] || "general", "fast"));
   } else if (data === "set_mode_uncensored") {
     userModes[chatId] = "uncensored";
-    await sendMessage(token, chatId, "🔓 <b>حالت پردازش: بدون سانسور فعال شد</b>\nپاسخ‌ها با بهره‌گیری از مدل‌های نامحدود Nemotron 550B و Qwen4 تولید خواهند شد.");
-    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
+    await sendMessageWithKeyboard(token, chatId, "🔓 <b>حالت پردازش: بدون سانسور فعال شد</b>\nپاسخ‌ها با بهره‌گیری از مدل‌های نامحدود Nemotron 550B و Qwen4 تولید خواهند شد.", buildMainKeyboard(userSkills[chatId] || "general", "uncensored"));
   } else if (data.startsWith("skill_") && SKILL_PRESETS[data.slice(6)]) {
     const skillId = data.slice(6);
     const preset = SKILL_PRESETS[skillId];
     userSkills[chatId] = skillId;
     await persistSkill(env, chatId, skillId);
     const emoji = preset.buttonLabel ? preset.buttonLabel.split(" ")[0] : "🎯";
-    await sendMessage(token, chatId, `${emoji} <b>مهارت فعال: ${preset.name}</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${preset.description}`);
-    await handleCallbackQuery(token, { data: "cmd_main_menu", message: callbackQuery.message, id: queryId }, env);
+    await sendMessageWithKeyboard(token, chatId, `${emoji} <b>مهارت فعال: ${preset.name}</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${preset.description}`, buildMainKeyboard(skillId, userModes[chatId] || "auto"));
   } else if (data === "cmd_draw_help") {
     const drawHelp = `🎨 <b>راهنمای تولید تصویر هوش مصنوعی</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -963,6 +989,10 @@ async function handleCallbackQuery(token, callbackQuery, env) {
           { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
         ],
         [
+          { text: "🎨 راهنمای تصویر", callback_data: "cmd_draw_help" },
+          { text: "🗣 راهنمای صدا", callback_data: "cmd_tts_help" }
+        ],
+        [
           { text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }
         ]
       ]
@@ -970,24 +1000,9 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await sendMessageWithKeyboard(token, chatId, toolsMenuMsg, toolsKeyboard);
   } else if (data === "cmd_main_menu") {
     await loadPersistedSkill(env, chatId);
-    const activeSkill = userSkills[chatId] || "general";
-    const modeNames = {
-      auto: "هوشمند و خودکار",
-      fast: "سرعت توربو (Groq)",
-      uncensored: "بدون سانسور"
-    };
-    const currentMode = modeNames[userModes[chatId] || "auto"];
-    const currentSkill = getSkillName(activeSkill);
     const currentSkillKey = userSkills[chatId] || "general";
     const currentModeKey = userModes[chatId] || "auto";
-
-    const welcome = `✨ <b>سلام! من Sylvie هستم؛ دستیار هوش مصنوعی شما.</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `💡 <i>هر سوالی دارید بنویسید، یا عکس، ویس و کدهایتان را ارسال کنید.</i>\n\n` +
-      `⚙️ <b>وضعیت کنونی:</b>\n` +
-      `▫️ مهارت فعال: <b>${currentSkill}</b>\n` +
-      `▫️ حالت پردازش: <b>${currentMode}</b>\n\n` +
-      `<i>👇 از گزینه‌های زیر استفاده کنید:</i>`;
+    const welcome = buildWelcomeText(chatId, true);
 
     const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey);
     await sendMessageWithKeyboard(token, chatId, welcome, keyboard);
@@ -1708,10 +1723,11 @@ async function sendStatusReport(token, chatId) {
     const failureLine = data.lastFailureKind && data.lastFailureKind !== "success"
       ? `   ⚠️ آخرین نوع خطا: <code>${data.lastFailureKind}</code>\n`
       : "";
-    report += `${healthIcon} <b>${data.name}</b> · <code>${data.tier}</code>\n` +
-      `   ⚡️ تاخیر: <b>${data.latency}ms</b>  |  🎯 امتیاز: <code>${data.score}</code>\n` +
-      `   ✅ موفق: <code>${data.ok}</code>  |  ❌ خطا: <code>${data.fail}</code>\n` +
-      circuitLine + failureLine + `\n`;
+    report += `${healthIcon} <b>${data.name}</b> · <code>${data.tier}</code> · ⚡️ <b>${data.latency}ms</b> · 🎯 <code>${data.score}</code>\n`;
+    if (data.fail > 0 || circuitOpen || failureLine) {
+      report += `   ✅ موفق: <code>${data.ok}</code>  |  ❌ خطا: <code>${data.fail}</code>\n` + circuitLine + failureLine;
+    }
+    report += `\n`;
   }
 
   report += `<i>💡 چیدمان و هدایت درخواست‌ها به‌صورت بلادرنگ بر اساس سلامت و کمترین تاخیر انجام می‌گیرد.</i>`;

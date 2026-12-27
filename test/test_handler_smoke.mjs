@@ -539,4 +539,66 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ skill engine (/skill, sticky, auto, one-shot)!");
 }
 
+// UI/UX surface checks: way back to auto mode, reachable help
+// buttons, and one welcome text for /start and the callback menu.
+{
+  const payloads = () => calls
+    .map((c) => { try { return JSON.parse(c.init?.body || "{}"); } catch { return {}; } })
+    .filter((b) => b && typeof b === "object");
+  const flatButtons = () => payloads()
+    .flatMap((b) => (b.reply_markup?.inline_keyboard || []))
+    .flat();
+
+  calls.length = 0;
+  await send("/start");
+  const startText = telegramTexts().join("\n");
+  assert.ok(flatButtons().some((b) => b.callback_data === "set_mode_auto"), "main keyboard must offer the way back to auto mode");
+  assert.ok(startText.includes("مهارت فعال"), "/start must show the active skill state");
+  // A fresh chat (no sticky skill) must see the explicit auto state.
+  calls.length = 0;
+  {
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: 940001, message: { message_id: 940001, chat: { id: 889001 }, text: "/start" } }),
+    });
+    const res = await worker.fetch(req, env, ctx);
+    assert.strictEqual(res.status, 200);
+    await Promise.allSettled(pending.splice(0));
+  }
+  assert.ok(telegramTexts().some((t) => t.includes("خودکار (پیش‌فرض")), "fresh chat /start must show the automatic skill state");
+
+  // fast -> auto round trip through the buttons.
+  await sendCallback("set_mode_fast");
+  calls.length = 0;
+  await sendCallback("set_mode_auto");
+  assert.ok(telegramTexts().some((t) => t.includes("هوشمند و خودکار")), "set_mode_auto must restore automatic routing");
+
+  // Returning to the main menu mid-conversation uses a compact
+  // status-only welcome (no repeated greeting/examples block).
+  calls.length = 0;
+  await sendCallback("cmd_main_menu");
+  const menuText = telegramTexts().join("\n");
+  assert.ok(menuText.includes("مهارت فعال"), "compact return welcome must still show the active skill");
+  assert.ok(!menuText.includes("نمونه کارهایی که برایتان انجام می‌دهم"), "return welcome must not repeat the examples block");
+  assert.ok(menuText.length < startText.length, "return welcome must be shorter than /start welcome");
+
+  // /status stays scannable: healthy providers take one line each.
+  calls.length = 0;
+  await sendCallback("cmd_status");
+  const statusText = telegramTexts().join("\n");
+  assert.ok(statusText.includes("داشبورد"), "/status must still render the dashboard");
+  assert.ok(statusText.split("\n").length < 45, `/status must stay compact, got ${statusText.split("\n").length} lines`);
+
+  // Tools menu exposes the image/TTS help buttons (previously dead).
+  calls.length = 0;
+  await sendCallback("cmd_tools_menu");
+  const toolCbs = flatButtons().map((b) => b.callback_data);
+  assert.ok(toolCbs.includes("cmd_draw_help") && toolCbs.includes("cmd_tts_help"), "tools menu must link both help screens");
+  calls.length = 0;
+  await sendCallback("cmd_draw_help");
+  assert.ok(telegramTexts().some((t) => t.includes("راهنمای تولید تصویر")), "draw help must be reachable from the tools menu");
+  console.log("✓ UI surfaces (auto button, reachable helps, unified welcome)!");
+}
+
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

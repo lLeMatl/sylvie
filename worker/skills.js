@@ -355,7 +355,7 @@ let toolsMenuCache = null;
 // Full /help text generated from TOOL_CATALOG (grouped media/tools).
 export function buildHelpText() {
   if (helpCache) return helpCache;
-  const line = (t) => `▫️ <code>${catalogCommandLabel(t)}</code> : ${t.title}`;
+  const line = (t) => `▫️ <code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code> : ${t.title}`;
   const media = TOOL_CATALOG.filter((t) => t.group === "media").map(line).join("\n");
   const tools = TOOL_CATALOG.filter((t) => t.group !== "media").map(line).join("\n");
   helpCache = `📖 <b>راهنمای جامع دستورات Sylvie AI Pro</b>\n` +
@@ -376,7 +376,8 @@ export function buildToolsMenuText() {
   toolsMenuCache = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie AI Pro</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `برای استفاده سریع، روی هر دستور زیر کلیک کنید یا دکمه‌های شیشه‌ای را بزنید:\n\n` +
-    lines;
+    lines +
+    `\n\n<i>💡 مهارت ثابت: <code>/skill &lt;نام&gt;</code> — خودکار: <code>/skill auto</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code></i>`;
   return toolsMenuCache;
 }
 let manifestCache = null;
@@ -412,7 +413,7 @@ let skillsTextCache = null;
 export function buildSkillsText() {
   if (skillsTextCache) return skillsTextCache;
   const skillLines = Object.values(SKILL_PRESETS)
-    .map((sk) => `▫️ <b>${sk.name}</b> (<code>/skill ${sk.id}</code>) — ${sk.description}\n<blockquote>مثال: ${sk.examples?.[0] || ""}</blockquote>`)
+    .map((sk) => `▫️ <b>${sk.name}</b> (<code>/skill ${sk.id}</code>) — ${sk.description}`)
     .join("\n");
   skillsTextCache = `🎯 <b>مهارت‌ها و ابزارهای Sylvie</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
