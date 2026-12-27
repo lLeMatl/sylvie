@@ -62,9 +62,34 @@ def run_process(argv: list[str], cwd: str, timeout: int, env: dict, cancel: thre
 
 
 class Sandbox:
+    _probe_cache: dict[str, bool] = {}
+
     def __init__(self, allow_weak: bool = False):
-        self.bwrap = shutil.which("bwrap")
+        found = shutil.which("bwrap")
+        # "Installed" is not the same as "usable": on Ubuntu 24.04 runners without
+        # unprivileged user namespaces bwrap exists but every run dies with
+        # "setting up uid map: Permission denied" / "Failed RTM_NEWADDR".
+        # Probe once (cached per path) with the same flags run() uses, and fall
+        # back to weak/unavailable instead of failing every sandboxed run.
+        self.bwrap = found if found and self._works(found) else None
         self.allow_weak = allow_weak
+
+    @classmethod
+    def _works(cls, bwrap: str) -> bool:
+        if bwrap not in cls._probe_cache:
+            true_bin = shutil.which("true") or "/usr/bin/true"
+            try:
+                result = subprocess.run(
+                    [bwrap, "--die-with-parent", "--unshare-all", "--new-session",
+                     "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
+                     "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+                     "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--", true_bin],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                ok = result.returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                ok = False
+            cls._probe_cache[bwrap] = ok
+        return cls._probe_cache[bwrap]
 
     @property
     def mode(self) -> str:
@@ -82,7 +107,7 @@ class Sandbox:
             return run_process(wrapped + argv, str(workdir), timeout, env, cancel,
                                _limits(timeout, memory_mb), "bubblewrap")
         if not self.allow_weak:
-            raise SandboxUnavailable("bubblewrap is not installed (apt install bubblewrap); refusing to run code")
+            raise SandboxUnavailable("bubblewrap is not usable (missing or namespaces blocked; apt install bubblewrap); refusing to run code")
         return run_process(argv, str(workdir), timeout, env, cancel, _limits(timeout, memory_mb), "weak-rlimit")
 
     def run_python(self, code: str, timeout: int = 20, cancel=None) -> ExecResult:

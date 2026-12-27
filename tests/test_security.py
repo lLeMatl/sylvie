@@ -89,6 +89,23 @@ class SandboxTests(unittest.TestCase):
         with self.assertRaises(SandboxUnavailable):
             sandbox.run_python("print(1)")
 
+    def test_broken_bwrap_falls_back_instead_of_failing_every_run(self):
+        # Regression: on runners where bwrap is installed but cannot create
+        # namespaces ("setting up uid map: Permission denied"), Sandbox used
+        # to select bubblewrap anyway and every sandboxed run failed.
+        from unittest import mock
+
+        with mock.patch("sylvie.execution.sandbox.shutil.which", return_value="/bin/false"):
+            weak = Sandbox(allow_weak=True)
+            self.assertIsNone(weak.bwrap)
+            self.assertEqual(weak.mode, "weak-rlimit")
+            self.assertEqual(weak.run_python("print(6*7)").stdout.strip(), "42")
+            strict = Sandbox(allow_weak=False)
+            self.assertIsNone(strict.bwrap)
+            self.assertEqual(strict.mode, "unavailable")
+            with self.assertRaises(SandboxUnavailable):
+                strict.run_python("print(1)")
+
     def test_runs_times_out_and_cancels(self):
         sandbox = Sandbox(allow_weak=True)
         self.assertEqual(sandbox.run_python("print(6*7)").stdout.strip(), "42")
