@@ -1042,6 +1042,14 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
   let isInitialSent = false;
   let isEditing = false;
 
+  // Immediate visual feedback to satisfy human micro-expectation (UX Psychology)
+  const initialPlaceholder = await sendMessage(token, chatId, "💭 <i>در حال تفکر و پردازش...</i>");
+  const initialData = await initialPlaceholder.json().catch(() => ({}));
+  if (initialData?.result?.message_id) {
+    messageId = initialData.result.message_id;
+    isInitialSent = true;
+  }
+
   const queueEdit = async () => {
     if (isEditing || !messageId) return;
     isEditing = true;
@@ -1075,7 +1083,13 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
           if (reply && reply.trim()) {
             recordStats(provider.id, Date.now() - startTime, true);
             chatMemory[chatId].push({ role: "assistant", content: reply.trim() });
-            await deliverFinalResponse(token, chatId, reply.trim());
+            if (messageId) {
+              await editMessage(token, chatId, messageId, reply.trim()).catch(async () => {
+                await deliverFinalResponse(token, chatId, reply.trim());
+              });
+            } else {
+              await deliverFinalResponse(token, chatId, reply.trim());
+            }
             return;
           }
         }
