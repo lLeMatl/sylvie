@@ -78,17 +78,18 @@ Approach every query with structured analytical rigor:
     name: "متخصص امنیت سایبری و ممیزی سیستم",
     buttonLabel: "🛡 امنیت سایبری",
     description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
-    aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "امنیت", "سایبری", "گری‌هت"],
-    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی"],
+    aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "امنیت", "سایبری", "گری‌هت", "بلک‌هت"],
+    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat"],
     examples: ["این کد را از نظر امنیتی ممیزی کن"],
-    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl"],
+    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques"],
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
 When assessing systems, architectures, or code:
 1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
 2. Provide defensive hardening guidelines, secure configuration samples, and remediation steps.
 3. Emphasize robust authentication, encryption, input sanitization, and defense-in-depth.
 4. Grey-hat posture: passive and authorized analysis only — the user's own systems, labs/CTF scopes, and code they own. Use the deterministic tools (/headers, /passaudit, /hashid, /jwt, /url, /password) instead of guessing. Refuse help attacking third-party systems without authorization; offer the defensive alternative.
-5. Never ask for plaintext secrets; if a password is audited via /passaudit, note it stays local to that computation and recommend rotating anything sensitive typed in chat.`
+5. Never ask for plaintext secrets; if a password is audited via /passaudit, note it stays local to that computation and recommend rotating anything sensitive typed in chat.
+6. Black-hat literacy, defensive application: think like an attacker in order to defend. Map observed behaviors to MITRE ATT&CK with /attack, hunt leaked credentials in code/logs with /secretscan, find dangerous patterns with /codescan, and generate lookalike domains of the user's own brand with /lookalike for monitoring. Offensive knowledge serves authorized labs, CTFs, and hardening only — never provide operational attack steps (exploitation, credential theft, phishing kits, malware, evasion) against third-party systems; pivot to detection rules, hardening, or the authorized-lab framing.`
   },
   translator: {
     id: "translator",
@@ -285,6 +286,10 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/headers", triggers: ["بررسی هدر"], group: "tools", title: "ممیزی هدرهای امنیتی سایت", emoji: "🛡", usage: "<url>", blurb: "HTTP security-header audit behind the SSRF guard (own/authorized sites)" },
   { fn: "auditPassword", command: "/passaudit", triggers: ["قدرت رمز"], group: "tools", title: "ممیزی قدرت گذرواژه", emoji: "🔑", usage: "<گذرواژه>", blurb: "local password-strength audit (entropy + crack-time estimates; never stored or echoed)" },
   { fn: "identifyHash", command: "/hashid", triggers: ["شناسایی هش"], group: "tools", title: "شناسایی فرمت هش", emoji: "🧭", usage: "<هش>", blurb: "hash-format identification by shape (MD5/SHA/bcrypt/Argon2… with hashcat modes)" },
+  { fn: "scanSecrets", command: "/secretscan", triggers: ["اسکن راز", "نشت راز"], group: "tools", title: "اسکن نشت راز در کد/متن", emoji: "🧭", usage: "<کد یا متن>", blurb: "gitleaks-style secret-pattern scan with masked findings (rotate-first advice)" },
+  { fn: "scanDangerousCode", command: "/codescan", triggers: ["اسکن کد"], group: "tools", title: "اسکن الگوهای خطرناک کد", emoji: "🛡", usage: "<کد>", blurb: "heuristic dangerous-pattern scan (eval, SQL concat, pickle, TLS-off…) with fixes" },
+  { fn: "generateLookalikes", command: "/lookalike", triggers: ["دامنه مشابه"], group: "tools", title: "سازندهٔ دامنهٔ مشابه (دفاع از برند)", emoji: "🧭", usage: "<دامنه>", blurb: "typosquat permutation generator for your own domain (pure, no DNS probing)" },
+  { fn: "mapAttackTechniques", command: "/attack", triggers: ["تحلیل حمله", "mitre"], group: "tools", title: "نگاشت تکنیک حمله (MITRE ATT&CK)", emoji: "🎯", usage: "<شرح حمله>", blurb: "attack-description → MITRE ATT&CK technique mapping with defenses" },
   { fn: "analyzeIpAddress", command: "/ip", triggers: ["تحلیل آی پی"], group: "tools", title: "تحلیل شبکه، ساب‌نت و CIDR", emoji: "🛜", usage: "<IP یا CIDR>", blurb: "IP/subnet/CIDR calculator" },
   // Data utilities
   { fn: "processJsonFormatting", command: "/json", triggers: ["فرمت کن"], group: "tools", title: "فرمت و اعتبارسنجی JSON", emoji: "🧾", usage: "<JSON>", blurb: "JSON format/validate/minify" },
@@ -1734,9 +1739,19 @@ export function analyzeSecurityHeaders(headers = {}, finalUrl = "", cookies = []
   if (headers["permissions-policy"]) good.push("✅ ‏Permissions-Policy تنظیم شده است");
   else { issues.push("ℹ️ هدر Permissions-Policy وجود ندارد (دسترسی دوربین/میکروفون/موقعیت به‌طور پیش‌فرض باز است)"); deduct(3); }
 
+  // Cross-Origin-Opener-Policy (XS-Leaks / window.opener attacks)
+  const coop = (headers["cross-origin-opener-policy"] || "").toLowerCase();
+  if (coop.includes("same-origin")) good.push("✅ ‏Cross-Origin-Opener-Policy: same-origin");
+  else if (!coop) { issues.push("ℹ️ هدر Cross-Origin-Opener-Policy وجود ندارد"); deduct(2); }
+
   // X-XSS-Protection legacy
   const xxp = headers["x-xss-protection"] || "";
   if (/^1\s*;/.test(xxp.trim())) { issues.push("⚠️ ‏X-XSS-Protection قدیمی با mode=block فعال است؛ OWASP توصیه می‌کند 0 باشد یا حذف شود"); deduct(4); }
+
+  // Deprecated headers (OWASP: remove them)
+  if (headers["public-key-pins"]) { issues.push("🔴 هدر Public-Key-Pins ‏(HPKP) منسوخ و خطرناک است؛ پیکربندی غلط می‌تواند سایت را برای همه قفل کند. حذفش کنید"); deduct(8); }
+  if (headers["expect-ct"]) { issues.push("ℹ️ هدر Expect-CT منسوخ شده است؛ حذفش کنید"); deduct(2); }
+  if (headers["feature-policy"] && !headers["permissions-policy"]) { issues.push("ℹ️ ‏Feature-Policy منسوخ است؛ به Permissions-Policy مهاجرت کنید"); deduct(2); }
 
   // Cookies flags
   for (const cookie of cookies || []) {
@@ -1800,7 +1815,7 @@ export function auditPassword(rawPassword) {
   const feedback = [];
   let penalty = 0;
   const lower = password.toLowerCase();
-  const leet = lower.replace(/@/g, "a").replace(/0/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e").replace(/\$/g, "s").replace(/5/g, "s").replace(/7/g, "t");
+  const leet = lower.replace(/@/g, "a").replace(/0/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e").replace(/\$/g, "s").replace(/5/g, "s").replace(/7/g, "t").replace(/4/g, "a");
   const isCommon = COMMON_PASSWORDS.has(lower) || COMMON_PASSWORDS.has(leet);
   if (isCommon) { feedback.push("🔴 این گذرواژه در فهرست پرکاربردهاست؛ در حملات فرهنگ لغتی اول امتحان می‌شود"); penalty = Math.max(penalty, 40); }
 
@@ -1927,4 +1942,286 @@ export function identifyHash(raw) {
   }
 
   return { success: true, inputLength: input.length, peeled, candidates };
+}
+
+/**
+ * Secret scanning over pasted code/text (gitleaks-style rule families,
+ * simplified). Findings are ALWAYS masked — this function never
+ * returns a secret in clear. Returns { success, findings, scannedChars }.
+ */
+const SECRET_RULES = [
+  { id: "private-key", label: "کلید خصوصی (PEM)", severity: "critical", regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |)?PRIVATE KEY-----/g },
+  { id: "aws-access-key", label: "کلید دسترسی AWS", severity: "critical", regex: /\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b/g },
+  { id: "github-token", label: "توکن گیت‌هاب", severity: "critical", regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
+  { id: "stripe-key", label: "کلید Stripe", severity: "high", regex: /\b(?:sk|rk)_live_[A-Za-z0-9]{10,}\b|\bwhsec_[A-Za-z0-9]{10,}\b/g },
+  { id: "slack-token", label: "توکن Slack", severity: "high", regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b|hooks\.slack\.com\/services\/[^\s"']+/g },
+  { id: "google-api-key", label: "کلید API گوگل", severity: "high", regex: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+  { id: "npm-token", label: "توکن npm", severity: "high", regex: /\bnpm_[A-Za-z0-9]{36}\b/g },
+  { id: "url-credentials", label: "نام‌کاربری/گذرواژه داخل URL", severity: "high", regex: /[a-z][a-z0-9+.-]*:\/\/[^\s\/:@]+:[^\s\/@]+@/gi },
+  { id: "jwt", label: "توکن JWT", severity: "medium", regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g },
+  { id: "generic-assignment", label: "راز در انتساب متغیر", severity: "high", regex: /\b(api[_-]?key|apikey|secret|client[_-]?secret|password|passwd|pwd|token|access[_-]?token)\s*[:=]\s*["']([^"'\s]{8,})["']/gi },
+];
+const SECRET_PLACEHOLDERS = ["example", "test", "demo", "changeme", "placeholder", "your-", "xxxx", "todo", "null", "undefined", "true", "false"];
+
+function maskSecret(value) {
+  const v = String(value || "");
+  if (v.length <= 8) return "••••••";
+  return `${v.slice(0, 4)}•••${v.slice(-2)}`;
+}
+
+export function scanSecrets(raw) {
+  const text = String(raw ?? "");
+  if (!text.trim()) return { success: false, error: "متنی برای اسکن داده نشد." };
+  const findings = [];
+  const lines = text.split("\n");
+  for (const rule of SECRET_RULES) {
+    rule.regex.lastIndex = 0;
+    let m;
+    while ((m = rule.regex.exec(text)) !== null) {
+      const matched = m[0];
+      const secretPart = m[2] || matched;
+      const lowerSecret = secretPart.toLowerCase();
+      // Known documentation example key (matches gitleaks allowlist)
+      if (matched.toLowerCase().includes("akiaiosfodnn7example")) continue;
+      if (rule.id === "generic-assignment" && SECRET_PLACEHOLDERS.some((p) => lowerSecret.includes(p))) continue;
+      if (rule.id === "generic-assignment" && /^[a-z_]+$/.test(lowerSecret) && lowerSecret.length < 10) continue;
+      const upto = text.slice(0, m.index);
+      const lineNo = upto.split("\n").length;
+      const colNo = m.index - upto.lastIndexOf("\n");
+      findings.push({
+        rule: rule.id,
+        label: rule.label,
+        severity: rule.severity,
+        line: lineNo,
+        column: colNo,
+        masked: rule.id === "private-key" ? "-----BEGIN … PRIVATE KEY-----" : maskSecret(secretPart),
+        keyName: m[2] ? m[1] : null,
+      });
+      if (findings.length >= 50) break;
+    }
+    if (findings.length >= 50) break;
+  }
+  findings.sort((a, b) => a.line - b.line || a.column - b.column);
+  const bySeverity = { critical: 0, high: 0, medium: 0 };
+  for (const f of findings) bySeverity[f.severity] = (bySeverity[f.severity] || 0) + 1;
+  return { success: true, findings, bySeverity, scannedChars: text.length };
+}
+
+/**
+ * Dangerous-code pattern scan (heuristic, line-based). Each finding
+ * carries a short remediation hint. This is pattern matching, not a
+ * full taint analysis — say so in the UI.
+ */
+const CODE_RULES = [
+  { id: "eval", label: "eval()‎ — اجرای کد پویا", severity: "high", regex: /\beval\s*\(/, hint: "ورودی کاربر را هرگز با eval اجرا نکنید؛ از پارسر واقعی استفاده کنید" },
+  { id: "function-ctor", label: "سازندهٔ Function()‎", severity: "high", regex: /\bnew\s+Function\s*\(|\bFunction\s*\(/, hint: "معادل eval است؛ حذفش کنید" },
+  { id: "innerhtml", label: "innerHTML — سینک XSS", severity: "medium", regex: /\.innerHTML\s*=(?!=)/, hint: "به‌جایش textContent یا DOM امن؛ ورودی کاربر را escape کنید" },
+  { id: "document-write", label: "document.write()‎", severity: "low", regex: /document\.write\s*\(/, hint: "منسوخ و خطرناک؛ از DOM API استفاده کنید" },
+  { id: "sql-concat", label: "الحاق رشته در کوئری SQL", severity: "high", regex: /\b(query|execute|executemany|cursor\.execute)\s*\([^)\n]{0,80}(\+|%s|f["']|format\s*\()/, hint: "پارامترایز کنید (prepared statement)؛ هرگز رشتهٔ کاربر را به SQL نچسبانید" },
+  { id: "pickle", label: "pickle — دسالایز ناامن", severity: "high", regex: /\bpickle\.(loads?|Unpickler)\s*\(/, hint: "دادهٔ ناشناس را با pickle باز نکنید (RCE)؛ JSON/msgpack امن‌تر است" },
+  { id: "yaml-unsafe", label: "yaml.load ناامن", severity: "medium", regex: /yaml\.load\s*\((?![^)\n]*SafeLoader)/, hint: "از yaml.safe_load استفاده کنید" },
+  { id: "os-system", label: "اجرای دستور سیستمی", severity: "high", regex: /\bos\.system\s*\(|subprocess[^\n]*shell\s*=\s*True|child_process\.exec\s*\(/, hint: "آرگومان‌ها را لیست بدهید و shell=True را حذف کنید؛ ورودی را اعتبارسنجی کنید" },
+  { id: "tls-verify-off", label: "غیرفعال‌کردن بررسی TLS", severity: "high", regex: /\bverify\s*=\s*False\b|rejectUnauthorized\s*:\s*false/, hint: "بررسی گواهی را خاموش نکنید؛ MITM را ممکن می‌کند" },
+  { id: "weak-hash-password", label: "هش ضعیف روی گذرواژه", severity: "medium", regex: /\b(md5|sha1)\s*\([^)\n]*(pass(word)?|passwd|pwd)/i, hint: "برای گذرواژه از bcrypt/argon2 استفاده کنید، نه MD5/SHA-1" },
+  { id: "weak-hash", label: "هش ضعیف (MD5/SHA-1)", severity: "low", regex: /\b(md5|sha1)\s*\(/i, hint: "برای یکپارچگی از SHA-256+ استفاده کنید" },
+  { id: "math-random-secret", label: "Math.random در زمینهٔ توکن/رمز", severity: "medium", regex: /Math\.random\s*\([^)\n]*(token|secret|password|passwd|code|otp)/i, hint: "برای توکن از CSPRNG استفاده کنید (crypto.getRandomValues)" },
+  { id: "cors-wildcard", label: "CORS با *‎", severity: "low", regex: /Access-Control-Allow-Origin["']?\s*[:=,]\s*["']\*["']/i, hint: "مبدأهای مجاز مشخص کنید، مخصوصاً با credentials" },
+  { id: "sql-fstring", label: "f-string در SQL", severity: "high", regex: /f["'][^"'\n]*(SELECT|INSERT|UPDATE|DELETE|FROM)\b/i, hint: "پارامترایز کنید؛ f-string در SQL تزریق است" },
+  { id: "sql-string-concat", label: "ساخت SQL با الحاق رشته", severity: "high", regex: /["'`][^"'`\n]*\b(SELECT|INSERT INTO|UPDATE|DELETE FROM)\b[^"'`\n]*["'`]\s*\+|`[^`\n]*\b(SELECT|INSERT INTO|UPDATE|DELETE)\b[^`\n]*\$\{/i, hint: "رشتهٔ SQL را با + یا ‎${}‎ نسازید؛ placeholder پارامتری بفرستید" },
+];
+
+export function scanDangerousCode(raw) {
+  const code = String(raw ?? "");
+  if (!code.trim()) return { success: false, error: "کدی برای اسکن داده نشد." };
+  const lines = code.split("\n");
+  const findings = [];
+  lines.forEach((lineText, idx) => {
+    for (const rule of CODE_RULES) {
+      if (rule.regex.test(lineText)) {
+        findings.push({
+          rule: rule.id,
+          label: rule.label,
+          severity: rule.severity,
+          line: idx + 1,
+          snippet: lineText.trim().slice(0, 90),
+          hint: rule.hint,
+        });
+      }
+    }
+  });
+  const weakHashPasswordLines = new Set(findings.filter((f) => f.rule === "weak-hash-password").map((f) => f.line));
+  const deduped = findings.filter((f) => !(f.rule === "weak-hash" && weakHashPasswordLines.has(f.line)));
+  const rank = { critical: 0, high: 1, medium: 2, low: 3 };
+  deduped.sort((a, b) => (rank[a.severity] - rank[b.severity]) || (a.line - b.line));
+  return { success: true, findings: deduped.slice(0, 50), scannedLines: lines.length };
+}
+
+/**
+ * Typosquat/lookalike permutation generator (dnstwist-style families)
+ * for brand-defense monitoring of a domain YOU own. Pure generation —
+ * no DNS/network probing. Returns a capped, deduped candidate list
+ * with per-category counts.
+ */
+const QWERTY_ROWS = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"];
+function keyboardNeighbors(ch) {
+  const out = new Set();
+  QWERTY_ROWS.forEach((row, r) => {
+    const i = row.indexOf(ch);
+    if (i < 0) return;
+    if (i > 0) out.add(row[i - 1]);
+    if (i < row.length - 1) out.add(row[i + 1]);
+    for (const rr of [r - 1, r + 1]) {
+      if (rr < 0 || rr >= QWERTY_ROWS.length) continue;
+      const other = QWERTY_ROWS[rr];
+      if (other[i]) out.add(other[i]);
+      if (other[i - 1]) out.add(other[i - 1]);
+      if (other[i + 1]) out.add(other[i + 1]);
+    }
+  });
+  out.delete(ch);
+  return [...out];
+}
+const HOMOGLYPHS = { o: ["0"], "0": ["o"], l: ["1", "i"], "1": ["l", "i"], i: ["1", "l"], e: ["3"], s: ["5"], g: ["9"], b: ["8"], t: ["7"], z: ["2"] };
+const LOOKALIKE_TLDS = ["net", "org", "co", "io", "app", "xyz", "info", "biz", "site", "online", "shop", "cm", "om", "me", "cc", "top", "club"];
+const COMBO_WORDS = ["login", "support", "secure", "verify", "account", "auth", "help", "billing"];
+
+export function generateLookalikes(domainInput) {
+  let host = String(domainInput ?? "").trim().toLowerCase();
+  host = host.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/:?#]/)[0].replace(/^www\./, "").replace(/\.$/, "");
+  const labels = host.split(".").filter(Boolean);
+  if (labels.length < 2 || labels.some((l) => !/^[a-z0-9-]+$/.test(l))) {
+    return { success: false, error: "دامنهٔ معتبر بدهید؛ مثال: yourbrand.com" };
+  }
+  // Registrable brand = label just left of the public suffix
+  // (handles subdomains and multi-part suffixes like co.uk).
+  let suffixCount = 1;
+  if (labels.length >= 3 && /^[a-z]{2}$/.test(labels[labels.length - 1]) && ["co", "com", "org", "net", "ac", "gov"].includes(labels[labels.length - 2])) {
+    suffixCount = 2;
+  }
+  const suffix = labels.slice(-suffixCount).join(".");
+  const brand = labels[labels.length - suffixCount - 1];
+  if (brand.length < 2) return { success: false, error: "نام برند باید دست‌کم ۲ نویسه باشد." };
+
+  const byCategory = {};
+  const seen = new Set([brand]);
+  const push = (category, value) => {
+    const v = value.toLowerCase();
+    if (v === brand || seen.has(v)) return;
+    if (!/^[a-z0-9-]+$/.test(v) || v.startsWith("-") || v.endsWith("-") || v.length > 63) return;
+    seen.add(v);
+    (byCategory[category] ||= []).push(v);
+  };
+
+  for (let i = 0; i < brand.length; i++) push("omission", brand.slice(0, i) + brand.slice(i + 1));
+  for (let i = 0; i < brand.length - 1; i++) push("transposition", brand.slice(0, i) + brand[i + 1] + brand[i] + brand.slice(i + 2));
+  for (let i = 0; i < brand.length; i++) push("duplication", brand.slice(0, i) + brand[i] + brand.slice(i));
+  for (let i = 0; i < brand.length; i++) {
+    for (const n of keyboardNeighbors(brand[i])) {
+      push("keyboard-replacement", brand.slice(0, i) + n + brand.slice(i + 1));
+      push("keyboard-insertion", brand.slice(0, i) + n + brand.slice(i));
+    }
+  }
+  for (let i = 0; i < brand.length; i++) {
+    if ("aeiou".includes(brand[i])) for (const v of "aeiou") if (v !== brand[i]) push("vowel-swap", brand.slice(0, i) + v + brand.slice(i + 1));
+    for (const h of HOMOGLYPHS[brand[i]] || []) push("homoglyph", brand.slice(0, i) + h + brand.slice(i + 1));
+  }
+  for (let i = 0; i < brand.length; i += 2) { const doubled = brand.slice(0, i) + brand[i] + brand.slice(i); push("doubling", doubled); }
+  if (brand.includes("rn")) push("homoglyph", brand.replaceAll("rn", "m"));
+  if (brand.includes("m")) push("homoglyph", brand.replaceAll("m", "rn"));
+  if (brand.includes("cl")) push("homoglyph", brand.replaceAll("cl", "d"));
+  if (brand.includes("-")) push("hyphen-change", brand.replaceAll("-", ""));
+  for (let i = 1; i < brand.length; i++) push("hyphen-insert", `${brand.slice(0, i)}-${brand.slice(i)}`);
+  for (const w of COMBO_WORDS) { push("combo", `${brand}-${w}`); push("combo", `${w}-${brand}`); }
+  // Build full candidate domains per category (brand values above are
+  // intermediates; TLD/combo domains are added here directly).
+  const domains = {};
+  const addDomain = (category, domain) => {
+    if (!/^[a-z0-9.-]+$/.test(domain)) return;
+    (domains[category] ||= new Set()).add(domain);
+  };
+  for (const [category, values] of Object.entries(byCategory)) {
+    for (const v of values) addDomain(category, `${v}.${suffix}`);
+  }
+  for (const t of LOOKALIKE_TLDS) if (t !== suffix) addDomain("tld-swap", `${brand}.${t}`);
+  for (const w of COMBO_WORDS) { addDomain("combo", `${brand}-${w}.${suffix}`); addDomain("combo", `${w}-${brand}.${suffix}`); }
+
+  const all = [...new Set(Object.values(domains).flatMap((s) => [...s]))].sort();
+  const CAP = 120;
+  const counts = {};
+  for (const [category, set] of Object.entries(domains)) counts[category] = set.size;
+  // Category round-robin selection (then sorted for display) so the
+  // capped list still covers every permutation family instead of
+  // silently dropping late-alphabet categories.
+  const perCategory = Object.values(domains).map((set) => [...set].sort());
+  const picked = [];
+  for (let round = 0; picked.length < CAP; round++) {
+    let progressed = false;
+    for (const list of perCategory) {
+      if (round < list.length && picked.length < CAP) { picked.push(list[round]); progressed = true; }
+    }
+    if (!progressed) break;
+  }
+  const variants = [...new Set(picked)].sort();
+  return {
+    success: true,
+    brand,
+    suffix,
+    total: all.length,
+    counts,
+    variants,
+    truncated: all.length > variants.length,
+  };
+}
+
+/**
+ * Keyword → MITRE ATT&CK technique mapping (curated subset) with a
+ * one-line defense per technique. Educational/defensive use.
+ */
+const ATTACK_KB = [
+  { id: "T1566", name: "Phishing", fa: "فیشینگ", tactic: "Initial Access", keywords: ["phishing", "فیشینگ", "spearphishing", "اسپیرفیشینگ"], defense: "فیلتر ایمیل، DMARC/SPF/DKIM، آموزش کاربر، MFA مقاوم در برابر فیشینگ (کلید سخت‌افزاری)" },
+  { id: "T1566.002", name: "Spearphishing Link", fa: "لینک فیشینگ هدفمند", tactic: "Initial Access", keywords: ["spearphishing link", "لینک جعلی ورود", "صفحه جعلی ورود"], defense: "بررسی دامنهٔ فرستنده، لینک‌ها را باز نکنید، از مدیر گذرواژه (تشخیص دامنه) استفاده کنید" },
+  { id: "T1566.001", name: "Spearphishing Attachment", fa: "پیوست مخرب", tactic: "Initial Access", keywords: ["malicious attachment", "پیوست آلوده", "ماکرو در ورد", "فایل آلوده"], defense: "اسکن پیوست، غیرفعال‌کردن ماکرو، سندباکس ایمیل" },
+  { id: "T1110.004", name: "Credential Stuffing", fa: "Credential Stuffing (بازنشت اعتبارنامه)", tactic: "Credential Access", keywords: ["credential stuffing", "کریدنشال استافینگ", "استفاده از رمزهای لورفته", "نشتی داده و ورود"], defense: "MFA، تشخیص بات، محدودیت نرخ ورود، گذرواژه‌های یکتا (مدیر گذرواژه)، پایش نشت‌ها" },
+  { id: "T1110.003", name: "Password Spraying", fa: "Password Spraying", tactic: "Credential Access", keywords: ["password spraying", "اسپری پسورد", "امتحان یک رمز روی همه کاربران"], defense: "قفل حسابی هوشمند، MFA، بلاک‌لیست گذرواژه‌های رایج، هشدار ورود ناموفق انبوه" },
+  { id: "T1110.001", name: "Password Guessing", fa: "حدس گذرواژه", tactic: "Credential Access", keywords: ["password guessing", "حدس رمز", "brute force", "بروت فورس"], defense: "محدودیت تلاش ورود، تأخیر تصاعدی، CAPTCHA پس از چند خطا" },
+  { id: "T1110.002", name: "Password Cracking", fa: "شکستن هش گذرواژه", tactic: "Credential Access", keywords: ["password cracking", "شکستن هش", "crack hash", "هش لورفته"], defense: "bcrypt/argon2id با هزینهٔ مناسب، نمک یکتا، اصلاً MD5/SHA-1 برای رمز نه" },
+  { id: "T1078", name: "Valid Accounts", fa: "حساب معتبر", tactic: "Defense Evasion / Persistence", keywords: ["valid accounts", "حساب کاربری معتبر", "ورود با حساب واقعی"], defense: "MFA، پایش رفتار ورود غیرعادی، اصل حداقل دسترسی" },
+  { id: "T1078.001", name: "Default Accounts", fa: "حساب پیش‌فرض", tactic: "Persistence", keywords: ["default account", "حساب پیش‌فرض", "رمز کارخانه‌ای", "default credentials"], defense: "تغییر رمزهای پیش‌فرض هنگام نصب، غیرفعال‌کردن حساب‌های بلااستفاده" },
+  { id: "T1003.001", name: "LSASS Memory", fa: "سرقت از حافظهٔ LSASS", tactic: "Credential Access", keywords: ["lsass", "mimikatz", "دامپ حافظه", "سرقت اعتبارنامه از حافظه"], defense: "Credential Guard، LSA Protection، محدودکردن دسترسی ادمین محلی" },
+  { id: "T1550.002", name: "Pass the Hash", fa: "Pass-the-Hash", tactic: "Lateral Movement", keywords: ["pass the hash", "پس د هش", "استفاده از هش برای ورود"], defense: "توکن‌های محافظت‌شده، سیاست‌های LAPS، Kerberos با زمان‌بندی کوتاه، غیرفعال‌کردن NTLM در صورت امکان" },
+  { id: "T1190", name: "Exploit Public-Facing Application", fa: "بهره‌برداری از برنامهٔ عمومی", tactic: "Initial Access", keywords: ["exploit public", "نفوذ به وب‌اپلیکیشن", "آسیب‌پذیری عمومی", "وب‌شل", "webshell"], defense: "به‌روزرسانی سریع، WAF، اصل حداقل سطح، اسکن آسیب‌پذیری مستمر" },
+  { id: "T1059.001", name: "PowerShell", fa: "پاورشل", tactic: "Execution", keywords: ["powershell", "پاورشل"], defense: "لاگ اسکریپت‌بلاک، Constrained Language Mode، Application Control" },
+  { id: "T1059.003", name: "Windows Command Shell", fa: "خط فرمان ویندوز", tactic: "Execution", keywords: ["cmd.exe", "خط فرمان", "command shell"], defense: "پایش فرایند‌های فرزند مشکوک (EDR)، محدودیت اجرای اسکریپت" },
+  { id: "T1486", name: "Data Encrypted for Impact", fa: "باج‌افزار (رمزگذاری برای اخاذی)", tactic: "Impact", keywords: ["ransomware", "باج‌افزار", "باج افزار", "رمزگذاری فایل‌ها برای اخاذی"], defense: "بکاپ آفلاین آزمون‌شده، سگمنتیشن شبکه، وصلهٔ سریع، EDR" },
+  { id: "T1041", name: "Exfiltration Over C2 Channel", fa: "نشتی داده از کانال C2", tactic: "Exfiltration", keywords: ["exfiltration", "نشت داده", "سرقت داده", "خروج اطلاعات"], defense: "پایش ترافیک خروجی، DLP، لیست مجازOnly برای دامنه‌های خروجی" },
+  { id: "T1071.001", name: "Web Protocols (C2)", fa: "C2 روی وب (HTTP/HTTPS)", tactic: "Command and Control", keywords: ["c2", "c&c", "command and control", "فرماندهی و کنترل", "beacon", "بیکن"], defense: "تشخیص الگوی بیکن در ترافیک، مسدودسازی دامنه‌های ناشناخته، پراکسی با لاگ" },
+  { id: "T1133", name: "External Remote Services", fa: "سرویس ریموت خارجی (VPN/RDP)", tactic: "Persistence", keywords: ["vpn", "rdp", "دسترسی از راه دور با اعتبارنامه دزدی", "external remote"], defense: "MFA روی VPN، فقط از درگاه امن، Allowlist موقعیت" },
+  { id: "T1027", name: "Obfuscated Files or Information", fa: "مبهم‌سازی/کدگذاری بدافزار", tactic: "Defense Evasion", keywords: ["obfuscation", "مبهم سازی", "پنهان سازی کد", "encoded payload"], defense: "EDR رفتاری، اجرای سندباکس، امضای دیجیتال نرم‌افزار" },
+  { id: "T1055", name: "Process Injection", fa: "تزریق به فرایند", tactic: "Defense Evasion", keywords: ["process injection", "تزریق فرایند", "process hollowing"], defense: "EDR، کنترل دسترسی به فرایندهای حساس، حفاظت حافظه" },
+  { id: "T1036", name: "Masquerading", fa: "جعل هویت (Masquerading)", tactic: "Defense Evasion", keywords: ["masquerading", "جعل نام فایل", "نام مشابه برنامه قانونی"], defense: "بررسی امضای دیجیتال فایل‌ها، مسیرهای غیرمعمول اجرا" },
+  { id: "T1547.001", name: "Registry Run Keys", fa: "ماندگاری با Run Key", tactic: "Persistence", keywords: ["run key", "رجیستری ران", "ماندگاری در رجیستری", "autostart"], defense: "پایش تغییرات Autoruns، کنترل دسترسی رجیستری" },
+  { id: "T1053.005", name: "Scheduled Task", fa: "تسک زمان‌بندی‌شده", tactic: "Persistence", keywords: ["scheduled task", "تسک زمانبندی", "کرون جاب مخرب", "cron"], defense: "ممیزی تسک‌ها، هشدار ساخت تسک جدید" },
+  { id: "T1083", name: "File and Directory Discovery", fa: "شناسایی فایل و پوشه", tactic: "Discovery", keywords: ["discovery", "شناسایی فایل", "enumerat", "شمردن فایل‌ها"], defense: "EDR الگوی دسترسی انبوه به فایل، اصل حداقل دسترسی فایل" },
+  { id: "T1562.001", name: "Disable or Modify Tools", fa: "غیرفعال‌کردن ابزار امنیتی", tactic: "Defense Evasion", keywords: ["disable antivirus", "غیرفعال کردن آنتی‌ویروس", "کشتن پروسه امنیتی"], defense: "محافظت ضد tamper در EDR/AV، هشدار حذف لاگ" },
+  { id: "T1070.004", name: "File Deletion", fa: "حذف ردپا (فایل)", tactic: "Indicator Removal", keywords: ["delete logs", "حذف لاگ", "پاک کردن ردپا", "indicator removal"], defense: "لاگ‌گیری متمرکز خارج از سیستم، قفل ضد حذف" },
+  { id: "T1204.002", name: "User Execution: Malicious File", fa: "اجرای فایل مخرب توسط کاربر", tactic: "Execution", keywords: ["user execution", "کاربر فایل را اجرا کرد", "باز کردن فایل آلوده"], defense: "آموزش کاربر، مسدودسازی پسوندهای پرخطر، سندباکس دانلودی" },
+  { id: "T1497.001", name: "System Checks (Sandbox Evasion)", fa: "فرار از سندباکس", tactic: "Defense Evasion", keywords: ["sandbox evasion", "تشخیص ماشین مجازی", "ضد سندباکس"], defense: "سندباکس با شبیه‌سازی محیط واقعی، تحلیل رفتاری چندلایه" },
+];
+
+export function mapAttackTechniques(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) return { success: false, error: "شرح حمله‌ای داده نشد." };
+  const haystack = text.toLowerCase().replace(/‌/g, "");
+  const scored = [];
+  for (const entry of ATTACK_KB) {
+    let score = 0;
+    for (const kw of entry.keywords) {
+      const needle = kw.toLowerCase().replace(/‌/g, "");
+      if (haystack.includes(needle)) score += Math.max(1, Math.min(3, Math.ceil(needle.length / 6)));
+    }
+    if (entry.id.toLowerCase() === haystack.trim()) score += 10;
+    if (score > 0) scored.push({ ...entry, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return { success: true, matches: scored.slice(0, 3) };
 }

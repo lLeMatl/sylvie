@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, detectSearchIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, detectSearchIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore } from "./sylvie/memory.js";
 import { createKnowledgeStore } from "./sylvie/knowledge.js";
@@ -181,7 +181,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.9.0";
+const RELEASE_VERSION = "1.10.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -889,6 +889,80 @@ export default {
           return okResponse();
         }
 
+        // Secret scan of pasted code/text (/secretscan, "اسکن راز")
+        if (text.startsWith("/secretscan ") || text.startsWith("اسکن راز ")) {
+          const rawScan = text.replace(/^(\/secretscan|اسکن راز)\s+/i, "");
+          const scan = scanSecrets(rawScan);
+          if (!scan.success) {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ ${escapeHtml(scan.error)}`));
+          } else if (!scan.findings.length) {
+            ctx.waitUntil(sendMessage(token, chatId, "✅ <b>اسکن راز:</b> الگوی شناخته‌شده‌ای (توکن/کلید/گذرواژهٔ داخل کد) پیدا نشد.\n<i>توجه: این اسکن الگومحور است؛ جایگزین gitleaks/trufflehog کامل نیست.</i>"));
+          } else {
+            const sevIcon = { critical: "🔴", high: "🟠", medium: "🟡" };
+            const linesTxt = scan.findings.map((f) =>
+              `${sevIcon[f.severity] || "▫️"} <b>${escapeHtml(f.label)}</b> · خط ${f.line} · <code>${escapeHtml(f.masked)}</code>${f.keyName ? ` (${escapeHtml(f.keyName)})` : ""}`);
+            const msg = `🧭 <b>نتایج اسکن راز</b> · بحرانی: ${scan.bySeverity.critical || 0} · بالا: ${scan.bySeverity.high || 0} · متوسط: ${scan.bySeverity.medium || 0}\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n` + linesTxt.join("\n") +
+              `\n\n⚠️ <b>قدم اول: این اعتبارنامه‌ها را باطل/چرخش (rotate) کنید</b> — حذف از کد کافی نیست؛ در تاریخچه هم می‌مانند. مقادیر بالا ماسک شده‌اند. یادآوری: متن ارسالی شما در تاریخچهٔ چت می‌ماند — راز واقعی را در چت نفرستید.`;
+            ctx.waitUntil(sendMessage(token, chatId, msg));
+          }
+          return okResponse();
+        }
+
+        // Dangerous-pattern scan of pasted code (/codescan)
+        if (text.startsWith("/codescan ") || text.startsWith("اسکن کد ")) {
+          const rawCode = text.replace(/^(\/codescan|اسکن کد)\s+/i, "");
+          const scan = scanDangerousCode(rawCode);
+          if (!scan.success) {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ ${escapeHtml(scan.error)}`));
+          } else if (!scan.findings.length) {
+            ctx.waitUntil(sendMessage(token, chatId, "✅ <b>اسکن الگوهای خطرناک:</b> الگوی پرخطر شناخته‌شده‌ای در این کد پیدا نشد.\n<i>اسکن الگومحور است و تحلیل کامل taint نیست.</i>"));
+          } else {
+            const sevIcon = { high: "🟠", medium: "🟡", low: "▫️" };
+            const linesTxt = scan.findings.map((f) =>
+              `${sevIcon[f.severity] || "▫️"} <b>${escapeHtml(f.label)}</b> · خط ${f.line}\n   <code>${escapeHtml(f.snippet)}</code>\n   💡 ${escapeHtml(f.hint)}`);
+            const msg = `🛡 <b>یافته‌های اسکن کد</b> (${scan.findings.length})\n━━━━━━━━━━━━━━━━━━━━━━\n` + linesTxt.join("\n");
+            ctx.waitUntil(sendMessage(token, chatId, msg));
+          }
+          return okResponse();
+        }
+
+        // Lookalike-domain generator (/lookalike, "دامنه مشابه")
+        if (text.startsWith("/lookalike ") || text.startsWith("دامنه مشابه ")) {
+          const rawDomain = text.replace(/^(\/lookalike|دامنه مشابه)\s+/i, "").trim();
+          const gen = generateLookalikes(rawDomain);
+          if (!gen.success) {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ ${escapeHtml(gen.error)}`));
+          } else {
+            const catLines = Object.entries(gen.counts).map(([c, n]) => `▫️ ${escapeHtml(c)}: ${n}`).join("\n");
+            const msg = `🧭 <b>دامنه‌های مشابه برای پایش برند</b> \n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n` +
+              `برند: <code>${escapeHtml(gen.brand)}</code> · مجموع نامزدها: <b>${gen.total}</b>${gen.truncated ? ` (نمایش ${gen.variants.length} تای اول)` : ""}\n` +
+              `${catLines}\n\n` +
+              `<pre><code>${escapeHtml(gen.variants.join("\n"))}</code></pre>` +
+              `\n<i>تولیدکننده فقط فهرست می‌سازد (بدون جست‌وجوی DNS)؛ برای دفاع از برند خودتان است: ثبت یا پایش این نام‌ها.</i>`;
+            ctx.waitUntil(sendMessage(token, chatId, msg));
+          }
+          return okResponse();
+        }
+
+        // MITRE ATT&CK technique mapping (/attack, "تحلیل حمله")
+        if (text.startsWith("/attack ") || text.startsWith("تحلیل حمله ")) {
+          const rawAttack = text.replace(/^(\/attack|تحلیل حمله)\s+/i, "").trim();
+          const mapped = mapAttackTechniques(rawAttack);
+          if (!mapped.success) {
+            ctx.waitUntil(sendMessage(token, chatId, `⚠️ ${escapeHtml(mapped.error)}`));
+          } else if (!mapped.matches.length) {
+            ctx.waitUntil(sendMessage(token, chatId, "🧭 در شرح شما تکنیک شناخته‌شده‌ای از نگاشت ما پیدا نشد. جزئیات بیشتری بنویسید (مثلاً: «مهاجم با رمزهای لورفته وارد شد»)."));
+          } else {
+            const linesTxt = mapped.matches.map((t) =>
+              `▫️ <b>${escapeHtml(t.id)}</b> · ${escapeHtml(t.name)} (${escapeHtml(t.fa)})\n   تاکتیک: <i>${escapeHtml(t.tactic)}</i>\n   🛡 دفاع: ${escapeHtml(t.defense)}`);
+            const msg = `🎯 <b>نگاشت MITRE ATT&CK</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` + linesTxt.join("\n\n");
+            ctx.waitUntil(sendMessage(token, chatId, msg));
+          }
+          return okResponse();
+        }
+
         // Quote & Wisdom Trigger (/quote, "سخن روز", "جمله انگیزشی")
         if (text === "/quote" || text === "سخن روز" || text === "جمله انگیزشی") {
           const quotes = [
@@ -1195,7 +1269,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
   } else if (data === "tool_security_help") {
-    const SEC_CMDS = ["/headers", "/passaudit", "/hashid", "/jwt", "/url", "/ip", "/password", "/hash", "/uuid"];
+    const SEC_CMDS = ["/headers", "/passaudit", "/hashid", "/jwt", "/url", "/ip", "/password", "/hash", "/uuid", "/secretscan", "/codescan", "/lookalike", "/attack"];
     const lines = SEC_CMDS
       .map((cmd) => TOOL_CATALOG.find((t) => t.command === cmd))
       .filter(Boolean)
