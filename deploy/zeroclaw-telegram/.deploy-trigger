@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 13 - verify the host reaches the Worker and the channel resolved enabled
+rollout: 14 - prove the listener is polling through the Worker

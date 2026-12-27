@@ -683,11 +683,14 @@ jobs:
           echo "channel_enabled=$($SUDO docker compose exec -T zeroclaw zeroclaw config get channels.telegram.home.enabled 2>&1 | tail -1)"
           echo "channel_api_base=$($SUDO docker compose exec -T zeroclaw zeroclaw config get channels.telegram.home.api_base_url 2>&1 | tail -1)"
           echo "telegram_log_lines=$($SUDO docker logs --tail 300 zeroclaw 2>&1 | grep -ci telegram)"
+          # A non-zero count here is the only proof the listener is actually
+          # exchanging updates through the Worker, not merely configured.
+          echo "getupdates_log_lines=$($SUDO docker logs --tail 300 zeroclaw 2>&1 | grep -ci getupdates)"
           echo "error_log_lines=$($SUDO docker logs --tail 300 zeroclaw 2>&1 | grep -ciE 'error|failed')"
           REMOTE
           )
           echo "$report"
-          line=$(echo "$report" | tr -d '\r' | tr '\n' ' ' | cut -c1-600)
+          line=$(echo "$report" | tr -d '\r' | tr '\n' ' ' | cut -c1-1100)
           echo "::notice title=Telegram path::$line"
 
           case "$report" in
