@@ -1,0 +1,35 @@
+name: debug-tests
+on: [push]
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies (Ubuntu 24.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap ffmpeg libseccomp-dev
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust fastpath
+        run: |
+          cd rust/sylvie-fast
+          cargo build --release
+          cd ../..
+      - name: Run unittests verbose and emit failures as annotations
+        run: |
+          set +e
+          export SYLVIE_FAST_LIB="$PWD/rust/sylvie-fast/target/release/libsylvie_fast.so"
+          python3 -c "import sylvie.fastpath as f; print('BACKEND_IS', f.BACKEND)" | sed 's/^/::error::INFO /'
+          which ffmpeg bwrap | sed 's/^/::error::INFO WHICH /'
+          ffmpeg -version 2>/dev/null | head -1 | sed 's/^/::error::INFO /'
+          python3 -m unittest discover -s tests -t . -v > /tmp/out.txt 2>&1
+          code=$?
+          echo "::error::UNITTEST_EXIT_CODE $code"
+          grep -E "^(FAIL|ERROR): " /tmp/out.txt | sed 's/^/::error::RESULT /'
+          sed -n '/^FAIL:/,$p' /tmp/out.txt | head -70 | sed 's/^/::error::DBGTXT /'
+          sed -n '/^ERROR:/,$p' /tmp/out.txt | head -70 | sed 's/^/::error::DBGTXT /'
+          tail -25 /tmp/out.txt | sed 's/^/::error::TAIL /'
+          exit $code
