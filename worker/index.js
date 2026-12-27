@@ -59,11 +59,11 @@ export default {
             `▫️ مهارت فعال: <b>${currentSkill}</b>\n` +
             `▫️ حالت پردازش: <b>${currentMode}</b>\n\n` +
             `🔹 <b>نمونه کارهایی که برایتان انجام می‌دهم:</b>\n` +
-            `• 🗣 <b>تبدیل متن به صوت:</b> <code>/tts متن دلخواه</code>\n` +
-            `• 🎨 <b>خلق تصویر:</b> <code>/draw توصیف تصویر</code>\n` +
-            `• 📝 <b>خلاصه‌سازی متن:</b> <code>/summarize متن</code>\n` +
-            `• 🧮 <b>محاسبه ریاضی:</b> <code>محاسبه کن: ۱۲ * ۸</code>\n` +
-            `• 🌐 <b>جستجوی زنده وب:</b> <code>/search موضوع</code>\n\n` +
+            `▫️ 🗣 <b>تبدیل متن به صوت:</b> <code>/tts متن دلخواه</code>\n` +
+            `▫️ 🎨 <b>خلق تصویر:</b> <code>/draw توصیف تصویر</code>\n` +
+            `▫️ 📝 <b>خلاصه‌سازی متن:</b> <code>/summarize متن</code>\n` +
+            `▫️ 🧮 <b>محاسبه ریاضی:</b> <code>محاسبه کن: ۱۲ * ۸</code>\n` +
+            `▫️ 🌐 <b>جستجوی زنده وب:</b> <code>/search موضوع</code>\n\n` +
             `<i>👇 از دکمه‌های زیر برای انتخاب تخصص یا باز کردن جعبه‌ابزار استفاده کنید:</i>`;
 
           const currentSkillKey = userSkills[chatId] || "general";
@@ -118,36 +118,36 @@ export default {
           const helpMsg = `📖 <b>راهنمای جامع دستورات Sylvie AI Pro</b>\n` +
             `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
             `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n` +
-            `• <code>/draw</code> : تولید تصویر هوش مصنوعی\n` +
-            `• <code>/tts</code> : تبدیل متن به گفتار صوتی\n` +
-            `• <code>/export</code> : دانلود تاریخچه چت\n` +
-            `• <code>/search</code> : جستجوی زنده وب\n\n` +
+            `▫️ <code>/draw</code> : تولید تصویر هوش مصنوعی\n` +
+            `▫️ <code>/tts</code> : تبدیل متن به گفتار صوتی\n` +
+            `▫️ <code>/export</code> : دانلود تاریخچه چت\n` +
+            `▫️ <code>/search</code> : جستجوی زنده وب\n\n` +
             `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n` +
-            `• <code>/summarize</code> : خلاصه‌سازی متن و مقالات\n` +
-            `• <code>/json</code> : فرمت‌دهی و اعتبارسنجی JSON\n` +
-            `• <code>/sentiment</code> : تحلیل لحن و بار عاطفی\n` +
-            `• <code>/review</code> : ممیزی امنیتی و بررسی کد\n` +
-            `• <code>/prompt</code> : بهینه‌سازی پرامپت\n` +
-            `• <code>/regex</code> : کالبدشکافی عبارات منظم\n` +
-            `• <code>/commit</code> : پیشنهاد پیام کامیت گیت\n` +
-            `• <code>/sql</code> : تحلیل و بهینه‌سازی کوئری\n` +
-            `• <code>/cron</code> : ترجمه زمان‌بندی Cron Job\n` +
-            `• <code>/base64</code> : انکود و دیکود بیس۶۴\n` +
-            `• <code>/time</code> : تبدیل تایم‌استمپ یونیکس\n` +
-            `• <code>/uuid</code> : ساخت شناسه امن UUIDv4\n` +
-            `• <code>/minify</code> : فشرده‌سازی و پاکسازی کد\n` +
-            `• <code>/table</code> : تبدیل داده به جدول مارک‌داون\n` +
-            `• <code>/hash</code> : محاسبه هش امن SHA-256\n` +
-            `• <code>/password</code> : تولید گذرواژه تصادفی امن\n` +
-            `• <code>/url</code> : آنالیز و کالبدشکافی لینک وب\n` +
-            `• <code>/stats</code> : آمار کلمات و زمان مطالعه\n` +
-            `• <code>/convert</code> : مبدل واحدهای فیزیکی و داده\n` +
-            `• <code>/diff</code> : مقایسه سطر به سطر دو متن\n` +
-            `• <code>/ip</code> : محاسبه شبکه، ساب‌نت و CIDR\n` +
-            `• <code>/qr</code> : ساخت بارکد تصویری QR Code\n` +
-            `• <code>/color</code> : تبدیل کدهای رنگ و کنتراست\n` +
-            `• <code>/quote</code> : سخن و اندیشه روز بزرگان\n` +
-            `• <code>محاسبه کن</code> : حل قطعی و فوری ریاضیات\n\n` +
+            `▫️ <code>/summarize</code> : خلاصه‌سازی متن و مقالات\n` +
+            `▫️ <code>/json</code> : فرمت‌دهی و اعتبارسنجی JSON\n` +
+            `▫️ <code>/sentiment</code> : تحلیل لحن و بار عاطفی\n` +
+            `▫️ <code>/review</code> : ممیزی امنیتی و بررسی کد\n` +
+            `▫️ <code>/prompt</code> : بهینه‌سازی پرامپت\n` +
+            `▫️ <code>/regex</code> : کالبدشکافی عبارات منظم\n` +
+            `▫️ <code>/commit</code> : پیشنهاد پیام کامیت گیت\n` +
+            `▫️ <code>/sql</code> : تحلیل و بهینه‌سازی کوئری\n` +
+            `▫️ <code>/cron</code> : ترجمه زمان‌بندی Cron Job\n` +
+            `▫️ <code>/base64</code> : انکود و دیکود بیس۶۴\n` +
+            `▫️ <code>/time</code> : تبدیل تایم‌استمپ یونیکس\n` +
+            `▫️ <code>/uuid</code> : ساخت شناسه امن UUIDv4\n` +
+            `▫️ <code>/minify</code> : فشرده‌سازی و پاکسازی کد\n` +
+            `▫️ <code>/table</code> : تبدیل داده به جدول مارک‌داون\n` +
+            `▫️ <code>/hash</code> : محاسبه هش امن SHA-256\n` +
+            `▫️ <code>/password</code> : تولید گذرواژه تصادفی امن\n` +
+            `▫️ <code>/url</code> : آنالیز و کالبدشکافی لینک وب\n` +
+            `▫️ <code>/stats</code> : آمار کلمات و زمان مطالعه\n` +
+            `▫️ <code>/convert</code> : مبدل واحدهای فیزیکی و داده\n` +
+            `▫️ <code>/diff</code> : مقایسه سطر به سطر دو متن\n` +
+            `▫️ <code>/ip</code> : محاسبه شبکه، ساب‌نت و CIDR\n` +
+            `▫️ <code>/qr</code> : ساخت بارکد تصویری QR Code\n` +
+            `▫️ <code>/color</code> : تبدیل کدهای رنگ و کنتراست\n` +
+            `▫️ <code>/quote</code> : سخن و اندیشه روز بزرگان\n` +
+            `▫️ <code>محاسبه کن</code> : حل قطعی و فوری ریاضیات\n\n` +
             `<i>💡 همچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, helpMsg));
           return new Response("OK", { status: 200 });
@@ -710,36 +710,36 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     const helpMsg = `📖 <b>راهنمای جامع دستورات Sylvie AI Pro</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
       `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n` +
-      `• <code>/draw</code> : تولید تصویر هوش مصنوعی\n` +
-      `• <code>/tts</code> : تبدیل متن به گفتار صوتی\n` +
-      `• <code>/export</code> : دانلود تاریخچه چت\n` +
-      `• <code>/search</code> : جستجوی زنده وب\n\n` +
+      `▫️ <code>/draw</code> : تولید تصویر هوش مصنوعی\n` +
+      `▫️ <code>/tts</code> : تبدیل متن به گفتار صوتی\n` +
+      `▫️ <code>/export</code> : دانلود تاریخچه چت\n` +
+      `▫️ <code>/search</code> : جستجوی زنده وب\n\n` +
       `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n` +
-      `• <code>/summarize</code> : خلاصه‌سازی متن و مقالات\n` +
-      `• <code>/json</code> : فرمت‌دهی و اعتبارسنجی JSON\n` +
-      `• <code>/sentiment</code> : تحلیل لحن و بار عاطفی\n` +
-      `• <code>/review</code> : ممیزی امنیتی و بررسی کد\n` +
-      `• <code>/prompt</code> : بهینه‌سازی پرامپت\n` +
-      `• <code>/regex</code> : کالبدشکافی عبارات منظم\n` +
-      `• <code>/commit</code> : پیشنهاد پیام کامیت گیت\n` +
-      `• <code>/sql</code> : تحلیل و بهینه‌سازی کوئری\n` +
-      `• <code>/cron</code> : ترجمه زمان‌بندی Cron Job\n` +
-      `• <code>/base64</code> : انکود و دیکود بیس۶۴\n` +
-      `• <code>/time</code> : تبدیل تایم‌استمپ یونیکس\n` +
-      `• <code>/uuid</code> : ساخت شناسه امن UUIDv4\n` +
-      `• <code>/minify</code> : فشرده‌سازی و پاکسازی کد\n` +
-      `• <code>/table</code> : تبدیل داده به جدول مارک‌داون\n` +
-      `• <code>/hash</code> : محاسبه هش امن SHA-256\n` +
-      `• <code>/password</code> : تولید گذرواژه تصادفی امن\n` +
-      `• <code>/url</code> : آنالیز و کالبدشکافی لینک وب\n` +
-      `• <code>/stats</code> : آمار کلمات و زمان مطالعه\n` +
-      `• <code>/convert</code> : مبدل واحدهای فیزیکی و داده\n` +
-      `• <code>/diff</code> : مقایسه سطر به سطر دو متن\n` +
-      `• <code>/ip</code> : محاسبه شبکه، ساب‌نت و CIDR\n` +
-      `• <code>/qr</code> : ساخت بارکد تصویری QR Code\n` +
-      `• <code>/color</code> : تبدیل کدهای رنگ و کنتراست\n` +
-      `• <code>/quote</code> : سخن و اندیشه روز بزرگان\n` +
-      `• <code>محاسبه کن</code> : حل قطعی و فوری ریاضیات\n\n` +
+      `▫️ <code>/summarize</code> : خلاصه‌سازی متن و مقالات\n` +
+      `▫️ <code>/json</code> : فرمت‌دهی و اعتبارسنجی JSON\n` +
+      `▫️ <code>/sentiment</code> : تحلیل لحن و بار عاطفی\n` +
+      `▫️ <code>/review</code> : ممیزی امنیتی و بررسی کد\n` +
+      `▫️ <code>/prompt</code> : بهینه‌سازی پرامپت\n` +
+      `▫️ <code>/regex</code> : کالبدشکافی عبارات منظم\n` +
+      `▫️ <code>/commit</code> : پیشنهاد پیام کامیت گیت\n` +
+      `▫️ <code>/sql</code> : تحلیل و بهینه‌سازی کوئری\n` +
+      `▫️ <code>/cron</code> : ترجمه زمان‌بندی Cron Job\n` +
+      `▫️ <code>/base64</code> : انکود و دیکود بیس۶۴\n` +
+      `▫️ <code>/time</code> : تبدیل تایم‌استمپ یونیکس\n` +
+      `▫️ <code>/uuid</code> : ساخت شناسه امن UUIDv4\n` +
+      `▫️ <code>/minify</code> : فشرده‌سازی و پاکسازی کد\n` +
+      `▫️ <code>/table</code> : تبدیل داده به جدول مارک‌داون\n` +
+      `▫️ <code>/hash</code> : محاسبه هش امن SHA-256\n` +
+      `▫️ <code>/password</code> : تولید گذرواژه تصادفی امن\n` +
+      `▫️ <code>/url</code> : آنالیز و کالبدشکافی لینک وب\n` +
+      `▫️ <code>/stats</code> : آمار کلمات و زمان مطالعه\n` +
+      `▫️ <code>/convert</code> : مبدل واحدهای فیزیکی و داده\n` +
+      `▫️ <code>/diff</code> : مقایسه سطر به سطر دو متن\n` +
+      `▫️ <code>/ip</code> : محاسبه شبکه، ساب‌نت و CIDR\n` +
+      `▫️ <code>/qr</code> : ساخت بارکد تصویری QR Code\n` +
+      `▫️ <code>/color</code> : تبدیل کدهای رنگ و کنتراست\n` +
+      `▫️ <code>/quote</code> : سخن و اندیشه روز بزرگان\n` +
+      `▫️ <code>محاسبه کن</code> : حل قطعی و فوری ریاضیات\n\n` +
       `<i>💡 همچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
     await sendMessage(token, chatId, helpMsg);
   } else if (data === "set_mode_fast") {
@@ -878,10 +878,11 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await sendMessage(token, chatId, `🔐 <b>گذرواژه تصادفی امن و پیچیده:</b>\n\n<code>${escapeHtml(pass)}</code>\n\n<i>طول: ۱۸ کاراکتر</i>`);
   } else if (data === "tool_time") {
     const timeResult = processTimestampConversion("");
-    const timeMsg = `🕒 <b>زمان زنده و تبدیل تایم‌استمپ:</b>\n\n` +
-      `• <b>تقویم خورشیدی (تهران):</b> <code>${timeResult.localFaString}</code>\n` +
-      `• <b>ثانیه یونیکس (Epoch):</b> <code>${timeResult.unixSeconds}</code>\n` +
-      `• <b>فرمت استاندارد ISO:</b> <code>${timeResult.isoUtc}</code>`;
+    const timeMsg = `🕒 <b>زمان زنده و تبدیل تایم‌استمپ:</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `▫️ <b>تقویم خورشیدی (تهران):</b> <code>${timeResult.localFaString}</code>\n` +
+      `▫️ <b>ثانیه یونیکس (Epoch):</b> <code>${timeResult.unixSeconds}</code>\n` +
+      `▫️ <b>فرمت استاندارد ISO:</b> <code>${timeResult.isoUtc}</code>`;
     await sendMessage(token, chatId, timeMsg);
   } else if (data === "tool_quote") {
     const quotes = [
