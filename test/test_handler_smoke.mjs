@@ -121,6 +121,22 @@ async function sendDocument() {
   await Promise.allSettled(pending.splice(before));
 }
 
+async function sendInline(query) {
+  seq += 1;
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      inline_query: { id: `iq-${seq}`, from: { id: 555 }, query },
+    }),
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, env, ctx);
+  assert.strictEqual(res.status, 200, "handler must answer 200 for inline query");
+  await Promise.allSettled(pending.splice(before));
+}
+
 function telegramTexts() {
   return calls
     .filter((c) => c.url.includes("sendMessage") || c.url.includes("editMessageText"))
@@ -308,5 +324,28 @@ console.log("✓ document pipeline reads with a hard cap!");
   assert.strictEqual(ready.circuitsOpen, 0);
   console.log("✓ health endpoints report public-safe status!");
 }
+
+// Inline mode: search/news intent runs live web search and the
+// findings reach the model; arithmetic still answers instantly.
+providerBodies.length = 0;
+calls.length = 0;
+await sendInline("سرچ کن قیمت سکه امروز");
+assert.ok(calls.some((c) => decodeURIComponent(c.url).includes("قیمت سکه امروز")), "inline search intent must query the web");
+assert.ok(providerBodies.join("\n").includes("آخرین خبر تست"), "inline findings must reach the model");
+
+calls.length = 0;
+await sendInline("12*8");
+const calcCall = calls.find((c) => c.url.includes("answerInlineQuery"));
+assert.ok(calcCall && String(calcCall.init.body || "").includes("96"), "inline calculator must answer 96");
+console.log("✓ inline search intent + calculator!");
+
+// /start welcome examples are generated from the catalog (featured
+// tools with emoji + command + usage signature).
+calls.length = 0;
+await send("/start");
+const welcomeRendered = telegramTexts().join("\n");
+assert.ok(welcomeRendered.includes("تبدیل متن به گفتار صوتی"), "/start examples must come from the catalog");
+assert.ok(welcomeRendered.includes("محاسبه کن"), "/start examples must include the calculator trigger");
+console.log("✓ /start examples generated from the catalog!");
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

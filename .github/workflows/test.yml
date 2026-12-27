@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
       - name: Bot skill tests
         run: node test/test_pipeline.mjs
       - name: Sylvie core (merged Worker) tests

@@ -34,7 +34,7 @@ Telegram ──webhook──▶ worker/index.js ──▶ skills.js      (ابز
 
 ```bash
 cd worker
-npm i -g wrangler@3        # یا: npm install
+npm i -g wrangler@4        # یا: npm install (نسخهٔ توسعهٔ محلی در package.json پین شده است)
 wrangler secret put TELEGRAM_BOT_TOKEN
 wrangler deploy
 ```
@@ -52,6 +52,8 @@ wrangler deploy
 | `INFERCOM_API_KEY` | ‏Infercom |
 | `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL` | هر endpoint سازگار با OpenAI (OpenAI، DeepSeek، OpenRouter…) |
 | `SYLVIE_GODMODE` | ‏`1`/`0` — فعال/غیرفعال بودن راهنمای godmode (پیش‌فرض فعال) |
+
+**چک‌های سلامت:** `GET /health/live` همیشه ۲۰۰ با `{"status":"pass"}` برمی‌گرداند؛ `GET /health` وضعیت پابلیک‌سیف (تعداد ابزارها/اسکیل‌ها/پروایدرها و مدارهای باز) را برمی‌گرداند. در زمان deploy، منوی بومی دستورات تلگرام (`setMyCommands`) به‌صورت خودکار از کاتالوگ ابزارها ثبت می‌شود.
 
 ### تاب‌آوری (Resilience) خودکار
 

@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
       - name: Run test suites (deploy gate)
         run: |
           node test/test_pipeline.mjs
@@ -45,7 +45,7 @@ jobs:
           CROWLLM_API_KEY_4: ${{ secrets.CROWLLM_API_KEY_4 }}
         run: |
           cd worker
-          npm install -g wrangler@3
+          npm install -g wrangler@4
 
           # Inject secrets into the Cloudflare Worker (only when set, so
           # forks without optional AI keys still deploy with keyless
@@ -123,3 +123,10 @@ jobs:
           curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
             -H "Content-Type: application/json" \
             -d "$WEBHOOK_BODY"
+
+          # Register the Telegram-native command menu from the catalog
+          # (cwd is worker/ at this point in the run block)
+          BOT_COMMANDS=$(node --input-type=module -e "import('./skills.js').then((m) => process.stdout.write(JSON.stringify({ commands: m.buildBotCommands() })))")
+          curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setMyCommands" \
+            -H "Content-Type: application/json" \
+            -d "$BOT_COMMANDS" || echo "⚠️ setMyCommands registration failed (non-fatal; /help remains available)"

@@ -433,7 +433,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons"]);
+  const INFRA = new Set(["getSkillPrompt", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "buildBotCommands"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {
@@ -482,6 +482,38 @@ console.log("✓ Edge cases and security tests passed!");
   const awareness = skillsModule.buildCapabilitiesPrompt();
   assert.match(awareness, /Today is \d{4}-\d{2}-\d{2} \(UTC\)/, "prompt must carry today's UTC date");
   console.log("✓ capabilities prompt is date-aware!");
+}
+
+{
+  // Shared search-intent detector: bare commands -> default headlines,
+  // topics pass through cleaned, punctuation/Arabic-script variants
+  // normalized, ordinary chat untouched.
+  const skillsModule = await import("../worker/skills.js");
+  const detect = skillsModule.detectSearchIntent;
+  assert.strictEqual(detect("چخبر؟"), "آخرین اخبار ایران و جهان");
+  assert.strictEqual(detect("سرچ کن قیمت دلار"), "قیمت دلار");
+  assert.strictEqual(detect("سرچ کن؟"), "آخرین اخبار ایران و جهان");
+  assert.strictEqual(detect("/search"), "top news today");
+  assert.strictEqual(detect("latest news"), "top news today");
+  assert.strictEqual(detect("سلام خوبی؟"), null);
+  assert.strictEqual(detect("\u0633\u0631\u0686 \u0643\u0646"), "آخرین اخبار ایران و جهان", "Arabic ك must fold to Persian ک");
+  console.log("✓ detectSearchIntent normalization!");
+}
+
+{
+  // Telegram-native command menu: generated from the catalog, legal
+  // names/descriptions, within Telegram's 100-command list limit.
+  const skillsModule = await import("../worker/skills.js");
+  const commands = skillsModule.buildBotCommands();
+  const catalogCommands = skillsModule.TOOL_CATALOG.filter((t) => t.command);
+  assert.strictEqual(commands.length, catalogCommands.length, "every catalog command must be registered");
+  assert.ok(commands.length <= 100, "Telegram allows at most 100 commands per list");
+  for (const c of commands) {
+    assert.match(c.command, /^[a-z0-9_]{1,32}$/, `BotCommand name ${c.command} must be telegram-legal`);
+    assert.ok(c.description.length >= 1 && c.description.length <= 256, `description for ${c.command} must fit 1-256 chars`);
+  }
+  assert.ok(commands.some((c) => c.command === "skills"), "/skills must be in the native menu");
+  console.log("✓ BotCommands generated from the catalog!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
