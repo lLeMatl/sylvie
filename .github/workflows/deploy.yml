@@ -7,6 +7,7 @@ on:
       - 'gateway/**'
       - 'sylvie/**'
       - 'deploy/**'
+      - '.github/workflows/deploy.yml'
 
 permissions:
   contents: read
@@ -15,9 +16,8 @@ jobs:
   deploy-cloudflare-worker:
     name: Deploy Cloudflare Gateway Worker
     runs-on: ubuntu-24.04
-    if: "${{ env.CF_CONFIGURED == 'true' }}"
+    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
     env:
-      CF_CONFIGURED: "${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}"
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
@@ -30,7 +30,6 @@ jobs:
         run: |
           cd gateway/cloudflare
           npm install -g wrangler@3
-          # Injects secrets into Worker environment
           if [ -n "${{ secrets.TELEGRAM_RELAY_SECRET }}" ]; then
             echo "${{ secrets.TELEGRAM_RELAY_SECRET }}" | wrangler secret put SYLVIE_GATEWAY_SECRET || true
           fi
@@ -39,9 +38,7 @@ jobs:
   deploy-vps:
     name: Deploy Backend to VPS
     runs-on: ubuntu-24.04
-    if: "${{ env.VPS_CONFIGURED == 'true' }}"
-    env:
-      VPS_CONFIGURED: "${{ secrets.VPS_HOST != '' && secrets.VPS_SSH_KEY != '' }}"
+    if: ${{ secrets.VPS_HOST != '' && secrets.VPS_SSH_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Setup SSH
