@@ -196,4 +196,13 @@ await send("سرچ کن");
 assert.ok(providerBodies.join("\n").includes("آخرین خبر تست"), "bare سرچ کن must route to live search");
 console.log("✓ bare سرچ کن searches default headlines!");
 
+// /skills answers deterministically from the catalog (every preset
+// listed), without involving a model.
+calls.length = 0;
+await send("/skills");
+const skillsRendered = telegramTexts().join("\n");
+assert.ok(skillsRendered.includes("مهندس ارشد نرم‌افزار"), "/skills must list the code preset");
+assert.ok(skillsRendered.includes("ابزارها"), "/skills must mention the tool catalog");
+console.log("✓ /skills lists the catalog deterministically!");
+
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

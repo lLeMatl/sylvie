@@ -427,5 +427,53 @@ assert(invalidJwt.success === false, "Invalid JWT format must fail safely");
 console.log("✓ JWT decoder and security inspector passed!");
 
 console.log("✓ Edge cases and security tests passed!");
+{
+  // Catalog drift guard: every exported tool function must be
+  // catalogued (so prompt/help auto-announce it), every catalogued fn
+  // must exist, and the generated capabilities prompt must mention
+  // every skill preset and every tool. Infrastructure builders exempt.
+  const skillsModule = await import("../worker/skills.js");
+  const INFRA = new Set(["getSkillPrompt", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons"]);
+  const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
+  for (const [name, value] of Object.entries(skillsModule)) {
+    if (typeof value === "function" && !INFRA.has(name)) {
+      assert.ok(catalogued.has(name), `exported tool ${name} must be in TOOL_CATALOG`);
+    }
+  }
+  for (const fn of catalogued) {
+    assert.strictEqual(typeof skillsModule[fn], "function", `catalog fn ${fn} must be exported`);
+  }
+  const awareness = skillsModule.buildCapabilitiesPrompt();
+  for (const preset of Object.values(skillsModule.SKILL_PRESETS)) {
+    assert.ok(awareness.includes(preset.id), `capabilities prompt must announce skill ${preset.id}`);
+  }
+  for (const tool of skillsModule.TOOL_CATALOG) {
+    assert.ok(awareness.includes(tool.blurb), `capabilities prompt must announce tool ${tool.command || tool.fn}`);
+  }
+  console.log("✓ catalog drift guard + prompt awareness!");
+}
+
+{
+  // MCP-style manifest: one entry per catalog tool, unique valid names,
+  // a JSON-Schema-shaped inputSchema each (closed form when no argument).
+  const skillsModule = await import("../worker/skills.js");
+  const manifest = skillsModule.buildToolManifest();
+  assert.strictEqual(manifest.length, skillsModule.TOOL_CATALOG.length, "manifest must cover the whole catalog");
+  const names = new Set();
+  for (const tool of manifest) {
+    assert.match(tool.name, /^[A-Za-z0-9._-]+$/, `tool name ${tool.name} must be MCP-legal`);
+    assert.ok(!names.has(tool.name), `duplicate tool name ${tool.name}`);
+    names.add(tool.name);
+    assert.strictEqual(tool.inputSchema.type, "object", `${tool.name} inputSchema must be an object schema`);
+    assert.ok(tool.description && tool.description.length >= 8, `${tool.name} needs a real description`);
+  }
+  const skillsText = skillsModule.buildSkillsText();
+  for (const preset of Object.values(skillsModule.SKILL_PRESETS)) {
+    assert.ok(skillsText.includes(preset.name), `/skills text must list skill ${preset.id}`);
+  }
+  assert.ok(skillsText.includes(String(skillsModule.TOOL_CATALOG.length)), "/skills text must show the live tool count");
+  console.log("✓ MCP-style tool manifest + /skills text!");
+}
+
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

@@ -22,6 +22,7 @@ Organize your response with bullet points, numbered lists, or key takeaways when
   code: {
     id: "code",
     name: "مهندس ارشد نرم‌افزار",
+    buttonLabel: "💻 کدنویسی",
     description: "توسعه، ریفکتور، دیباگ و بررسی امنیت و بهینگی کدهای برنامه‌نویسی",
     systemPrompt: `You are Sylvie acting as a Principal Software Engineer and Architect.
 When analyzing or writing code:
@@ -33,6 +34,7 @@ When analyzing or writing code:
   writer: {
     id: "writer",
     name: "نویسنده خلاق و کپی‌رایتر",
+    buttonLabel: "✍️ نویسندگی",
     description: "تولید محتوا، سناریونویسی، بازنویسی متون و مقالات با لحن جذاب",
     systemPrompt: `You are Sylvie acting as an award-winning creative writer, copywriter, and editor.
 Your writing is engaging, eloquent, rich in tone, and tailored to captivate the audience.
@@ -41,6 +43,7 @@ Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clich
   research: {
     id: "research",
     name: "تحلیل‌گر پژوهشی و علمی",
+    buttonLabel: "🔬 پژوهش و تحلیل",
     description: "استدلال منطقی مرحله‌به‌مرحله، ارزیابی داده‌ها و مرور نقادانه مفاهیم",
     systemPrompt: `You are Sylvie acting as a Senior Research Analyst and Critical Thinker.
 Approach every query with structured analytical rigor:
@@ -51,6 +54,7 @@ Approach every query with structured analytical rigor:
   security: {
     id: "security",
     name: "متخصص امنیت سایبری و ممیزی سیستم",
+    buttonLabel: "🛡 امنیت سایبری",
     description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
 When assessing systems, architectures, or code:
@@ -61,6 +65,7 @@ When assessing systems, architectures, or code:
   translator: {
     id: "translator",
     name: "مترجم و ویراستار تخصصی چندزبانه",
+    buttonLabel: "🌍 ترجمه متون",
     description: "ترجمه تخصصی و بومی‌سازی متون علمی، فنی و ادبی با حفظ اصالت معنا",
     systemPrompt: `You are Sylvie acting as an Expert Multilingual Translator and Localization Specialist.
 When translating or polishing text:
@@ -73,6 +78,176 @@ When translating or polishing text:
 export function getSkillPrompt(skillId) {
   return SKILL_PRESETS[skillId]?.systemPrompt || SKILL_PRESETS.general.systemPrompt;
 }
+// ---------------------------------------------------------------------------
+// Tool & skill catalog — the single source of truth for what Sylvie can do.
+// The system prompt (buildCapabilitiesPrompt), /help text, and menus are
+// GENERATED from this catalog + SKILL_PRESETS, so adding a preset or a tool
+// entry here instantly makes the whole system — model included — aware of
+// it. The test suite guards drift: every exported tool function must appear
+// in TOOL_CATALOG (fn field) and vice versa. Entries with fn: null are
+// bot-level features implemented in index.js (memory, fetch, status...).
+// ---------------------------------------------------------------------------
+
+export const TOOL_CATALOG = [
+  // Media & communication
+  { fn: "searchWeb", command: "/search", triggers: ["سرچ کن", "جستجو کن", "چخبر", "آخرین اخبار"], group: "media", title: "جستجوی زندهٔ وب", usage: "<موضوع>", blurb: "live web search with sources (DuckDuckGo + Wikipedia); also triggered by news phrases like \u00abچخبر\u00bb" },
+  { fn: "buildImageGenerationUrl", command: "/draw", triggers: ["نقاشی کن", "عکس بساز"], group: "media", title: "تولید تصویر هوش مصنوعی", usage: "<توصیف تصویر>", blurb: "AI image generation from a text prompt" },
+  { fn: "buildTtsAudioUrl", command: "/tts", triggers: ["بخوان", "تلفظ کن"], group: "media", title: "تبدیل متن به گفتار صوتی", usage: "<متن>", blurb: "text-to-speech voice replies" },
+  { fn: "exportChatHistoryAsMarkdown", command: "/export", triggers: ["خروجی چت"], group: "media", title: "خروجی تاریخچهٔ چت", usage: "", blurb: "export this conversation + long-term memory as a Markdown file" },
+  // Developer & engineering tools
+  { fn: "trySolveCalculation", command: null, triggers: ["محاسبه کن"], group: "tools", title: "محاسبهٔ قطعی و فوری ریاضی", usage: "<عبارت ریاضی>", blurb: "exact arithmetic incl. Persian digits, triggered by \u00abمحاسبه کن\u00bb" },
+  { fn: "buildSummarizerPrompt", command: "/summarize", triggers: ["خلاصه کن"], group: "tools", title: "خلاصه‌سازی متن و مقالات", usage: "<متن یا مقاله>", blurb: "summarize long texts and articles" },
+  { fn: "buildCodeReviewPrompt", command: "/review", triggers: ["بررسی کد", "ممیزی کد"], group: "tools", title: "ممیزی امنیتی و بررسی کد", usage: "<کد>", blurb: "security-focused code review" },
+  { fn: "optimizeUserPrompt", command: "/prompt", triggers: ["بهبود پرامپت"], group: "tools", title: "بهینه‌سازی پرامپت", usage: "<پرامپت خام>", blurb: "rewrite/optimize user prompts" },
+  { fn: "explainRegexPattern", command: "/regex", triggers: ["ریجکس"], group: "tools", title: "کالبدشکافی عبارت منظم", usage: "<عبارت منظم>", blurb: "explain regular expressions" },
+  { fn: "generateCommitMessagePrompt", command: "/commit", triggers: ["کامیت بساز"], group: "tools", title: "پیشنهاد پیام کامیت گیت", usage: "<diff یا خلاصهٔ تغییرات>", blurb: "git commit message from a diff" },
+  { fn: "buildSqlOptimizerPrompt", command: "/sql", triggers: ["بهبود کوئری"], group: "tools", title: "تحلیل و بهینه‌سازی کوئری SQL", usage: "<کوئری SQL>", blurb: "SQL query analysis and optimization" },
+  { fn: "explainCronExpression", command: "/cron", triggers: ["کران", "زمان‌بندی"], group: "tools", title: "توضیح زمان‌بندی Cron", usage: "<عبارت cron>", blurb: "explain cron schedules in plain words" },
+  { fn: "processEncodingDecoding", command: "/base64", triggers: ["انکود", "دیکود"], group: "tools", title: "انکود و دیکود Base64", usage: "<متن>", blurb: "Base64 codec, Unicode-safe" },
+  { fn: "formatOrMinifyCode", command: "/minify", triggers: ["فشرده کن"], group: "tools", title: "فشرده‌سازی و پاکسازی کد", usage: "<کد>", blurb: "code formatter/minifier" },
+  { fn: "generateMarkdownTable", command: "/table", triggers: ["جدول بساز"], group: "tools", title: "ساخت جدول مارک‌داون از داده", usage: "<دادهٔ جدولی>", blurb: "build Markdown tables from data" },
+  { fn: "convertColorCode", command: "/color", triggers: ["کد رنگ"], group: "tools", title: "تبدیل کد رنگ و کنتراست", usage: "<#RRGGBB>", blurb: "hex/rgb/hsl conversion + contrast check" },
+  { fn: "decodeJwtToken", command: "/jwt", triggers: ["توکن"], group: "tools", title: "کالبدشکافی توکن JWT", usage: "<token>", blurb: "JWT dissection (signature NOT verified)" },
+  { fn: "analyzeIpAddress", command: "/ip", triggers: ["تحلیل آی پی"], group: "tools", title: "تحلیل شبکه، ساب‌نت و CIDR", usage: "<IP یا CIDR>", blurb: "IP/subnet/CIDR calculator" },
+  // Data utilities
+  { fn: "processJsonFormatting", command: "/json", triggers: ["فرمت کن"], group: "tools", title: "فرمت و اعتبارسنجی JSON", usage: "<JSON>", blurb: "JSON format/validate/minify" },
+  { fn: "analyzeSentimentAndTone", command: "/sentiment", triggers: ["تحلیل لحن"], group: "tools", title: "تحلیل لحن و بار عاطفی متن", usage: "<متن>", blurb: "sentiment and tone analysis" },
+  { fn: "processTimestampConversion", command: "/time", triggers: ["تایم‌استمپ"], group: "tools", title: "تبدیل تایم‌استمپ یونیکس", usage: "[تایم‌استمپ]", blurb: "Unix timestamp <-> ISO + Persian solar calendar" },
+  { fn: "generateSecureUuid", command: "/uuid", triggers: ["شناسه بساز"], group: "tools", title: "ساخت UUIDv4 امن", usage: "", blurb: "cryptographically-secure UUIDv4 generation" },
+  { fn: "calculateStringHash", command: "/hash", triggers: ["هش"], group: "tools", title: "محاسبهٔ هش SHA-256", usage: "<متن>", blurb: "SHA-256 hashing" },
+  { fn: "generateStrongPassword", command: "/password", triggers: ["رمز بساز"], group: "tools", title: "تولید گذرواژهٔ امن", usage: "[طول]", blurb: "CSPRNG strong passwords (rejection sampling)" },
+  { fn: "parseAndAnalyzeUrl", command: "/url", triggers: ["تحلیل لینک"], group: "tools", title: "آنالیز لینک و پارامترهای URL", usage: "<لینک>", blurb: "URL and query-string analyzer" },
+  { fn: "analyzeTextStatistics", command: "/stats", triggers: ["آمار متن"], group: "tools", title: "آمار کلمات و زمان مطالعه", usage: "<متن>", blurb: "word/char counts + reading-time estimate" },
+  { fn: "convertUnits", command: "/convert", triggers: ["تبدیل واحد"], group: "tools", title: "مبدل واحدهای فیزیکی و داده", usage: "<عدد واحد مبدا to واحد مقصد>", blurb: "length/mass/data/temperature converter" },
+  { fn: "compareTextDiff", command: "/diff", triggers: ["مقایسه متن"], group: "tools", title: "مقایسهٔ سطر‌به‌سطر دو متن", usage: "<متن الف --- متن ب>", blurb: "line-based text diff" },
+  { fn: "generateQrCodeUrl", command: "/qr", triggers: ["بارکد", "کیو آر"], group: "tools", title: "ساخت QR Code", usage: "<متن یا لینک>", blurb: "QR code image URLs" },
+  // Bot-level features (implemented in index.js, catalogued here for awareness)
+  { fn: null, command: "/remember", triggers: ["به خاطر بسپار"], group: "tools", title: "حافظهٔ بلندمدت (/memory، /forget)", usage: "<حقیقت>", blurb: "long-term memory: /remember stores a fact, /memory lists, /forget clears" },
+  { fn: null, command: "/fetch", triggers: ["/fetch"], group: "tools", title: "خواندن صفحهٔ عمومی وب", usage: "<url>", blurb: "fetch a public web page behind an SSRF guard" },
+  { fn: null, command: "/quote", triggers: ["سخن روز"], group: "tools", title: "سخن و اندیشهٔ روز", usage: "", blurb: "daily quote" },
+  { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
+  { fn: null, command: "/skills", triggers: ["مهارت‌ها"], group: "tools", title: "فهرست مهارت‌ها و ابزارها", usage: "", blurb: "deterministic catalog listing of all skills and tools" },
+  { fn: null, command: "/help", triggers: ["راهنما"], group: "tools", title: "راهنمای دستورات", usage: "", blurb: "this catalog rendered as the bot guide" },
+];
+
+let capabilitiesCache = null;
+
+// Build the capability block appended to every system prompt. Generated
+// from SKILL_PRESETS + TOOL_CATALOG, so a newly added skill/tool is
+// announced to the model automatically — no prompt edits needed.
+export function buildCapabilitiesPrompt() {
+  if (capabilitiesCache) return capabilitiesCache;
+  const skillLines = Object.values(SKILL_PRESETS)
+    .map((sk) => `- ${sk.id}: ${sk.description}`)
+    .join("\n");
+  const toolLines = TOOL_CATALOG
+    .map((t) => {
+      const head = t.command || t.triggers[0];
+      return `- ${head}${t.usage ? ` ${t.usage}` : ""} — ${t.blurb}`;
+    })
+    .join("\n");
+  capabilitiesCache = `[Your capabilities as Sylvie in Telegram (always true \u2014 never contradict them):
+- You HAVE live web search and a deterministic local toolbelt (listed below). Tools run for real inside this bot when the user invokes them (commands or natural phrases). Never say you have no internet access, cannot browse, or cannot search.
+- When the user message contains a "\u06cc\u0627\u0641\u062a\u0647\u200c\u0647\u0627\u06cc \u0632\u0646\u062f\u0647 \u0648\u0628" (live web findings) block, base your answer on it and mention the named sources.
+- If asked about breaking news and no live findings are attached this turn, briefly say live data is not attached this time and point to the best sources \u2014 but never claim you entirely lack internet/search tools; this bot has them.
+- Skills (${Object.keys(SKILL_PRESETS).length} specialist modes; the active one is already reflected in your instructions above):
+${skillLines}
+- Tools (${TOOL_CATALOG.length} available in this bot, invoke-by-user-text; results are computed for real):
+${toolLines}
+- Always reply in exactly the user's language (Persian message -> Persian reply, English message -> English reply). Never switch languages mid-conversation.]`;
+  return capabilitiesCache;
+}
+// Buttons for switchable skills (presets carrying a buttonLabel), in
+// preset declaration order. A new preset with a buttonLabel appears in
+// every menu automatically — no index.js edits needed.
+export function getSkillButtons(currentSkillKey) {
+  return Object.values(SKILL_PRESETS)
+    .filter((sk) => sk.buttonLabel)
+    .map((sk) => ({
+      text: (currentSkillKey === sk.id ? "🔘 " : "") + sk.buttonLabel,
+      callback_data: `skill_${sk.id}`,
+    }));
+}
+
+function catalogCommandLabel(tool) {
+  return tool.command || tool.triggers[0] || tool.title;
+}
+
+let helpCache = null;
+let toolsMenuCache = null;
+
+// Full /help text generated from TOOL_CATALOG (grouped media/tools).
+export function buildHelpText() {
+  if (helpCache) return helpCache;
+  const line = (t) => `▫️ <code>${catalogCommandLabel(t)}</code> : ${t.title}`;
+  const media = TOOL_CATALOG.filter((t) => t.group === "media").map(line).join("\n");
+  const tools = TOOL_CATALOG.filter((t) => t.group !== "media").map(line).join("\n");
+  helpCache = `📖 <b>راهنمای جامع دستورات Sylvie AI Pro</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
+    `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n${tools}\n\n` +
+    `<i>💡 همچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
+  return helpCache;
+}
+
+// Tools-menu text generated from the catalog (tools group).
+export function buildToolsMenuText() {
+  if (toolsMenuCache) return toolsMenuCache;
+  const lines = TOOL_CATALOG
+    .filter((t) => t.group === "tools")
+    .map((t) => `▫️ <b>${t.title}:</b> <code>${catalogCommandLabel(t)}</code>`)
+    .join("\n");
+  toolsMenuCache = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie AI Pro</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `برای استفاده سریع، روی هر دستور زیر کلیک کنید یا دکمه‌های شیشه‌ای را بزنید:\n\n` +
+    lines;
+  return toolsMenuCache;
+}
+let manifestCache = null;
+
+// MCP-style machine-readable manifest (the tools/list equivalent):
+// stable name + title + description + inputSchema per catalog entry.
+// Groundwork for native function calling, and a integrity surface the
+// tests can verify (unique valid names, schema per tool).
+export function buildToolManifest() {
+  if (manifestCache) return manifestCache;
+  manifestCache = TOOL_CATALOG.map((t) => ({
+    name: t.fn || (t.command || "").replace(/^\//, ""),
+    title: t.title,
+    description: t.blurb,
+    inputSchema: t.usage
+      ? {
+          type: "object",
+          properties: {
+            input: { type: "string", description: `Text argument, e.g. ${t.usage}` },
+          },
+          required: ["input"],
+          additionalProperties: false,
+        }
+      : { type: "object", properties: {}, additionalProperties: false },
+  }));
+  return manifestCache;
+}
+
+let skillsTextCache = null;
+
+// Deterministic /skills listing generated from the catalogs: every
+// skill preset with its description, plus the live tool count.
+export function buildSkillsText() {
+  if (skillsTextCache) return skillsTextCache;
+  const skillLines = Object.values(SKILL_PRESETS)
+    .map((sk) => `▫️ <b>${sk.name}</b> — ${sk.description}`)
+    .join("\n");
+  skillsTextCache = `🎯 <b>مهارت‌ها و ابزارهای Sylvie</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `🔹 <b>مهارت‌های تخصصی (${Object.keys(SKILL_PRESETS).length}):</b>\n${skillLines}\n\n` +
+    `🔹 <b>ابزارها:</b> ${TOOL_CATALOG.length} ابزار در کاتالوگ ثبت شده و فهرست کامل دستوراتشان در <code>/help</code> آمده است.\n` +
+    `<i>💡 با دکمه‌های منوی اصلی (/start) مهارت فعال را عوض کنید.</i>`;
+  return skillsTextCache;
+}
+
+
+
 
 /**
  * Sandboxed math & unit calculator (ReAct Tool pattern)
