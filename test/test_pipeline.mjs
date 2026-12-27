@@ -34,3 +34,14 @@ import { buildTtsAudioUrl } from "../worker/skills.js";
 const ttsUrl = buildTtsAudioUrl("سلام به هوش مصنوعی خوش آمدید");
 assert(ttsUrl.includes("translate.google.com/translate_tts"), "TTS URL generation failed");
 console.log("✓ TTS URL builder passed!");
+
+// Test 5: Chat Export Markdown Builder
+import { exportChatHistoryAsMarkdown } from "../worker/skills.js";
+const testHistory = [
+  { role: "user", content: "سلام ربات" },
+  { role: "assistant", content: "درود بر شما! چطور می‌توانم کمکتان کنم؟" }
+];
+const exported = exportChatHistoryAsMarkdown("12345", testHistory);
+assert(exported.includes("گزارش و تاریخچه گفتگو با هوش مصنوعی Sylvie Pro"), "Export header missing");
+assert(exported.includes("سلام ربات"), "User message missing from export");
+console.log("✓ Chat export markdown builder passed!");
