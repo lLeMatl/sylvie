@@ -245,16 +245,23 @@ jobs:
           [ "$status" -eq 0 ] || { echo "::error::Measurements failed (exit $status)."; exit "$status"; }
 
       - name: Summarise
+        if: ${{ always() }}
         run: |
-          set -euo pipefail
-          get() { grep -m1 "^$1=" "$RUNNER_TEMP/measure.txt" | cut -d= -f2- || true; }
-          best_stream=$(grep -E '^stream_[0-9]+_ttfb_s=' "$RUNNER_TEMP/measure.txt" | sed 's/.*=//' | grep -E '^[0-9.]+$' | sort -n | head -1)
+          # Cosmetic step: never fail the run because a number is missing.
+          set -uo pipefail
+          f="$RUNNER_TEMP/measure.txt"
+          if [ ! -s "$f" ]; then
+            echo "::error::No measurements were captured (see the step above)."
+            exit 0
+          fi
+          get() { sed -n "s/^$1=//p" "$f" | head -1; }
+          first_num() { grep -E "$1" "$f" | sed 's/.*=//' | grep -E '^[0-9.]+$' | sort -n | head -1; }
 
+          best_stream=$(first_num '^stream_[0-9]+_ttfb_s=')
           relay_h=$(get relay_healthz_s); relay_h=${relay_h:-n/a}
           relay_g=$(get relay_getme_s); relay_g=${relay_g:-n/a}
           tg_direct=$(get telegram_direct_s); tg_direct=${tg_direct:-n/a}
           ns_total=$(get nonstream_total_s); ns_total=${ns_total:-n/a}
-          stream_best=${best_stream:-n/a}
           capped=$(get stream_capped_total_s); capped=${capped:-n/a}
           nothink_http=$(get stream_nothink_http); nothink_http=${nothink_http:-n/a}
           nothink_ttfb=$(get stream_nothink_ttfb_s); nothink_ttfb=${nothink_ttfb:-n/a}
@@ -262,8 +269,10 @@ jobs:
           noeffort_ttfb=$(get stream_noeffort_ttfb_s); noeffort_ttfb=${noeffort_ttfb:-n/a}
           tools_http=$(get tools_http); tools_http=${tools_http:-n/a}
           tools_calls=$(get tools_call_seen); tools_calls=${tools_calls:-0}
-          stream_mode=$(get config_stream_mode); stream_mode=${stream_mode:-off(default)}
-          draft_ms=$(get config_draft_interval_ms); draft_ms=${draft_ms:-1000(default)}
+          models_http=$(get models_http); models_http=${models_http:-n/a}
+          models_list=$(get models_list); models_list=${models_list:-n/a}
+          stream_mode=$(get config_stream_mode); stream_mode=${stream_mode:-off (default)}
+          draft_ms=$(get config_draft_interval_ms); draft_ms=${draft_ms:-1000 (default)}
           native_tools=$(get config_native_tools); native_tools=${native_tools:-0}
           image=$(get container_image); image=${image:-unknown}
           state=$(get container_state); state=${state:-unknown}
@@ -271,30 +280,39 @@ jobs:
           loadavg=$(get loadavg); loadavg=${loadavg:-n/a}
           mem_avail=$(get mem_avail_mb); mem_avail=${mem_avail:-n/a}
           mem_total=$(get mem_total_mb); mem_total=${mem_total:-n/a}
+          model=$(get model); model=${model:-unknown}
+          provider=$(get provider); provider=${provider:-unknown}
 
-          echo "::notice title=Provider first token::stream ttfb=${stream_best}s total=${ns_total}s (non-streaming)"
-          echo "::notice title=Relay round trip::healthz=${relay_h}s getMe=${relay_g}s telegram-direct=${tg_direct}s"
-          echo "::notice title=Reply delivery::stream_mode=${stream_mode} draft_update_interval_ms=${draft_ms} native_tools=${native_tools}"
+          # Annotations are the only way to read a run back (the log download is
+          # unreliable here), and a check run keeps ten of them: four grouped
+          # notices instead of forty lines.
+          echo "::notice title=Provider latency::model $model @ $provider | non-streaming total ${ns_total}s | streaming first token ${best_stream:-n/a}s | max_tokens:16 total ${capped}s"
+          echo "::notice title=Provider variants::reasoning-off http $nothink_http ttfb ${nothink_ttfb}s | reasoning_effort=none http $noeffort_http ttfb ${noeffort_ttfb}s | native tools http $tools_http tool_calls=$tools_calls | models http $models_http list=$models_list"
+          echo "::notice title=Relay and host::relay healthz ${relay_h}s getMe ${relay_g}s | telegram direct $tg_direct | image $image | $state | $stats | load $loadavg | mem ${mem_avail}/${mem_total} MB"
+          echo "::notice title=Reply delivery::stream_mode=$stream_mode draft_update_interval_ms=$draft_ms native_tools=$native_tools"
 
           {
             echo "## ZeroClaw latency"
             echo ""
             echo "| where | measurement |"
             echo "| --- | --- |"
-            echo "| model | \`$(get model)\` at \`$(get provider)\` |"
-            echo "| container | \`$image\` — $state — $stats |"
+            echo "| model | \`$model\` at \`$provider\` |"
+            echo "| container | \`$image\` - $state - $stats |"
             echo "| host | load $loadavg, ${mem_avail} MB free of ${mem_total} MB |"
-            echo "| relay \`/healthz\` | ${relay_h} s |"
-            echo "| relay \`getMe\` | ${relay_g} s |"
+            echo "| relay /healthz | ${relay_h} s |"
+            echo "| relay getMe | ${relay_g} s |"
             echo "| telegram direct | ${tg_direct} s |"
             echo "| provider, non-streaming | ${ns_total} s for the whole reply |"
-            echo "| provider, streaming | ${stream_best} s to the first token |"
-            echo "| provider, \`max_tokens: 16\` | ${capped} s total |"
+            echo "| provider, streaming | ${best_stream:-n/a} s to the first token |"
+            echo "| provider, max_tokens 16 | ${capped} s total |"
             echo "| reasoning-off hint | http ${nothink_http}, ttfb ${nothink_ttfb} s |"
-            echo "| \`reasoning_effort: none\` | http ${noeffort_http}, ttfb ${noeffort_ttfb} s |"
-            echo "| native \`tools\` payload | http ${tools_http}, tool_calls in reply: ${tools_calls} |"
+            echo "| reasoning_effort none | http ${noeffort_http}, ttfb ${noeffort_ttfb} s |"
+            echo "| native tools payload | http ${tools_http}, tool_calls in reply: ${tools_calls} |"
+            echo "| models list | http ${models_http}: ${models_list} |"
             echo "| reply delivery | stream_mode \`${stream_mode}\`, draft interval ${draft_ms} ms, native_tools ${native_tools} |"
             echo ""
-            echo "The two numbers that decide the felt speed: time the provider needs for the"
-            echo "first token, and whether the channel shows text before the reply is complete."
+            echo "The two numbers that decide felt speed: how long the provider needs for"
+            echo "the first token, and whether the channel shows text before the reply is"
+            echo "finished."
           } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
