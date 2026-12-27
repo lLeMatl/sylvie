@@ -39,9 +39,12 @@ services:
       ZEROCLAW_channels__telegram__home__enabled: ${TELEGRAM_ENABLED:-false}
       ZEROCLAW_channels__telegram__home__bot_token: ${TELEGRAM_BOT_TOKEN:-}
       ZEROCLAW_channels__telegram__home__api_base_url: ${TG_PROXY_URL:-https://api.telegram.org}
-      # Model provider credential (safe to leave empty until you pick one; the
-      # agent simply has no model to call until it is set).
-      ZEROCLAW_providers__models__openrouter__default__api_key: ${OPENROUTER_API_KEY:-}
+      # Model provider: an OpenAI-compatible endpoint (family `custom`).
+      # The key is the only secret; the base URL and model have defaults in
+      # config.toml and can be overridden from .env.
+      ZEROCLAW_providers__models__custom__ahura__api_key: ${ZC_PROVIDER_API_KEY:-}
+      ZEROCLAW_providers__models__custom__ahura__uri: ${ZC_PROVIDER_BASE_URL:-https://ahura.site/v1}
+      ZEROCLAW_providers__models__custom__ahura__model: ${ZC_PROVIDER_MODEL:-puta}
 
     volumes:
       # Config, workspace, memory and state all live here. The container user

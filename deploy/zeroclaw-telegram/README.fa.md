@@ -47,7 +47,10 @@ Cloudflare Worker به تلگرام وصل می‌کند، چون هاست ای�
 | `VPS_USER` | ✅ | کاربر SSH (root یا کاربری با `sudo` بدون رمز) |
 | `VPS_SSH_KEY` | ✅ | کلید خصوصی SSH |
 | `VPS_KNOWN_HOSTS` | ✅ | خروجی `ssh-keyscan -H <host>` |
-| `OPENROUTER_API_KEY` | اختیاری | کلید مدل زبانی؛ تا وقتی نگذارید ایجنت مدلی برای صدا زدن ندارد |
+| `AI_API_KEY` | ✅ برای پاسخ‌دادن | کلید endpoint سازگار با OpenAI (`https://ahura.site/v1`، مدل `puta`)؛ بدون آن ایجنت مدلی ندارد |
+| `AI_BASE_URL` | اختیاری | پیش‌فرض `https://ahura.site/v1` |
+| `AI_MODEL` | اختیاری | پیش‌فرض `puta` |
+| `AI_AUTH_SCHEME` | اختیاری | ZeroClaw با `bearer` کار می‌کند؛ مقدار دیگر نیاز به `extra_headers` دارد |
 
 سکرت‌ها فقط داخل رانر GitHub تزریق می‌شوند؛ نه من و نه هیچ‌کس دیگری مقدارشان را
 نمی‌بیند — GitHub از اساس مقادیر را برنمی‌گرداند.
@@ -81,8 +84,20 @@ Cloudflare Worker به تلگرام وصل می‌کند، چون هاست ای�
 
 ## بعد از استقرار: وصل‌کردن ربات
 
-1. در تلگرام به ربات پیام بدهید. چون هنوز هیچ کاربری مجاز نیست، ربات فقط یک پیام
-   «unauthorized» با **شناسه‌ی عددی شما** و دستور bind برمی‌گرداند.
+حساب اپراتور به‌صورت اعلانی در `config.toml` مجاز شده است:
+
+```toml
+[peer_groups.operator]
+channel = "telegram.home"
+agents = ["default"]
+external_peers = ["8987218679"]
+```
+
+پس از نصب، همین حساب بدون هیچ دستور bind می‌تواند با ربات حرف بزند. اگر حساب
+دیگری اضافه کردید، شناسه‌اش را به همان لیست اضافه کنید (هرگز `"*"` نگذارید).
+
+راه قدیمی هم هنوز کار می‌کند: اگر هیچ حسابی مجاز نباشد، ربات یک پیام
+«unauthorized» با **شناسه‌ی عددی شما** و دستور bind برمی‌گرداند.
 2. روی سرور:
 
    ```bash
@@ -129,7 +144,9 @@ curl -fsS https://<آدرس-رله>/healthz
 | کانتینر `restarting` | خطای کانفیگ یا خالی‌بودن توکن با `enabled=true` | `sudo docker logs --tail 80 zeroclaw` |
 | لاگ: خطای شبکه در `getUpdates` | رله از هاست قابل دسترس نیست | `curl` به `/healthz`؛ در صورت فیلتر، `custom_domain` |
 | ربات جواب نمی‌دهد ولی خطای شبکه نیست | کاربر مجاز نیست | مرحله‌ی bind |
-| «no model» / خطای provider | `OPENROUTER_API_KEY` خالی است | سکرت را بگذارید و workflow را با `deploy_agent` دوباره اجرا کنید |
+| «no model» / خطای provider | `AI_API_KEY` خالی است | سکرت را بگذارید و تریگر را bump کنید؛ خروجی اجرا `provider_models_http=200` می‌دهد |
+| `provider_models_http=401/403` | کلید یا آدرس endpoint اشتباه است | `AI_API_KEY`/`AI_BASE_URL` را چک کنید |
+| `provider_models_http` خالی/تایم‌اوت | endpoint از ایران فیلتر است | مسیر `/llm` همان Worker را با `PROVIDER_UPSTREAM` و `uri` در کانفیگ فعال کنید |
 | `docker compose pull` در ایران کند/خطا | دسترسی به `ghcr.io` | آینه‌ی رجیستری روی سرور تنظیم کنید یا تصویر را جای دیگر بکشید و `docker load` کنید |
 | `Permission denied (publickey,password)` | کلید `VPS_SSH_KEY` در `authorized_keys` سرور نیست | روی سرور `ssh-keygen -lf ~/.ssh/authorized_keys` و اثر انگشت گزارش‌شده در لاگ را پیدا کنید؛ یا با `ssh-copy-id` کلید را اضافه و سکرت را به‌روز کنید |
 | `needs root or passwordless sudo` | کاربر SSH نه root است نه sudo بدون رمز | یا `sudo` بدون رمز بدهید، یا کاربر را در گروه `docker` بگذارید؛ در غیر این صورت نصب در `~/zeroclaw` انجام می‌شود که همچنان به گروه docker نیاز دارد |

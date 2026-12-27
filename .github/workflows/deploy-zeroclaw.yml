@@ -300,17 +300,29 @@ jobs:
       - name: Write .env for the host
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          AI_AUTH_SCHEME: ${{ secrets.AI_AUTH_SCHEME }}
           TG_PROXY_URL: ${{ steps.settings.outputs.proxy_url }}
           TELEGRAM_ENABLED: ${{ steps.settings.outputs.telegram_enabled }}
         run: |
           set -euo pipefail
           umask 077
+          if [ -z "${AI_API_KEY:-}" ]; then
+            echo "::warning::AI_API_KEY is empty: ZeroClaw starts, but the agent has no model to answer with. Add it under Settings > Secrets and variables > Actions."
+          fi
+          case "${AI_AUTH_SCHEME:-bearer}" in
+            bearer|"") ;;
+            *) echo "::warning::AI_AUTH_SCHEME is '${AI_AUTH_SCHEME}'; ZeroClaw sends bearer tokens, so a different scheme needs extra_headers in config.toml." ;;
+          esac
           cat > "$RUNNER_TEMP/zeroclaw.env" <<EOF
           TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
           TELEGRAM_ENABLED=${TELEGRAM_ENABLED}
           TG_PROXY_URL=${TG_PROXY_URL}
-          OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+          ZC_PROVIDER_API_KEY=${AI_API_KEY}
+          ZC_PROVIDER_BASE_URL=${AI_BASE_URL}
+          ZC_PROVIDER_MODEL=${AI_MODEL}
           ZEROCLAW_IMAGE_TAG=v0.9.1
           EOF
 
@@ -682,6 +694,24 @@ jobs:
 
           echo "channel_enabled=$($SUDO docker compose exec -T zeroclaw zeroclaw config get channels.telegram.home.enabled < /dev/null 2>&1 | tail -1)"
           echo "channel_api_base=$($SUDO docker compose exec -T zeroclaw zeroclaw config get channels.telegram.home.api_base_url < /dev/null 2>&1 | tail -1)"
+          echo "provider_model=$($SUDO docker compose exec -T zeroclaw zeroclaw config get providers.models.custom.ahura.model < /dev/null 2>&1 | tail -1)"
+          echo "provider_uri=$($SUDO docker compose exec -T zeroclaw zeroclaw config get providers.models.custom.ahura.uri < /dev/null 2>&1 | tail -1)"
+          echo "provider_key_in_env=$(grep -c '^ZC_PROVIDER_API_KEY=.' .env 2>/dev/null || echo 0)"
+          echo "operator_peers=$($SUDO docker compose exec -T zeroclaw zeroclaw config get peer_groups.operator.external_peers < /dev/null 2>&1 | tr -d ' []"' | tr ',' '\n' | grep -c .)"
+
+          # Provider reachability and auth, proven without printing the key: the
+          # model list endpoint answers 200 only for a key the endpoint knows.
+          provider_key=$(sed -n 's/^ZC_PROVIDER_API_KEY=//p' .env 2>/dev/null | head -1)
+          provider_base=$(sed -n 's/^ZC_PROVIDER_BASE_URL=//p' .env 2>/dev/null | head -1)
+          [ -n "$provider_base" ] || provider_base="https://ahura.site/v1"
+          if [ -n "$provider_key" ] && command -v curl >/dev/null 2>&1; then
+            code=$($SUDO curl -s -o /dev/null -m 25 -w '%{http_code}' \
+              -H "Authorization: Bearer $provider_key" "${provider_base%/}/models")
+            echo "provider_models_http=$code"
+          else
+            echo "provider_models_http=skipped_no_key"
+          fi
+
           echo "telegram_log_lines=$($SUDO docker logs --tail 300 zeroclaw < /dev/null 2>&1 | grep -ci telegram)"
           # A non-zero count here is the only proof the listener is actually
           # exchanging updates through the Worker, not merely configured.
@@ -701,6 +731,17 @@ jobs:
           case "$report" in
             *channel_enabled=true*) ;;
             *) echo "::warning::channels.telegram.home.enabled did not resolve to true inside the container." ;;
+          esac
+
+          case "$report" in
+            *provider_key_in_env=1*) ;;
+            *) echo "::warning::No provider key is on the host; the bot will receive messages but cannot answer." ;;
+          esac
+
+          case "$report" in
+            *provider_models_http=200*) ;;
+            *provider_models_http=skipped_no_key*) ;;
+            *) echo "::warning::The model endpoint did not answer 200 to a key-authenticated /models call. Check AI_BASE_URL/AI_API_KEY, or route the provider through the Worker /llm path." ;;
           esac
 
       - name: Deployment summary

@@ -16,24 +16,24 @@
 schema_version = 4
 
 # ---------------------------------------------------------------- provider
-# The alias is `default`; the family (`openrouter`) decides the wire format.
-# Swap the family/alias pair here and in `model_provider` below when you pick a
-# different provider. `api_key` is injected from the environment.
-[providers.models.openrouter.default]
-model = "anthropic/claude-sonnet-4-20250514"
-
-# If the model API is filtered from the host as well, route it through the same
-# Cloudflare Worker instead (see proxy/wrangler.toml, PROVIDER_UPSTREAM):
-#
-#   uri = "https://<worker-host>/llm/api/v1/chat/completions"
-#
-#   [providers.models.openrouter.default.extra_headers]
-#   x-proxy-key = "<PROXY_SHARED_SECRET>"
+# An OpenAI-compatible endpoint, so the `custom` family fits: it requires `uri`
+# (the base URL, /v1 included) and takes the key from the environment. The
+# model and endpoint below are the Ahura defaults; the workflow can override
+# both without touching this file.
+[providers.models.custom.ahura]
+uri = "https://ahura.site/v1"
+model = "puta"
+wire_api = "chat_completions"
+# `custom` defaults to text-fallback tool calling: ZeroClaw describes its tools
+# in the system prompt and parses <tool_call> XML out of the reply. Turn this on
+# if the endpoint accepts OpenAI `tools` payloads and native calls work better.
+# native_tools = true
+# api_key arrives as ZEROCLAW_providers__models__custom__ahura__api_key.
 
 # ------------------------------------------------------------------- agent
 [agents.default]
 enabled = true
-model_provider = "openrouter.default"
+model_provider = "custom.ahura"
 risk_profile = "default"
 runtime_profile = "default"
 channels = ["telegram.home"]
@@ -69,9 +69,11 @@ api_base_url = "https://api.telegram.org"
 # After the first message from your account, run on the host:
 #   docker compose exec zeroclaw zeroclaw channel bind-telegram <your-user-id> --alias home
 #
-# To authorize from config instead, uncomment and set your numeric user ID:
-#
-#   [peer_groups.operator]
-#   channel = "telegram.home"
-#   agents = ["default"]
-#   external_peers = ["123456789"]
+# The operator account that talked to the bot is authorized declaratively here,
+# so it survives restarts and needs no bind command. Add more IDs to the list
+# if other accounts should reach the agent; never use "*", because this agent
+# owns a shell.
+[peer_groups.operator]
+channel = "telegram.home"
+agents = ["default"]
+external_peers = ["8987218679"]

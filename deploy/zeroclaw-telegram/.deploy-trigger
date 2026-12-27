@@ -6,4 +6,4 @@
 #
 # Change a line below to redeploy. The file is otherwise inert.
 
-rollout: 15 - remote docker calls no longer eat the script on stdin
+rollout: 15 - provider custom.ahura + operator 8987218679 authorized
