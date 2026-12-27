@@ -1,7 +1,7 @@
 /**
  * Sylvie Pro Skills & Agentic Tools Engine
- * Inspired by LangChain, AutoGPT, and ReAct prompt engineering paradigms.
- * Includes specialized domain prompts and native JavaScript sandboxed calculation tools.
+ * Inspired by LangChain, AutoGPT, ReAct, and Open-WebSearch paradigms.
+ * Includes specialized domain prompts, math solver, and DuckDuckGo instant web intelligence.
  */
 
 export const SKILL_PRESETS = {
@@ -58,17 +58,14 @@ export function getSkillPrompt(skillId) {
 
 /**
  * Sandboxed math & unit calculator (ReAct Tool pattern)
- * Safely handles arithmetic expressions like "25 * 140", "sqrt(144) + 12", etc.
  */
 export function trySolveCalculation(query) {
   const clean = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "").trim();
-  // Allow only safe characters: numbers, arithmetic operators, parentheses, dot, and basic math tokens
   if (!/^[\d\s\+\-\*\/\%\^\(\)\.\,\e\E]+$/.test(clean)) {
     return null;
   }
   try {
     const sanitized = clean.replace(/\^/g, "**");
-    // Secure isolated execution
     const fn = new Function(`"use strict"; return (${sanitized});`);
     const val = fn();
     if (typeof val === "number" && !isNaN(val) && isFinite(val)) {
@@ -76,6 +73,36 @@ export function trySolveCalculation(query) {
         expression: clean,
         result: val
       };
+    }
+  } catch {}
+  return null;
+}
+
+/**
+ * Live Web Search Tool using DuckDuckGo Instant Answer / HTML API
+ * Automatically provides fresh external context when user explicitly requests search or news.
+ */
+export async function searchWeb(query) {
+  try {
+    const encoded = encodeURIComponent(query);
+    const res = await fetch(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`, {
+      headers: { "User-Agent": "SylvieAI/1.0" }
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+
+    const snippets = [];
+    if (data.AbstractText) {
+      snippets.push(data.AbstractText);
+    }
+    if (data.RelatedTopics && Array.isArray(data.RelatedTopics)) {
+      for (const item of data.RelatedTopics.slice(0, 3)) {
+        if (item.Text) snippets.push(item.Text);
+      }
+    }
+
+    if (snippets.length > 0) {
+      return snippets.join("\n\n");
     }
   } catch {}
   return null;

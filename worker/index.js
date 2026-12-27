@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -38,10 +38,11 @@ export default {
           const welcome = `<b>سلام! به Sylvie AI Pro Suite خوش آمدید ⚡️</b>\n\n` +
             `🔹 <b>موتورهای تحلیلی و ابزارهای فعال:</b>\n` +
             `• سوئیچ هوشمند بین مدل‌های بدون سانسور (Nemotron 550B)، پرسرعت (Groq LPU) و تحلیلی (Gemini 3.5 Flash)\n` +
+            `• موتور جستجوی وب آنلاین (Web Search Tool): برای جستجوی اخبار و اطلاعات روز کافیست بنویسید <code>/search موضوع</code> یا «جستجو کن درباره...»\n` +
             `• موتور مهارت‌های تخصصی (برنامه‌نویسی، امنیت سایبری، نویسندگی، پژوهش منطقی)\n` +
-            `• ابزار محاسبات ریاضی دقیق و بدون خطا (ReAct Math Tool)\n` +
-            `• پردازش چندرسانه‌ای: متن، تصویر (Vision)، وویس (Whisper) و فایل سورس‌کد (Documents)\n\n` +
-            `تخصص یا حالت مورد نظرتان را انتخاب کنید یا پیامتان را بفرستید:`;
+            `• ابزار محاسبات دقیق ریاضی بدون خطا (Deterministic Math Engine)\n` +
+            `• پردازش چندرسانه‌ای: متن، تصویر (Vision)، وویس (Whisper) و سورس‌کد (Documents)\n\n` +
+            `مهارت یا حالت مورد نظرتان را انتخاب کنید یا پیامتان را بفرستید:`;
 
           const keyboard = {
             inline_keyboard: [
@@ -79,7 +80,14 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
-        // Check for instant deterministic math calculation
+        // Web Search Trigger (e.g. /search query or "سرچ کن" / "جستجو کن")
+        if (text.startsWith("/search ") || text.startsWith("سرچ کن ") || text.startsWith("جستجو کن ")) {
+          const searchQuery = text.replace(/^(\/search|سرچ کن|جستجو کن)\s+/i, "").trim();
+          ctx.waitUntil(handleWebSearchPipeline(token, chatId, searchQuery, env));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Instant Deterministic Math Solver
         const calcResult = trySolveCalculation(text);
         if (calcResult !== null) {
           const calcMsg = `🧮 <b>محاسبه دقیق ریاضی:</b>\n<code>${escapeHtml(calcResult.expression)}</code> = <b>${calcResult.result}</b>`;
@@ -300,7 +308,6 @@ async function handleInlineQuery(token, inlineQuery, env) {
     return;
   }
 
-  // Quick calculator in inline mode
   const calc = trySolveCalculation(query);
   if (calc !== null) {
     await fetch(`https://api.telegram.org/bot${token}/answerInlineQuery`, {
@@ -374,6 +381,17 @@ async function handleInlineQuery(token, inlineQuery, env) {
   } catch {}
 }
 
+async function handleWebSearchPipeline(token, chatId, query, env) {
+  await sendMessage(token, chatId, `🌐 <i>در حال جستجوی وب درباره: "${escapeHtml(query)}"...</i>`);
+
+  const webResults = await searchWeb(query);
+  const searchPrompt = webResults
+    ? `یافته‌های زنده وب:\n"""\n${webResults}\n"""\n\nبا تکیه بر اطلاعات زنده فوق و دانش خود، پاسخ مستند، جامع و ساختاریافته به این موضوع بده:\n${query}`
+    : query;
+
+  await handleUnifiedAiPipeline(token, chatId, searchPrompt, env);
+}
+
 async function handleUnifiedAiPipeline(token, chatId, userText, env) {
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
     method: "POST",
@@ -437,7 +455,6 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
         continue;
       }
 
-      // OpenAI stream
       const headers = { "Content-Type": "application/json", "Accept": "text/event-stream" };
       if (provider.key) headers["Authorization"] = `Bearer ${provider.key}`;
 
