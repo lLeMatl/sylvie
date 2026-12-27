@@ -1,0 +1,66 @@
+name: vps-security-audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vps_audit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: VPS Security Audit
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check VPS Secrets
+        id: check_vps
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -n "$VPS_HOST" ] && [ -n "$VPS_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "VPS secrets missing"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Setup SSH
+        if: steps.check_vps.outputs.configured == 'true'
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          if [ -n "${{ secrets.VPS_KNOWN_HOSTS }}" ]; then
+            echo "${{ secrets.VPS_KNOWN_HOSTS }}" >> ~/.ssh/known_hosts
+          else
+            ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts
+          fi
+      - name: Run VPS Inspection
+        if: steps.check_vps.outputs.configured == 'true'
+        run: |
+          USER="${{ secrets.VPS_USER }}"
+          [ -z "$USER" ] && USER="root"
+          HOST="${{ secrets.VPS_HOST }}"
+
+          echo "==================== 1. LOGIN & AUTH LOGS ===================="
+          ssh "$USER@$HOST" "sudo last -n 15 || true"
+          echo "Recent failed / accepted SSH attempts:"
+          ssh "$USER@$HOST" "sudo grep -iE 'accepted|failed' /var/log/auth.log 2>/dev/null | tail -n 15 || sudo journalctl -u ssh -u sshd -n 15 --no-pager || true"
+
+          echo "==================== 2. RUNNING PROCESSES ===================="
+          ssh "$USER@$HOST" "sudo ps aux --sort=-%cpu | head -n 20"
+
+          echo "==================== 3. LISTENING PORTS ===================="
+          ssh "$USER@$HOST" "sudo ss -tulpn || sudo netstat -tulpn || true"
+
+          echo "==================== 4. CRON JOBS ===================="
+          ssh "$USER@$HOST" "sudo crontab -l 2>/dev/null || echo 'No root crontab'; sudo ls -la /etc/cron* /var/spool/cron/crontabs 2>/dev/null || true"
+
+          echo "==================== 5. RECENT FILE MODIFICATIONS ===================="
+          ssh "$USER@$HOST" "sudo find /etc /var /opt /root /tmp -maxdepth 2 -type f -mmin -120 2>/dev/null | head -n 25 || true"
+
+          echo "==================== 6. SYLVIE SERVICE STATUS ===================="
+          ssh "$USER@$HOST" "sudo systemctl status sylvie --no-pager || true"
+          ssh "$USER@$HOST" "sudo journalctl -u sylvie -n 25 --no-pager || true"
