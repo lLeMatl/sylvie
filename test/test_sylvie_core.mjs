@@ -2,7 +2,7 @@ import assert from "assert";
 import { normalize, terms, cosine, cosineCounts, termCounts } from "../worker/sylvie/fastpath.js";
 import { assertPublicUrl } from "../worker/sylvie/netguard.js";
 import { createMemoryStore } from "../worker/sylvie/memory.js";
-import { buildProviders, getOrderedProviders, providerRegistry } from "../worker/sylvie/router.js";
+import { buildProviders, getOrderedProviders, providerRegistry, recordStats, isCircuitOpen, getCircuitStatus } from "../worker/sylvie/router.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "../worker/sylvie/godmode.js";
 
 console.log("--- Running Sylvie Core (merged Worker) Tests ---");
@@ -129,5 +129,20 @@ assert.strictEqual(isGodmodeEnabled({}), true);
 assert.strictEqual(isGodmodeEnabled({ SYLVIE_GODMODE: "0" }), false);
 assert.ok(GODMODE_GUIDANCE.includes("godmode") && GODMODE_GUIDANCE.length < 2000);
 console.log("✓ godmode guidance present, condensed, and env-switchable!");
+
+// --- circuit breaker: opens after 3 consecutive failures, provider is
+// skipped while open, and a success fully resets it (kept last because
+// recordStats also adjusts scores used by the ordering checks above) ---
+assert.strictEqual(isCircuitOpen("groq-gptoss"), false);
+for (let i = 0; i < 3; i++) recordStats("groq-gptoss", 5000, false);
+assert.strictEqual(isCircuitOpen("groq-gptoss"), true, "circuit must open after 3 consecutive failures");
+assert.ok(!getOrderedProviders(allEnv, "fast").some((p) => p.id === "groq-gptoss"), "open-circuit provider must be skipped");
+const circuitStatus = getCircuitStatus();
+assert.strictEqual(circuitStatus["groq-gptoss"].open, true);
+assert.ok(circuitStatus["groq-gptoss"].retryInMs > 0, "open circuit must report a cooldown");
+recordStats("groq-gptoss", 300, true);
+assert.strictEqual(isCircuitOpen("groq-gptoss"), false, "a success must close the circuit");
+assert.ok(getOrderedProviders(allEnv, "fast").some((p) => p.id === "groq-gptoss"), "recovered provider returns to rotation");
+console.log("✓ circuit breaker trips, skips, and resets on success!");
 
 console.log("🎉 ALL SYLVIE CORE (MERGED WORKER) TESTS COMPLETED AND FULLY VERIFIED!");

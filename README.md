@@ -44,6 +44,7 @@ wrangler deploy
 | نام | کاربرد |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | توکن بات (الزامی) |
+| `TELEGRAM_WEBHOOK_SECRET` | (اختیاری) احراز هویت وب‌هوک تلگرام — اگر ست شود فقط درخواست‌های دارای هدر معتبر `X-Telegram-Bot-Api-Secret-Token` پذیرفته می‌شوند |
 | `GROQ_API_KEY` | provider سریع ‏Groq |
 | `GEMINI_API_KEY` | ‏Gemini (هوشمند + بینایی) |
 | `CROWLLM_API_KEY` | ‏CrowLLM |
@@ -51,6 +52,13 @@ wrangler deploy
 | `INFERCOM_API_KEY` | ‏Infercom |
 | `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL` | هر endpoint سازگار با OpenAI (OpenAI، DeepSeek، OpenRouter…) |
 | `SYLVIE_GODMODE` | ‏`1`/`0` — فعال/غیرفعال بودن راهنمای godmode (پیش‌فرض فعال) |
+
+### تاب‌آوری (Resilience) خودکار
+
+- **Circuit breaker پرووایدر:** بعد از ۳ خطای پیاپی، پرووایدر مدتی از چرخهٔ routing کنار گذاشته می‌شود (cooldown با هر بار بازشدن دوبرابر، تا سقف ۴ دقیقه) و با اولین پاسخ موفق برمی‌گردد؛ وضعیتش در `/status` با آیکون 🔴 مشخص است.
+- **تلاش مجدد روی 429 تلگرام:** ارسال و ویرایش پیام هنگام flood control، با رعایت `retry_after` یک بار تکرار می‌شود.
+- **لاگ ساخت‌یافته:** رویدادهای مهم (رد وب‌هوک، خطای pipeline، باز شدن مدار پرووایدر) به‌صورت JSON تک‌خطی در Workers Logs ثبت می‌شوند — بخش `[observability]` در `wrangler.toml` فعال است.
+- `TELEGRAM_WEBHOOK_SECRET` را به‌صورت **secret تکی** در GitHub ست کنید (نه فقط داخل MASTER ENV) تا همان مقدار هم secret ورکر شود و هم `secret_token` وب‌هوک؛ تا وقتی ست نشده، رفتار قبلی (بدون احراز وب‌هوک) برقرار است.
 
 ### روش سریع: فقط یک Secret واحد بسازید
 

@@ -69,6 +69,29 @@ console.log("✓ Markdown link formatter passed!");
 import { searchWeb } from "../worker/skills.js";
 console.log("Testing searchWeb function availability...");
 assert(typeof searchWeb === "function", "searchWeb must be an async function");
+{
+  // Result cache: a repeated (case/space-insensitive) query must reuse
+  // the cached summary instead of fetching again — proven by the
+  // fetch counter staying at 1.
+  const realFetch = globalThis.fetch;
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount += 1;
+    return new Response(JSON.stringify({ AbstractText: "cached summary", RelatedTopics: [] }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const first = await searchWeb("sylvie cache probe");
+    const second = await searchWeb("  SYLVIE CACHE PROBE ");
+    assert.strictEqual(first, "cached summary");
+    assert.strictEqual(second, "cached summary");
+    assert.strictEqual(fetchCount, 1, "second identical query must hit the cache");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log("✓ searchWeb result cache!");
+}
 
 // Test 8: Empty & Boundary Edge cases
 const emptyHistoryExport = exportChatHistoryAsMarkdown("99999", []);
