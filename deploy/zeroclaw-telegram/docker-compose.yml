@@ -14,6 +14,13 @@ services:
     # Pin the tag: `latest` is distroless and moves under you. Use
     # `<tag>-debian` if you want a shell inside for debugging.
     image: ghcr.io/zeroclaw-labs/zeroclaw:${ZEROCLAW_IMAGE_TAG:-v0.9.1}
+
+    # To run a build of the vendored sources in ../../source/zeroclaw instead of
+    # the published image (the point of keeping the source in this repo), drop
+    # the `image:` line above and uncomment this:
+    # build:
+    #   context: ../../source/zeroclaw
+    #   dockerfile: Dockerfile
     container_name: zeroclaw
     restart: unless-stopped
 
