@@ -237,10 +237,15 @@ export default {
         if (text.startsWith("/base64 ") || text.startsWith("/b64 ") || text.startsWith("انکود ") || text.startsWith("دیکود ")) {
           const rawPayload = text.replace(/^(\/base64|\/b64|انکود|دیکود)\s+/i, "").trim();
           const codecResult = processEncodingDecoding(rawPayload);
-          const codecMsg = `🔐 <b>پردازش و تبدیل رشته (Base64 Codec):</b>\n\n` +
-            `• <b>عملیات:</b> <code>${codecResult.action === "decode" ? "دیکود (Decode)" : "انکود (Encode)"}</code>\n` +
-            `• <b>قالب:</b> <i>${codecResult.format}</i>\n\n` +
-            `• <b>نتیجه:</b>\n<code>${escapeHtml(codecResult.result)}</code>`;
+          let codecMsg;
+          if (codecResult.action === "error") {
+            codecMsg = `⚠️ <b>خطا در پردازش Base64:</b>\n<code>${escapeHtml(codecResult.result)}</code>`;
+          } else {
+            codecMsg = `🔐 <b>پردازش و تبدیل رشته (Base64 Codec):</b>\n\n` +
+              `• <b>عملیات:</b> <code>${codecResult.action === "decode" ? "دیکود (Decode)" : "انکود (Encode)"}</code>\n` +
+              `• <b>قالب:</b> <i>${codecResult.format}</i>\n\n` +
+              `• <b>نتیجه:</b>\n<code>${escapeHtml(codecResult.result)}</code>`;
+          }
           ctx.waitUntil(sendMessage(token, chatId, codecMsg));
           return new Response("OK", { status: 200 });
         }
