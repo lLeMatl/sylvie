@@ -386,6 +386,42 @@ export function explainCronExpression(cronString) {
   };
 }
 
+/**
+ * Intelligent Base64 / Hex String Encoder & Decoder (Security & Crypto Tool)
+ */
+export function processEncodingDecoding(input) {
+  const clean = input.replace(/^(انکود|دیکود|encode|decode|base64|hex)\s*[:=]?\s*/i, "").trim();
+  try {
+    // Check if input looks like base64 to decode
+    if (/^[A-Za-z0-9+/=]{4,}$/.test(clean) && clean.length % 4 === 0) {
+      const decoded = atob(clean);
+      return {
+        action: "decode",
+        original: clean,
+        result: decoded,
+        format: "Base64 to UTF-8"
+      };
+    } else {
+      // Encode to Base64
+      const encoded = btoa(unescape(encodeURIComponent(clean)));
+      return {
+        action: "encode",
+        original: clean,
+        result: encoded,
+        format: "UTF-8 to Base64"
+      };
+    }
+  } catch (err) {
+    return {
+      action: "error",
+      original: clean,
+      result: err.message,
+      format: "Unknown"
+    };
+  }
+}
+
+
 
 
 
