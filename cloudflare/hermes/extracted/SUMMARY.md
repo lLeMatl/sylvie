@@ -57,108 +57,108 @@ hermes:{id:"hermes",name:"Hermes Agent",summary:"general-purpose agent with skil
 
 | line | byte | kind | match |
 | --- | --- | --- | --- |
-| 3353 | 4375556 | case-insensitive mention | `hermes` |
-| 3353 | 4379753 | case-insensitive mention | `hermes` |
-| 3353 | 4382898 | case-insensitive mention | `hermes` |
-| 3353 | 4384120 | case-insensitive mention | `hermes` |
-| 3353 | 4384935 | case-insensitive mention | `hermes` |
-| 3353 | 4386190 | case-insensitive mention | `hermes` |
-| 3555 | 7298641 | case-insensitive mention | `hermes` |
-| 3555 | 7298652 | case-insensitive mention | `hermes` |
-| 3555 | 7299236 | case-insensitive mention | `hermes` |
-| 3922 | 7856966 | case-insensitive mention | `Hermes` |
-| 3924 | 7857022 | case-insensitive mention | `hermes` |
-| 3924 | 7857022 | model id | `hermes-4-405b\` **Strategy:** Hermes models are alrea` |
-| 3925 | 7857052 | case-insensitive mention | `Hermes` |
-| 3936 | 7858330 | case-insensitive mention | `Hermes` |
-| 3940 | 7858431 | case-insensitive mention | `hermes` |
-| 3940 | 7858431 | config file | `hermes/config.yaml` |
-| 3954 | 7858709 | ephemeral prompt | `HERMES_EPHEMERAL_SYSTEM_PROMPT=` |
-| 3955 | 7858777 | case-insensitive mention | `hermes` |
-| 3961 | 7858886 | home env | `HERMES_HOME` |
-| 3961 | 7858923 | case-insensitive mention | `hermes` |
-| 3973 | 7861323 | case-insensitive mention | `Hermes` |
-| 3973 | 7862208 | case-insensitive mention | `Hermes` |
-| 4014 | 7865922 | case-insensitive mention | `Hermes` |
-| 4014 | 7870173 | active skill lookup | `async function activeHermesSkills(){return(await listSkills()).filter(s4=>s4.status==="active").flatMap(s4=>HERMES_SKILL` |
-| 4014 | 7870194 | case-insensitive mention | `Hermes` |
-| 4014 | 7870281 | skills env | `HERMES_SKILLS.get(s4.name` |
-| 4022 | 7878026 | skills env | `HERMES_SKILLS` |
-| 4022 | 7881536 | case-insensitive mention | `Hermes` |
-| 4022 | 7881933 | case-insensitive mention | `Hermes` |
-| 4022 | 7881968 | case-insensitive mention | `hermes` |
-| 4022 | 7882238 | case-insensitive mention | `Hermes` |
-| 4022 | 7882609 | case-insensitive mention | `Hermes` |
-| 4022 | 7883166 | case-insensitive mention | `Hermes` |
-| 4022 | 7883201 | case-insensitive mention | `hermes` |
-| 4022 | 7883353 | case-insensitive mention | `Hermes` |
-| 4022 | 7883554 | case-insensitive mention | `Hermes` |
-| 4022 | 7883899 | case-insensitive mention | `Hermes` |
-| 4022 | 7884630 | case-insensitive mention | `Hermes` |
-| 4022 | 7913774 | skill map | `HERMES_SKILLS=new Map([["obliteratus","mlops/obliteratus"],["godmode","security/godmode"]])` |
-| 4022 | 7913774 | skills env | `HERMES_SKILLS=new Map([[` |
-| 4564 | 9348203 | case-insensitive mention | `hermes` |
-| 4564 | 9348685 | case-insensitive mention | `hermes` |
-| 4566 | 9350340 | case-insensitive mention | `hermes` |
-| 4566 | 9351561 | ACP launch block | `function acpLaunch(id2,m10,model,hermesSkills=[],home=engineHome(id2)){let env4=baseEnv(home);if(model&&(env4.SYLVIE_ENG` |
-| 4566 | 9351594 | case-insensitive mention | `hermes` |
-| 4566 | 9351714 | case-insensitive mention | `hermes` |
-| 4566 | 9351795 | case-insensitive mention | `hermes` |
-| 4566 | 9351862 | home env | `HERMES_HOME` |
-| 4566 | 9351879 | home env | `HERMES_HOME=process.env.SYLVIE_HERMES_HOME` |
-| 4566 | 9351954 | case-insensitive mention | `Hermes` |
-| 4566 | 9351982 | home env | `HERMES_HOME=home` |
-| 4566 | 9352130 | case-insensitive mention | `hermes` |
-| 4566 | 9352173 | case-insensitive mention | `hermes` |
-| 4566 | 9355384 | case-insensitive mention | `hermes` |
-| 4566 | 9355384 | engine registry entry | `hermes:{id:"hermes",name:"Hermes Agent",summary:"general-purpose agent with skills, memory and a rich toolset",protocol:` |
-| 4566 | 9355391 | engine metadata | `{id:"hermes",name:"Hermes Agent",summary:"general-purpose agent with skills, memory and a rich toolset",protocol:"acp",a` |
-| 4566 | 9355396 | case-insensitive mention | `hermes` |
-| 4566 | 9355410 | case-insensitive mention | `Hermes` |
-| 4566 | 9355581 | vendor path | `agents/hermes-agent` |
-| 4566 | 9355588 | case-insensitive mention | `hermes` |
-| 4566 | 9355617 | python env | `HERMES_PYTHON` |
-| 4566 | 9358112 | case-insensitive mention | `hermes` |
-| 4578 | 9372511 | case-insensitive mention | `hermes` |
-| 4578 | 9375536 | case-insensitive mention | `hermes` |
-| 4578 | 9375566 | home env | `HERMES_HOME` |
-| 4578 | 9375860 | case-insensitive mention | `hermes` |
-| 4578 | 9375880 | case-insensitive mention | `Hermes` |
-| 4578 | 9376367 | case-insensitive mention | `hermes` |
-| 4578 | 9376394 | case-insensitive mention | `hermes` |
-| 4578 | 9376406 | case-insensitive mention | `hermes` |
-| 4578 | 9376432 | case-insensitive mention | `Hermes` |
-| 4578 | 9376494 | case-insensitive mention | `hermes` |
-| 4578 | 9376542 | case-insensitive mention | `hermes` |
-| 4578 | 9376557 | case-insensitive mention | `hermes` |
-| 4578 | 9377909 | case-insensitive mention | `hermes` |
-| 4581 | 9378099 | case-insensitive mention | `hermes` |
-| 4581 | 9383011 | case-insensitive mention | `Hermes` |
-| 4581 | 9384641 | case-insensitive mention | `hermes` |
-| 4619 | 9479062 | case-insensitive mention | `hermes` |
-| 4619 | 9479082 | case-insensitive mention | `Hermes` |
-| 4619 | 9479128 | case-insensitive mention | `hermes` |
-| 4619 | 9490789 | case-insensitive mention | `hermes` |
-| 4619 | 9491223 | case-insensitive mention | `hermes` |
-| 4619 | 9491438 | case-insensitive mention | `hermes` |
-| 4619 | 9491585 | case-insensitive mention | `hermes` |
-| 4619 | 9491805 | case-insensitive mention | `hermes` |
-| 4619 | 9492563 | case-insensitive mention | `hermes` |
-| 4619 | 9493046 | case-insensitive mention | `hermes` |
-| 4619 | 9493764 | case-insensitive mention | `hermes` |
-| 4619 | 9494182 | case-insensitive mention | `hermes` |
-| 4619 | 9494550 | case-insensitive mention | `hermes` |
-| 4619 | 9494828 | case-insensitive mention | `hermes` |
-| 4619 | 9495426 | case-insensitive mention | `hermes` |
-| 4619 | 9497537 | case-insensitive mention | `hermes` |
-| 4619 | 9498425 | case-insensitive mention | `hermes` |
-| 4619 | 9499270 | case-insensitive mention | `hermes` |
-| 4619 | 9499978 | case-insensitive mention | `hermes` |
-| 4623 | 9507484 | case-insensitive mention | `hermes` |
-| 4623 | 9507500 | case-insensitive mention | `hermes` |
-| 4623 | 9507591 | case-insensitive mention | `hermes` |
-| 4625 | 9509851 | case-insensitive mention | `hermes` |
-| 4625 | 9509867 | case-insensitive mention | `hermes` |
+| 3357 | 4375715 | case-insensitive mention | `hermes` |
+| 3357 | 4379912 | case-insensitive mention | `hermes` |
+| 3357 | 4383057 | case-insensitive mention | `hermes` |
+| 3357 | 4384279 | case-insensitive mention | `hermes` |
+| 3357 | 4385094 | case-insensitive mention | `hermes` |
+| 3357 | 4386349 | case-insensitive mention | `hermes` |
+| 3559 | 7298800 | case-insensitive mention | `hermes` |
+| 3559 | 7298811 | case-insensitive mention | `hermes` |
+| 3559 | 7299395 | case-insensitive mention | `hermes` |
+| 3926 | 7857125 | case-insensitive mention | `Hermes` |
+| 3928 | 7857181 | case-insensitive mention | `hermes` |
+| 3928 | 7857181 | model id | `hermes-4-405b\` **Strategy:** Hermes models are alrea` |
+| 3929 | 7857211 | case-insensitive mention | `Hermes` |
+| 3940 | 7858489 | case-insensitive mention | `Hermes` |
+| 3944 | 7858590 | case-insensitive mention | `hermes` |
+| 3944 | 7858590 | config file | `hermes/config.yaml` |
+| 3958 | 7858868 | ephemeral prompt | `HERMES_EPHEMERAL_SYSTEM_PROMPT=` |
+| 3959 | 7858936 | case-insensitive mention | `hermes` |
+| 3965 | 7859045 | home env | `HERMES_HOME` |
+| 3965 | 7859082 | case-insensitive mention | `hermes` |
+| 3977 | 7861482 | case-insensitive mention | `Hermes` |
+| 3977 | 7862367 | case-insensitive mention | `Hermes` |
+| 4018 | 7866081 | case-insensitive mention | `Hermes` |
+| 4018 | 7870332 | active skill lookup | `async function activeHermesSkills(){return(await listSkills()).filter(s4=>s4.status==="active").flatMap(s4=>HERMES_SKILL` |
+| 4018 | 7870353 | case-insensitive mention | `Hermes` |
+| 4018 | 7870440 | skills env | `HERMES_SKILLS.get(s4.name` |
+| 4026 | 7878185 | skills env | `HERMES_SKILLS` |
+| 4026 | 7881695 | case-insensitive mention | `Hermes` |
+| 4026 | 7882092 | case-insensitive mention | `Hermes` |
+| 4026 | 7882127 | case-insensitive mention | `hermes` |
+| 4026 | 7882397 | case-insensitive mention | `Hermes` |
+| 4026 | 7882768 | case-insensitive mention | `Hermes` |
+| 4026 | 7883325 | case-insensitive mention | `Hermes` |
+| 4026 | 7883360 | case-insensitive mention | `hermes` |
+| 4026 | 7883512 | case-insensitive mention | `Hermes` |
+| 4026 | 7883713 | case-insensitive mention | `Hermes` |
+| 4026 | 7884058 | case-insensitive mention | `Hermes` |
+| 4026 | 7884789 | case-insensitive mention | `Hermes` |
+| 4026 | 7913933 | skill map | `HERMES_SKILLS=new Map([["obliteratus","mlops/obliteratus"],["godmode","security/godmode"]])` |
+| 4026 | 7913933 | skills env | `HERMES_SKILLS=new Map([[` |
+| 4568 | 9348362 | case-insensitive mention | `hermes` |
+| 4568 | 9348844 | case-insensitive mention | `hermes` |
+| 4570 | 9350499 | case-insensitive mention | `hermes` |
+| 4570 | 9351720 | ACP launch block | `function acpLaunch(id2,m10,model,hermesSkills=[],home=engineHome(id2)){let env4=baseEnv(home);if(model&&(env4.SYLVIE_ENG` |
+| 4570 | 9351753 | case-insensitive mention | `hermes` |
+| 4570 | 9351873 | case-insensitive mention | `hermes` |
+| 4570 | 9351954 | case-insensitive mention | `hermes` |
+| 4570 | 9352021 | home env | `HERMES_HOME` |
+| 4570 | 9352038 | home env | `HERMES_HOME=process.env.SYLVIE_HERMES_HOME` |
+| 4570 | 9352113 | case-insensitive mention | `Hermes` |
+| 4570 | 9352141 | home env | `HERMES_HOME=home` |
+| 4570 | 9352289 | case-insensitive mention | `hermes` |
+| 4570 | 9352332 | case-insensitive mention | `hermes` |
+| 4570 | 9355543 | case-insensitive mention | `hermes` |
+| 4570 | 9355543 | engine registry entry | `hermes:{id:"hermes",name:"Hermes Agent",summary:"general-purpose agent with skills, memory and a rich toolset",protocol:` |
+| 4570 | 9355550 | engine metadata | `{id:"hermes",name:"Hermes Agent",summary:"general-purpose agent with skills, memory and a rich toolset",protocol:"acp",a` |
+| 4570 | 9355555 | case-insensitive mention | `hermes` |
+| 4570 | 9355569 | case-insensitive mention | `Hermes` |
+| 4570 | 9355740 | vendor path | `agents/hermes-agent` |
+| 4570 | 9355747 | case-insensitive mention | `hermes` |
+| 4570 | 9355776 | python env | `HERMES_PYTHON` |
+| 4570 | 9358271 | case-insensitive mention | `hermes` |
+| 4582 | 9372670 | case-insensitive mention | `hermes` |
+| 4582 | 9375695 | case-insensitive mention | `hermes` |
+| 4582 | 9375725 | home env | `HERMES_HOME` |
+| 4582 | 9376019 | case-insensitive mention | `hermes` |
+| 4582 | 9376039 | case-insensitive mention | `Hermes` |
+| 4582 | 9376526 | case-insensitive mention | `hermes` |
+| 4582 | 9376553 | case-insensitive mention | `hermes` |
+| 4582 | 9376565 | case-insensitive mention | `hermes` |
+| 4582 | 9376591 | case-insensitive mention | `Hermes` |
+| 4582 | 9376653 | case-insensitive mention | `hermes` |
+| 4582 | 9376701 | case-insensitive mention | `hermes` |
+| 4582 | 9376716 | case-insensitive mention | `hermes` |
+| 4582 | 9378068 | case-insensitive mention | `hermes` |
+| 4585 | 9378258 | case-insensitive mention | `hermes` |
+| 4585 | 9383170 | case-insensitive mention | `Hermes` |
+| 4585 | 9384800 | case-insensitive mention | `hermes` |
+| 4623 | 9479221 | case-insensitive mention | `hermes` |
+| 4623 | 9479241 | case-insensitive mention | `Hermes` |
+| 4623 | 9479287 | case-insensitive mention | `hermes` |
+| 4623 | 9490948 | case-insensitive mention | `hermes` |
+| 4623 | 9491382 | case-insensitive mention | `hermes` |
+| 4623 | 9491597 | case-insensitive mention | `hermes` |
+| 4623 | 9491744 | case-insensitive mention | `hermes` |
+| 4623 | 9491964 | case-insensitive mention | `hermes` |
+| 4623 | 9492722 | case-insensitive mention | `hermes` |
+| 4623 | 9493205 | case-insensitive mention | `hermes` |
+| 4623 | 9493923 | case-insensitive mention | `hermes` |
+| 4623 | 9494341 | case-insensitive mention | `hermes` |
+| 4623 | 9494709 | case-insensitive mention | `hermes` |
+| 4623 | 9494987 | case-insensitive mention | `hermes` |
+| 4623 | 9495585 | case-insensitive mention | `hermes` |
+| 4623 | 9497696 | case-insensitive mention | `hermes` |
+| 4623 | 9498584 | case-insensitive mention | `hermes` |
+| 4623 | 9499429 | case-insensitive mention | `hermes` |
+| 4623 | 9500137 | case-insensitive mention | `hermes` |
+| 4627 | 9507643 | case-insensitive mention | `hermes` |
+| 4627 | 9507659 | case-insensitive mention | `hermes` |
+| 4627 | 9507750 | case-insensitive mention | `hermes` |
+| 4629 | 9510010 | case-insensitive mention | `hermes` |
+| 4629 | 9510026 | case-insensitive mention | `hermes` |
 
 Offsets are byte positions in the bundle, stable for this exact download;
 `references.json` carries the full context around each one.
