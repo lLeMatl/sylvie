@@ -193,10 +193,16 @@ export default {
           const rawJson = text.replace(/^(\/json|فرمت کن|جیسون کن)\s+/i, "").trim();
           const jsonResult = processJsonFormatting(rawJson);
           if (jsonResult.success) {
-            const respMsg = `🔍 <b>اعتبارسنجی و فرمت استاندارد JSON:</b>\n<i>نوع: ${jsonResult.type} | تعداد مؤلفه‌ها: ${jsonResult.elementsCount}</i>\n\n<pre><code class="language-json">${escapeHtml(jsonResult.formatted)}</code></pre>`;
+            const respMsg = `🔍 <b>اعتبارسنجی و فرمت استاندارد JSON:</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n` +
+              `<i>نوع داده: ${jsonResult.type} | تعداد مؤلفه‌ها: ${jsonResult.elementsCount}</i>\n\n` +
+              `<pre><code class="language-json">${escapeHtml(jsonResult.formatted)}</code></pre>`;
             ctx.waitUntil(sendMessage(token, chatId, respMsg));
           } else {
-            const errorMsg = `⚠️ <b>خطا در ساختار JSON:</b>\n<code>${escapeHtml(jsonResult.error)}</code>\n\n<i>لطفاً از صحت علامت‌های نقل‌قول دوتایی، آکولادها و ویرگول‌ها اطمینان حاصل فرمایید.</i>`;
+            const errorMsg = `⚠️ <b>خطا در ساختار JSON:</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n` +
+              `<code>${escapeHtml(jsonResult.error)}</code>\n\n` +
+              `<i>لطفاً از صحت علامت‌های نقل‌قول دوتایی، آکولادها و ویرگول‌ها اطمینان حاصل فرمایید.</i>`;
             ctx.waitUntil(sendMessage(token, chatId, errorMsg));
           }
           return new Response("OK", { status: 200 });
@@ -206,11 +212,12 @@ export default {
         if (text.startsWith("/sentiment ") || text.startsWith("تحلیل لحن ") || text.startsWith("تحلیل حس ")) {
           const targetText = text.replace(/^(\/sentiment|تحلیل لحن|تحلیل حس)\s+/i, "").trim();
           const analysis = analyzeSentimentAndTone(targetText);
-          const sentimentMsg = `📊 <b>آنالیز هوشمند لحن و احساسات متن:</b>\n\n` +
-            `• <b>نتیجه ارزیابی:</b> ${analysis.sentiment}\n` +
-            `• <b>امتیاز توازن واژگانی:</b> <code>${analysis.score}</code>\n` +
-            `• <b>تعداد کلمات:</b> <code>${analysis.wordCount}</code>\n` +
-            `• <b>طول متن:</b> <code>${analysis.textLength} کاراکتر</code>`;
+          const sentimentMsg = `📊 <b>آنالیز هوشمند لحن و احساسات متن:</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `▫️ <b>نتیجه ارزیابی:</b> ${analysis.sentiment}\n` +
+            `▫️ <b>امتیاز توازن واژگانی:</b> <code>${analysis.score}</code>\n` +
+            `▫️ <b>تعداد کلمات:</b> <code>${analysis.wordCount}</code>\n` +
+            `▫️ <b>طول متن:</b> <code>${analysis.textLength} کاراکتر</code>`;
           ctx.waitUntil(sendMessage(token, chatId, sentimentMsg));
           return new Response("OK", { status: 200 });
         }
@@ -339,9 +346,9 @@ export default {
             const headers = lines[0].split(separator).map(h => h.trim());
             const rows = lines.slice(1).map(line => line.split(separator).map(c => c.trim()));
             const tableMd = generateMarkdownTable(headers, rows);
-            ctx.waitUntil(sendMessage(token, chatId, `📊 <b>جدول ساختاریافته مارک‌داون:</b>\n\n<pre><code>${escapeHtml(tableMd)}</code></pre>`));
+            ctx.waitUntil(sendMessage(token, chatId, `📊 <b>جدول ساختاریافته مارک‌داون:</b>\n━━━━━━━━━━━━━━━━━━━━━━\n\n<pre><code>${escapeHtml(tableMd)}</code></pre>`));
           } else {
-            ctx.waitUntil(sendMessage(token, chatId, "⚠️ لطفاً سطر اول را هدرها و سطرهای بعد را مقادیر با ویرگول (CSV) یا سمی‌کالن جدا کنید.\nمثال:\n<code>/table نام, سن, شغل\nعلی, ۲۵, مهندس\nسارا, ۲۸, مدیر</code>"));
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ <b>فرمت نامعتبر جدول:</b>\n━━━━━━━━━━━━━━━━━━━━━━\nلطفاً سطر اول را هدرها و سطرهای بعد را مقادیر با ویرگول (CSV) یا سمی‌کالن جدا کنید.\n\n<b>مثال:</b>\n<code>/table نام, سن, شغل\nعلی, ۲۵, مهندس\nسارا, ۲۸, مدیر</code>"));
           }
           return new Response("OK", { status: 200 });
         }
@@ -351,10 +358,11 @@ export default {
           const rawText = text.replace(/^(\/hash|\/sha256|هش|هش بساز)\s+/i, "").trim();
           ctx.waitUntil((async () => {
             const hashRes = await calculateStringHash(rawText, "SHA-256");
-            const hashMsg = `🔐 <b>محاسبه چکیده‌پیام رمزارزی (SHA-256):</b>\n\n` +
-              `• <b>الگوریتم:</b> <code>${hashRes.algorithm}</code>\n` +
-              `• <b>طول کلید خروجی:</b> <code>256 bits (64 hex chars)</code>\n\n` +
-              `• <b>مقدار هش:</b>\n<code>${hashRes.hash}</code>`;
+            const hashMsg = `🔐 <b>محاسبه چکیده‌پیام رمزارزی (SHA-256):</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              `▫️ <b>الگوریتم:</b> <code>${hashRes.algorithm}</code>\n` +
+              `▫️ <b>طول کلید خروجی:</b> <code>256 bits (64 hex chars)</code>\n\n` +
+              `▫️ <b>مقدار هش:</b>\n<code>${hashRes.hash}</code>`;
             await sendMessage(token, chatId, hashMsg);
           })());
           return new Response("OK", { status: 200 });
@@ -363,7 +371,10 @@ export default {
         // Strong Password / Token Generator Trigger (/password, /pass, "رمز بساز", "پسورد")
         if (text === "/password" || text === "/pass" || text === "رمز بساز" || text === "پسورد") {
           const pass = generateStrongPassword(18);
-          const passMsg = `🔑 <b>تولید گذرواژه تصادفی امن و پیچیده:</b>\n\n<code>${escapeHtml(pass)}</code>\n\n<i>تولید شده با ۱۸ کاراکتر ترکیبی و استانداردهای CSPRNG.</i>`;
+          const passMsg = `🔑 <b>تولید گذرواژه تصادفی امن و پیچیده:</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `<code>${escapeHtml(pass)}</code>\n\n` +
+            `<i>🔒 تولید شده با ۱۸ کاراکتر ترکیبی و استانداردهای CSPRNG.</i>`;
           ctx.waitUntil(sendMessage(token, chatId, passMsg));
           return new Response("OK", { status: 200 });
         }
@@ -445,13 +456,14 @@ export default {
           const rawIp = text.replace(/^(\/ip|تحلیل آی پی|بررسی آی پی)\s+/i, "").trim();
           const ipData = analyzeIpAddress(rawIp);
           if (ipData.success) {
-            const ipMsg = `🖥️ <b>محاسبات و تحلیل شبکه و آی‌پی (IP / CIDR Info):</b>\n\n` +
-              `• <b>آدرس:</b> <code>${ipData.ip}${ipData.cidr}</code> (${ipData.ipType})\n` +
-              `• <b>ساب‌نت ماسک (Subnet):</b> <code>${ipData.subnetMask}</code>\n` +
-              `• <b>آدرس شبکه (Network):</b> <code>${ipData.networkAddress}</code>\n` +
-              `• <b>آدرس برودکست (Broadcast):</b> <code>${ipData.broadcastAddress}</code>\n` +
-              `• <b>تعداد هاست قابل استفاده:</b> <code>${ipData.usableHosts}</code> (کل: ${ipData.totalHosts})\n` +
-              `• <b>نمایش باینری:</b> <code>${ipData.binaryIp}</code>`;
+            const ipMsg = `🖥️ <b>محاسبات و تحلیل شبکه و آی‌پی (IP / CIDR Info):</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              `▫️ <b>آدرس:</b> <code>${ipData.ip}${ipData.cidr}</code> (${ipData.ipType})\n` +
+              `▫️ <b>ساب‌نت ماسک (Subnet):</b> <code>${ipData.subnetMask}</code>\n` +
+              `▫️ <b>آدرس شبکه (Network):</b> <code>${ipData.networkAddress}</code>\n` +
+              `▫️ <b>آدرس برودکست (Broadcast):</b> <code>${ipData.broadcastAddress}</code>\n` +
+              `▫️ <b>تعداد هاست قابل استفاده:</b> <code>${ipData.usableHosts}</code> (کل: ${ipData.totalHosts})\n` +
+              `▫️ <b>نمایش باینری:</b> <code>${ipData.binaryIp}</code>`;
             ctx.waitUntil(sendMessage(token, chatId, ipMsg));
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${ipData.error}`));
@@ -464,7 +476,9 @@ export default {
           const rawContent = text.replace(/^(\/qr|\/qrcode|تولید کیو آر|بارکد)\s+/i, "").trim();
           const qrRes = generateQrCodeUrl(rawContent);
           if (qrRes.success) {
-            const caption = `📱 <b>بارکد اختصاصی QR Code:</b>\n\n<code>${escapeHtml(qrRes.data)}</code>`;
+            const caption = `📱 <b>بارکد اختصاصی QR Code:</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              `<code>${escapeHtml(qrRes.data)}</code>`;
             ctx.waitUntil(sendPhoto(token, chatId, qrRes.qrUrl, caption));
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${qrRes.error}`));
@@ -477,12 +491,13 @@ export default {
           const rawColor = text.replace(/^(\/color|\/hex|\/rgb|کد رنگ|تحلیل رنگ)\s+/i, "").trim();
           const colorData = convertColorCode(rawColor);
           if (colorData.success) {
-            const colorMsg = `🎨 <b>مشخصات و تبدیل کد رنگ (Color Inspector):</b>\n\n` +
-              `• <b>فرمت HEX:</b> <code>${colorData.hex}</code>\n` +
-              `• <b>فرمت RGB:</b> <code>${colorData.rgb}</code>\n` +
-              `• <b>فرمت HSL:</b> <code>${colorData.hsl}</code>\n` +
-              `• <b>روشنایی نسبی (Luminance):</b> <code>${colorData.luminance}</code>\n` +
-              `• <b>رنگ متن پیشنهادی برای کنتراست:</b> <b>${colorData.recommendedTextColor}</b>`;
+            const colorMsg = `🎨 <b>مشخصات و تبدیل کد رنگ (Color Inspector):</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              `▫️ <b>فرمت HEX:</b> <code>${colorData.hex}</code>\n` +
+              `▫️ <b>فرمت RGB:</b> <code>${colorData.rgb}</code>\n` +
+              `▫️ <b>فرمت HSL:</b> <code>${colorData.hsl}</code>\n` +
+              `▫️ <b>روشنایی نسبی (Luminance):</b> <code>${colorData.luminance}</code>\n` +
+              `▫️ <b>رنگ متن پیشنهادی برای کنتراست:</b> <b>${colorData.recommendedTextColor}</b>`;
             ctx.waitUntil(sendMessage(token, chatId, colorMsg));
           } else {
             ctx.waitUntil(sendMessage(token, chatId, `⚠️ <b>خطا:</b> ${colorData.error}`));
@@ -512,7 +527,10 @@ export default {
         // Deterministic Math Solver
         const calcResult = trySolveCalculation(text);
         if (calcResult !== null) {
-          const calcMsg = `🧮 <b>محاسبه دقیق ریاضی:</b>\n<code>${escapeHtml(calcResult.expression)}</code> = <b>${calcResult.result}</b>`;
+          const calcMsg = `🧮 <b>محاسبه دقیق ریاضی:</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `▫️ عبارت: <code>${escapeHtml(calcResult.expression)}</code>\n` +
+            `▫️ پاسخ قطعی: <b><code>${calcResult.result}</code></b>`;
           ctx.waitUntil(sendMessage(token, chatId, calcMsg));
           return new Response("OK", { status: 200 });
         }
