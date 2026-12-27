@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -218,6 +218,18 @@ export default {
           const rawSql = text.replace(/^(\/sql|اس‌کیوال|بهبود کوئری)\s+/i, "").trim();
           const sqlPrompt = buildSqlOptimizerPrompt(rawSql);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, sqlPrompt, env));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Cron Schedule Explainer Trigger (/cron, "کران", "زمان‌بندی")
+        if (text.startsWith("/cron ") || text.startsWith("کران ") || text.startsWith("زمان‌بندی ")) {
+          const rawCron = text.replace(/^(\/cron|کران|زمان‌بندی)\s+/i, "").trim();
+          const cronInfo = explainCronExpression(rawCron);
+          const cronMsg = `⏰ <b>تحلیل زمان‌بندی Cron Job:</b>\n\n` +
+            `• <b>الگوی ورودی:</b> <code>${escapeHtml(cronInfo.expression)}</code>\n` +
+            `• <b>توضیح به زبان انسان:</b> ${cronInfo.description}\n` +
+            `• <b>وضعیت فرمت:</b> ${cronInfo.isValidLength ? "✅ معتبر (Standard 5/6 fields)" : "⚠️ نیازمند بررسی ساختار ۵ فیلدی"}`;
+          ctx.waitUntil(sendMessage(token, chatId, cronMsg));
           return new Response("OK", { status: 200 });
         }
 

@@ -354,6 +354,39 @@ ${clean}
 \`\`\``;
 }
 
+/**
+ * Intelligent Cron Expression Parser & Human Schedule Translator (DevOps Tool)
+ */
+export function explainCronExpression(cronString) {
+  const clean = cronString.replace(/^(کران|کرون|cron|explain cron)\s*[:=]?\s*/i, "").trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+
+  let humanFriendly = "الگوی زمان‌بندی سفارشی";
+  if (clean === "* * * * *" || clean === "*/1 * * * *") {
+    humanFriendly = "هر یک دقیقه یک‌بار (Every minute)";
+  } else if (clean === "0 * * * *") {
+    humanFriendly = "در آغاز هر ساعت (Every hour, at minute 0)";
+  } else if (clean === "0 0 * * *") {
+    humanFriendly = "هر روز در نیمه‌شب ساعت ۰۰:۰۰ (Every day at midnight)";
+  } else if (clean === "0 12 * * *") {
+    humanFriendly = "هر روز در ظهر ساعت ۱۲:۰۰ (Every day at noon)";
+  } else if (clean === "0 0 * * 0" || clean === "0 0 * * 7") {
+    humanFriendly = "هر یکشنبه در نیمه‌شب (Every Sunday at midnight)";
+  } else if (clean === "0 0 1 * *") {
+    humanFriendly = "روز اول هر ماه در نیمه‌شب (First day of every month at midnight)";
+  } else if (parts.length >= 5) {
+    humanFriendly = `فرمت ۵ مقداری: دقیقه [${parts[0]}]، ساعت [${parts[1]}]، روز ماه [${parts[2]}]، ماه [${parts[3]}]، روز هفته [${parts[4]}]`;
+  }
+
+  return {
+    expression: clean,
+    partsCount: parts.length,
+    isValidLength: parts.length >= 5 && parts.length <= 6,
+    description: humanFriendly
+  };
+}
+
+
 
 
 
