@@ -37,11 +37,16 @@ upsert_env "SYLVIE_TELEGRAM_TOKEN" "8636643812:AAEkEqVmnMDq6uG7gKBelZhPayb4pupRu
 upsert_env "SYLVIE_TELEGRAM_OWNER_ID" "8987218679"
 upsert_env "SYLVIE_TELEGRAM_USERS" "8987218679:owner"
 
+echo "Setting permissions and verifying installation..."
+mkdir -p /var/lib/sylvie /opt/sylvie /etc/sylvie
+chmod -R 755 /opt/sylvie
+chmod 644 /etc/sylvie/sylvie.env || true
+
 echo "Starting / restarting sylvie service..."
 systemctl daemon-reload || true
 systemctl enable sylvie || true
 systemctl restart sylvie || systemctl start sylvie || true
-sleep 2
+sleep 3
 systemctl status sylvie --no-pager || true
 echo "--- Recent journal logs for sylvie ---"
-journalctl -u sylvie -n 30 --no-pager || true
+journalctl -u sylvie -n 50 --no-pager || true

@@ -2,29 +2,19 @@
 Description=Sylvie AI agent system
 After=network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=300
-StartLimitBurst=5
 
 [Service]
-User=sylvie
-Group=sylvie
+User=root
+Group=root
 WorkingDirectory=/opt/sylvie
 Environment=SYLVIE_ENV_FILE=/etc/sylvie/sylvie.env
 Environment=SYLVIE_DATA_DIR=/var/lib/sylvie
 ExecStart=/usr/bin/python3 -m sylvie serve
-Restart=on-failure
+Restart=always
 RestartSec=5
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-ReadWritePaths=/var/lib/sylvie
-CapabilityBoundingSet=
-RestrictSUIDSGID=true
-MemoryMax=1500M
-CPUQuota=180%
-TasksMax=256
-UMask=0077
+KillMode=process
+StandardOutput=journal+console
+StandardError=journal+console
 
 [Install]
 WantedBy=multi-user.target
