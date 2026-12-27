@@ -872,10 +872,16 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await sendMessageWithKeyboard(token, chatId, welcome, keyboard);
   } else if (data === "tool_uuid") {
     const uuid = generateSecureUuid();
-    await sendMessage(token, chatId, `🆔 <b>تولید شناسه استاندارد امن (UUIDv4):</b>\n\n<code>${uuid}</code>`);
+    await sendMessage(token, chatId, `🆔 <b>تولید شناسه استاندارد امن (UUIDv4):</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `<code>${uuid}</code>\n\n` +
+      `<i>🔒 تولید شده توسط مولد تصادفی امن رمزارزی (CSPRNG).</i>`);
   } else if (data === "tool_password") {
     const pass = generateStrongPassword(18);
-    await sendMessage(token, chatId, `🔐 <b>گذرواژه تصادفی امن و پیچیده:</b>\n\n<code>${escapeHtml(pass)}</code>\n\n<i>طول: ۱۸ کاراکتر</i>`);
+    await sendMessage(token, chatId, `🔐 <b>گذرواژه تصادفی امن و پیچیده:</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `<code>${escapeHtml(pass)}</code>\n\n` +
+      `<i>🔒 تولید شده با ۱۸ کاراکتر ترکیبی و استانداردهای CSPRNG.</i>`);
   } else if (data === "tool_time") {
     const timeResult = processTimestampConversion("");
     const timeMsg = `🕒 <b>زمان زنده و تبدیل تایم‌استمپ:</b>\n` +
@@ -1479,7 +1485,7 @@ function markdownToTelegramHtml(md) {
   // Step 5: Headers, blockquotes, bullet points
   text = text.replace(/^#{1,4}\s+(.+)$/gm, "<b>$1</b>");
   text = text.replace(/^>\s+(.+)$/gm, "<blockquote>$1</blockquote>");
-  text = text.replace(/^[*-]\s+(.+)$/gm, "• $1");
+  text = text.replace(/^[*-]\s+(.+)$/gm, "▫️ $1");
 
   // Step 6: Markdown bold, italic, strikethrough
   text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
