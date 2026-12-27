@@ -1,7 +1,7 @@
 /**
  * Sylvie Pro Skills & Agentic Tools Engine
  * Inspired by LangChain, AutoGPT, ReAct, and Open-WebSearch paradigms.
- * Includes specialized domain prompts, math solver, and DuckDuckGo instant web intelligence.
+ * Includes specialized domain prompts, math solver, and resilient multi-source web intelligence.
  */
 
 export const SKILL_PRESETS = {
@@ -58,6 +58,7 @@ export function getSkillPrompt(skillId) {
 
 /**
  * Sandboxed math & unit calculator (ReAct Tool pattern)
+ * Safely handles arithmetic expressions like "25 * 140", "(1850 / 12) * 1.09", etc.
  */
 export function trySolveCalculation(query) {
   const clean = query.replace(/^(حساب کن|محاسبه کن|چقدر میشه|calculate|calc|math)\s*[:=]?\s*/i, "").trim();
@@ -79,31 +80,51 @@ export function trySolveCalculation(query) {
 }
 
 /**
- * Live Web Search Tool using DuckDuckGo Instant Answer / HTML API
- * Automatically provides fresh external context when user explicitly requests search or news.
+ * Live Web Search Tool with multi-provider fallbacks (DuckDuckGo + Wikipedia API)
+ * Automatically fetches verified real-time context.
  */
 export async function searchWeb(query) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+  // 1. DuckDuckGo Instant Answers
   try {
     const encoded = encodeURIComponent(query);
-    const res = await fetch(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`, {
-      headers: { "User-Agent": "SylvieAI/1.0" }
+    const ddgRes = await fetch(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`, {
+      headers: { "User-Agent": "SylvieAI/2.0" },
+      signal: controller.signal
     });
-    if (!res.ok) return null;
-    const data = await res.json();
-
-    const snippets = [];
-    if (data.AbstractText) {
-      snippets.push(data.AbstractText);
-    }
-    if (data.RelatedTopics && Array.isArray(data.RelatedTopics)) {
-      for (const item of data.RelatedTopics.slice(0, 3)) {
-        if (item.Text) snippets.push(item.Text);
+    if (ddgRes.ok) {
+      const data = await ddgRes.json();
+      const snippets = [];
+      if (data.AbstractText) snippets.push(data.AbstractText);
+      if (data.RelatedTopics && Array.isArray(data.RelatedTopics)) {
+        for (const item of data.RelatedTopics.slice(0, 3)) {
+          if (item.Text) snippets.push(item.Text);
+        }
+      }
+      if (snippets.length > 0) {
+        clearTimeout(timeoutId);
+        return snippets.join("\n\n");
       }
     }
+  } catch {}
 
-    if (snippets.length > 0) {
-      return snippets.join("\n\n");
+  // 2. Wikipedia Summary Fallback
+  try {
+    const wikiRes = await fetch(`https://fa.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`, {
+      headers: { "User-Agent": "SylvieAI/2.0" },
+      signal: controller.signal
+    });
+    if (wikiRes.ok) {
+      const wikiData = await wikiRes.json();
+      if (wikiData.extract) {
+        clearTimeout(timeoutId);
+        return wikiData.extract;
+      }
     }
   } catch {}
+
+  clearTimeout(timeoutId);
   return null;
 }

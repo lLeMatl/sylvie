@@ -38,7 +38,7 @@ export default {
           const welcome = `<b>سلام! به Sylvie AI Pro Suite خوش آمدید ⚡️</b>\n\n` +
             `🔹 <b>موتورهای تحلیلی و ابزارهای فعال:</b>\n` +
             `• سوئیچ هوشمند بین مدل‌های بدون سانسور (Nemotron 550B)، پرسرعت (Groq LPU) و تحلیلی (Gemini 3.5 Flash)\n` +
-            `• موتور جستجوی وب آنلاین (Web Search Tool): برای جستجوی اخبار و اطلاعات روز کافیست بنویسید <code>/search موضوع</code> یا «جستجو کن درباره...»\n` +
+            `• موتور جستجوی آنلاین وب: بنویسید <code>/search موضوع</code> یا «جستجو کن درباره...»\n` +
             `• موتور مهارت‌های تخصصی (برنامه‌نویسی، امنیت سایبری، نویسندگی، پژوهش منطقی)\n` +
             `• ابزار محاسبات دقیق ریاضی بدون خطا (Deterministic Math Engine)\n` +
             `• پردازش چندرسانه‌ای: متن، تصویر (Vision)، وویس (Whisper) و سورس‌کد (Documents)\n\n` +
@@ -80,14 +80,14 @@ export default {
           return new Response("OK", { status: 200 });
         }
 
-        // Web Search Trigger (e.g. /search query or "سرچ کن" / "جستجو کن")
+        // Web Search Trigger
         if (text.startsWith("/search ") || text.startsWith("سرچ کن ") || text.startsWith("جستجو کن ")) {
           const searchQuery = text.replace(/^(\/search|سرچ کن|جستجو کن)\s+/i, "").trim();
           ctx.waitUntil(handleWebSearchPipeline(token, chatId, searchQuery, env));
           return new Response("OK", { status: 200 });
         }
 
-        // Instant Deterministic Math Solver
+        // Deterministic Math Solver
         const calcResult = trySolveCalculation(text);
         if (calcResult !== null) {
           const calcMsg = `🧮 <b>محاسبه دقیق ریاضی:</b>\n<code>${escapeHtml(calcResult.expression)}</code> = <b>${calcResult.result}</b>`;
@@ -718,11 +718,35 @@ function escapeHtml(str) {
 
 function markdownToTelegramHtml(md) {
   let text = escapeHtml(md);
-  text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (m, l, code) => `<pre><code>${code}</code></pre>`);
-  text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
+
+  // Preserve pre/code blocks safely
+  const codeBlocks = [];
+  text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (m, l, code) => {
+    const placeholder = `__CODE_BLOCK_${codeBlocks.length}__`;
+    codeBlocks.push(`<pre><code>${code}</code></pre>`);
+    return placeholder;
+  });
+
+  const inlineCodes = [];
+  text = text.replace(/`([^`]+)`/g, (m, code) => {
+    const placeholder = `__INLINE_CODE_${inlineCodes.length}__`;
+    inlineCodes.push(`<code>${code}</code>`);
+    return placeholder;
+  });
+
+  // Apply typography
   text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
   text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
   text = text.replace(/(^|[^_])_([^_]+)_([^_]|$)/g, "$1<i>$2</i>$3");
+
+  // Restore codes
+  inlineCodes.forEach((c, idx) => {
+    text = text.replace(`__INLINE_CODE_${idx}__`, c);
+  });
+  codeBlocks.forEach((c, idx) => {
+    text = text.replace(`__CODE_BLOCK_${idx}__`, c);
+  });
+
   return text;
 }
 
