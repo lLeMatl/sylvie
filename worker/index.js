@@ -1,7 +1,9 @@
+import { SKILL_PRESETS, getSkillPrompt } from "./skills.js";
+
 export default {
   async fetch(request, env, ctx) {
     if (request.method !== "POST") {
-      return new Response("Sylvie Pro Enterprise Multi-Engine AI Gateway is running", { status: 200 });
+      return new Response("Sylvie Pro Skills AI Gateway is active", { status: 200 });
     }
 
     try {
@@ -28,31 +30,36 @@ export default {
       const token = env.TELEGRAM_BOT_TOKEN;
       if (!token) return new Response("OK", { status: 200 });
 
-      // 3. Text & Commands
+      // 3. Text Messages and Commands
       if (message.text) {
         const text = message.text.trim();
 
         if (text === "/start") {
-          const welcome = `<b>سلام! به Sylvie AI Pro Suite خوش آمدید ⚡️</b>\n\n` +
-            `🔹 <b>امکانات حرفه‌ای در دسترس:</b>\n` +
-            `• سوئیچ پویا و بلادرنگ بین مدل‌های بدون سانسور (Nemotron 550B)، تحلیلی (Gemini) و پرسرعت (Groq)\n` +
-            `• استریم کلمه به کلمه با فرمت‌بندی کد و متن پیشرفته\n` +
-            `• تحلیل متن، عکس (Vision)، صوت (Whisper) و فایل‌های متنی/کد (Document)\n` +
-            `• قابلیت تبدیل پاسخ‌ها به فایل خروجی یا ریست حافظه\n\n` +
-            `حالت مورد نظر خود را برگزینید یا گفتگوی خود را آغاز کنید:`;
+          const welcome = `<b>سلام! به نسخه مهارت‌محور Sylvie AI خوش آمدید ⚡️</b>\n\n` +
+            `در این نسخه، معماری <b>تخصص‌های حرفه‌ای (Specialized Skills)</b> برگرفته از الگوهای متن‌باز پیشرو اضافه شده است.\n\n` +
+            `🎯 <b>تخصص‌های فعال:</b>\n` +
+            `• 💻 <b>مهندس ارشد نرم‌افزار</b>: کدنویسی، دیباگ و معماری با استانداردهای امنیتی\n` +
+            `• ✍️ <b>نویسنده خلاق</b>: نگارش ادبی، سناریو و تولید محتوای جذاب\n` +
+            `• 🔬 <b>تحلیل‌گر پژوهشی</b>: تفکر اصولی (First Principles) و استدلال مرحله‌به‌مرحله\n` +
+            `• 🌐 <b>دستیار جامع</b>: حالت چندمنظوره متوازن\n\n` +
+            `از منوی زیر مهارت یا حالت پردازش مورد نظرتان را انتخاب کنید:`;
 
           const keyboard = {
             inline_keyboard: [
               [
-                { text: "⚡️ حالت خودکار هوشمند", callback_data: "set_mode_auto" },
+                { text: "💻 مهارت برنامه‌نویسی", callback_data: "skill_code" },
+                { text: "✍️ مهارت نویسندگی", callback_data: "skill_writer" }
+              ],
+              [
+                { text: "🔬 مهارت پژوهش و منطق", callback_data: "skill_research" },
+                { text: "🌐 دستیار همه‌منظوره", callback_data: "skill_general" }
+              ],
+              [
+                { text: "⚡️ سرعت توربو", callback_data: "set_mode_fast" },
                 { text: "🔓 بدون سانسور", callback_data: "set_mode_uncensored" }
               ],
               [
-                { text: "⚡️ سرعت توربو (Groq)", callback_data: "set_mode_fast" },
-                { text: "🧠 تفکر عمیق و منطق", callback_data: "set_mode_smart" }
-              ],
-              [
-                { text: "📊 پایش زنده و آمار", callback_data: "cmd_status" },
+                { text: "📊 پایش زنده مدل‌ها", callback_data: "cmd_status" },
                 { text: "🧹 ریست حافظه", callback_data: "cmd_clear" }
               ]
             ]
@@ -110,6 +117,7 @@ export default {
 
 const chatMemory = {};
 const userModes = {};
+const userSkills = {};
 
 const providerRegistry = {
   "groq-gptoss":      { name: "Groq LPU (GPT-OSS 20B)", tier: "fast", score: 115, latency: 380, ok: 0, fail: 0 },
@@ -245,9 +253,18 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "set_mode_fast") {
     userModes[chatId] = "fast";
     await sendMessage(token, chatId, "⚡️ حالت روی <b>سرعت توربو</b> (Groq LPU) تنظیم شد.");
-  } else if (data === "set_mode_smart") {
-    userModes[chatId] = "smart";
-    await sendMessage(token, chatId, "🧠 حالت روی <b>تفکر عمیق</b> (Gemini 3.5 & 120B) تنظیم شد.");
+  } else if (data === "skill_code") {
+    userSkills[chatId] = "code";
+    await sendMessage(token, chatId, "💻 <b>مهارت فعال: مهندس ارشد نرم‌افزار</b>\nربات اکنون با استانداردهای مهندسی دقیق، تمیز، دارای تحلیل امنیتی و ریفکتور پاسخ می‌دهد.");
+  } else if (data === "skill_writer") {
+    userSkills[chatId] = "writer";
+    await sendMessage(token, chatId, "✍️ <b>مهارت فعال: نویسنده خلاق</b>\nربات اکنون متون را با لحن جذاب، فصیح، خلاقانه و با واژگان غنی تولید می‌کند.");
+  } else if (data === "skill_research") {
+    userSkills[chatId] = "research";
+    await sendMessage(token, chatId, "🔬 <b>مهارت فعال: تحلیل‌گر پژوهشی و منطق</b>\nربات اکنون با تحلیل اصل اولی (First Principles)، ارزیابی چندجانبه و استدلال گام‌به‌گام پاسخ می‌دهد.");
+  } else if (data === "skill_general") {
+    userSkills[chatId] = "general";
+    await sendMessage(token, chatId, "🌐 <b>مهارت فعال: دستیار جامع</b>\nپاسخ‌دهی متوازن و همه‌منظوره فعال شد.");
   }
 }
 
@@ -338,11 +355,11 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
   chatMemory[chatId].push({ role: "user", content: userText });
   if (chatMemory[chatId].length > 8) chatMemory[chatId] = chatMemory[chatId].slice(-8);
 
+  const activeSkill = userSkills[chatId] || "general";
+  const systemPrompt = getSkillPrompt(activeSkill);
+
   const history = [
-    {
-      role: "system",
-      content: "You are Sylvie, an elite, highly intelligent AI assistant. Provide articulate, well-structured, insightful, and comprehensive answers. Use clear formatting, bullet points, and code blocks where appropriate. Respond directly in the user's language."
-    },
+    { role: "system", content: systemPrompt },
     ...chatMemory[chatId]
   ];
 
@@ -371,7 +388,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: userText }] }],
+            contents: [{ parts: [{ text: `${systemPrompt}\n\nUser: ${userText}` }] }],
             generationConfig: { temperature: 0.7 }
           })
         });
@@ -476,7 +493,6 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env) {
   await sendMessage(token, chatId, "خطا در پردازش پیام از طریق همه ارائه‌دهنده‌ها. لطفاً مجدداً امتحان کنید.");
 }
 
-// Deliver response cleanly, splitting long texts (>4000 chars) to prevent Telegram payload rejection
 async function deliverFinalResponse(token, chatId, fullText) {
   if (fullText.length <= 4000) {
     await sendMessage(token, chatId, fullText);
@@ -501,9 +517,8 @@ async function deliverFinalResponse(token, chatId, fullText) {
   }
 }
 
-// Handle Documents / Code files
 async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, env) {
-  await sendMessage(token, chatId, `📄 <i>فایل "${escapeHtml(fileName)}" دریافت شد؛ در حال خواندن و بررسی...</i>`);
+  await sendMessage(token, chatId, `📄 <i>فایل "${escapeHtml(fileName)}" دریافت شد؛ در حال بررسی...</i>`);
 
   try {
     const fileInfo = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`).then(r => r.json());
@@ -514,9 +529,9 @@ async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, 
     }
 
     const fileContent = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`).then(r => r.text());
-    const truncatedContent = fileContent.slice(0, 12000); // 12KB safe context
+    const truncatedContent = fileContent.slice(0, 12000);
 
-    const prompt = `این فایل با نام "${fileName}" برای شما ارسال شده است.\n\nتوضیحات/دستور کاربر: ${caption}\n\nمحتوای فایل:\n\`\`\`\n${truncatedContent}\n\`\`\``;
+    const prompt = `این فایل با نام "${fileName}" برای شما ارسال شده است.\n\nتوضیحات کاربر: ${caption}\n\nمحتوای فایل:\n\`\`\`\n${truncatedContent}\n\`\`\``;
     await handleUnifiedAiPipeline(token, chatId, prompt, env);
   } catch (err) {
     await sendMessage(token, chatId, "خطا در خواندن فایل: " + err.message);
