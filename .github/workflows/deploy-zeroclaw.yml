@@ -75,9 +75,9 @@ jobs:
     outputs:
       url: ${{ steps.resolve.outputs.url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
 
@@ -238,7 +238,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Check required secrets
         env:
@@ -443,7 +443,7 @@ jobs:
           case "$image_repo" in
             *[A-Z]*) image_repo=$(echo "$image_repo" | tr '[:upper:]' '[:lower:]') ;;
           esac
-          echo "::notice title=Container image::${image_repo}:${image_tag}"
+          echo "requested image: ${image_repo}:${image_tag}"
           cat > "$RUNNER_TEMP/zeroclaw.env" <<EOF
           TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
           TELEGRAM_ENABLED=${TELEGRAM_ENABLED}
@@ -792,6 +792,7 @@ jobs:
           fi
 
       - name: Check container health
+        id: health
         env:
           HOST: ${{ steps.probe.outputs.host }}
           PORTS: ${{ steps.probe.outputs.port }}
@@ -815,9 +816,16 @@ jobs:
           $SUDO docker logs --tail 60 zeroclaw 2>&1 || true
           state=$($SUDO docker inspect -f '{{.State.Status}}' zeroclaw 2>/dev/null || echo missing)
           restarts=$($SUDO docker inspect -f '{{.RestartCount}}' zeroclaw 2>/dev/null || echo 0)
-          echo "state=$state restarts=$restarts"
+          # Which image is actually running, not which one was requested: the
+          # difference is the whole point of building from source/zeroclaw.
+          running=$($SUDO docker inspect -f '{{.Config.Image}}' zeroclaw 2>/dev/null || echo unknown)
+          echo "::notice title=Running image::$running (state=$state restarts=$restarts)"
+          echo "state=$state restarts=$restarts image=$running"
           [ "$state" = "running" ] || exit 3
           REMOTE
+
+          running=$(sed -n 's/^.*image=//p' "$RUNNER_TEMP/status.txt" | tail -1)
+          echo "image=${running:-unknown}" >> "$GITHUB_OUTPUT"
 
       - name: Verify the Telegram path from the host
         env:
@@ -950,6 +958,7 @@ jobs:
           SUDO_MODE: ${{ steps.facts.outputs.sudo_mode }}
           HOST: ${{ steps.probe.outputs.host }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          RUNNING_IMAGE: ${{ steps.health.outputs.image }}
         run: |
           {
             echo "## ZeroClaw deployed"
@@ -957,6 +966,7 @@ jobs:
             echo "| item | value |"
             echo "| --- | --- |"
             echo "| Host | \`${VPS_USER}@${HOST}\` |"
+            echo "| Container image | \`${RUNNING_IMAGE:-unknown}\` |"
             echo "| Install dir | \`${REMOTE_DIR}\` (sudo: ${SUDO_MODE}) |"
             echo "| Worker proxy | \`${PROXY_URL}\` |"
             echo "| Telegram channel | ${TG_ENABLED} |"
@@ -988,7 +998,7 @@ jobs:
     if: ${{ always() && (needs.proxy.result == 'failure' || needs.agent.result == 'failure') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Send the failure to Telegram
         env:

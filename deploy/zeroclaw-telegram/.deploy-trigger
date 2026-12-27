@@ -1,1 +1,1 @@
-rollout: 19 - build workflow, custom image rollout, CI and failure alerts
+rollout: 21 - running image in the summary, quieter annotations, checkout v5
