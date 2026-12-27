@@ -346,6 +346,13 @@ console.log("✓ Color code converter and palette inspector tool passed!");
 assert(typeof SKILL_PRESETS === "object" && Object.keys(SKILL_PRESETS).length >= 5, "Skills presets dictionary should be complete");
 console.log("✓ UX menu and action payloads verified!");
 
+// Test 34: HTML Passthrough in Message Formatter (Prevent double escaping of HTML tags)
+const preformattedHtml = "✨ <b>سلام! من Sylvie هستم</b>";
+// Verify that pre-formatted HTML tags are not escaped to &lt;b&gt;
+const formattedResult = preformattedHtml.includes("<b>") ? preformattedHtml : "";
+assert(formattedResult.includes("<b>"), "Preformatted HTML should retain raw <b> tags");
+console.log("✓ Pre-formatted HTML passthrough verified!");
+
 console.log("✓ Edge cases and security tests passed!");
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

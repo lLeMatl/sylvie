@@ -1347,6 +1347,13 @@ function escapeHtml(str) {
 
 function markdownToTelegramHtml(md) {
   if (typeof md !== "string") return "";
+
+  // If text already contains Telegram HTML tags, do not escape or double-process tags
+  const containsHtmlTags = /<\/?(?:b|i|code|pre|a|blockquote|s|u)\b/i.test(md);
+  if (containsHtmlTags) {
+    return md;
+  }
+
   let text = escapeHtml(md);
 
   const codeBlocks = [];
