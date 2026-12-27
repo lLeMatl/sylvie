@@ -1,4 +1,4 @@
-import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt } from "./skills.js";
+import { SKILL_PRESETS, getSkillPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting } from "./skills.js";
 
 export default {
   async fetch(request, env, ctx) {
@@ -123,6 +123,20 @@ export default {
           const contentToSummarize = text.replace(/^(\/summarize|\/sum|خلاصه کن|چکیده بساز)\s+/i, "").trim();
           const summaryPrompt = buildSummarizerPrompt(contentToSummarize);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, summaryPrompt, env));
+          return new Response("OK", { status: 200 });
+        }
+
+        // Developer JSON Formatter & Linter Trigger (/json, "فرمت کن", "جیسون کن")
+        if (text.startsWith("/json ") || text.startsWith("فرمت کن ") || text.startsWith("جیسون کن ")) {
+          const rawJson = text.replace(/^(\/json|فرمت کن|جیسون کن)\s+/i, "").trim();
+          const jsonResult = processJsonFormatting(rawJson);
+          if (jsonResult.success) {
+            const respMsg = `🔍 <b>اعتبارسنجی و فرمت استاندارد JSON:</b>\n<i>نوع: ${jsonResult.type} | تعداد مؤلفه‌ها: ${jsonResult.elementsCount}</i>\n\n<pre><code class="language-json">${escapeHtml(jsonResult.formatted)}</code></pre>`;
+            ctx.waitUntil(sendMessage(token, chatId, respMsg));
+          } else {
+            const errorMsg = `⚠️ <b>خطا در ساختار JSON:</b>\n<code>${escapeHtml(jsonResult.error)}</code>\n\n<i>لطفاً از صحت علامت‌های نقل‌قول دوتایی، آکولادها و ویرگول‌ها اطمینان حاصل فرمایید.</i>`;
+            ctx.waitUntil(sendMessage(token, chatId, errorMsg));
+          }
           return new Response("OK", { status: 200 });
         }
 
