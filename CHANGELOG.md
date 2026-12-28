@@ -19,6 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.33.1] - 2026-12-28
+
+### Fixed
+- `/qr` handler called `sendPhoto`, which was never defined in the
+  Worker — the command silently died in production. `sendPhoto`
+  now exists (photo by URL, plain-text fallback when the image
+  host is unreachable). Found by Cycle 43's handler-path coverage
+  sweep, which also added: a 64-case natural-intent detector
+  table (Test 67), handler-path smoke for the last 36 catalog
+  commands, callback-flow tests (tool menu, mode switch,
+  self-rules clear confirmation), an agent plan-restart resume
+  test, and a README catalog-size pin (stale ۶۸ vs live ۷۹).
+
 ## [1.33.0] - 2026-12-28
 
 ### Added
