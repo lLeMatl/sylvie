@@ -248,6 +248,8 @@ async function touchAgentHeartbeat(env, info = {}) {
     }
     const newSeedError = info.seedError ? String(info.seedError).slice(0, 160) : null;
     if (newSeedError !== (localAgentHeartbeat.seedError || null)) patch.seedError = newSeedError;
+    const newEgress = info.egress ? String(info.egress).slice(0, 160) : null;
+    if (newEgress !== (localAgentHeartbeat.egress || null)) patch.egress = newEgress;
     if (Object.keys(patch).length) {
       localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
       const kv2 = env?.SYLVIE_KV || null;
@@ -270,7 +272,8 @@ async function touchAgentHeartbeat(env, info = {}) {
       (Number.isFinite(info.cronJobs) && numOrNull(info.cronJobs) !== current.cronJobs) ||
       (Number.isFinite(info.skillsCount) && numOrNull(info.skillsCount) !== current.skillsCount) ||
       (Boolean(info.version) && String(info.version).slice(0, 32) !== current.version) ||
-      ((info.seedError ? String(info.seedError).slice(0, 160) : null) !== (current.seedError || null));
+      ((info.seedError ? String(info.seedError).slice(0, 160) : null) !== (current.seedError || null)) ||
+      ((info.egress ? String(info.egress).slice(0, 160) : null) !== (current.egress || null));
     if (!changed) return;
   }
   const record = {
@@ -284,6 +287,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     skillsCount: Number.isFinite(info.skillsCount) ? Math.max(0, Math.floor(info.skillsCount)) : null,
     seedError: info.seedError ? String(info.seedError).slice(0, 160) : null,
     browser: info.browser ? String(info.browser).slice(0, 32) : null,
+    egress: info.egress ? String(info.egress).slice(0, 160) : null,
   };
   localAgentHeartbeat = record;
   const kv = env?.SYLVIE_KV || null;
@@ -508,7 +512,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.48.0";
+const RELEASE_VERSION = "1.49.0";
 
 // Cycle 59: every response carries the same hardening headers. The
 // Worker serves only JSON/text API answers (no HTML UI), so a
@@ -1592,6 +1596,8 @@ export default {
             `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +
             `▫️ کرون VPS: ${hb && hb.cronJobs != null ? `${hb.cronJobs} کار فعال` : "—"}\n` +
             `▫️ اسکیل‌های VPS: ${hb && hb.skillsCount != null ? `${hb.skillsCount} اسکیل (SKILL.md)` : "—"}\n` +
+            (hb && hb.egress ? `▫️ خروجی VPS: ${escapeHtml(hb.egress)}\n` : "") +
+            `▫️ خروجی مستقیم Worker: IPهای اشتراکی کلودفلر — انتخاب/چرخش توسط کد ممکن نیست؛ چرخش در VPS با ‏<code>/egress</code>\n` +
             (hb && hb.seedError ? `▫️ ⚠️ خطای ساخت اسکیل‌ها در VPS: ${escapeHtml(hb.seedError)}\n` : "") +
             `▫️ کارهای در صف: ${qLen}\n` +
             (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (از آخرین دیسپچ موفق؛ توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
@@ -1599,6 +1605,29 @@ export default {
             `▫️ پل VPS رمز‌شده: ${e2eEnabled(env) ? "✅ (SYLVIE_E2E_KEY ست است)" : "➖ خاموش (بدون کلید E2E)"}${unsealedCount > 0 ? ` · ⚠️ ${unsealedCount} پیام بدون مهر از آخرین دیسپچ (ایجنت قدیمی؟ دیسپچ دوباره بزنید)` : ""}\n` +
             "\n" +
             `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));
+          return okResponse();
+        }
+
+        // VPS egress status / manual rotation (/egress) — agent-gated.
+        // The agent rotates pentest-class egress every 5 minutes and
+        // Telegram-class egress only on smart triggers; this command
+        // reports that state and can force one rotation on demand.
+        if (text === "/egress" || text.startsWith("/egress ")) {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const arg = text.slice("/egress".length).trim().toLowerCase();
+          const job = { kind: "egress", action: "status", chatId };
+          if (arg === "rotate") job.action = "rotate";
+          else if (arg === "rotate telegram") { job.action = "rotate"; job.cls = "telegram"; }
+          else if (arg === "probe") job.action = "probe";
+          else if (arg && arg !== "status") {
+            ctx.waitUntil(sendMessage(token, chatId, "ℹ️ کاربرد: ‏<code>/egress</code> وضعیت · ‏<code>/egress rotate</code> چرخش فوری خروجی تست‌نفوذ · ‏<code>/egress rotate telegram</code> چرخش دستی هویت تلگرام · ‏<code>/egress probe</code> تست سلامت خروجی فعلی"));
+            return okResponse();
+          }
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          ctx.waitUntil(sendMessage(token, chatId, jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید. وضعیت نشست: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف ایجنت در دسترس نیست (پر است یا KV در دسترس نیست)."));
           return okResponse();
         }
 

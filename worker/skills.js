@@ -507,6 +507,7 @@ const RUNTIME_BOT_COMMANDS = [
   { command: "memory", fa: "مشاهدهٔ حافظهٔ بلندمدت ذخیره‌شده", en: "View saved long-term memory" },
   { command: "forget", fa: "پاک‌کردن حافظهٔ بلندمدت", en: "Erase long-term memory" },
   { command: "skill", fa: "انتخاب یا نمایش مهارت فعال", en: "Show or set the active skill" },
+  { command: "egress", fa: "وضعیت و چرخش آی‌پی خروجی VPS", en: "VPS egress IP status and rotation" },
 ];
 
 // Telegram-native command menu payload (setMyCommands) generated from
