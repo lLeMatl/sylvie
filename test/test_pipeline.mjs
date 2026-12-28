@@ -1018,6 +1018,19 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 30 reachability probe + strict poll proof + diag counters!");
 }
 
+// Test 55: Cycle 31 — nanobot skills/cron integration routes.
+{
+  const sk55 = await import("../worker/skills.js");
+  const det55 = (t) => sk55.detectNaturalCommandIntent(t);
+  assert.strictEqual(det55("کرون هر ۳۰ دقیقه uptime")?.command, "/vpscron", "FA cron scheduling phrase");
+  assert.strictEqual(det55("cron job every 5m uptime")?.command, "/vpscron", "EN cron job phrase");
+  assert.strictEqual(det55("اسکیل‌های VPS رو نشون بده")?.command, "/vpsskills", "VPS skills listing phrase");
+  assert.ok(sk55.TOOL_CATALOG.some((t) => t.command === "/vpsskills"), "catalog must announce /vpsskills");
+  assert.ok(sk55.TOOL_CATALOG.some((t) => t.command === "/vpscron"), "catalog must announce /vpscron");
+  assert.ok(sk55.buildHelpText().length <= 4096, "help must still fit after two new entries");
+  console.log("✓ Cycle 31 nanobot skills/cron routing + catalog!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

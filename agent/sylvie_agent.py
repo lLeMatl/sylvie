@@ -32,6 +32,7 @@ Stdlib only — no pip installs anywhere. Python >= 3.8.
 """
 
 import base64
+import datetime
 import json
 import re
 import shutil
@@ -44,7 +45,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -454,25 +455,451 @@ def run_browse(url, wait_sec=0):
     return _ok(out, trunc or len(dom) >= 300000)
 
 
+# ---------------------------------------------------------------------------
+# Skills + Cron — adapted from HKUDS/nanobot (MIT License,
+# https://github.com/HKUDS/nanobot). Concepts vendored: the SKILL.md
+# workspace-skill convention with YAML frontmatter (nanobot/agent/
+# skills.py) and the cron schedule model with at/every/cron kinds
+# (nanobot/cron/types.py). Rewritten for this stdlib-only agent:
+# no PyYAML (tiny frontmatter parser), no croniter (small 5-field
+# evaluator on datetime), persistence in the guarded workspace.
+# ---------------------------------------------------------------------------
+
+_SEED_SKILLS = {
+    "web-scout": """---
+name: web-scout
+description: Pick the right web tool — /search to find, /fetch to read static pages, /browse (VPS browser) for JS-rendered pages, /shot for visuals.
+metadata: {"nanobot":{"emoji":"🧭"}}
+---
+
+# Web Scout
+
+Choose by page kind, not habit:
+
+- Unknown location or fresh facts: `/search <topic>` (live web search).
+- Static article/page text: `/fetch <url>` (fast, no JS).
+- JS-heavy app or empty shell from /fetch: `/browse <url>` owner-only
+  VPS Chromium renders it (JS runs) and returns readable text.
+- Visual proof needed: `/shot <url>` (append `--wait=10` when the
+  user wants a fully-loaded capture).
+
+Format adapted from HKUDS/nanobot (MIT) for Sylvie; tool names are Sylvie's.
+""",
+    "code-reader": """---
+name: code-reader
+description: Read Sylvie's own code efficiently — snapshot layout, /vpsfile line windows, /vpsgrep literal search.
+metadata: {"nanobot":{"emoji":"🗂️"}}
+---
+
+# Code Reader
+
+Own-code snapshot (synced at dispatch) lives in `sylvie-src/`:
+
+- `sylvie-src/worker/index.js` — Telegram Worker (handlers, agent bridge)
+- `sylvie-src/worker/skills.js` — tool catalog, detector, prompts
+- `sylvie-src/agent/sylvie_agent.py` — this agent (jobs, cron, skills)
+
+Reading big files: `/vpsfile sylvie-src/worker/index.js:120:40`
+(startLine:count). Finding code: `/vpsgrep <literal>` searches the
+snapshot by default. Writes stay owner-gated (`/vpswrite`, capped)
+and deploys still go PR -> CI -> deploy by design.
+
+Format adapted from HKUDS/nanobot (MIT) for Sylvie.
+""",
+    "morning-brief": """---
+name: morning-brief
+description: Daily briefing pattern — schedule a VPS cron job and format /search headlines into a short brief.
+metadata: {"nanobot":{"emoji":"🌅"}}
+---
+
+# Morning Brief
+
+Schedule once, works daily:
+
+- `/vpscron add daily 08:00 note Morning brief: check headlines`
+  delivers an owner-chat note at 08:00 (VPS local time).
+- `/vpscron add every 30m read notes/status.txt` re-reads a file
+  you maintain and reports changes at run time from its content.
+- `/vpscron` lists jobs; `/vpscron log` shows recent runs;
+  `/vpscron del <id>` removes one.
+
+For content, pair the schedule with `/search` headlines at read
+time. Cron actions: `note <text>`, `read <path>`, or a shell
+command via the term allowlist.
+
+Format adapted from HKUDS/nanobot (MIT) for Sylvie.
+""",
+}
+
+
+def ensure_seed_skills():
+    """Write bundled seed skills into the workspace on first run."""
+    base = WORKSPACE / "skills"
+    try:
+        for name, body in _SEED_SKILLS.items():
+            path = base / name / "SKILL.md"
+            if not path.is_file():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _parse_skill_frontmatter(text):
+    meta = {}
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end > 0:
+            for line in text[3:end].splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith(("-", "#")) or ":" not in line:
+                    continue
+                if line[:1] in (" ", "\t"):
+                    continue
+                key, value = line.split(":", 1)
+                meta[key.strip()] = value.strip().strip('"').strip("'")
+    return meta
+
+
+def run_skills_list():
+    ensure_seed_skills()
+    base = WORKSPACE / "skills"
+    lines = []
+    if base.is_dir():
+        for folder in sorted(p for p in base.iterdir() if p.is_dir()):
+            doc = folder / "SKILL.md"
+            if not doc.is_file():
+                continue
+            try:
+                head = doc.read_text(encoding="utf-8", errors="replace")[:2000]
+            except OSError:
+                continue
+            meta = _parse_skill_frontmatter(head)
+            name = meta.get("name") or folder.name
+            desc = meta.get("description") or ""
+            lines.append("%s — %s" % (name, desc[:160]) if desc else name)
+    body = ("workspace skills (%d):\n%s" % (len(lines), "\n".join(lines))) if lines else "no skills in workspace/skills"
+    out, trunc = cap_output(body)
+    return _ok(out, trunc)
+
+
+def run_skill_read(name):
+    name = str(name or "").strip()
+    if not re.match(r"^[a-z0-9][a-z0-9-]*$", name):
+        return _err("invalid skill name")
+    return run_read("skills/%s/SKILL.md" % name)
+
+
+# --- Cron service (nanobot schedule kinds: at / every / daily / cron) ---
+
+def _cron_field(spec, lo, hi):
+    values = set()
+    for part in str(spec).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        step = 1
+        rng = part
+        if "/" in part:
+            rng, step_s = part.split("/", 1)
+            step = max(1, int(step_s))
+        if rng == "*":
+            a, b = lo, hi
+        elif "-" in rng:
+            a_s, b_s = rng.split("-", 1)
+            a, b = int(a_s), int(b_s)
+        else:
+            a = b = int(rng)
+        if a < lo or b > hi or a > b:
+            raise ValueError("cron field out of range: %s" % spec)
+        for v in range(a, b + 1):
+            if (v - a) % step == 0:
+                values.add(v)
+    if not values:
+        raise ValueError("empty cron field: %s" % spec)
+    return values
+
+
+def cron_next(expr, from_ts):
+    """Next fire time (epoch s) for a 5-field cron expression."""
+    fields = str(expr).strip().split()
+    if len(fields) != 5:
+        raise ValueError("cron expr needs 5 fields: %s" % expr)
+    mins = _cron_field(fields[0], 0, 59)
+    hours = _cron_field(fields[1], 0, 23)
+    dom = _cron_field(fields[2], 1, 31)
+    months = _cron_field(fields[3], 1, 12)
+    dow = {0 if d == 7 else d for d in _cron_field(fields[4], 0, 7)}
+    dom_any = fields[2] == "*"
+    dow_any = fields[4] == "*"
+    dt = datetime.datetime.fromtimestamp(from_ts)
+    dt = dt.replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
+    deadline = dt + datetime.timedelta(days=366)
+    while dt <= deadline:
+        if dt.month not in months:
+            dt = (dt.replace(day=1, hour=0, minute=0) + datetime.timedelta(days=32)).replace(day=1)
+            continue
+        py_dow = (dt.weekday() + 1) % 7  # Mon=1 .. Sun=0
+        dom_ok = dt.day in dom
+        dow_ok = py_dow in dow
+        if dom_any and dow_any:
+            day_ok = True
+        elif dom_any:
+            day_ok = dow_ok
+        elif dow_any:
+            day_ok = dom_ok
+        else:
+            day_ok = dom_ok or dow_ok
+        if not day_ok:
+            dt = (dt + datetime.timedelta(days=1)).replace(hour=0, minute=0)
+            continue
+        if dt.hour not in hours or dt.minute not in mins:
+            dt = dt + datetime.timedelta(minutes=1)
+            continue
+        return int(dt.timestamp())
+    raise ValueError("cron expr has no fire time within a year: %s" % expr)
+
+
+def _cron_daily_next(at_hhmm, from_ts):
+    hh_s, mm_s = str(at_hhmm).split(":", 1)
+    hh, mm = int(hh_s), int(mm_s)
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ValueError("daily needs HH:MM within 00:00-23:59")
+    dt = datetime.datetime.fromtimestamp(from_ts).replace(
+        hour=hh, minute=mm, second=0, microsecond=0)
+    if int(dt.timestamp()) <= from_ts:
+        dt = dt + datetime.timedelta(days=1)
+    return int(dt.timestamp())
+
+
+def _cron_normalize(schedule, now_ts):
+    """Validate a schedule dict; return (stored_schedule, next_run_ts)."""
+    kind = str((schedule or {}).get("kind") or "")
+    if kind == "every":
+        every_sec = int(schedule.get("everySec") or 0)
+        if every_sec < 60:
+            raise ValueError("every needs everySec >= 60")
+        return {"kind": "every", "everySec": every_sec}, now_ts + every_sec
+    if kind == "at":
+        at_ts = int(schedule.get("atTs") or 0)
+        if at_ts <= now_ts:
+            raise ValueError("'at' time must be in the future")
+        return {"kind": "at", "atTs": at_ts}, at_ts
+    if kind == "daily":
+        at = str(schedule.get("at") or "")
+        return {"kind": "daily", "at": at}, _cron_daily_next(at, now_ts)
+    if kind == "cron":
+        expr = str(schedule.get("expr") or "").strip()
+        return {"kind": "cron", "expr": expr}, cron_next(expr, now_ts)
+    raise ValueError("unknown schedule kind: %s" % kind)
+
+
+def _cron_next_after(schedule, now_ts):
+    kind = schedule.get("kind")
+    if kind == "every":
+        return now_ts + int(schedule.get("everySec") or 60)
+    if kind == "daily":
+        return _cron_daily_next(schedule.get("at") or "09:00", now_ts)
+    if kind == "cron":
+        return cron_next(schedule.get("expr") or "", now_ts)
+    raise ValueError("one-shot schedule has no next run")
+
+
+def _cron_path():
+    return WORKSPACE / "cron.json"
+
+
+def _cron_load():
+    path = _cron_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data.setdefault("jobs", [])
+            data.setdefault("log", [])
+            data.setdefault("pendingNotes", [])
+            data.setdefault("counter", 0)
+            return data
+    except Exception:
+        pass
+    return {"jobs": [], "log": [], "pendingNotes": [], "counter": 0}
+
+
+def _cron_save(state):
+    path = _cron_path()
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def _cron_execute(rec):
+    payload = rec.get("payload") or {}
+    ptype = payload.get("type")
+    try:
+        if ptype == "note":
+            return "ok", str(payload.get("text") or "")[:240]
+        if ptype == "read":
+            res = run_read(payload.get("path") or "")
+            return ("ok" if res.get("ok") else "err"), str(res.get("output") or res.get("error") or "")[:240]
+        if ptype == "term":
+            res = run_term(payload.get("cmd") or "")
+            return ("ok" if res.get("ok") else "err"), str(res.get("output") or res.get("error") or "")[:240]
+        return "err", "unknown payload type: %s" % ptype
+    except Exception as exc:
+        return "err", "%s: %s" % (type(exc).__name__, exc)
+
+
+def run_cron_due(now_ts=None):
+    """Execute due cron jobs; queue notes for the next poll."""
+    now = int(time.time()) if now_ts is None else int(now_ts)
+    state = _cron_load()
+    notes = []
+    changed = False
+    for rec in list(state["jobs"]):
+        if int(rec.get("nextRun") or 0) > now:
+            continue
+        changed = True
+        status, summary = _cron_execute(rec)
+        rec["lastRun"] = now
+        rec["lastStatus"] = status
+        state["log"] = ([{"id": rec.get("id"), "at": now, "status": status,
+                           "summary": summary}] + state["log"])[:30]
+        notes.append("%s (%s): %s" % (rec.get("id"), status, summary[:240]))
+        if (rec.get("schedule") or {}).get("kind") == "at":
+            state["jobs"].remove(rec)
+        else:
+            try:
+                rec["nextRun"] = _cron_next_after(rec["schedule"], now)
+            except Exception:
+                rec["nextRun"] = now + 3600
+    if notes:
+        state["pendingNotes"] = (state.get("pendingNotes") or []) + notes
+        state["pendingNotes"] = state["pendingNotes"][-20:]
+        changed = True
+    if changed:
+        try:
+            _cron_save(state)
+        except OSError:
+            pass
+    return notes
+
+
+def _cron_drain_notes():
+    try:
+        state = _cron_load()
+        notes = state.get("pendingNotes") or []
+        if not notes:
+            return []
+        state["pendingNotes"] = []
+        _cron_save(state)
+        return [str(n)[:300] for n in notes[:20]]
+    except Exception:
+        return []
+
+
+def _fmt_ts(ts):
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts)))
+    except Exception:
+        return str(ts)
+
+
+def run_cron_job(job):
+    action = str((job or {}).get("action") or "list")
+    now = int(time.time())
+    state = _cron_load()
+    if action == "list":
+        jobs = state.get("jobs") or []
+        if not jobs:
+            return _ok("no cron jobs. Add: /vpscron add every 30m note <text>")
+        lines = []
+        for rec in jobs:
+            sch = rec.get("schedule") or {}
+            desc = sch.get("kind")
+            if desc == "every":
+                desc = "every %ss" % sch.get("everySec")
+            elif desc == "daily":
+                desc = "daily %s" % sch.get("at")
+            elif desc == "cron":
+                desc = "cron %s" % sch.get("expr")
+            elif desc == "at":
+                desc = "at %s" % _fmt_ts(sch.get("atTs") or 0)
+            lines.append("%s · %s · %s · next %s" % (
+                rec.get("id"), desc, (rec.get("payload") or {}).get("type"),
+                _fmt_ts(rec.get("nextRun") or 0)))
+        out, trunc = cap_output("cron jobs (%d):\n%s" % (len(jobs), "\n".join(lines)))
+        return _ok(out, trunc)
+    if action == "log":
+        log_recs = state.get("log") or []
+        if not log_recs:
+            return _ok("no cron runs yet")
+        lines = ["%s · %s · %s · %s" % (r.get("id"), _fmt_ts(r.get("at") or 0),
+                                        r.get("status"), str(r.get("summary") or "")[:160])
+                 for r in log_recs[:15]]
+        out, trunc = cap_output("recent cron runs:\n" + "\n".join(lines))
+        return _ok(out, trunc)
+    if action == "del":
+        target = str(job.get("id") or "")
+        before = len(state.get("jobs") or [])
+        state["jobs"] = [r for r in state["jobs"] if r.get("id") != target]
+        if len(state["jobs"]) == before:
+            return _err("no cron job with id %s" % target)
+        _cron_save(state)
+        return _ok("cron job %s removed" % target)
+    if action == "add":
+        payload = job.get("payload") or {}
+        ptype = payload.get("type")
+        if ptype not in ("term", "read", "note"):
+            return _err("payload type must be term|read|note")
+        if ptype == "term" and not str(payload.get("cmd") or "").strip():
+            return _err("term payload needs cmd")
+        if ptype == "read" and not str(payload.get("path") or "").strip():
+            return _err("read payload needs path")
+        if ptype == "note" and not str(payload.get("text") or "").strip():
+            return _err("note payload needs text")
+        try:
+            stored, next_run = _cron_normalize(job.get("schedule") or {}, now)
+        except ValueError as exc:
+            return _err(str(exc))
+        state["counter"] = int(state.get("counter") or 0) + 1
+        rec = {
+            "id": "cron-%d" % state["counter"],
+            "schedule": stored,
+            "payload": payload,
+            "nextRun": next_run,
+            "createdAt": now,
+            "lastRun": 0,
+            "lastStatus": "",
+        }
+        state["jobs"].append(rec)
+        _cron_save(state)
+        return _ok("cron job added: %s next %s" % (rec["id"], _fmt_ts(next_run)))
+    return _err("unknown cron action: %s" % action)
+
+
+# Job registry (nanobot-style tool dispatch): kind -> handler(job).
+# Behavior parity with the former if-chain is covered by tests.
+JOB_HANDLERS = {
+    "term": lambda j: run_term(j.get("cmd") or ""),
+    "ls": lambda j: run_ls(j.get("path") or "."),
+    "read": lambda j: run_read(j.get("path") or "", j.get("encoding"),
+                               j.get("startLine") or 0, j.get("lineCount") or 0),
+    "grep": lambda j: run_grep(j.get("pattern") or "", j.get("path") or ""),
+    "browse": lambda j: run_browse(j.get("url") or "", int(j.get("waitSec") or 0)),
+    "write": lambda j: run_write(j.get("path") or "", j.get("content")),
+    "shot": lambda j: run_shot(j.get("url") or "", int(j.get("waitSec") or 0)),
+    "skills": lambda j: run_skills_list(),
+    "skill": lambda j: run_skill_read(j.get("name") or ""),
+    "cron": lambda j: run_cron_job(j),
+}
+
+
 def execute_job(job):
     kind = (job or {}).get("kind")
-    try:
-        if kind == "term":
-            return run_term(job.get("cmd") or "")
-        if kind == "ls":
-            return run_ls(job.get("path") or ".")
-        if kind == "read":
-            return run_read(job.get("path") or "", job.get("encoding"),
-                            job.get("startLine") or 0, job.get("lineCount") or 0)
-        if kind == "grep":
-            return run_grep(job.get("pattern") or "", job.get("path") or "")
-        if kind == "browse":
-            return run_browse(job.get("url") or "", int(job.get("waitSec") or 0))
-        if kind == "write":
-            return run_write(job.get("path") or "", job.get("content"))
-        if kind == "shot":
-            return run_shot(job.get("url") or "", int(job.get("waitSec") or 0))
+    handler = JOB_HANDLERS.get(kind)
+    if not handler:
         return _err("unknown job kind: %s" % kind)
+    try:
+        return handler(job)
     except ValueError as exc:
         return _err(str(exc))
     except Exception as exc:  # never crash the poll loop on one job
@@ -510,6 +937,12 @@ def poll_once():
     payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED),
                "browser": os.path.basename(_b) if _b else ""}
     payload.update(snapshot_stats())
+    try:
+        payload["cronNotes"] = _cron_drain_notes()
+        payload["cronJobs"] = len(_cron_load().get("jobs") or [])
+    except Exception:
+        payload["cronNotes"] = []
+        payload["cronJobs"] = 0
     resp = http_json("POST", "/agent/poll", payload)
     return resp.get("job")
 
@@ -536,12 +969,17 @@ def setup():
         log("FATAL: SYLVIE_WORKER_URL and SYLVIE_AGENT_TOKEN must be set")
         return False
     WORKSPACE.mkdir(parents=True, exist_ok=True)
+    ensure_seed_skills()
     _OPENER = make_opener()
     return True
 
 
 def run_cycle():
     """One poll/execute/post cycle. Returns True if a job ran."""
+    try:
+        run_cron_due()
+    except Exception as exc:
+        log("cron due check failed:", type(exc).__name__, str(exc)[:160])
     job = poll_once()
     if not job:
         return False

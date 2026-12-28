@@ -4,9 +4,10 @@
 
 | Version | Supported |
 |---|---|
+| 1.26.x | Yes |
 | 1.25.x | Yes |
 | 1.24.x | Yes |
-| < 1.24 | No |
+| < 1.25 | No |
 
 ## Reporting a vulnerability
 

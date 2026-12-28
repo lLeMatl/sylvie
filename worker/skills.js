@@ -276,11 +276,11 @@ export const TOOL_CATALOG = [
   { fn: "exportChatHistoryAsMarkdown", command: "/export", triggers: ["خروجی چت"], group: "media", title: "خروجی تاریخچهٔ چت", emoji: "📦", usage: "", blurb: "export this conversation + long-term memory as a Markdown file" },
   // Developer & engineering tools
   { fn: "trySolveCalculation", command: null, triggers: ["محاسبه کن"], group: "tools", title: "محاسبهٔ قطعی و فوری ریاضی", emoji: "🧮", usage: "<عبارت ریاضی>", blurb: "exact arithmetic incl. Persian digits, triggered by \u00abمحاسبه کن\u00bb" },
-  { fn: "buildSummarizerPrompt", command: "/summarize", triggers: ["خلاصه کن"], group: "tools", title: "خلاصه‌سازی متن و مقالات", emoji: "📝", usage: "<متن یا مقاله>", blurb: "summarize long texts and articles" },
+  { fn: "buildSummarizerPrompt", command: "/summarize", triggers: ["خلاصه کن"], group: "tools", title: "خلاصه‌سازی متن", emoji: "📝", usage: "<متن یا مقاله>", blurb: "summarize long texts and articles" },
   { fn: "buildCodeReviewPrompt", command: "/review", triggers: ["بررسی کد", "ممیزی کد"], group: "tools", title: "ممیزی امنیتی و بررسی کد", emoji: "🔍", usage: "<کد>", blurb: "security-focused code review" },
   { fn: "optimizeUserPrompt", command: "/prompt", triggers: ["بهبود پرامپت"], group: "tools", title: "بهینه‌سازی پرامپت", emoji: "✨", usage: "<پرامپت خام>", blurb: "rewrite/optimize user prompts" },
   { fn: "explainRegexPattern", command: "/regex", triggers: ["ریجکس"], group: "tools", title: "کالبدشکافی عبارت منظم", emoji: "🧩", usage: "<عبارت منظم>", blurb: "explain regular expressions" },
-  { fn: "generateCommitMessagePrompt", command: "/commit", triggers: ["کامیت بساز"], group: "tools", title: "پیشنهاد پیام کامیت گیت", emoji: "📌", usage: "<diff یا خلاصهٔ تغییرات>", blurb: "git commit message from a diff" },
+  { fn: "generateCommitMessagePrompt", command: "/commit", triggers: ["کامیت بساز"], group: "tools", title: "پیشنهاد پیام کامیت گیت", emoji: "📌", usage: "<diff>", blurb: "git commit message from a diff" },
   { fn: "buildSqlOptimizerPrompt", command: "/sql", triggers: ["بهبود کوئری"], group: "tools", title: "تحلیل و بهینه‌سازی کوئری SQL", emoji: "🗄️", usage: "<کوئری SQL>", blurb: "SQL query analysis and optimization" },
   { fn: "explainCronExpression", command: "/cron", triggers: ["کران", "زمان‌بندی"], group: "tools", title: "توضیح زمان‌بندی Cron", emoji: "🕒", usage: "<عبارت cron>", blurb: "explain cron schedules in plain words" },
   { fn: "processEncodingDecoding", command: "/base64", triggers: ["انکود", "دیکود"], group: "tools", title: "انکود و دیکود Base64", emoji: "🔐", usage: "<متن>", blurb: "Base64 codec, Unicode-safe" },
@@ -293,8 +293,8 @@ export const TOOL_CATALOG = [
   { fn: "identifyHash", command: "/hashid", triggers: ["شناسایی هش"], group: "tools", title: "شناسایی فرمت هش", emoji: "🧭", usage: "<هش>", blurb: "hash-format identification by shape (MD5/SHA/bcrypt/Argon2… with hashcat modes)" },
   { fn: "scanSecrets", command: "/secretscan", triggers: ["اسکن راز", "نشت راز"], group: "tools", title: "اسکن نشت راز در کد/متن", emoji: "🧭", usage: "<کد یا متن>", blurb: "gitleaks-style secret-pattern scan with masked findings (rotate-first advice)" },
   { fn: "scanDangerousCode", command: "/codescan", triggers: ["اسکن کد"], group: "tools", title: "اسکن الگوهای خطرناک کد", emoji: "🛡", usage: "<کد>", blurb: "heuristic dangerous-pattern scan (eval, SQL concat, pickle, TLS-off…) with fixes" },
-  { fn: "generateLookalikes", command: "/lookalike", triggers: ["دامنه مشابه"], group: "tools", title: "سازندهٔ دامنهٔ مشابه (دفاع از برند)", emoji: "🧭", usage: "<دامنه>", blurb: "typosquat permutation generator for your own domain (pure, no DNS probing)" },
-  { fn: "mapAttackTechniques", command: "/attack", triggers: ["تحلیل حمله", "mitre"], group: "tools", title: "نگاشت تکنیک حمله (MITRE ATT&CK)", emoji: "🎯", usage: "<شرح حمله>", blurb: "attack-description → MITRE ATT&CK technique mapping with defenses" },
+  { fn: "generateLookalikes", command: "/lookalike", triggers: ["دامنه مشابه"], group: "tools", title: "دامنهٔ مشابه (دفاع برند)", emoji: "🧭", usage: "<دامنه>", blurb: "typosquat permutation generator for your own domain (pure, no DNS probing)" },
+  { fn: "mapAttackTechniques", command: "/attack", triggers: ["تحلیل حمله", "mitre"], group: "tools", title: "تکنیک حمله (MITRE)", emoji: "🎯", usage: "<شرح حمله>", blurb: "attack-description → MITRE ATT&CK technique mapping with defenses" },
   { fn: "analyzeIpAddress", command: "/ip", triggers: ["تحلیل آی پی"], group: "tools", title: "تحلیل شبکه، ساب‌نت و CIDR", emoji: "🛜", usage: "<IP یا CIDR>", blurb: "IP/subnet/CIDR calculator" },
   // Data utilities
   { fn: "processJsonFormatting", command: "/json", triggers: ["فرمت کن"], group: "tools", title: "فرمت و اعتبارسنجی JSON", emoji: "🧾", usage: "<JSON>", blurb: "JSON format/validate/minify" },
@@ -305,11 +305,11 @@ export const TOOL_CATALOG = [
   { fn: "generateStrongPassword", command: "/password", triggers: ["رمز بساز"], group: "tools", title: "تولید گذرواژهٔ امن", emoji: "🔑", usage: "[طول]", blurb: "CSPRNG strong passwords (rejection sampling)" },
   { fn: "parseAndAnalyzeUrl", command: "/url", triggers: ["تحلیل لینک"], group: "tools", title: "آنالیز لینک و پارامترهای URL", emoji: "🔗", usage: "<لینک>", blurb: "URL and query-string analyzer" },
   { fn: "analyzeTextStatistics", command: "/stats", triggers: ["آمار متن"], group: "tools", title: "آمار کلمات و زمان مطالعه", emoji: "📈", usage: "<متن>", blurb: "word/char counts + reading-time estimate" },
-  { fn: "convertUnits", command: "/convert", triggers: ["تبدیل واحد"], group: "tools", title: "مبدل واحدهای فیزیکی و داده", emoji: "📐", usage: "<عدد واحد مبدا to واحد مقصد>", blurb: "length/mass/data/temperature converter" },
-  { fn: "compareTextDiff", command: "/diff", triggers: ["مقایسه متن"], group: "tools", title: "مقایسهٔ سطر‌به‌سطر دو متن", emoji: "🆚", usage: "<متن الف --- متن ب>", blurb: "line-based text diff" },
+  { fn: "convertUnits", command: "/convert", triggers: ["تبدیل واحد"], group: "tools", title: "مبدل واحد و داده", emoji: "📐", usage: "<عدد واحد مبدا to واحد مقصد>", blurb: "length/mass/data/temperature converter" },
+  { fn: "compareTextDiff", command: "/diff", triggers: ["مقایسه متن"], group: "tools", title: "مقایسهٔ سطر‌به‌سطر دو متن", emoji: "🆚", usage: "<الف --- ب>", blurb: "line-based text diff" },
   { fn: "generateQrCodeUrl", command: "/qr", triggers: ["بارکد", "کیو آر"], group: "tools", title: "ساخت QR Code", emoji: "📱", usage: "<متن یا لینک>", blurb: "QR code image URLs" },
   // Bot-level features (implemented in index.js, catalogued here for awareness)
-  { fn: null, command: "/remember", triggers: ["به خاطر بسپار"], group: "tools", title: "حافظهٔ بلندمدت (/memory، /forget)", emoji: "🧠", usage: "<حقیقت>", blurb: "long-term memory: /remember stores a fact, /memory lists, /forget clears" },
+  { fn: null, command: "/remember", triggers: ["به خاطر بسپار"], group: "tools", title: "حافظهٔ بلندمدت", emoji: "🧠", usage: "<حقیقت>", blurb: "long-term memory: /remember stores a fact, /memory lists, /forget clears" },
   { fn: null, command: "/learn", triggers: ["یاد بگیر"], group: "tools", title: "یادگیری عمیق از متن/فایل/وب", emoji: "📚", usage: "<متن|فایل|url>", blurb: "self-learning: /learn ingests text; documents with «یاد بگیر» caption, /fetch pages, and learn-by-reply also teach the bot; /knowledge lists, /forgetknowledge clears" },
   { fn: null, command: "/fetch", triggers: ["/fetch"], group: "tools", title: "خواندن صفحهٔ عمومی وب", emoji: "🌍", usage: "<url>", blurb: "fetch a public web page behind an SSRF guard" },
   { fn: null, command: "/quote", triggers: ["سخن روز"], group: "tools", title: "سخن و اندیشهٔ روز", emoji: "💬", usage: "", blurb: "daily quote" },
@@ -321,7 +321,7 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/browse", triggers: ["با مرورگر باز کن"], group: "tools", title: "صفحه در مرورگر VPS", emoji: "🌐", usage: "<لینک> [--wait=N]", blurb: "open a URL in the VPS headless browser and read its rendered (JS-run) text; owner-only" },
   { fn: "buildScreenshotUrls", command: "/shot", triggers: ["اسکرین شات"], group: "media", title: "اسکرین‌شات", emoji: "📸", usage: "<لینک>", blurb: "website screenshot (mShots + thum.io ladder, VPS browser fallback)" },
   { fn: null, command: "/dice", triggers: ["تاس بنداز"], group: "tools", title: "تاس متحرک در چت", emoji: "🎲", usage: "", blurb: "animated dice/slot/ball throw in chat" },
-  { fn: null, command: "/poll", triggers: ["نظرسنجی"], group: "tools", title: "ساخت نظرسنجی در چت", emoji: "📊", usage: "<سوال> | <گزینه۱> | <گزینه۲>", blurb: "native Telegram poll from chat text" },
+  { fn: null, command: "/poll", triggers: ["نظرسنجی"], group: "tools", title: "نظرسنجی در چت", emoji: "📊", usage: "<سوال> | <گزینه۱> | <گزینه۲>", blurb: "native Telegram poll from chat text" },
   { fn: null, command: "/vpssend", triggers: [], group: "tools", title: "ارسال فایل از VPS", emoji: "🖥", usage: "<مسیر فایل>", blurb: "owner-only: send a workspace file from the VPS as a real Telegram attachment (base64 relay, 1MB cap)" },
   { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", emoji: "🟢", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
   { fn: null, command: "/doctor", triggers: ["تشخیص بات", "سلامت بات"], group: "tools", title: "تشخیص سلامت و آمادگی سیلوی", emoji: "🩺", usage: "", blurb: "self-diagnostics: capability matrix, state health, quarantine count, remediation hints" },
@@ -334,10 +334,12 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/delpropose", triggers: [], group: "tools", title: "حذف پیشنهاد بهبود", emoji: "💡", usage: "<شماره>", blurb: "remove a queued proposal by number" },
   { fn: null, command: "/vps", triggers: ["دستور VPS"], group: "tools", title: "ترمینال واقعی VPS (از طریق ایجنت)", emoji: "🖥", usage: "<دستور>", blurb: "owner-only: queue a real shell command on the VPS agent sandbox, result relayed back to chat" },
   { fn: null, command: "/vpsls", triggers: [], group: "tools", title: "فهرست فایل‌های سندباکس VPS", emoji: "🖥", usage: "[مسیر]", blurb: "list the agent workspace directory on the VPS" },
+  { fn: null, command: "/vpsskills", triggers: [], group: "tools", title: "اسکیل‌های VPS", emoji: "🧩", usage: "[نام]", blurb: "list/read nanobot-format SKILL.md skills in the agent workspace; owner-only" },
+  { fn: null, command: "/vpscron", triggers: [], group: "tools", title: "زمان‌بند VPS", emoji: "⏰", usage: "[دستور]", blurb: "scheduled jobs on the VPS agent (every/at/daily/cron; note/read/term actions); owner-only" },
   { fn: null, command: "/vpsgrep", triggers: [], group: "tools", title: "جستجوی کد در VPS", emoji: "🔍", usage: "<عبارت> [مسیر]", blurb: "literal-text grep over the agent workspace (default: sylvie-src own-code snapshot); owner-only" },
   { fn: null, command: "/vpsfile", triggers: [], group: "tools", title: "خواندن فایل از سندباکس VPS", emoji: "🖥", usage: "<مسیر>", blurb: "read a text file from the agent workspace (capped, traversal-guarded)" },
   { fn: null, command: "/vpsresult", triggers: [], group: "tools", title: "نتیجهٔ ذخیره‌شدهٔ کار VPS", emoji: "🖥", usage: "<jobId>", blurb: "re-read a stored VPS job result (24h retention)" },
-  { fn: null, command: "/vpswrite", triggers: [], group: "tools", title: "نوشتن فایل در سندباکس VPS", emoji: "🖥", usage: "<مسیر> + متن فایل در خط بعد", blurb: "owner-only: write a text file into the agent workspace (path-guarded, atomic, capped)" },
+  { fn: null, command: "/vpswrite", triggers: [], group: "tools", title: "نوشتن فایل در سندباکس VPS", emoji: "🖥", usage: "<مسیر> + متن", blurb: "owner-only: write a text file into the agent workspace (path-guarded, atomic, capped)" },
   { fn: null, command: "/vpsstatus", triggers: ["وضعیت VPS"], group: "tools", title: "وضعیت پل VPS", emoji: "🖥", usage: "", blurb: "agent heartbeat, token/KV readiness, queue depth" },
   { fn: null, command: "/skills", triggers: ["مهارت‌ها"], group: "tools", title: "فهرست مهارت‌ها و ابزارها", emoji: "🎯", usage: "", blurb: "deterministic catalog listing of all skills and tools" },
   { fn: null, command: "/help", triggers: ["راهنما"], group: "tools", title: "راهنمای دستورات", emoji: "📖", usage: "", blurb: "this catalog rendered as the bot guide" },
@@ -404,7 +406,7 @@ export function buildHelpText() {
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
     `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n${tools}\n\n` +
-    `<i>💡 طبیعی بنویسید؛ سیلوی تشخیص می‌دهد.</i>`;
+    `<i>💡 طبیعی بنویسید.</i>`;
   return helpCache;
 }
 
@@ -2982,6 +2984,20 @@ export function detectNaturalCommandIntent(raw) {
   if ((has("مرورگر") && has("باز کن", "بازش کن")) || (has("browser") && has("open", "load", "visit"))) {
     const um = text.match(/https?:\/\/[^\s"'<>]+/i) || text.match(/\b[a-z0-9-]+\.[a-z]{2,}(?:\/[^\s"'<>]*)?/i);
     return hit("/browse", um ? um[0] : "");
+  }
+
+  // Workspace skills on the VPS agent ("اسکیل‌های VPS"): list/read
+  // nanobot-format SKILL.md skills (owner-gated downstream).
+  if ((has("اسکیل") && has("vps")) || /vps skills|what skills|list.{0,15}skills/i.test(m)) {
+    return hit("/vpsskills");
+  }
+
+  // Scheduling on the VPS agent ("کرون هر ۳۰ دقیقه ..."): rewrites
+  // to /vpscron with the tail as args (owner-gated downstream).
+  if (has("کرون", "زمان‌بند", "cron job")) {
+    const km = text.match(/(کرون|زمان‌بند|cron job)/i);
+    const tail = km ? text.slice(km.index + km[0].length).trim() : "";
+    return hit("/vpscron", tail);
   }
 
   // Self-code mentions ("کدت رو داری؟", "کدت رو نشون بده",
