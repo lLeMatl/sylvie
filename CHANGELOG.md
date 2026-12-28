@@ -30,6 +30,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   jailbreak machinery (templates/parseltongue/prefill/racing)
   remains intentionally excluded; see `vendor/README.md`.
 
+## [1.39.0] - 2026-12-28
+
+### Added
+- Everything connected, nothing guide-only (Cycle 52):
+  - Unified all-skills panel list: the registry browser now
+    covers all 217 skills — the 200 registry entries plus
+    the 17 bundled skills that were never in the registry
+    (weather, memory, agent-browser, ...). No exceptions.
+  - Auto-routing: Sylvie scores each chat message against
+    every registry skill's name/description tokens and
+    injects the winning full body for that turn (name parts
+    weigh 3, description tokens 1, threshold 4) — she knows
+    where each skill applies without the user invoking it.
+    The 200 names also ride in the capabilities prompt.
+  - Full-folder installs (agent 1.13.0): `/vpsskills install`
+    on a pinned GitHub SKILL.md URL now installs the whole
+    skill folder — scripts/, references/, templates/ — via
+    the git-trees API at the pinned commit (text files,
+    1MB/file, 8MB total, 60 files, no-overwrite, SSRF
+    guards kept). Listing failures degrade to SKILL.md-only.
+    Skills now act for real on the VPS, not just instruct.
+
 ## [1.38.0] - 2026-12-28
 
 ### Added

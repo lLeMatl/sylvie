@@ -851,19 +851,19 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
 //     cronNotes arriving in a poll payload push to the owner.
 providerBodies.length = 0; calls.length = 0;
 await sendAgent("/vpsskills");
-const d31a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d31a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j31a = (await d31a.json()).job;
 assert.ok(j31a && j31a.kind === "skills", "vpsskills must enqueue a skills job");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j31a.id, ok: true, output: "workspace skills (3):\nweb-scout — pick the right web tool" });
 assert.ok(telegramTexts().join("\n").includes("web-scout"), "skills list must relay to chat");
 calls.length = 0;
 await sendAgent("/vpscron add every 30m note یادآوری تست");
-const d31b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d31b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j31b = (await d31b.json()).job;
 assert.ok(j31b && j31b.kind === "cron" && j31b.action === "add" && j31b.schedule.kind === "every" && j31b.schedule.everySec === 1800 && j31b.payload.type === "note" && j31b.payload.text.includes("یادآوری"), "cron add must parse schedule + payload");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j31b.id, ok: true, output: "cron job added: cron-1 next 2026-12-28 13:00" });
 calls.length = 0;
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium", cronNotes: ["cron-1 (ok): یادآوری تست"] });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium", cronNotes: ["cron-1 (ok): یادآوری تست"] });
 assert.ok(telegramTexts().join("\n").includes("نتیجهٔ اجرای خودکار VPS") && telegramTexts().join("\n").includes("یادآوری تست"), "cron notes must push to the owner chat");
 assert.strictEqual(providerBodies.length, 0, "Cycle 31 paths must not call providers");
 console.log("✓ /vpsskills + /vpscron add parse + cronNotes push!");
@@ -875,14 +875,14 @@ providerBodies.length = 0; calls.length = 0;
 await sendAgent("$weather وضعیت هوای تهران چطور است؟");
 assert.ok(providerBodies.join("\n").includes("### Skill: weather") && providerBodies.join("\n").includes("wttr.in"), "$weather must inject the vendored skill body into the provider prompt");
 calls.length = 0;
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium", skillsCount: 12, cronJobs: 2 });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium", skillsCount: 12, cronJobs: 2 });
 await sendAgent("/vpsstatus");
 const st32 = telegramTexts().join("\n");
 assert.ok(st32.includes("اسکیل‌های VPS: 12 اسکیل"), "status must show heartbeat skillsCount");
 assert.ok(st32.includes("کرون VPS: 2 کار فعال"), "status must show heartbeat cronJobs");
 providerBodies.length = 0; calls.length = 0;
 await sendAgent("/vpscron add every نیم ساعت note تست چرخه");
-const d32 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d32 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j32 = (await d32.json()).job;
 assert.ok(j32 && j32.kind === "cron" && j32.schedule.kind === "every" && j32.schedule.everySec === 1800 && j32.payload.type === "note", "نیم ساعت must parse to everySec 1800");
 assert.strictEqual(providerBodies.length, 0, "Cycle 32 paths must not call providers beyond the $skill chat");
@@ -912,7 +912,7 @@ console.log("✓ $skill injection + skillsCount status + نیم ساعت cron!")
 
 // 4za. Cycle 34: a heartbeat seedError surfaces as a warning line.
 providerBodies.length = 0; calls.length = 0;
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium", skillsCount: 0, seedError: "PermissionError: [Errno 13] Permission denied" });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium", skillsCount: 0, seedError: "PermissionError: [Errno 13] Permission denied" });
 await sendAgent("/vpsstatus");
 const st34 = telegramTexts().join("\n");
 assert.ok(st34.includes("خطای ساخت اسکیل‌ها") && st34.includes("PermissionError"), "seedError must surface in /vpsstatus");
@@ -923,7 +923,7 @@ console.log("✓ seedError warning line in /vpsstatus!");
 //      during rotation; the diag reset clears /vpsstatus counters.
 {
   const envPrev35 = { ...agentEnv, SYLVIE_AGENT_TOKEN_PREV: "prev-token-35" };
-  const poll35 = (envToUse, token) => agentPost(envToUse, "/agent/poll", token, { version: "1.12.1", browser: "chromium" });
+  const poll35 = (envToUse, token) => agentPost(envToUse, "/agent/poll", token, { version: "1.13.0", browser: "chromium" });
   assert.strictEqual((await poll35(envPrev35, "prev-token-35")).status, 200, "previous token must be accepted during grace");
   assert.strictEqual((await poll35(envPrev35, "smoke-agent-token")).status, 200, "primary token must keep working");
   assert.strictEqual((await poll35(envPrev35, "garbage-35")).status, 401, "unknown token must stay rejected");
@@ -943,17 +943,17 @@ console.log("✓ seedError warning line in /vpsstatus!");
 // 4zc. Cycle 36: /vpscron disable/enable enqueue the right actions.
 providerBodies.length = 0; calls.length = 0;
 await sendAgent("/vpscron disable cron-7");
-const d36a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d36a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j36a = (await d36a.json()).job;
 assert.ok(j36a && j36a.kind === "cron" && j36a.action === "disable" && j36a.cronId === "cron-7", "disable must parse to a disable action");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j36a.id, ok: true, output: "cron job cron-7 disabled" });
 await sendAgent("/vpscron enable cron-7");
-const d36b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d36b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j36b = (await d36b.json()).job;
 assert.ok(j36b && j36b.kind === "cron" && j36b.action === "enable" && j36b.cronId === "cron-7", "enable must parse to an enable action");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j36b.id, ok: true, output: "cron job cron-7 enabled" });
 await sendAgent("/vpscron del cron-7");
-const d36c = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d36c = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j36c = (await d36c.json()).job;
 assert.ok(j36c && j36c.kind === "cron" && j36c.action === "del" && j36c.cronId === "cron-7", "del must carry the target in cronId (job.id is the generated queue id)");
 assert.strictEqual(providerBodies.length, 0, "Cycle 36 cron paths must not call providers");
@@ -963,22 +963,22 @@ console.log("✓ /vpscron enable/disable parse!");
 // /recipes + /recipe error path.
 providerBodies.length = 0; calls.length = 0;
 await sendAgent("/vpsskills install https://example.com/SKILL.md");
-const d38a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d38a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j38a = (await d38a.json()).job;
 assert.ok(j38a && j38a.kind === "skillinstall" && j38a.url === "https://example.com/SKILL.md", "install must enqueue a skillinstall job carrying the url");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j38a.id, ok: true, output: "skill installed: x" });
 await sendAgent("/vpscron add every 1d prompt اخبار امروز را خلاصه کن");
-const d38b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d38b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j38b = (await d38b.json()).job;
 assert.ok(j38b && j38b.kind === "cron" && j38b.payload && j38b.payload.type === "prompt" && j38b.payload.text.includes("خلاصه"), "cron prompt payload must parse");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j38b.id, ok: true, output: "cron job added" });
 await sendAgent('/vpsplan run {"steps":[{"kind":"ls"}]}');
-const d38c = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d38c = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j38c = (await d38c.json()).job;
 assert.ok(j38c && j38c.kind === "plan" && j38c.action === "run" && Array.isArray(j38c.steps) && j38c.steps[0].kind === "ls", "vpsplan run must parse the steps json");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j38c.id, ok: true, output: "plan x: done" });
 await sendAgent("/vpsplan run ls:. ; grep:TODO");
-const d38d = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d38d = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j38d = (await d38d.json()).job;
 assert.ok(j38d && j38d.kind === "plan" && j38d.steps.length === 2 && j38d.steps[0].kind === "ls" && j38d.steps[0].path === "." && j38d.steps[1].kind === "grep" && j38d.steps[1].pattern === "TODO", "vpsplan shorthand must build steps");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j38d.id, ok: true, output: "plan x: done" });
@@ -994,7 +994,7 @@ console.log("✓ Cycle 38 vpsskills-install/cron-prompt/vpsplan/recipes parse!")
 // chat pipeline (provider call) and still surface plain text notes.
 providerBodies.length = 0; calls.length = 0;
 await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-  version: "1.12.1", browser: "chromium",
+  version: "1.13.0", browser: "chromium",
   cronNotes: [{ prompt: "خلاصهٔ اخبار امروز را در یک خط بگو", job: "cron-9" }, "cron-3 (ok): nightly check"],
 });
 assert.ok(providerBodies.length > 0, "cron prompt notes must reach the chat pipeline");
@@ -1004,17 +1004,17 @@ console.log("✓ cron prompt notes deliver through the pipeline!");
 // 4ze. Cycle 39: /vpstools, /vpsfeeds, cron job payloads, auto risk check.
 providerBodies.length = 0; calls.length = 0;
 await sendAgent("/vpstools");
-const d39a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d39a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j39a = (await d39a.json()).job;
 assert.ok(j39a && j39a.kind === "tools", "/vpstools must enqueue the tools kind (was unreachable)");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j39a.id, ok: true, output: "{}" });
 await sendAgent("/vpsfeeds add https://example.com/feed.xml");
-const d39b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d39b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j39b = (await d39b.json()).job;
 assert.ok(j39b && j39b.kind === "feedwatch" && j39b.action === "add" && j39b.url === "https://example.com/feed.xml", "/vpsfeeds add must enqueue feedwatch add");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j39b.id, ok: true, output: "feed added" });
 await sendAgent("/vpscron add every 6h job feedwatch");
-const d39c = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d39c = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j39c = (await d39c.json()).job;
 assert.ok(j39c && j39c.kind === "cron" && j39c.payload && j39c.payload.type === "job" && j39c.payload.kind === "feedwatch", "cron job payload must parse");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j39c.id, ok: true, output: "cron job added" });
@@ -1026,12 +1026,12 @@ console.log("✓ Cycle 39 vpstools/vpsfeeds/cron-job/release-risk parse!");
 
 // 4zf. Cycle 40: /vpspdf wiring (info/extract/replace parsing).
 await sendAgent("/vpspdf replace docs/a.pdf Hello => Goodbye");
-const d40a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d40a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j40a = (await d40a.json()).job;
 assert.ok(j40a && j40a.kind === "pdf" && j40a.action === "replace" && j40a.path === "docs/a.pdf" && j40a.old === "Hello" && j40a.new === "Goodbye", "/vpspdf replace must enqueue a parsed pdf job");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j40a.id, ok: true, output: "wrote: docs/a.edited.pdf" });
 await sendAgent("/vpspdf extract docs/a.pdf");
-const d40b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d40b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j40b = (await d40b.json()).job;
 assert.ok(j40b && j40b.kind === "pdf" && j40b.action === "extract" && j40b.path === "docs/a.pdf", "/vpspdf extract must enqueue a pdf job");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j40b.id, ok: true, output: "extracted" });
@@ -1041,12 +1041,12 @@ console.log("✓ Cycle 40 vpspdf parse!");
 // coverage for previously untested commands (/sql /sentiment /diff
 // /entropy /selfrules /clearselfrules /proposals /delpropose).
 await sendAgent("/shot .pr/design.html");
-const d41a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d41a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j41a = (await d41a.json()).job;
 assert.ok(j41a && j41a.kind === "shot" && j41a.url === ".pr/design.html", "/shot with a workspace path must reach the agent un-mangled");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j41a.id, ok: true, output: "", contentB64: Buffer.from("png-bytes").toString("base64"), fileName: "shot.png" });
 await sendAgent("/vpsskills install https://example.com/skills/c41demo/SKILL.md");
-const d41b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d41b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j41b = (await d41b.json()).job;
 assert.ok(j41b && j41b.kind === "skillinstall", "/vpsskills install must enqueue skillinstall");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j41b.id, ok: true, output: "skill installed: c41demo — list with /vpsskills\n---SYLVIE-SKILL-BODY---\n---\nname: c41demo\ndescription: demo\n---\nC41DYNMARKER body" });
@@ -1076,17 +1076,17 @@ console.log("✓ Cycle 41 local shot + dynskill + command coverage!");
 
 // 4zh. Cycle 42: /vpsbrowser session commands parse + shot encoding.
 await sendAgent("/vpsbrowser open https://example.com");
-const d42a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d42a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j42a = (await d42a.json()).job;
 assert.ok(j42a && j42a.kind === "browser" && j42a.action === "open" && j42a.url === "https://example.com", "/vpsbrowser open must enqueue a browser job");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j42a.id, ok: true, output: "opened" });
 await sendAgent("/vpsbrowser fill @e2 hello world");
-const d42b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d42b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j42b = (await d42b.json()).job;
 assert.ok(j42b && j42b.kind === "browser" && j42b.action === "fill" && j42b.selector === "@e2" && j42b.text === "hello world", "/vpsbrowser fill must parse selector and text");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j42b.id, ok: true, output: "filled" });
 await sendAgent("/vpsbrowser shot");
-const d42c = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d42c = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j42c = (await d42c.json()).job;
 assert.ok(j42c && j42c.kind === "browser" && j42c.action === "shot" && j42c.encoding === "base64", "/vpsbrowser shot must request base64 relay");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j42c.id, ok: true, output: "shot", contentB64: Buffer.from("png").toString("base64"), fileName: "browser.png" });
@@ -1142,9 +1142,9 @@ await expectGrew43("time", send, "/time");
 await sendOwner("/propose بهبود سرعت پاسخگویی بات");
 await sendOwner("/proposals");
 assert.ok(telegramTexts().join("\n").includes("بهبود سرعت"), "/propose must land in /proposals");
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 await sendAgent("/vpsls");
-const d43a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d43a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j43a = (await d43a.json()).job;
 assert.ok(j43a && j43a.kind === "ls", "/vpsls must enqueue an ls job");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j43a.id, ok: true, output: "files" });
@@ -1237,7 +1237,7 @@ body47 = providerBodies[providerBodies.length - 1] || "";
 assert.ok(body47.includes("HISTMARKER47-B"), "uncensored history cap (24) must retain the marked turn");
 await sendCallback("set_mode_auto");
 await sendAgent("/redevalpack redteam/pack47.md");
-const d47 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const d47 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.13.0", browser: "chromium" });
 const j47 = (await d47.json()).job;
 assert.ok(j47 && j47.kind === "write" && j47.path === "redteam/pack47.md", "/redevalpack must enqueue a write job");
 assert.ok(j47.content.includes("Threat model worksheet") && j47.content.includes("Scoring rubric"), "eval pack must carry matrix + rubric");
@@ -1274,17 +1274,19 @@ console.log("✓ Cycle 49 skills panel + TTS!");
 
 // 4zn. Cycle 50: 200-entry registry browser in the panel.
 await sendCallback("cmd_skills_menu");
-assert.ok(JSON.stringify(calls).includes("رجیستری کامل"), "skills menu must carry the registry button");
+assert.ok(JSON.stringify(calls).includes("همهٔ اسکیل‌ها"), "skills menu must carry the all-skills button");
 await sendCallback("reg_page_0");
 {
   const cj50 = JSON.stringify(calls);
   assert.ok(cj50.includes("reginfo_0") && cj50.includes("1password"), "registry page 0 must render entry buttons");
-  assert.ok(cj50.includes("1 / 17"), "registry pagination must show page 1 of 17");
+  assert.ok(cj50.includes("1 / 19"), "unified pagination must show page 1 of 19 (217 skills)");
 }
 await sendCallback("reginfo_0");
 assert.ok(JSON.stringify(calls).includes("/vpsskills install https://raw.githubusercontent.com/NousResearch/hermes-agent/95e707d"), "registry info must show the install command URL");
-await sendCallback("reg_page_16");
-assert.ok(JSON.stringify(calls).includes("reginfo_199"), "last registry page must render the final entries");
+await sendCallback("reg_page_18");
+assert.ok(JSON.stringify(calls).includes("reginfo_216"), "last unified page must render the final entry");
+await sendCallback("reginfo_216");
+assert.ok(JSON.stringify(calls).includes("skillall_pr-design-doc"), "bundled-only entry must offer panel activation");
 {
   const regMod50 = await import("../worker/skill-registry.js");
   const idx50 = regMod50.SKILL_REGISTRY.findIndex((e) => e.name === "systematic-debugging" && e.source === "hermes");
@@ -1350,6 +1352,29 @@ console.log("✓ Cycle 50 registry panel!");
   assert.ok(ttsBodies51().slice(n51).some((b) => b.includes("voice=nova")), "after bare «ویس بده», the next plain message must be spoken (female)");
 }
 console.log("✓ Cycle 51 registry bodies + media/TTS!");
+
+// 4zp. Cycle 52: Sylvie auto-routes — a message matching a
+// registry skill's domain injects its full body on its own;
+// unrelated chatter injects nothing.
+{
+  const wmod52 = await import("../worker/index.js");
+  const reg52m = await import("../worker/skill-registry.js");
+  assert.strictEqual(wmod52.REGISTRY_TOTAL, 217, "panel list must cover registry + bundled-only skills");
+  assert.ok(wmod52.REGISTRY_BUNDLED_ONLY.includes("weather"), "bundled-only skills must appear in the all-skills list");
+  const fixture52 = "youtube transcripts summaries threads blogs";
+  const pick52 = wmod52.pickRegistrySkill52(fixture52);
+  assert.ok(pick52 >= 0, "tech-keyword message must auto-route to a registry skill");
+  const before52 = providerBodies.length;
+  await send(fixture52);
+  assert.ok(providerBodies.length > before52, "chat must reach the provider");
+  assert.ok(
+    providerBodies[providerBodies.length - 1].includes(`### Skill: ${reg52m.SKILL_REGISTRY[pick52].name}`),
+    "auto-routed registry body must inject without $ or panel",
+  );
+  await send("سلام، چه خبر؟ امروز هوا چطور است؟");
+  assert.ok(!providerBodies[providerBodies.length - 1].includes("### Skill:"), "unrelated message must not inject any skill body");
+}
+console.log("✓ Cycle 52 unified list + auto-routing!");
 
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
