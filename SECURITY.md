@@ -4,9 +4,9 @@
 
 | Version | Supported |
 |---|---|
+| 1.21.x | Yes |
 | 1.20.x | Yes |
-| 1.19.x | Yes |
-| < 1.19 | No |
+| < 1.20 | No |
 
 ## Reporting a vulnerability
 

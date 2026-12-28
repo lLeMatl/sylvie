@@ -2941,8 +2941,11 @@ export function detectNaturalCommandIntent(raw) {
     if (has("اسکرین شات", "اسکرینشات", "screenshot", "screen shot", "عکس بگیر از سایت", "از سایت عکس بگیر", "capture the site", "capture this page", "take a screenshot")) {
       let target = siteArg;
       if (!target) {
+        // Compact copy too: «دیجی کالا» typed with a plain space
+        // must match the «دیجیکالا» brand key (and vice versa).
+        const mCompact = m.replace(/\s+/g, "");
         for (const [brand, host] of Object.entries(BRAND_SITES)) {
-          if (m.includes(brand)) { target = `https://${host}`; break; }
+          if (m.includes(brand) || mCompact.includes(brand.replace(/\s+/g, ""))) { target = `https://${host}`; break; }
         }
       }
       let waitSec = 0;
@@ -2971,26 +2974,31 @@ export function detectNaturalCommandIntent(raw) {
     return hit("/shot", "--wait=10");
   }
 
-  // Self-code access questions ("به کد خودت دسترسی داری؟",
-  // "do you have access to your own code?") route to /vpsstatus —
-  // live proof (agent version + synced code-snapshot stats)
-  // instead of an LLM denial. Same exposure as the /vpsstatus
-  // command itself (allowed chats); code content stays owner-only.
-  if (/(دسترسی).{0,20}(کدت|کد\s*خودت)|(کدت|کد\s*خودت).{0,20}(دسترسی)/.test(m)
-    || /(کدت|کد\s*خودت).{0,25}(ببینی|بخونی|مشاهده)/.test(m)
-    || /کدت\s*رو.{0,25}(تغییر\s*بدی|بهبود\s*بدی|درست\s*کنی)/.test(m)
-    || /have access to your (own\s*)?code|can you (see|read|access|change|modify|improve|fix) your (own\s*)?code/i.test(m)) {
-    return hit("/vpsstatus");
+  // Self-code mentions ("کدت رو داری؟", "کدت رو نشون بده",
+  // "به سورس خودت دسترسی داری؟", "show me your code"): these must
+  // never reach the LLM — it denies access it actually has.
+  // Improve imperatives -> owner-gated /propose; questions ->
+  // /vpsstatus live proof; show/read imperatives -> /vpsfile of
+  // the synced snapshot (owner-gated). Foreign-code ("این کد")
+  // and my-code ("کد من") mentions fail the ref test.
+  {
+    const selfCodeRef = /(کدت|کد\s*خودت|کد\s*سورس|سورس\s*کدت|سورس\s*کد\s*خودت|کد\s*منبع)/.test(m)
+      || /your (own\s*)?(code|source)|source code/i.test(m);
+    const improveVerbs = ["درست کن", "اصلاح کن", "اعمال کن", "فیکس کن", "بهبود بده", "بهتر کن", "ارتقا بده", "تغییر بده", "آپدیت کن", "improve your", "fix your", "change your", "update your", "upgrade your"];
+    if (selfCodeRef && has(...improveVerbs)) return hit("/propose", text.slice(0, 600));
+    if (selfCodeRef) {
+      const questionish = /(دسترسی|داری|نداری|دستته|می\s*تونی|میتونی|یا\s*نه)/.test(m)
+        || /(have access|can you|do you|access to your|what is your|where is your)/i.test(m)
+        || m.includes("؟") || m.includes("?");
+      if (questionish) return hit("/vpsstatus");
+      if (has("ببین", "بخون", "نشون بده", "نشان بده", "بفرست", "ارسال کن", "باز کن", "show me", "send me", "show your", "send your", "read your")) {
+        return hit("/vpsfile", "sylvie-src/worker/index.js");
+      }
+    }
+    // Self-improvement without a code mention.
+    if (/(خودت\s*رو|yourself)/.test(m) && has(...improveVerbs)) return hit("/propose", text.slice(0, 600));
   }
-
-  // Self-fix/improve requests ("این مشکل رو از تو کدت درست کن",
-  // "روی کد خودت اعمال کن", "کد خودت رو بهبود بده") route to the
-  // recorded-proposal queue (owner-gated downstream) instead of
-  // an LLM code lecture or denial.
   if (has("این مشکل رو درست کن", "این باگ رو درست کن", "مشکل رو از تو کدت درست کن")) return hit("/propose", text.slice(0, 600));
-  if (/(روی\s*کدت|تو\s*کدت|در\s*کدت|کد\s*خودت|کدت|خودت\s*رو|your own code|your code itself|your code|yourself)/.test(m) && has("درست کن", "اصلاح کن", "اعمال کن", "فیکس کن", "بهبود بده", "بهتر کن", "ارتقا بده", "تغییر بده", "آپدیت کن", "improve your", "fix your", "change your", "update your", "upgrade your")) {
-    return hit("/propose", text.slice(0, 600));
-  }
 
   if (has("رمز قوی بساز", "یه رمز قوی", "یک رمز قوی", "پسورد قوی تولید", "رمز امن بساز", "رمز تصادفی بساز", "strong password")) return hit("/password");
   if (has("uuid بساز", "شناسه یکتا بساز", "generate uuid", "یه uuid")) return hit("/uuid");

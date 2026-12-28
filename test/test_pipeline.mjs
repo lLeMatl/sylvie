@@ -894,6 +894,32 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 25 self-code access proof routing + prompt truth!");
 }
 
+// Test 49: Cycle 26 — every natural self-code phrasing routes
+// (questions -> /vpsstatus proof, show/read -> /vpsfile snapshot,
+// improve -> /propose); space-form brand names resolve.
+{
+  const sk49 = await import("../worker/skills.js");
+  const cmd49 = (t) => sk49.detectNaturalCommandIntent(t)?.command || null;
+  for (const q of ["کد خودت رو داری؟", "تو کدت رو داری یا نه؟", "به کد سورس خودت دسترسی داری؟", "سورس کد خودت رو داری؟", "کد منبع خودت رو می‌تونی ببینی؟", "کدت دستته؟", "مگه به کد خودت دسترسی نداری؟"]) {
+    assert.strictEqual(cmd49(q), "/vpsstatus", `access variant must show proof: ${q}`);
+  }
+  for (const sh of ["کد خودت رو ببین", "کدت رو نشون بده", "کدت رو بخون", "کد خودت رو برام بفرست", "show me your code"]) {
+    const r = sk49.detectNaturalCommandIntent(sh);
+    assert.strictEqual(r?.command, "/vpsfile", `show variant must read the snapshot: ${sh}`);
+    assert.ok((r?.args || "").includes("sylvie-src/worker/index.js"), `show variant must target the snapshot: ${sh}`);
+  }
+  assert.strictEqual(cmd49("این کد رو نشون بده"), null, "foreign-code show must stay conversational");
+  assert.strictEqual(cmd49("کد من رو نشون بده"), null, "my-code show must not dump the snapshot");
+  assert.strictEqual(cmd49("دسترسی به اینترنت داری؟"), null, "internet access stays conversational");
+  assert.strictEqual(cmd49("کدت رو دارم می‌خونم"), null, "user reading (first person) stays conversational");
+  const brand49 = sk49.detectNaturalCommandIntent("اسکرین شات دیجی کالا رو بگیر");
+  assert.strictEqual(brand49?.command, "/shot", "space-form brand screenshot must route");
+  assert.ok((brand49?.args || "").includes("digikala.com"), "space-form دیجی کالا must resolve to digikala.com");
+  const brand49b = sk49.detectNaturalCommandIntent("یه اسکرین شات کامل از دیجی کالا بگیر");
+  assert.ok((brand49b?.args || "").includes("digikala.com"), "کامل + space brand must resolve");
+  console.log("✓ Cycle 26 self-code phrasing coverage + space-form brands!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

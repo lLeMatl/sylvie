@@ -225,28 +225,38 @@ jobs:
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" bash -s <<'EOS' || echo "::warning::browser ensure step failed (non-fatal; online screenshot ladder still works)"
           set +e
-          for b in chromium chromium-browser google-chrome google-chrome-stable firefox; do
-            if command -v "$b" >/dev/null 2>&1; then echo "browser already present: $b"; exit 0; fi
-          done
+          have_browser() {
+            for b in chromium chromium-browser google-chrome google-chrome-stable firefox; do
+              if command -v "$b" >/dev/null 2>&1 && "$b" --version >/dev/null 2>&1; then
+                echo "browser ready: $b — $("$b" --version 2>/dev/null | head -1)"
+                return 0
+              fi
+            done
+            return 1
+          }
+          have_browser && exit 0
           SUDO=""
           sudo -n true 2>/dev/null && SUDO="sudo -n"
           if [ -z "$SUDO" ]; then
             echo "::warning::no passwordless sudo on VPS; browser install skipped (online screenshot ladder still works)"
             exit 0
           fi
+          ARCH="$(uname -m)"
           if command -v apt-get >/dev/null 2>&1; then
             $SUDO timeout 120 apt-get update -qq >/dev/null 2>&1 || true
-            if ! $SUDO timeout 300 apt-get install -y -qq chromium >/dev/null 2>&1; then
-              echo "::warning::chromium apt install failed; trying official google-chrome .deb"
-              cd /tmp && timeout 120 wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && $SUDO timeout 300 apt-get install -y -qq ./google-chrome-stable_current_amd64.deb >/dev/null 2>&1 || true
+            if [ "$ARCH" = "x86_64" ]; then
+              echo "installing google-chrome stable (.deb preferred: avoids snap chromium)"
+              if cd /tmp && timeout 120 wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && $SUDO timeout 300 apt-get install -y -qq ./google-chrome-stable_current_amd64.deb >/dev/null 2>&1; then
+                have_browser && exit 0
+              fi
+              echo "google-chrome install did not verify; trying apt chromium"
             fi
+            $SUDO timeout 300 apt-get install -y -qq chromium >/dev/null 2>&1 || true
           elif command -v dnf >/dev/null 2>&1; then
             $SUDO timeout 300 dnf install -y -q chromium >/dev/null 2>&1 || true
           fi
-          for b in chromium chromium-browser google-chrome google-chrome-stable firefox; do
-            if command -v "$b" >/dev/null 2>&1; then echo "browser ready: $b"; exit 0; fi
-          done
-          echo "::warning::no headless browser after install attempt (online screenshot ladder still works)"
+          have_browser && exit 0
+          echo "::warning::no working headless browser after install attempts (online screenshot ladder still works)"
           EOS
 
       - name: Write agent env, install and start the service

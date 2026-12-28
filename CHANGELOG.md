@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-28
+
+### Fixed
+- Self-code phrasing coverage completed (Cycle 26, user-reported
+  regression): Cycle 25 fixed the exact screenshot sentences,
+  but natural variants — «کدت رو داری؟», «تو کدت رو داری یا نه؟»,
+  «کدت رو نشون بده», «به کد سورس خودت دسترسی داری؟», "show me
+  your code" — still fell through to an LLM denial. The detector
+  now has one consolidated self-code block: improve imperatives
+  -> owner-gated /propose; questions -> /vpsstatus live proof;
+  show/read imperatives -> /vpsfile of the synced snapshot
+  (owner-gated, real code). Foreign-code/my-code/internet
+  negatives stay conversational (Test 49).
+- Screenshot brand names typed with a plain space («دیجی کالا»)
+  now resolve (compact matching), not only the glued/ZWNJ form.
+- VPS screenshots hardened: the agent tries --headless=new then
+  legacy --headless, sends a realistic desktop UA, hides
+  scrollbars, settles compositor stages, and defaults to a 12s
+  virtual-time budget (explicit --wait still wins). /vpsstatus
+  now reports the VPS browser line so the fallback reason is
+  visible; shot-job failures relay an honest Persian message
+  with the online attempt URL instead of a raw agent error.
+- Browser install in deploy-agent: presence is verified by
+  actually running --version (snap shims no longer count), and
+  google-chrome (.deb) is preferred over apt chromium (the
+  Ubuntu snap trap), still best-effort/warn-only.
+
 ## [1.20.0] - 2026-12-28
 
 ### Fixed

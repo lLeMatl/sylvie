@@ -646,6 +646,35 @@ try {
 assert.ok(calls.some((c) => c.url.includes("image.thum.io") && c.url.includes("wait/5")), "waited re-ask after the trust window must re-capture fresh, never re-serve the shell");
 console.log("✓ waited screenshot cache trust window is 20s!");
 
+// 4s. Cycle 26: «کدت رو داری؟» -> /vpsstatus proof incl. the
+//     browser line; «کدت رو نشون بده» -> /vpsfile snapshot read;
+//     VPS shot failure relays an honest Persian fallback whose
+//     online attempt URL is the mShots ladder head.
+providerBodies.length = 0; calls.length = 0;
+await sendAgent("کدت رو داری؟");
+assert.ok(telegramTexts().join("\n").includes("مرورگر VPS:"), "access proof must include the VPS browser line");
+assert.strictEqual(providerBodies.length, 0, "access proof must not call providers");
+console.log("✓ کدت رو داری؟ -> live proof with browser line!");
+calls.length = 0;
+await sendAgent("کدت رو نشون بده");
+const drained26 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.1.0", browser: "chromium" });
+const job26 = (await drained26.json()).job;
+assert.ok(job26 && job26.kind === "read" && job26.path === "sylvie-src/worker/index.js", "show-your-code must enqueue the snapshot read");
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: job26.id, ok: true, output: "// sylvie worker source mock" });
+assert.ok(telegramTexts().join("\n").includes("worker source mock"), "snapshot source must relay back to chat");
+console.log("✓ کدت رو نشون بده -> real snapshot code via /vpsfile!");
+calls.length = 0;
+await sendAgent("/shot https://example.com");
+const drained26b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.1.0", browser: "chromium" });
+const job26b = (await drained26b.json()).job;
+assert.ok(job26b && job26b.kind === "shot" && job26b.url === "https://example.com", "owner shot must queue VPS-first");
+calls.length = 0;
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: job26b.id, ok: false, error: "no headless browser installed on VPS (chromium/google-chrome/firefox)" });
+const txt26 = telegramTexts().join("\n");
+assert.ok(txt26.includes("مرورگر VPS نتوانست") && txt26.includes("wp.com/mshots"), "shot failure must relay honest fallback with online attempt link");
+assert.strictEqual(providerBodies.length, 0, "Cycle 26 paths must not call providers");
+console.log("✓ VPS shot failure -> honest Persian fallback + online attempt!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");
