@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-28
+
+### Fixed
+- Self-code access denial (Cycle 25, user-reported): asking
+  «به کد خودت دسترسی داری؟» ("do you have access to your code?")
+  or «کد خودت رو بهبود بده» ("improve your code") fell through
+  the natural-intent detector to the LLM, which wrongly denied
+  having access to its own code.
+  - Detector: access questions now route to /vpsstatus (live
+    proof: agent version + synced snapshot stats; same exposure
+    as the command itself, code content stays owner-only);
+    improve/fix/change-your-code imperatives (بهبود بده، بهتر کن،
+    ارتقا بده، تغییر بده، EN verb+your) route to the owner-gated
+    /propose queue. Foreign-code and my-code phrasings stay
+    conversational (precision negatives tested).
+  - Both system prompts now state the truth explicitly: the
+    synced sylvie-src snapshot is readable/writable via
+    /vpsfile + /vpswrite; never deny own-code access.
+- Screenshot wait silently dropped (same report): the /shot
+  handler scanned tokens with find(), which stopped at the URL
+  token — detector output "/shot <url> --wait=10" lost its wait
+  and captured the empty shell. Now all tokens are scanned.
+- Screenshot cache: waited captures earn only a 20s trust
+  window (double-tap absorption) instead of 90s, so a re-ask
+  after an incomplete waited capture re-captures fresh instead
+  of re-serving the cached shell.
+
 ## [1.19.0] - 2026-12-28
 
 ### Changed

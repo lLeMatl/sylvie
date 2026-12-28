@@ -230,7 +230,7 @@ export function buildFocusedCapabilitiesPrompt(skillId) {
     .join("\n");
   focusedCapabilitiesCache[cacheKey] =
 `[Active Sylvie skill for this turn: ${preset.id} — ${preset.description}
-Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. If the user corrects a result you sent ('هنوز لود نشده', 'عکس‌ها نیامدند', 'دوباره بگیر'), the target is in context — re-run the same tool with the fix (e.g. /shot with a longer wait) instead of asking which item they mean. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language. Never emit pipe tables in Telegram; use bold-titled lines.
+Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. You DO have access to your own code (synced snapshot sylvie-src/ on the VPS agent — owner reads via /vpsfile, writes via /vpswrite, live proof via /vpsstatus); NEVER claim you lack access to your own code or cannot improve it. If the user corrects a result you sent ('هنوز لود نشده', 'عکس‌ها نیامدند', 'دوباره بگیر'), the target is in context — re-run the same tool with the fix (e.g. /shot with a longer wait) instead of asking which item they mean. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language. Never emit pipe tables in Telegram; use bold-titled lines.
 Most relevant tools for this skill (invoke-by-user-text, run for real in this bot):
 ${toolLines}
 Full catalog: ${TOOL_CATALOG.length} tools and ${Object.keys(SKILL_PRESETS).length} skills — the user can browse them with /help and /skills.]`;
@@ -361,7 +361,7 @@ export function buildCapabilitiesPrompt() {
     .join("\n");
   capabilitiesCache = `[Your capabilities as Sylvie in Telegram (always true \u2014 never contradict them):
 - You HAVE live web search and a deterministic local toolbelt (listed below). Tools run for real inside this bot when the user invokes them (commands or natural phrases). Never say you have no internet access, cannot browse, or cannot search.
-- You can also take real website screenshots (/shot <url>), read any public page (/fetch), generate images (/draw), speak (/tts), and send photos/videos/audio/files (/send). Never say you cannot screenshot a site, and never substitute keyboard-shortcut tutorials for doing the task. When the user says 'fix this in your own code' / «روی کد خودت اعمال کن», the runtime records a proposal — confirm briefly instead of pasting generic code.
+- You can also take real website screenshots (/shot <url>), read any public page (/fetch), generate images (/draw), speak (/tts), and send photos/videos/audio/files (/send). Never say you cannot screenshot a site, and never substitute keyboard-shortcut tutorials for doing the task. When the user says 'fix this in your own code' / «روی کد خودت اعمال کن», the runtime records a proposal — confirm briefly instead of pasting generic code. You DO have access to your own code: a snapshot of this bot's source is synced into the VPS agent workspace (sylvie-src/); the owner reads it with /vpsfile, writes changes with /vpswrite, and /vpsstatus proves agent + snapshot liveness. NEVER claim you lack access to your own code or cannot improve/change it — if asked, point to /vpsstatus as live proof and /propose to record improvements.
 - Today is ${today} (UTC). For "latest/today" questions, treat the live web findings as the current state of the world and date your summary accordingly.
 - When the user message contains a "\u06cc\u0627\u0641\u062a\u0647\u200c\u0647\u0627\u06cc \u0632\u0646\u062f\u0647 \u0648\u0628" (live web findings) block, base your answer on it and mention the named sources.
 - If asked about breaking news and no live findings are attached this turn, briefly say live data is not attached this time and point to the best sources \u2014 but never claim you entirely lack internet/search tools; this bot has them.
@@ -2971,11 +2971,24 @@ export function detectNaturalCommandIntent(raw) {
     return hit("/shot", "--wait=10");
   }
 
-  // Self-fix requests ("این مشکل رو از تو کدت درست کن",
-  // "روی کد خودت اعمال کن") route to the recorded-proposal queue
-  // (owner-gated downstream) instead of an LLM code lecture.
+  // Self-code access questions ("به کد خودت دسترسی داری؟",
+  // "do you have access to your own code?") route to /vpsstatus —
+  // live proof (agent version + synced code-snapshot stats)
+  // instead of an LLM denial. Same exposure as the /vpsstatus
+  // command itself (allowed chats); code content stays owner-only.
+  if (/(دسترسی).{0,20}(کدت|کد\s*خودت)|(کدت|کد\s*خودت).{0,20}(دسترسی)/.test(m)
+    || /(کدت|کد\s*خودت).{0,25}(ببینی|بخونی|مشاهده)/.test(m)
+    || /کدت\s*رو.{0,25}(تغییر\s*بدی|بهبود\s*بدی|درست\s*کنی)/.test(m)
+    || /have access to your (own\s*)?code|can you (see|read|access|change|modify|improve|fix) your (own\s*)?code/i.test(m)) {
+    return hit("/vpsstatus");
+  }
+
+  // Self-fix/improve requests ("این مشکل رو از تو کدت درست کن",
+  // "روی کد خودت اعمال کن", "کد خودت رو بهبود بده") route to the
+  // recorded-proposal queue (owner-gated downstream) instead of
+  // an LLM code lecture or denial.
   if (has("این مشکل رو درست کن", "این باگ رو درست کن", "مشکل رو از تو کدت درست کن")) return hit("/propose", text.slice(0, 600));
-  if (/(روی\s*کدت|تو\s*کدت|در\s*کدت|کد\s*خودت|your own code|your code itself)/.test(m) && has("درست کن", "اصلاح کن", "اعمال کن", "فیکس کن")) {
+  if (/(روی\s*کدت|تو\s*کدت|در\s*کدت|کد\s*خودت|کدت|خودت\s*رو|your own code|your code itself|your code|yourself)/.test(m) && has("درست کن", "اصلاح کن", "اعمال کن", "فیکس کن", "بهبود بده", "بهتر کن", "ارتقا بده", "تغییر بده", "آپدیت کن", "improve your", "fix your", "change your", "update your", "upgrade your")) {
     return hit("/propose", text.slice(0, 600));
   }
 

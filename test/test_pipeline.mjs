@@ -863,6 +863,37 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 24 Bing fallback parser!");
 }
 
+// Test 48: Cycle 25 — self-code access questions route to live
+// /vpsstatus proof (never an LLM denial); improve-your-code
+// imperatives record a proposal; both prompts state the truth.
+{
+  const sk48 = await import("../worker/skills.js");
+  const cmd48 = (t) => sk48.detectNaturalCommandIntent(t)?.command || null;
+  assert.strictEqual(cmd48("به کد خودت دسترسی داری؟"), "/vpsstatus", "reported access question must show proof, not deny");
+  assert.strictEqual(cmd48("دسترسی به کدت داری؟"), "/vpsstatus", "access-before-code phrasing");
+  assert.strictEqual(cmd48("می‌تونی کد خودت رو ببینی؟"), "/vpsstatus", "can-you-see phrasing");
+  assert.strictEqual(cmd48("کدت رو می‌تونی تغییر بدی؟"), "/vpsstatus", "can-you-change question is proof, not a silent proposal");
+  assert.strictEqual(cmd48("do you have access to your own code?"), "/vpsstatus", "English access question");
+  assert.strictEqual(cmd48("can you read your code?"), "/vpsstatus", "English can-you-read question");
+  assert.strictEqual(cmd48("کد خودت رو بهبود بده"), "/propose", "reported improve imperative must record a proposal");
+  assert.strictEqual(cmd48("کدت رو بهبود بده"), "/propose", "bare کدت improve");
+  assert.strictEqual(cmd48("کد خودت را بهتر کن"), "/propose", "بهتر کن verb");
+  assert.strictEqual(cmd48("خودت رو ارتقا بده"), "/propose", "self-upgrade without the word code");
+  assert.strictEqual(cmd48("improve your own code"), "/propose", "English improve imperative");
+  assert.strictEqual(cmd48("fix your code"), "/propose", "English fix imperative");
+  assert.strictEqual(cmd48("دسترسی به اینترنت داری؟"), null, "internet-access question must not hijack to /vpsstatus");
+  assert.strictEqual(cmd48("این کد رو بهبود بده"), null, "foreign-code improve must stay conversational");
+  assert.strictEqual(cmd48("کد من رو بهبود بده"), null, "MY code improve must not record a self proposal");
+  assert.strictEqual(cmd48("بهبود بده"), null, "bare improve verb without self reference");
+  assert.strictEqual(cmd48("fix the code"), null, "fix the code (no self reference)");
+  const full48 = sk48.buildCapabilitiesPrompt();
+  assert.ok(full48.includes("NEVER claim you lack access to your own code"), "full prompt must state own-code access truth");
+  assert.ok(full48.includes("/vpswrite"), "full prompt must name the own-code write path");
+  const focused48 = sk48.buildFocusedCapabilitiesPrompt("code");
+  assert.ok(focused48.includes("NEVER claim you lack access to your own code"), "focused prompt must state own-code access truth");
+  console.log("✓ Cycle 25 self-code access proof routing + prompt truth!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
