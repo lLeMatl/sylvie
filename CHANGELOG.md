@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.52.0] - 2026-12-29
+
+### Added
+- Cycle 67: /proxy now harvests the ProxyMTProto channel first
+  (Worker 1.52.0; agent unchanged). The channel's public preview
+  (t.me/s/ProxyMTProto, posts every ~30 minutes) is fetched via
+  the SSRF-guarded netguard, entity-unescaped (&amp; in hrefs),
+  and every tg:// / t.me/proxy Connect link is extracted —
+  links are authoritative (post text fields sometimes say
+  "Unknown" or a different server). Up to 3 preview pages are
+  walked newest-first via the ?before= post-id cursor; then the
+  Cycle-66 GitHub lists fill any remaining probe budget, so the
+  feature degrades gracefully if the preview is ever blocked.
+  Parser hardening from real channel data: trailing-dot
+  hostnames normalized (web.my-miner.info. -> web.my-miner.info),
+  base64url secrets kept byte-exact (case-sensitive; JdCQ !=
+  jdCQ), fragment/trailing-punctuation stripped before strict
+  field validation. The reply credits the channel
+  (📣 t.me/ProxyMTProto) when channel items are shown. Cache
+  key bumped to v2. Covered by pipeline parser unit tests
+  (entities, trailing dot, secret case, pagination cursor) and
+  a handler-smoke block (channel pages + fallback lists +
+  cache no-refetch); all suites green.
+
 ## [1.51.0] - 2026-12-29
 
 ### Added

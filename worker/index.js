@@ -512,7 +512,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.51.0";
+const RELEASE_VERSION = "1.52.0";
 
 // Cycle 59: every response carries the same hardening headers. The
 // Worker serves only JSON/text API answers (no HTML UI), so a
@@ -1075,19 +1075,23 @@ function storeKindOf(env) {
   return kv.__sylvieDoStore ? "do" : "kv";
 }
 
-// ── Telegram MTProto proxies (Cycle 66) ─────────────────────────
-// Community lists are harvested, strictly parsed, TCP-pinged from
-// the edge (cloudflare:sockets), and answered fastest-first as
-// one-tap tg:// links. The ping measures edge->proxy latency, not
-// the user's last mile — the reply says so honestly. List fetches
-// carry no user data and no queried target, so privacy mode does
-// not refuse this; results are cached 10 minutes (KV + isolate
+// ── Telegram MTProto proxies (Cycles 66+67) ─────────────────────
+// Primary source: the ProxyMTProto channel's public preview
+// (t.me/s/ProxyMTProto, up to 3 paginated pages, newest first);
+// community GitHub lists fill any remaining probe budget.
+// Candidates are strictly parsed, TCP-pinged from the edge
+// (cloudflare:sockets), and answered fastest-first as one-tap
+// tg:// links. The ping measures edge->proxy latency, not the
+// user's last mile — the reply says so honestly. Fetches carry
+// no user data and no queried target, so privacy mode does not
+// refuse this; results are cached 10 minutes (KV + isolate
 // memo) so repeat asks are instant.
 const MTPROXY_SOURCES = [
   "https://raw.githubusercontent.com/tgmtproxy/telegram-mtproto-proxy-list/main/proxies.txt",
   "https://raw.githubusercontent.com/kort0881/telegram-proxy-collector/main/verified/proxy_links_tme_clean.txt",
 ];
-const MTPROXY_CACHE_KEY = "sylvie:mtproxy:cache:v1";
+const MTPROXY_CACHE_KEY = "sylvie:mtproxy:cache:v2";
+const MTPROXY_CHANNEL_URL = "https://t.me/s/ProxyMTProto";
 const MTPROXY_CACHE_TTL_MS = 10 * 60 * 1000;
 const MTPROXY_PROBE_CAP = 48;
 const MTPROXY_KEEP = 24;
@@ -1100,8 +1104,9 @@ function parseMtProxyLink(raw) {
   const m = line.match(/(?:tg:\/\/proxy|https?:\/\/t\.me\/proxy|https?:\/\/telegram\.me\/proxy)\?([^\s]+)/i);
   if (!m) return null;
   let params;
-  try { params = new URLSearchParams(m[1]); } catch { return null; }
-  const server = String(params.get("server") || "").trim().toLowerCase();
+  const qs = m[1].split("#")[0].replace(/[)\]}>.,;]+$/, "");
+  try { params = new URLSearchParams(qs); } catch { return null; }
+  const server = String(params.get("server") || "").trim().toLowerCase().replace(/\.$/, "");
   const port = parseInt(params.get("port") || "", 10);
   const secret = String(params.get("secret") || "").trim();
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(server) || server.includes("..") || server.length > 253) return null;
@@ -1123,6 +1128,44 @@ function parseMtProxyList(text) {
   }
   return out;
 }
+
+// Extract every tg://proxy / t.me/proxy URL from raw text or HTML
+// (channel previews entity-encode & as &amp; inside hrefs).
+function extractMtProxyLinks(text) {
+  const unescaped = String(text || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&#38;/g, "&")
+    .replace(/&#x26;/gi, "&");
+  const out = [];
+  const re = /(?:tg:\/\/proxy\?|https?:\/\/(?:t\.me|telegram\.me)\/proxy\?)[^\s"'<>]+/gi;
+  let m;
+  while ((m = re.exec(unescaped)) !== null) out.push(m[0]);
+  return out;
+}
+
+function parseMtProxyHtml(html) {
+  const out = [];
+  const seen = new Set();
+  for (const link of extractMtProxyLinks(html)) {
+    const item = parseMtProxyLink(link);
+    if (!item) continue;
+    const key = `${item.server}|${item.port}|${item.secret}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...item, src: "ch" });
+  }
+  return out;
+}
+
+// Oldest post id on a t.me/s page — the ?before= pagination cursor.
+function mtProxyChannelBefore(html) {
+  const ids = [...String(html || "").matchAll(/data-post="ProxyMTProto\/(\d+)"/g)]
+    .map((x) => parseInt(x[1], 10))
+    .filter((n) => Number.isInteger(n));
+  return ids.length ? Math.min(...ids) : null;
+}
+
+export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore };
 
 async function tcpPingMtProxy(server, port, timeoutMs = 2000) {
   try {
@@ -1157,27 +1200,52 @@ async function loadMtProxies(env) {
     const cached = raw ? JSON.parse(raw) : null;
     if (fresh(cached)) { mtproxyMemo = cached; return cached.items; }
   } catch {}
-  const perSource = [];
-  for (const url of MTPROXY_SOURCES) {
-    try {
-      const text = await fetchPublicText(url, { maxChars: 262144, timeoutMs: 8000 });
-      perSource.push(parseMtProxyList(text));
-    } catch { perSource.push([]); }
-  }
-  // Interleave sources so the probe cap samples both lists fairly.
+  // Primary source (Cycle 67): the ProxyMTProto channel preview,
+  // newest posts first, paginated via the ?before= cursor.
   const candidates = [];
   const seen = new Set();
-  for (let i = 0; candidates.length < MTPROXY_PROBE_CAP; i++) {
-    let any = false;
-    for (const list of perSource) {
-      const c = list[i];
-      if (!c) continue;
-      any = true;
-      const key = `${c.server}|${c.port}|${c.secret}`;
-      if (!seen.has(key)) { seen.add(key); candidates.push(c); }
+  const pushCand = (c) => {
+    const key = `${c.server}|${c.port}|${c.secret}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    candidates.push(c);
+    return true;
+  };
+  let before = null;
+  for (let page = 0; page < 3; page++) {
+    const url = before ? `${MTPROXY_CHANNEL_URL}?before=${before}` : MTPROXY_CHANNEL_URL;
+    let html = "";
+    try { html = await fetchPublicText(url, { maxChars: 1200000, timeoutMs: 8000 }); } catch { break; }
+    let added = 0;
+    for (const item of parseMtProxyHtml(html).reverse()) {
+      if (pushCand(item)) added++;
       if (candidates.length >= MTPROXY_PROBE_CAP) break;
     }
-    if (!any) break;
+    const nextBefore = mtProxyChannelBefore(html);
+    if (!nextBefore || nextBefore === before || !added) break;
+    before = nextBefore;
+    if (candidates.length >= MTPROXY_PROBE_CAP) break;
+  }
+  // Fallback: community lists fill any remaining probe budget.
+  if (candidates.length < MTPROXY_PROBE_CAP) {
+    const perSource = [];
+    for (const url of MTPROXY_SOURCES) {
+      try {
+        const text = await fetchPublicText(url, { maxChars: 262144, timeoutMs: 8000 });
+        perSource.push(parseMtProxyList(text).map((c) => ({ ...c, src: "list" })));
+      } catch { perSource.push([]); }
+    }
+    for (let i = 0; candidates.length < MTPROXY_PROBE_CAP; i++) {
+      let any = false;
+      for (const list of perSource) {
+        const c = list[i];
+        if (!c) continue;
+        any = true;
+        pushCand(c);
+        if (candidates.length >= MTPROXY_PROBE_CAP) break;
+      }
+      if (!any) break;
+    }
   }
   const probed = await Promise.all(candidates.map(async (c) => ({ ...c, ping: await tcpPingMtProxy(c.server, c.port) })));
   const alive = probed.filter((c) => c.ping != null);
@@ -1199,7 +1267,11 @@ function renderMtProxyReply(items) {
     const rank = medal[i] || `${i + 1}.`;
     return `${rank} <a href="${escapeHtml(link)}"><b>اتصال</b></a> · پینگ <code>${pingText}</code> · <code>${escapeHtml(c.server)}:${c.port}</code>`;
   });
-  return `🚀 <b>پروکسی‌های سریع تلگرام</b> — تست‌شده و مرتب‌شده با پینگ\n━━━━━━━━━━━━━━━━━━━━━━\n\n${lines.join("\n")}\n\n<i>روی «اتصال» بزنید تا در تلگرام اضافه شود. پینگ از سرور ما اندازه‌گیری شده و سرعت واقعی به اینترنت شما هم بستگی دارد؛ پروکسی‌ها زود منقضی می‌شوند — هر وقت لازم شد دوباره بپرسید: «پروکسی بده».</i>`;
+  const fromChannel = items.some((c) => c.src === "ch");
+  const sourceNote = fromChannel
+    ? "📣 تازه‌ترین پروکسی‌ها از کانال t.me/ProxyMTProto گرفته شده‌اند. "
+    : "منبع: لیست‌های متن‌باز پروکسی. ";
+  return `🚀 <b>پروکسی‌های سریع تلگرام</b> — تست‌شده و مرتب‌شده با پینگ\n━━━━━━━━━━━━━━━━━━━━━━\n\n${lines.join("\n")}\n\n<i>${sourceNote}روی «اتصال» بزنید تا در تلگرام اضافه شود. پینگ از سرور ما اندازه‌گیری شده و سرعت واقعی به اینترنت شما هم بستگی دارد؛ پروکسی‌ها زود منقضی می‌شوند — هر وقت لازم شد دوباره بپرسید: «پروکسی بده».</i>`;
 }
 
 export default {
