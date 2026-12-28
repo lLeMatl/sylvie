@@ -956,7 +956,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.64.0";
+const RELEASE_VERSION = "1.65.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -6793,7 +6793,7 @@ async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessa
       logEvent("info", "access_sensitive_owner_only_voice", { reason: cls.reason });
       if (progressMessageId) await replaceProgressMessage(token, chatId, progressMessageId, SENSITIVE_OWNER_ONLY_NOTICE);
       else await sendMessage(token, chatId, SENSITIVE_OWNER_ONLY_NOTICE);
-      return;
+      return true;
     }
   }
 
@@ -6802,7 +6802,6 @@ async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessa
   else await sendMessage(token, chatId, trHtml);
   const aiInput = opts.caption ? `${opts.caption}\n\nمتن گفتار کاربر:\n${transcript}` : transcript;
   await handleUnifiedAiPipeline(token, chatId, aiInput, env, null, {
-    accountKey: opts.accountKey || null,
     voiceReply: Boolean(opts.wantVoiceReply),
     voicePref: opts.voicePref || null,
     replyToMessageId: opts.replyToMessageId || null,
@@ -6883,6 +6882,7 @@ async function handleVoicePipeline(token, chatId, fileId, env, opts = {}) {
           wantVoiceReply,
           voicePref,
           speakerId: opts.speakerId ?? null,
+          accountKey: opts.accountKey ?? null,
         };
         const jobId = await enqueueAgentJob(env, sttJob).catch(() => null);
         if (jobId) {

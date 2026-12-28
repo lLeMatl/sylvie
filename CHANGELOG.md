@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.65.0] - 2026-12-29
+
+### Hardening of the Cycle 76 voice path (merge follow-up)
+Cycle 76 (media speed + quality, cloud-first STT with a Persian
+language lock, video/audio-document routing, right-sized vision,
+parallel TTS segments) rewrote the voice pipeline and dropped two
+links in the Cycle 67/75 chain. Restored and verified:
+
+- The VPS Whisper `stt` job's `_meta` carries the per-user
+  `accountKey` again — without it, every group member's transcribed
+  voice turns pooled into the group bucket and Cycle 75's
+  per-user conversation/memory isolation silently vanished for
+  voice. (The API entry points always passed `accountKey`;
+  the drop was inside the job meta.)
+- The cloud fallback's sensitive-gate branch now reports the turn
+  as handled (`return true`). It previously returned `undefined`,
+  which made the new cloud-first flow fall through to the VPS
+  lane after already deferring the non-owner — the gate would
+  fire twice (duplicate refusal cards) instead of once.
+- Removed a duplicated `accountKey` property in the fallback's
+  AI-pipeline call options.
+- The message-site voice/video/audio-document call sites, the
+  privacy-mode lane order (local-first under SYLVIE_PRIVACY_MODE)
+  and the Persian-lock prompt are unchanged.
+- Version bumped to 1.65.0.
+
 ## [1.64.0] - 2026-12-29
 
 ### Media speed + quality overhaul (Cycle 76)
