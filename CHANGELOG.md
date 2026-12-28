@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-28
+
+### Fixed
+- Screenshots taken before the page finished loading (reported
+  bug: Digikala skeleton screen with blank images). Screenshot
+  requests now understand natural wait phrasings («صبر کن کامل
+  سایت لود بشه», «N ثانیه صبر کن», retakes) and route to
+  `/shot <url> --wait=N`: thum.io goes first with `wait/N` and
+  `maxAge/0` (fresh capture instead of the cached early shot),
+  non-image error pages no longer burn retry sleeps, and the
+  owner VPS fallback passes `--virtual-time-budget` to headless
+  Chromium so JS/network settle before capture.
+- Correction follow-ups ("نه اینجا هنوز عکس ها لود نشدن",
+  "دوباره/یه اسکرین‌شات دیگه بگیر") now retake the remembered
+  target with a full-load wait — resolved from per-chat shot
+  memory or the replied photo's caption — instead of asking the
+  user which image they meant. The prompt also forbids that
+  deflection explicitly.
+- Duplicate screenshot sends: an identical request (same target
+  and wait bucket) within 90 seconds is served from a per-chat
+  byte cache instead of re-fetching and re-sending.
+
 ## [1.17.0] - 2026-12-28
 
 ### Fixed

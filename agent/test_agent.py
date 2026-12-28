@@ -93,6 +93,9 @@ _shot_ok = res["ok"] and _b64.b64decode(res.get("content_b64", "")).startswith(b
 _shot_nobrowser = (not res["ok"]) and "browser" in (res["error"] or "")
 check("shot works or explains missing browser", _shot_ok or _shot_nobrowser, str(res)[:200])
 
+res = agent.execute_job({"kind": "shot", "url": "https://example.com", "waitSec": "abc"})
+check("shot invalid waitSec handled", not res["ok"] and "invalid literal" in (res["error"] or ""), str(res))
+
 # term
 res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})
 check("term echo", res["ok"] and "hello-from-term" in res["output"], str(res))

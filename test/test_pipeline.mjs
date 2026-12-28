@@ -826,6 +826,28 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 22 screenshot + self-fix routing and prompt honesty!");
 }
 
+// Test 46: Cycle 23 — screenshot full-load wait ladder, correction
+// retakes routed by memory, fresh-capture (maxAge/0) thum.io URLs.
+{
+  const sk46 = await import("../worker/skills.js");
+  const det = sk46.detectNaturalCommandIntent;
+  const defUrls = sk46.buildScreenshotUrls("https://www.digikala.com");
+  assert(defUrls[0].includes("s0.wp.com/mshots/v1/"), "default ladder: mShots first");
+  assert(defUrls[1].includes("maxAge/0"), "thum.io forces fresh capture (no stale skeleton cache)");
+  const waitUrls = sk46.buildScreenshotUrls("https://www.digikala.com", 10);
+  assert(waitUrls[0].includes("image.thum.io") && waitUrls[0].includes("wait/10") && waitUrls[0].includes("maxAge/0"), "wait ladder: thum.io with wait + fresh capture first");
+  // Exact reported phrases
+  const fullLoad = det("برو تو سایت دیجی‌کالا صبر کن کامل سایت لود بشه بعد یه اسکرین شات بگیر بفرست");
+  assert(fullLoad && fullLoad.command === "/shot" && fullLoad.args.includes("digikala") && fullLoad.args.includes("--wait=10"), "full-load request carries target + wait");
+  const correction = det("نه اینجا هنوز عکس ها لود نشدن");
+  assert(correction && correction.command === "/shot" && correction.args === "--wait=10", "correction phrase routes to waited retake (handler resolves target from memory)");
+  const retake = det("یه اسکرین شات دیگه بگیر");
+  assert(retake && retake.command === "/shot" && retake.args.includes("--wait=10"), "retake request implies a full-load wait");
+  assert.strictEqual(det("این اسکرین‌شات رو دیدی؟ خیلی خوب بود"), null, "conversational mention still untouched");
+  assert(sk46.buildFocusedCapabilitiesPrompt("general").includes("corrects a result"), "prompt: re-run corrected tools instead of asking which item");
+  console.log("✓ Cycle 23 wait ladder + correction retake routing!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

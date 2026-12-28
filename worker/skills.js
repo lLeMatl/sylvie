@@ -230,7 +230,7 @@ export function buildFocusedCapabilitiesPrompt(skillId) {
     .join("\n");
   focusedCapabilitiesCache[cacheKey] =
 `[Active Sylvie skill for this turn: ${preset.id} — ${preset.description}
-Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language. Never emit pipe tables in Telegram; use bold-titled lines.
+Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. If the user corrects a result you sent ('هنوز لود نشده', 'عکس‌ها نیامدند', 'دوباره بگیر'), the target is in context — re-run the same tool with the fix (e.g. /shot with a longer wait) instead of asking which item they mean. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language. Never emit pipe tables in Telegram; use bold-titled lines.
 Most relevant tools for this skill (invoke-by-user-text, run for real in this bot):
 ${toolLines}
 Full catalog: ${TOOL_CATALOG.length} tools and ${Object.keys(SKILL_PRESETS).length} skills — the user can browse them with /help and /skills.]`;
@@ -2530,16 +2530,21 @@ export function classifyMediaUrl(url) {
 // the handler retries through), thum.io as second source. The
 // target is fully URL-encoded so its query string cannot leak
 // into mShots parameters.
-export function buildScreenshotUrls(targetUrl) {
+export function buildScreenshotUrls(targetUrl, waitSec = 0) {
   let target = String(targetUrl || "").trim().split(/\s+/)[0] || "";
   if (target && !/^https?:\/\//i.test(target)) target = `https://${target}`;
   if (!target) return [];
   const width = 1280;
   const height = 960;
-  return [
-    `https://s0.wp.com/mshots/v1/${encodeURIComponent(target)}?w=${width}&h=${height}`,
-    `https://image.thum.io/get/width/${width}/crop/${height}/${target}`,
-  ];
+  const wait = Math.max(0, Math.min(20, Math.floor(Number(waitSec) || 0)));
+  const mshots = `https://s0.wp.com/mshots/v1/${encodeURIComponent(target)}?w=${width}&h=${height}`;
+  // maxAge/0 forces a fresh capture instead of a cached early one;
+  // wait/N asks thum.io to delay until the page settles (best
+  // effort on the free tier, hence the VPS browser fallback).
+  const thum = wait > 0
+    ? `https://image.thum.io/get/width/${width}/crop/${height}/wait/${wait}/maxAge/0/${target}`
+    : `https://image.thum.io/get/width/${width}/crop/${height}/maxAge/0/${target}`;
+  return wait > 0 ? [thum, mshots] : [mshots, thum];
 }
 
 export function detectNaturalCommandIntent(raw) {
@@ -2908,11 +2913,30 @@ export function detectNaturalCommandIntent(raw) {
           if (m.includes(brand)) { target = `https://${host}`; break; }
         }
       }
-      if (target) return hit("/shot", target.replace(/^https:\/\//i, "https://"));
+      let waitSec = 0;
+      const waitNum = dm.match(/(\d+)\s*ثانیه/);
+      if (waitNum && /(صبر|wait|منتظر)/.test(m)) waitSec = Math.min(20, Math.max(3, parseInt(waitNum[1], 10) || 0));
+      else if (/(صبر\s*کن|منتظر\s*باش|کامل\s*لود|لود\s*بشه|لود\s*شود|fully loaded|wait.*load|after.*load)/i.test(m)) waitSec = 10;
+      else if (/(دوباره|مجدد|دیگه)/.test(m) && /(اسکرین|screenshot)/i.test(m)) waitSec = 10;
+      const waitArg = waitSec > 0 ? ` --wait=${waitSec}` : "";
+      if (target) return hit("/shot", `${target.replace(/^https:\/\//i, "https://")}${waitArg}`);
       // Bare mentions ("این اسکرین‌شات رو دیدی؟") stay conversational;
       // only imperative requests route to the usage reply.
-      if (has("بگیر", "گرفتن", "take", "capture")) return hit("/shot", "");
+      if (has("بگیر", "گرفتن", "take", "capture")) return hit("/shot", waitArg.trim());
     }
+  }
+
+  // Screenshot corrections/retakes ("هنوز عکس‌ها لود نشدن",
+  // "دوباره اسکرین‌شات بگیر"): bare --wait rewrite; the /shot
+  // handler resolves the target from per-chat memory / the replied
+  // caption instead of asking the user which item they mean.
+  if (/(هنوز|کامل|اصلا)[^.!؟]{0,30}لود\s*نشد/.test(m)
+    || /(عکس|تصویر|صفحه|سایت).{0,25}لود\s*نشد/.test(m)
+    || /(عکس|تصویر|صفحه).{0,25}(ناقص|نیامده|نیامدن)/.test(m)
+    || /اسکرین\s*شات.{0,25}(دوباره|مجدد|دیگه)/.test(m)
+    || /(دوباره|مجدد|دیگه).{0,25}اسکرین\s*شات/.test(m)
+    || /(still|not)[^.!?]{0,30}(fully\s*)?loaded|retake|screenshot again/i.test(m)) {
+    return hit("/shot", "--wait=10");
   }
 
   // Self-fix requests ("این مشکل رو از تو کدت درست کن",
