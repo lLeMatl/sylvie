@@ -848,6 +848,21 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 23 wait ladder + correction retake routing!");
 }
 
+// Test 47: Cycle 24 professionalization — Bing search rung parser,
+// screenshot ladder ordering inputs, heartbeat-browser contract.
+{
+  const sk47 = await import("../worker/skills.js");
+  const bingHtml = `<html><body><ol>
+    <li class="b_algo"><h2><a href="https://example.com/a" >عنوان اول نتیجه</a></h2><p class="b_lineclamp2">خلاصهٔ اول نتیجه درباره موضوع</p></li>
+    <li class="b_algo"><h2><a href="https://example.org/b" >Second Title</a></h2><p>Second snippet here</p></li>
+    </ol></body></html>`;
+  const parsed47 = sk47.parseBingResults(bingHtml);
+  assert(parsed47 && parsed47.includes("عنوان اول نتیجه") && parsed47.includes("خلاصهٔ اول نتیجه") && parsed47.includes("https://example.com/a"), "Bing parser extracts title/snippet/url");
+  assert(parsed47.includes("Second Title"), "Bing parser extracts multiple results");
+  assert.strictEqual(sk47.parseBingResults("<html>no results</html>"), null, "Bing parser returns null on empty pages");
+  console.log("✓ Cycle 24 Bing fallback parser!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
@@ -855,7 +870,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "buildBotCommands", "analyzeSecurityHeaders"]);
+  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "parseBingResults", "buildBotCommands", "analyzeSecurityHeaders"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {

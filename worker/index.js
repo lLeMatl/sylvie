@@ -232,7 +232,13 @@ async function agentHeartbeat(env) {
       const raw = await kv.get(AGENT_HEARTBEAT_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") { localAgentHeartbeat = parsed; return parsed; }
+        if (parsed && typeof parsed === "object") {
+          // A fresher isolate-local record (e.g. just-learned browser
+          // capability) wins over the throttled KV copy.
+          if (localAgentHeartbeat && (localAgentHeartbeat.ts || 0) > (parsed.ts || 0)) return localAgentHeartbeat;
+          localAgentHeartbeat = parsed;
+          return parsed;
+        }
       }
     } catch {}
   }
@@ -241,7 +247,17 @@ async function agentHeartbeat(env) {
 async function touchAgentHeartbeat(env, info = {}) {
   const now = Date.now();
   // Isolate-local fast path: most polls land here and skip KV entirely.
-  if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < 60000) return;
+  if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < 60000) {
+    // Capability changes (e.g. browser appeared after install)
+    // must become visible immediately, not after the throttle window.
+    const newBrowser = info.browser ? String(info.browser).slice(0, 32) : null;
+    if (newBrowser !== (localAgentHeartbeat.browser || null)) {
+      localAgentHeartbeat = { ...localAgentHeartbeat, browser: newBrowser, ts: now };
+      const kv2 = env?.SYLVIE_KV || null;
+      if (kv2) { try { await kv2.put(AGENT_HEARTBEAT_KEY, JSON.stringify(localAgentHeartbeat)); } catch {} }
+    }
+    return;
+  }
   const current = await agentHeartbeat(env);
   if (current && now - (current.ts || 0) < 60000) return; // throttle KV writes
   const record = {
@@ -250,6 +266,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     uptimeSec: Number.isFinite(info.uptimeSec) ? Math.floor(info.uptimeSec) : null,
     srcFiles: Number.isFinite(info.srcFiles) ? Math.max(0, Math.floor(info.srcFiles)) : null,
     srcSyncedAt: Number.isFinite(info.srcSyncedAt) ? Math.floor(info.srcSyncedAt) : null,
+    browser: info.browser ? String(info.browser).slice(0, 32) : null,
   };
   localAgentHeartbeat = record;
   const kv = env?.SYLVIE_KV || null;
@@ -393,7 +410,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.18.0";
+const RELEASE_VERSION = "1.19.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -979,7 +996,10 @@ export default {
         // Image Generation Trigger (/draw, /image, "نقاشی کن", "عکس بساز", "تصویر بساز")
         if (text.startsWith("/draw ") || text.startsWith("/image ") || text.startsWith("نقاشی کن ") || text.startsWith("عکس بساز ") || text.startsWith("تصویر بساز ")) {
           const prompt = text.replace(/^(\/draw|\/image|نقاشی کن|عکس بساز|تصویر بساز)\s+/i, "").trim();
-          ctx.waitUntil(handleImageGenerationPipeline(token, chatId, prompt));
+          const drawKey = `draw:${chatId}`;
+          if (mediaInFlight.has(drawKey)) { ctx.waitUntil(sendMessage(token, chatId, "🎨 یک تصویر دیگر در حال ساخت است؛ لحظه‌ای صبر کنید…")); return okResponse(); }
+          mediaInFlight.add(drawKey);
+          ctx.waitUntil(handleImageGenerationPipeline(token, chatId, prompt).finally(() => mediaInFlight.delete(drawKey)));
           return okResponse();
         }
 
@@ -1684,6 +1704,9 @@ export default {
             if (wm) { waitSec = Math.min(20, Math.max(0, parseInt(wm[1], 10) || 0)); return false; }
             return true;
           }) || "";
+          const shotKey = `shot:${chatId}`;
+          if (mediaInFlight.has(shotKey)) { ctx.waitUntil(sendMessage(token, chatId, "📸 اسکرین‌شات قبلی هنوز در حال گرفتن است؛ لحظه‌ای صبر کنید…")); return okResponse(); }
+          mediaInFlight.add(shotKey);
           ctx.waitUntil((async () => {
             let target = normalizeShotTarget(targetTok);
             if (!target) {
@@ -1704,6 +1727,17 @@ export default {
               if (sentCached) return;
             }
             const progressId = await sendProgressMessage(token, chatId, `📸 <i>در حال گرفتن اسکرین‌شات از ${escapeHtml(target)}${waitSec > 0 ? ` (با صبر ${waitSec} ثانیه‌ای تا لود کامل)` : ""}…</i>`);
+            // VPS browser first when the agent reports one ready:
+            // unlimited quota, real full-load waits, zero third-party caps.
+            const hbNow = await agentHeartbeat(env).catch(() => null);
+            const vpsBrowserReady = Boolean(hbNow && hbNow.browser && Date.now() - (hbNow.ts || 0) < 180000);
+            if (vpsBrowserReady && !agentGateReply(env, chatId)) {
+              const jobId = await enqueueAgentJob(env, { kind: "shot", url: target, waitSec, encoding: "base64", chatId }).catch(() => null);
+              if (jobId) {
+                await replaceProgressMessage(token, chatId, progressId, `🖥 اسکرین‌شات از مرورگر VPS شما گرفته می‌شود${waitSec > 0 ? ` (با صبر ${waitSec} ثانیه‌ای تا لود کامل)` : ""}…`);
+                return;
+              }
+            }
             const shotUrls = buildScreenshotUrls(target, waitSec);
             const attemptsPerUrl = waitSec > 0 ? [2, 1] : [3, 2];
             let delivered = false;
@@ -1746,7 +1780,7 @@ export default {
               }
             }
             await replaceProgressMessage(token, chatId, progressId, `⚠️ اسکرین‌شات ساخته نشد (سایت/سرویس در دسترس نبود). تلاش مستقیم: ${shotUrls[0] || target}`);
-          })());
+          })().finally(() => mediaInFlight.delete(shotKey)));
           return okResponse();
         }
 
@@ -1866,6 +1900,8 @@ export default {
 const chatMemory = {};
 const userModes = {};
 const lastShotTargetByChat = new Map();
+const drawFileIdByPrompt = new Map();
+const mediaInFlight = new Set();
 const lastShotBytesByChat = new Map();
 const userSkills = {};
 
@@ -2307,25 +2343,52 @@ async function handleTtsPipeline(token, chatId, text) {
 
   const progressMessageId = await sendProgressMessage(token, chatId, `🗣 <i>در حال تبدیل متن به گفتار صوتی...</i>`);
 
-  const audioUrl = buildTtsAudioUrl(text);
+  const clean = String(text || "").trim();
+  const caption = `🗣 <i>"${escapeHtml(clean.slice(0, 300))}"</i>`;
+  const tryVoice = async (u) => {
+    const res = await telegramPost(token, "sendVoice", { chat_id: chatId, voice: u, caption, parse_mode: "HTML" }, 60000).catch(() => null);
+    return Boolean(res && res.ok);
+  };
 
-  const res = await fetchWithTimeout(`https://api.telegram.org/bot${token}/sendVoice`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      voice: audioUrl,
-      caption: `🗣 <i>"${escapeHtml(text)}"</i>`,
-      parse_mode: "HTML"
-    })
-  });
+  let sent = await tryVoice(buildTtsAudioUrl(clean));
+  if (!sent) sent = await tryVoice(buildTtsAudioUrl(clean));
+  if (!sent) {
+    // Byte fallback: Google's endpoint caps query length, so
+    // fetch per-segment audio (<=180 chars) and upload the merged
+    // mp3 ourselves (plays as an audio file in chat).
+    try {
+      const segments = [];
+      let rest = clean.slice(0, 1200);
+      while (rest.length > 0 && segments.length < 6) {
+        let cut = rest.length <= 180 ? rest.length : Math.max(rest.lastIndexOf(" ", 180), 80);
+        if (cut <= 0) cut = 180;
+        const seg = rest.slice(0, cut).trim();
+        if (seg) segments.push(seg);
+        rest = rest.slice(cut).trim();
+      }
+      const chunks = [];
+      for (const seg of segments) {
+        const resp = await fetchWithTimeout(buildTtsAudioUrl(seg), {}, 30000);
+        if (!resp.ok) throw new Error("tts segment fetch failed");
+        chunks.push(new Uint8Array(await resp.arrayBuffer()));
+      }
+      if (chunks.length) {
+        const total = chunks.reduce((acc, c) => acc + c.length, 0);
+        const merged = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) { merged.set(c, off); off += c.length; }
+        sent = Boolean(await sendTelegramFileBytes(token, chatId, merged, "voice.mp3", caption));
+      }
+    } catch {}
+  }
 
-  if (!res.ok) {
-    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ خطا در ارسال فایل صوتی. می‌توانید صوت را از اینجا گوش دهید:\n${audioUrl}`);
+  if (!sent) {
+    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ خطا در ارسال فایل صوتی. می‌توانید صوت را از اینجا گوش دهید:\n${buildTtsAudioUrl(clean)}`);
   } else {
     await deleteTelegramMessage(token, chatId, progressMessageId);
   }
 }
+
 
 async function handleImageGenerationPipeline(token, chatId, prompt) {
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
@@ -2335,13 +2398,35 @@ async function handleImageGenerationPipeline(token, chatId, prompt) {
   }).catch(() => {});
 
   const progressMessageId = await sendProgressMessage(token, chatId, `🎨 <i>در حال خلق تصویر هوش مصنوعی برای: "${escapeHtml(prompt)}"...</i>`);
-
-  const imageUrl = buildImageGenerationUrl(prompt);
   const caption = `✨ <b>تصویر ساخته‌شده با هوش مصنوعی:</b>\n<i>"${escapeHtml(prompt)}"</i>`;
+  const extractFileId = async (res) => {
+    try {
+      const data = await res.clone().json();
+      const photos = data?.result?.photo;
+      if (Array.isArray(photos) && photos.length) return photos[photos.length - 1]?.file_id || null;
+    } catch {}
+    return null;
+  };
   const trySendByUrl = async (url) => {
     const res = await telegramPost(token, "sendPhoto", { chat_id: chatId, photo: url, caption, parse_mode: "HTML" }, 60000).catch(() => null);
-    return Boolean(res && res.ok);
+    if (!res || !res.ok) return null;
+    return (await extractFileId(res)) || "ok";
   };
+
+  // Same-prompt cache: Telegram file_id re-sends are instant and
+  // spend zero generation quota.
+  const promptKey = String(prompt || "").trim().toLowerCase().slice(0, 300);
+  const cachedFileId = drawFileIdByPrompt.get(promptKey);
+  if (cachedFileId) {
+    const res = await telegramPost(token, "sendPhoto", { chat_id: chatId, photo: cachedFileId, caption, parse_mode: "HTML" }, 30000).catch(() => null);
+    if (res && res.ok) {
+      await deleteTelegramMessage(token, chatId, progressMessageId);
+      return;
+    }
+    drawFileIdByPrompt.delete(promptKey);
+  }
+
+  const imageUrl = buildImageGenerationUrl(prompt);
 
   // Pollinations generation is often slow or async-pending: the
   // first send lets Telegram fetch (60s budget), the retry of the
@@ -2361,8 +2446,8 @@ async function handleImageGenerationPipeline(token, chatId, prompt) {
         if (!String(resp.headers.get("content-type") || "").startsWith("image/")) continue;
         const buf = await resp.arrayBuffer();
         if (buf.byteLength < 2048) continue;
-        sent = await sendTelegramFileBytes(token, chatId, new Uint8Array(buf), "sylvie-image.jpg", caption);
-        if (sent) break;
+        const uploaded = await sendTelegramFileBytes(token, chatId, new Uint8Array(buf), "sylvie-image.jpg", caption);
+        if (uploaded) { sent = uploaded; break; }
       } catch {}
     }
   }
@@ -2370,9 +2455,14 @@ async function handleImageGenerationPipeline(token, chatId, prompt) {
   if (!sent) {
     await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ ساخت/ارسال تصویر ناموفق بود. می‌توانید مستقیماً از لینک ببینید:\n${imageUrl}`);
   } else {
+    if (sent !== "ok") {
+      drawFileIdByPrompt.set(promptKey, sent);
+      if (drawFileIdByPrompt.size > 50) drawFileIdByPrompt.delete(drawFileIdByPrompt.keys().next().value);
+    }
     await deleteTelegramMessage(token, chatId, progressMessageId);
   }
 }
+
 
 async function handleWebSearchPipeline(token, chatId, query, env) {
   const progressMessageId = await sendProgressMessage(token, chatId, `🌐 <i>در حال جستجوی وب درباره: "${escapeHtml(query)}"...</i>`);
@@ -3127,7 +3217,14 @@ async function sendTelegramFileBytes(token, chatId, bytes, filename, caption = "
   form.append(field, new Blob([bytes], { type: mime }), filename || "file");
   if (caption) { form.append("caption", caption); form.append("parse_mode", "HTML"); }
   const res = await fetchWithTimeout(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", body: form }, 60000);
-  return Boolean(res && res.ok);
+  if (!res || !res.ok) return null;
+  try {
+    const data = await res.clone().json();
+    const r = data?.result;
+    const fid = Array.isArray(r?.photo) ? r.photo[r.photo.length - 1]?.file_id : r?.[field]?.file_id;
+    if (fid) return fid;
+  } catch {}
+  return "ok";
 }
 
 async function sendOneMediaUrl(token, chatId, url, kind) {

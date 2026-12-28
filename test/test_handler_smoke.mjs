@@ -36,6 +36,11 @@ globalThis.fetch = async (url, init = {}) => {
         headers: { "Content-Type": "application/json" },
       });
     }
+    if (u.includes("/sendPhoto")) {
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 9001, photo: [{ file_id: "test-photo-file-1", width: 1024, height: 1024 }] } }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     return new Response(JSON.stringify({ ok: true, result: { message_id: 9001 } }), {
       headers: { "Content-Type": "application/json" },
     });
@@ -583,6 +588,31 @@ assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "cached retake must s
 assert.strictEqual(calls.filter((c) => c.url.includes("image.thum.io")).length, 0, "cached repeat must not re-fetch the screenshot");
 console.log("✓ identical repeat within the cache window serves from cache!");
 assert.strictEqual(providerBodies.length, 0, "screenshot corrections must not call providers");
+
+// 4q. Cycle 24: identical draw prompt re-sends via cached
+//     Telegram file_id (zero regeneration); owner /shot prefers
+//     the VPS browser job when the agent heartbeat reports one.
+providerBodies.length = 0; calls.length = 0;
+await send("/draw منظره تست یکتا");
+assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "first draw must send a photo");
+calls.length = 0;
+await send("/draw منظره تست یکتا");
+const drawBodies = calls.filter((c) => c.url.includes("/sendPhoto")).map((c) => String(c.init?.body || ""));
+assert.ok(drawBodies.some((b) => b.includes("test-photo-file-1")), "identical prompt must re-send via cached file_id");
+assert.ok(!drawBodies.some((b) => b.includes("pollinations")), "cached prompt must not regenerate via pollinations");
+console.log("✓ identical draw prompt re-sends via cached file_id!");
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.1.0", browser: "chromium" });
+calls.length = 0;
+await sendAgent("/shot https://example.com");
+assert.ok(!calls.some((c) => c.url.includes("thum.io") || c.url.includes("wp.com/mshots")), "VPS-ready shot must not hit online screenshot services");
+const drained24 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+const job24 = (await drained24.json()).job;
+assert.ok(job24 && job24.kind === "shot" && job24.url === "https://example.com", "shot job must queue to the VPS browser");
+calls.length = 0;
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: job24.id, ok: true, output: "screenshot https://example.com", contentB64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString("base64"), fileName: "screenshot.png" });
+assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "VPS screenshot must relay back as a photo");
+assert.strictEqual(providerBodies.length, 0, "professionalization paths must not call providers");
+console.log("✓ VPS-first screenshot routing (heartbeat browser -> job -> photo)!");
 
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
