@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.53.0] - 2026-12-29
+
+### Added
+- Cycle 68: professionalized /proxy validation and ranking
+  (Worker 1.53.0; agent unchanged). Stage-2 deep verification:
+  plain-secret candidates now run a real MTProto obfuscated2
+  handshake probe (core.telegram.org transport-obfuscation spec;
+  algorithm cross-checked against 9seconds/mtg and its snapshot
+  vector) — the client hello is constructed so a compliant
+  server derives its recv cipher from the wire key region, and
+  the dddddddd marker must verify in BOTH directions before an
+  item earns the ✅MTProto badge. fake-TLS (dd…/ee…) secrets keep
+  the TCP-ping verdict (verified=null, never penalized), and a
+  failed handshake never hides an item by itself. Ranking is now
+  scored: measured ping + freshness penalty per harvest slot
+  (channel newest-first) − bonus for handshake-verified items.
+  Replies gain country flags (one batch ip-api lookup, skipped
+  in privacy mode, graceful on failure), Persian speed labels
+  (⚡عالی/خوب/متوسط/کند), the verified badge, and a cache-age
+  footer (🕒). `/proxy fresh` (and «پروکسی تازه بده») bypasses
+  the 10-minute cache; `/proxy <N>` shows N results (4..15).
+  Covered by pipeline crypto round-trip tests through WebCrypto
+  (server decrypt + reply decrypt + wrong-secret rejection),
+  secret-classification units, scoring/label/flag units, and
+  handler-smoke updates (flags, age footer, fresh re-harvest);
+  all suites green, wrangler dry-run OK.
+
 ## [1.52.0] - 2026-12-29
 
 ### Added
