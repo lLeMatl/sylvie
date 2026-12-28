@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.58.0] - 2026-12-29
+
+### /proxy sends instantly (Cycle 71)
+- Immediate feedback: typing indicator + a clear «در حال گرفتن و تست» placeholder land the moment /proxy is asked; the final reply edits that same message in place (with clean fallbacks, no orphan messages).
+- Stale-while-revalidate: a cache younger than 1h is served instantly while a background harvest refreshes it — no more full upstream wait on cache expiry. Cold cache and explicit `fresh` still harvest behind the placeholder.
+- Harvest concurrency: fallback list sources fetch in parallel and run concurrently with the channel pagination, cutting cold-harvest wall time.
+
 ## [1.57.0] - 2026-12-29
 
 ### /proxy reply: no source credit

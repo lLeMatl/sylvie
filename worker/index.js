@@ -735,7 +735,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.57.0";
+const RELEASE_VERSION = "1.58.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1457,7 +1457,7 @@ function mtProxyChannelBefore(html) {
   return ids.length ? Math.min(...ids) : null;
 }
 
-export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji, mtProxyFrontDomain, mtProxyGroupKey, mtProxyDiversify, renderMtProxyReply };
+export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji, mtProxyFrontDomain, mtProxyGroupKey, mtProxyDiversify, renderMtProxyReply , loadMtProxiesFast };
 
 async function getMtProxySockets() {
   if (!mtproxySocketsMod) {
@@ -1741,13 +1741,14 @@ async function loadMtProxiesInner(env, force = false) {
   const harvestLists = async (capTarget) => {
     if (pool.length >= capTarget) return;
     if (!perSourceCache) {
-      perSourceCache = [];
-      for (const url of MTPROXY_SOURCES) {
+      // Cycle 71: sources fetch concurrently (was one-by-one);
+      // Promise.all preserves source order for interleaving.
+      perSourceCache = await Promise.all(MTPROXY_SOURCES.map(async (url) => {
         try {
           const text = await fetchPublicText(url, { maxChars: 262144, timeoutMs: 8000 });
-          perSourceCache.push(parseMtProxyList(text).map((c) => ({ ...c, src: "list" })));
-        } catch { perSourceCache.push([]); }
-      }
+          return parseMtProxyList(text).map((c) => ({ ...c, src: "list" }));
+        } catch { return []; }
+      }));
     }
     for (let i = 0; pool.length < capTarget; i++) {
       let any = false;
@@ -1768,8 +1769,13 @@ async function loadMtProxiesInner(env, force = false) {
     probed.push(...res);
     return res;
   };
-  await harvestChannelPages(3, MTPROXY_PROBE_CAP);
-  if (pool.length < MTPROXY_PROBE_CAP) await harvestLists(MTPROXY_PROBE_CAP);
+  // Cycle 71: channel pages and fallback lists harvest
+  // concurrently (pushCand is synchronous, so pool dedupe stays
+  // race-free); the probe wave starts when both settle.
+  await Promise.all([
+    harvestChannelPages(3, MTPROXY_PROBE_CAP),
+    harvestLists(MTPROXY_PROBE_CAP),
+  ]);
   const wave1 = await probeRange(0, Math.min(pool.length, MTPROXY_PROBE_CAP));
   const alive1 = wave1.filter((c) => c.ping != null).length;
   if (alive1 < 12) {
@@ -1821,15 +1827,52 @@ async function loadMtProxiesInner(env, force = false) {
 }
 
 // Single-flight: concurrent /proxy asks share one harvest.
+function startMtProxyHarvest(env, force = false) {
+  if (mtproxyInflight) return mtproxyInflight;
+  const p = loadMtProxiesInner(env, force);
+  mtproxyInflight = p;
+  p.catch(() => {}).finally(() => { if (mtproxyInflight === p) mtproxyInflight = null; });
+  return p;
+}
+
 async function loadMtProxies(env, force = false) {
   if (mtproxyInflight) {
     try { await mtproxyInflight; } catch {}
     if (!force && mtproxyMemo) return mtproxyMemo;
   }
-  const p = loadMtProxiesInner(env, force);
-  mtproxyInflight = p;
-  try { return await p; }
-  finally { if (mtproxyInflight === p) mtproxyInflight = null; }
+  return startMtProxyHarvest(env, force);
+}
+
+// Cycle 71 latency: stale-while-revalidate. A cache older than the
+// TTL but younger than the grace window is served INSTANTLY while
+// a background harvest refreshes it for the next ask — the user
+// never waits on upstream fetches/probes when any usable list
+// exists. Cold cache (or force) still awaits the harvest behind
+// the handler's placeholder message.
+const MTPROXY_STALE_GRACE_MS = 60 * 60 * 1000;
+async function loadMtProxiesFast(env, force = false) {
+  const now = Date.now();
+  const usable = (c) => c && Array.isArray(c.items) && c.items.length > 0;
+  const freshAge = (c) => now - (c?.ts || 0) < MTPROXY_CACHE_TTL_MS;
+  if (!force) {
+    if (usable(mtproxyMemo) && freshAge(mtproxyMemo)) return { record: mtproxyMemo, refreshP: null };
+    let cached = null;
+    try {
+      const raw = await env?.SYLVIE_KV?.get(MTPROXY_CACHE_KEY);
+      cached = raw ? JSON.parse(raw) : null;
+    } catch {}
+    if (usable(cached)) {
+      if (freshAge(cached)) { mtproxyMemo = cached; return { record: cached, refreshP: null }; }
+      if (now - (cached.ts || 0) < MTPROXY_STALE_GRACE_MS) {
+        return { record: cached, refreshP: startMtProxyHarvest(env, true) };
+      }
+    }
+    if (usable(mtproxyMemo) && now - (mtproxyMemo.ts || 0) < MTPROXY_STALE_GRACE_MS) {
+      return { record: mtproxyMemo, refreshP: startMtProxyHarvest(env, true) };
+    }
+  }
+  const record = await startMtProxyHarvest(env, force);
+  return { record, refreshP: null };
 }
 
 function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
@@ -3436,19 +3479,63 @@ export default {
           const countMatch = argText.match(/\d{1,2}/);
           const showCount = countMatch ? Math.max(4, Math.min(15, parseInt(countMatch[0], 10))) : MTPROXY_SHOW;
           ctx.waitUntil((async () => {
+            // Cycle 71: instant, visible progress. Typing + a clear
+            // placeholder land immediately; the harvest runs behind
+            // them and the placeholder is edited in place into the
+            // final reply (no orphan messages, no silent wait).
+            fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ chat_id: chatId, action: "typing" }),
+            }).catch(() => {});
+            const placeholderP = sendMessage(token, chatId, "🔍 <i>در حال گرفتن و تست پروکسی‌های تازه...</i>")
+              .then((r) => r.json().catch(() => ({})))
+              .catch(() => ({}));
+            let refreshP = null;
             try {
-              const { items, ts, stats } = await loadMtProxies(env, forceFresh);
+              const loaded = await loadMtProxiesFast(env, forceFresh);
+              refreshP = loaded.refreshP;
+              const { items, ts, stats } = loaded.record;
+              const phData = await placeholderP;
+              const phId = phData?.result?.message_id || null;
               if (!items.length) {
-                await sendMessage(token, chatId, "⚠️ الان لیست پروکسی در دسترس نیست؛ چند دقیقه دیگر دوباره بپرسید 🙏");
+                const failText = "⚠️ الان لیست پروکسی در دسترس نیست؛ چند دقیقه دیگر دوباره بپرسید 🙏";
+                let doneFail = false;
+                if (phId) {
+                  const e = await editMessage(token, chatId, phId, failText).catch(() => null);
+                  doneFail = Boolean(e && e.ok);
+                }
+                if (!doneFail) await sendMessage(token, chatId, failText).catch(() => {});
                 return;
               }
               const rendered = renderMtProxyReply(items, ts, showCount, stats);
-              const sent = await sendMessageWithKeyboard(token, chatId, rendered.text, rendered.replyMarkup).catch(() => null);
-              if (!sent || sent.ok === false) {
-                await sendMessage(token, chatId, rendered.fallbackText);
+              let delivered = false;
+              if (phId) {
+                const html = markdownToTelegramHtml(rendered.text);
+                const e1 = await telegramPost(token, "editMessageText", {
+                  chat_id: chatId, message_id: phId, text: html, parse_mode: "HTML", reply_markup: rendered.replyMarkup,
+                }).catch(() => null);
+                if (e1 && e1.ok) delivered = true;
+                else {
+                  const e2 = await telegramPost(token, "editMessageText", {
+                    chat_id: chatId, message_id: phId, text: stripTelegramHtml(rendered.text), reply_markup: rendered.replyMarkup,
+                  }).catch(() => null);
+                  if (e2 && e2.ok) delivered = true;
+                }
+                if (!delivered) await deleteTelegramMessage(token, chatId, phId).catch(() => {});
+              }
+              if (!delivered) {
+                const sent = await sendMessageWithKeyboard(token, chatId, rendered.text, rendered.replyMarkup).catch(() => null);
+                delivered = Boolean(sent && sent.ok !== false);
+                if (!delivered) await sendMessage(token, chatId, rendered.fallbackText).catch(() => {});
               }
             } catch {
               await sendMessage(token, chatId, "⚠️ خطا در گرفتن پروکسی؛ دوباره تلاش کنید 🙏").catch(() => {});
+            } finally {
+              // Keep the waitUntil alive until the stale-while-
+              // revalidate refresh lands in KV (user already has
+              // their reply; this only warms the next ask).
+              if (refreshP) { try { await refreshP; } catch {} }
             }
           })());
           return okResponse();
