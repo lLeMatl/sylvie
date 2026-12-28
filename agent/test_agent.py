@@ -233,6 +233,19 @@ res = agent.execute_job({"kind": "cron", "action": "add",
                          "payload": {"type": "term", "cmd": "ls /nonexistent-xyz-31"}})
 _notes31b = agent.run_cron_due(now_ts=int(_time31.time()) + 3600)
 agent._cron_drain_notes()
+# vendored nanobot skills (Cycle 32)
+res = agent.execute_job({"kind": "skills"})
+check("nanobot seeds listed",
+      res["ok"] and all(n in res["output"] for n in
+                       ("weather", "github", "tmux", "skill-creator", "clawhub")), str(res)[:200])
+res = agent.execute_job({"kind": "skill", "name": "weather"})
+check("vendored weather skill readable",
+      res["ok"] and "wttr.in" in res["output"], str(res)[:160])
+import pathlib as _pl32
+check("skill-creator scripts seeded",
+      (_pl32.Path(agent.WORKSPACE) / "skills" / "skill-creator" / "scripts" / "init_skill.py").is_file(),
+      "vendored scripts written")
+check("skills count helper", agent._skills_count() >= 12, str(agent._skills_count()))
 check("cron term nonzero exit is err",
       any("(err)" in n and "ls" not in n.split(":")[0] for n in _notes31b)
       and any("(err)" in n for n in _notes31b), str(_notes31b)[:220])

@@ -1031,6 +1031,35 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 31 nanobot skills/cron routing + catalog!");
 }
 
+// Test 56: Cycle 32 — vendored nanobot skills + $skill injection.
+{
+  const nano56 = await import("../worker/nano-skills.js");
+  const names56 = Object.keys(nano56.NANO_SKILLS).sort();
+  assert.deepStrictEqual(names56, ["clawhub", "github", "image-generation", "memory", "nanobot-document", "skill-creator", "summarize", "tmux", "weather"], "all 9 nanobot builtin skills must be vendored");
+  for (const n56 of names56) {
+    assert.ok(nano56.NANO_SKILLS[n56].startsWith("---"), `skill ${n56} keeps frontmatter`);
+    assert.ok(nano56.NANO_SKILLS[n56].includes(`name: ${n56}`), `skill ${n56} frontmatter name`);
+  }
+  const ctx56 = nano56.buildExplicitSkillContext("آب‌وهوای تهران $weather چطوره؟");
+  assert.ok(ctx56.startsWith("### Skill: weather"), "context block header");
+  assert.ok(ctx56.includes("wttr.in"), "weather body injected");
+  assert.ok(!ctx56.includes("metadata:"), "frontmatter stripped for context");
+  const both56 = nano56.buildExplicitSkillContext("$weather و $github رو بگو");
+  assert.ok(both56.includes("### Skill: weather") && both56.includes("### Skill: github"), "two refs inject two blocks");
+  assert.strictEqual(nano56.buildExplicitSkillContext("سلام $unknown"), "", "unknown ref injects nothing");
+  assert.strictEqual(nano56.buildExplicitSkillContext("متن معمولی"), "", "plain text injects nothing");
+  // Sync guard: the agent seeds the same 9 skills (vendored dict keys).
+  const { readFileSync: rf56 } = await import("node:fs");
+  const agentSrc56 = rf56(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  for (const n56 of names56) {
+    assert.ok(agentSrc56.includes(`'${n56}':`), `agent seeds must include ${n56}`);
+  }
+  const sk56 = await import("../worker/skills.js");
+  assert.strictEqual(sk56.detectNaturalCommandIntent("یه یادآوری هر ۳۰ دقیقه بذار")?.command, "/vpscron", "reminder phrase routes to cron");
+  assert.strictEqual(sk56.detectNaturalCommandIntent("اسکیل‌ها رو بگو")?.command, "/vpsskills", "bare skills phrase routes");
+  console.log("✓ Cycle 32 vendored nanobot skills + $skill context + sync guard!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

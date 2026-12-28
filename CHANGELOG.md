@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-28
+
+### Added
+- Faithful nanobot vendoring (Cycle 32, user-reported "still not
+  precisely applied"): all 9 upstream builtin skills (clawhub,
+  github, image-generation, memory, nanobot-document, skill-creator,
+  summarize, tmux, weather) are now copied into the project — as
+  the agent workspace seeds (`NANO_SEED_SKILLS`, plus the
+  skill-creator/tmux `scripts/` via `NANO_SEED_FILES`) and mirrored
+  in `worker/nano-skills.js` with a pipeline sync-guard test. Bodies
+  are verbatim upstream + one "Sylvie mapping" footer line each.
+- The explicit `$skill` invocation mechanic from nanobot's
+  SkillsLoader is wired into chat: a `$name` reference in a user
+  message injects that skill's body (frontmatter stripped,
+  `### Skill: name` blocks, joined like upstream) into the system
+  prompt for that turn. Agent VERSION 1.6.0.
+- Agent heartbeat reports `skillsCount`; `/vpsstatus` shows the
+  live skill count next to the cron count.
+- Persian cron forms: «هر نیم ساعت» / «نیم ساعت» (1800s) and
+  «هر ساعت» (3600s); natural reminder phrases («یه یادآوری هر ۳۰
+  دقیقه بذار») and bare «اسکیل‌ها رو بگو» now route correctly
+  (Persian-digit and token-based verb handling fixed in the
+  detector).
+
+### Tests
+- Pipeline Test 56 (vendored set, $skill context format, agent
+  sync guard, detector routing), smoke 4y ($weather injection,
+  skillsCount status, نیم ساعت parse), agent tests (nanobot seeds,
+  vendored scripts, count helper).
+
 ## [1.26.1] - 2026-12-28
 
 ### Fixed

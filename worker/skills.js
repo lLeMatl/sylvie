@@ -2988,8 +2988,27 @@ export function detectNaturalCommandIntent(raw) {
 
   // Workspace skills on the VPS agent ("اسکیل‌های VPS"): list/read
   // nanobot-format SKILL.md skills (owner-gated downstream).
-  if ((has("اسکیل") && has("vps")) || /vps skills|what skills|list.{0,15}skills/i.test(m)) {
+  if ((has("اسکیل") && (has("vps") || has("نشون") || has("بگو") || has("لیست") || has("فهرست"))) || /vps skills|what skills|list.{0,15}skills/i.test(m)) {
     return hit("/vpsskills");
+  }
+
+  // Reminder scheduling without the word کرون ("یه یادآوری هر ۳۰
+  // دقیقه بذار"): schedule fragment + leftover becomes a note job.
+  if (has("یادآوری", "یاداوری")) {
+    const schedM = text.match(/هر\s+(?:نیم\s+ساعت|[0-9۰-۹]+\s*(?:دقیقه|ساعت)|ساعت)|روزانه\s+ساعت\s*[0-9۰-۹]+/);
+    if (schedM) {
+      let noteTxt = text
+        .slice(0, schedM.index) + " " + text.slice(schedM.index + schedM[0].length);
+      const verbTokens = new Set(["بذار", "بزار", "ثبت", "کن", "بکن"]);
+      noteTxt = noteTxt
+        .replace(/یادآوری|یاداوری/g, " ")
+        .split(/\s+/)
+        .filter((tok) => tok && !verbTokens.has(tok))
+        .join(" ")
+        .trim()
+        .slice(0, 120) || "یادآوری";
+      return hit("/vpscron", `${schedM[0]} note ${noteTxt}`);
+    }
   }
 
   // Scheduling on the VPS agent ("کرون هر ۳۰ دقیقه ..."): rewrites
