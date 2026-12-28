@@ -1766,19 +1766,22 @@ console.log("✓ JWT decoder and security inspector passed!");
 }
 
 // Test 80: Cycle 56 — All 30 bundled skills active by default via auto-routing
+// Cycle 57 — Bilingual natural-concept expansion for precision routing
 {
   const w80 = await import("../worker/index.js");
   assert.strictEqual(typeof w80.pickBundledSkill56, "function", "pickBundledSkill56 must be exported");
+  assert.strictEqual(typeof w80.extractSkillRoutingTokens, "function", "extractSkillRoutingTokens must be exported");
   assert.strictEqual(w80.pickBundledSkill56("frontend engineer react component design"), "frontend-engineer");
   assert.strictEqual(w80.pickBundledSkill56("edit nano pdf document with instructions"), "nano-pdf");
   assert.strictEqual(w80.pickBundledSkill56("current weather forecast wttr"), "weather");
   assert.strictEqual(w80.pickBundledSkill56("create diagram maker excalidraw"), "diagram-maker");
+  assert.strictEqual(w80.pickBundledSkill56("کمکم کن دیباگ و خطایابی کنم این باگ رو"), "systematic-debugging", "Persian debug cue must route to systematic-debugging");
   assert.strictEqual(w80.pickBundledSkill56("سلام، چه خبر؟ امروز هوا چطور است؟"), null, "Persian chatter must not auto-route to bundled skill");
   assert.strictEqual(w80.pickBundledSkill56(""), null);
   const { readFileSync: rfs80 } = await import("node:fs");
   const src80 = rfs80(new URL("../worker/index.js", import.meta.url), "utf8");
   assert.ok(src80.includes("bundled_autoroute") && src80.includes("pickBundledSkill56"), "bundled auto-route wiring must exist in the chat pipeline");
-  console.log("✓ Cycle 56 bundled skills active by default + auto-routing!");
+  console.log("✓ Cycle 56/57 bundled skills active by default + auto-routing + bilingual expansion!");
 }
 
 console.log("✓ Edge cases and security tests passed!");
