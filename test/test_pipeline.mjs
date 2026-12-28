@@ -1259,7 +1259,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   } finally {
     globalThis.fetch = origFetch63;
   }
-  assert.strictEqual(skills63.TOOL_CATALOG.length, 79, "catalog grew by /vpstools + /vpsfeeds + /knowledge + /forgetknowledge + /vpspdf + /vpsbrowser");
+  assert.strictEqual(skills63.TOOL_CATALOG.length, 80, "catalog grew by /vpstools + /vpsfeeds + /knowledge + /forgetknowledge + /vpspdf + /vpsbrowser + /redevalpack");
   for (const cmd63 of ["/vpstools", "/vpsfeeds", "/knowledge", "/forgetknowledge", "/vpspdf", "/vpsbrowser"]) {
     assert.ok(skills63.TOOL_CATALOG.some((t) => t.command === cmd63), `catalog must carry ${cmd63}`);
   }
@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.34.1"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.35.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.1"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.34.1"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.35.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.1"']) {
@@ -1505,6 +1505,23 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.ok(idx70.includes('=== "uncensored") systemPrompt += "\\n\\n" + GODMODE_UNCENSORED_GUIDANCE'), "expanded guidance must be gated to uncensored mode");
   assert.ok(rtr70.includes("tierFirst"), "router must use tier-first score ordering");
   console.log("✓ Cycle 46 uncensored doctrine wiring!");
+}
+
+// Test 71: Cycle 47 — redevalpack wired, uncensored functional
+// knobs (history window + output cap) real and mode-gated.
+{
+  const { readFileSync: rf71 } = await import("node:fs");
+  const sk71 = await import("../worker/skills.js");
+  const idx71 = rf71(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(sk71.TOOL_CATALOG.some((t) => t.command === "/redevalpack"), "catalog must carry /redevalpack");
+  assert.ok(idx71.includes("function buildEvalPackText()"), "eval pack builder must exist");
+  assert.ok(idx71.includes('text === "/redevalpack"'), "redevalpack handler must exist");
+  assert.ok(idx71.includes("Threat model worksheet") && idx71.includes("Scoring rubric"), "pack must carry matrix + rubric");
+  assert.ok(idx71.includes('=== "uncensored" ? 24 : 8'), "history knob must be mode-gated 24 vs 8");
+  assert.ok(idx71.includes('mode === "uncensored" ? { maxOutputTokens: 8192 }'), "gemini output cap knob must exist");
+  assert.ok(idx71.includes('mode === "uncensored" ? { max_tokens: 8192 }'), "openai output cap knob must exist");
+  assert.ok(sk71.buildHelpText().length <= 4096, "help must fit Telegram cap");
+  console.log("✓ Cycle 47 redevalpack + knobs wired!");
 }
 
 console.log("✓ Edge cases and security tests passed!");

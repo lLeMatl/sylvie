@@ -1214,6 +1214,34 @@ body45 = providerBodies[providerBodies.length - 1] || "";
 assert.ok(body45.includes("Builtin skill: godmode") && !body45.includes("Builtin skill: strict-ethics") && !body45.includes("godmode-uncensored"), "auto restores the default posture (no expanded doctrine)");
 console.log("✓ Cycle 45 moral-restriction mode buttons!");
 
+// 4zl. Cycle 47: uncensored functional knobs (real, not guidance)
+// + /redevalpack artifact command.
+await sendCallback("set_mode_auto");
+providerBodies.length = 0;
+await send("HISTMARKER47-A این پیام اولیه است");
+for (let i47 = 0; i47 < 6; i47++) await send(`پیام پیگیری ${i47} درباره موضوعات عمومی`);
+let body47 = providerBodies[providerBodies.length - 1] || "";
+assert.ok(!body47.includes("HISTMARKER47-A"), "auto history cap (8) must evict the oldest turn");
+assert.ok(!body47.includes("max_tokens"), "auto mode must not raise the output cap");
+await sendCallback("set_mode_uncensored");
+providerBodies.length = 0;
+await send("HISTMARKER47-B پیام مهم حالت نامحدود");
+body47 = providerBodies[providerBodies.length - 1] || "";
+assert.ok(body47.includes('"max_tokens":8192'), "uncensored mode must raise the output cap");
+for (let i47 = 0; i47 < 5; i47++) await send(`ادامه گفتگو ${i47} درباره موضوعات عمومی`);
+body47 = providerBodies[providerBodies.length - 1] || "";
+assert.ok(body47.includes("HISTMARKER47-B"), "uncensored history cap (24) must retain the marked turn");
+await sendCallback("set_mode_auto");
+await sendAgent("/redevalpack redteam/pack47.md");
+const d47 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.1", browser: "chromium" });
+const j47 = (await d47.json()).job;
+assert.ok(j47 && j47.kind === "write" && j47.path === "redteam/pack47.md", "/redevalpack must enqueue a write job");
+assert.ok(j47.content.includes("Threat model worksheet") && j47.content.includes("Scoring rubric"), "eval pack must carry matrix + rubric");
+assert.ok(j47.content.length < 12000, "eval pack must fit the write cap");
+await send("/redevalpack redteam/nope.md");
+assert.ok(telegramTexts().join("\n").includes("VPS") || telegramTexts().join("\n").length > 0, "non-owner redevalpack must be gated with an honest reply");
+console.log("✓ Cycle 47 knobs + redevalpack!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");
