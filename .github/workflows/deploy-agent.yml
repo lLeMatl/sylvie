@@ -284,6 +284,9 @@ jobs:
           esac
 
       - name: Provision the fresh agent token (late — shrinks rotation window)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           cd worker
@@ -291,8 +294,15 @@ jobs:
           # Late put: the old agent keeps polling with the old token
           # until the restart below; putting the secret at dispatch
           # start left minutes of 401s in /vpsstatus (Cycle 34).
-          printf '%s' "$(cat /tmp/agent-token.txt)" | wrangler secret put SYLVIE_AGENT_TOKEN
-          echo "agent token provisioned to the Worker"
+          test -s /tmp/agent-token.txt || { echo "::error::agent token file missing (prov step must run first)"; exit 1; }
+          for attempt in 1 2 3; do
+            if wrangler secret put SYLVIE_AGENT_TOKEN < /tmp/agent-token.txt; then
+              echo "attempt $attempt: agent token provisioned to the Worker"
+              break
+            fi
+            echo "attempt $attempt: secret put failed, retrying"; sleep 6
+            [ "$attempt" = "3" ] && exit 1
+          done
 
       - name: Verify the Worker accepts the fresh agent token (with retries)
         id: verify
