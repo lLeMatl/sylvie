@@ -47,6 +47,10 @@ on:
         description: "Your numeric Telegram chat id (optional; enables /vps owner commands)"
         required: false
         default: ""
+      install_voice_stack:
+        description: "Install self-hosted Piper TTS + whisper.cpp STT + ffmpeg & default voice models on VPS"
+        required: false
+        default: "true"
 
 permissions:
   contents: read
@@ -58,7 +62,7 @@ concurrency:
 jobs:
   deploy-agent:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -199,7 +203,7 @@ jobs:
           done
           [ -n "$ok" ] || { echo "::error::cannot SSH to the VPS (check VPS_HOST/VPS_USER/VPS_SSH_KEY/VPS_KNOWN_HOSTS)"; exit 1; }
           scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 \
-            agent/sylvie_agent.py agent/sylvie-agent.service agent/README.md \
+            agent/sylvie_agent.py agent/voice_engine.py agent/sylvie-agent.service agent/README.md \
             "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/"
 
       - name: Install optional crypto accelerator on VPS (best-effort, Cycle 61)
@@ -323,6 +327,94 @@ jobs:
             direct) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker directly." ;;
             *) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "::warning::VPS could not reach the Worker health endpoint directly or via common local proxy ports (7890/8118/1080/8080/8888/20171); agent will start direct and the smoke-check below reports the truth." ;;
           esac
+
+      - name: Install self-hosted Speech Stack on VPS (Piper TTS + whisper.cpp + ffmpeg, best-effort)
+        if: inputs.install_voice_stack != 'false'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          WORKSPACE: ${{ inputs.workspace }}
+          PROXY: ${{ inputs.proxy || steps.probe.outputs.proxy }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+        run: |
+          set -uo pipefail
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
+            "WORKSPACE='$WORKSPACE' VOICE_PROXY='$PROXY' bash -s" <<'EOS' || echo "::warning::self-hosted voice stack setup partially skipped (cloud fallback stays active)"
+          set +e
+          if [ -n "${VOICE_PROXY:-}" ]; then
+            export http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY"
+            export HTTP_PROXY="$VOICE_PROXY" HTTPS_PROXY="$VOICE_PROXY" ALL_PROXY="$VOICE_PROXY"
+          fi
+          SUDO=""
+          sudo -n true 2>/dev/null && SUDO="sudo -n"
+          if command -v apt-get >/dev/null 2>&1 && [ -n "$SUDO" ]; then
+            $SUDO timeout 120 apt-get update -qq >/dev/null 2>&1 || true
+            $SUDO timeout 240 apt-get install -y -qq ffmpeg espeak-ng libsndfile1 python3-venv curl git >/dev/null 2>&1 || true
+          elif command -v dnf >/dev/null 2>&1 && [ -n "$SUDO" ]; then
+            $SUDO timeout 240 dnf install -y -q ffmpeg espeak-ng libsndfile curl git >/dev/null 2>&1 || true
+          fi
+          # Dedicated isolated venv readable by systemd ProtectSystem=full
+          if [ ! -x /opt/sylvie-agent/venv/bin/python3 ]; then
+            $SUDO python3 -m venv /opt/sylvie-agent/venv >/dev/null 2>&1 || true
+          fi
+          if [ -x /opt/sylvie-agent/venv/bin/pip ]; then
+            $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 180 /opt/sylvie-agent/venv/bin/pip install -q --upgrade pip >/dev/null 2>&1 || true
+            $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime pywhispercpp >/dev/null 2>&1 || \
+              $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime >/dev/null 2>&1 || true
+            if [ -x /opt/sylvie-agent/venv/bin/piper ]; then
+              $SUDO ln -sf /opt/sylvie-agent/venv/bin/piper /usr/local/bin/piper || true
+            fi
+          fi
+          # Build whisper-cli only if neither whisper-cli nor pywhispercpp is usable and host has >=1500 MB RAM
+          HAS_PYWHISPER=0
+          /opt/sylvie-agent/venv/bin/python3 -c 'import pywhispercpp' >/dev/null 2>&1 && HAS_PYWHISPER=1
+          MEM_MB="$(awk '/MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
+          if ! command -v whisper-cli >/dev/null 2>&1 && [ "$HAS_PYWHISPER" -eq 0 ] && [ "$MEM_MB" -ge 1500 ] && [ -n "$SUDO" ]; then
+            if command -v apt-get >/dev/null 2>&1; then
+              $SUDO timeout 180 apt-get install -y -qq build-essential cmake >/dev/null 2>&1 || true
+            elif command -v dnf >/dev/null 2>&1; then
+              $SUDO timeout 180 dnf install -y -q gcc-c++ cmake >/dev/null 2>&1 || true
+            fi
+            if command -v cmake >/dev/null 2>&1 && command -v g++ >/dev/null 2>&1; then
+              rm -rf /tmp/sylvie-whisper-src
+              if env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" timeout 120 git clone --depth 1 --branch v1.8.3 https://github.com/ggml-org/whisper.cpp.git /tmp/sylvie-whisper-src >/dev/null 2>&1 || \
+                 env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" timeout 120 git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /tmp/sylvie-whisper-src >/dev/null 2>&1; then
+                if timeout 240 cmake -S /tmp/sylvie-whisper-src -B /tmp/sylvie-whisper-src/build -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON >/dev/null 2>&1 && \
+                   timeout 420 cmake --build /tmp/sylvie-whisper-src/build -j1 --target whisper-cli >/dev/null 2>&1; then
+                  $SUDO install -m 0755 /tmp/sylvie-whisper-src/build/bin/whisper-cli /usr/local/bin/whisper-cli || true
+                fi
+              fi
+              rm -rf /tmp/sylvie-whisper-src
+            fi
+          fi
+          # Pre-download default Persian & English Piper voices + ggml-small-q5_1.bin if disk has >=900 MB free
+          VOICE_DIR="$WORKSPACE/.sylvie-voice"
+          $SUDO mkdir -p "$VOICE_DIR/piper" "$VOICE_DIR/whisper" "$VOICE_DIR/.cache"
+          FREE_MB="$(df -Pm "$VOICE_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)"
+          dl_if_missing() {
+            local url="$1" dst="$2" min_sz="${3:-1024}"
+            if [ -f "$dst" ] && [ "$(wc -c < "$dst" 2>/dev/null || echo 0)" -ge "$min_sz" ]; then return 0; fi
+            local -a px_args=()
+            if [ -n "${VOICE_PROXY:-}" ]; then px_args=(-x "$VOICE_PROXY"); fi
+            $SUDO curl -fSL --max-time 240 "${px_args[@]}" -o "${dst}.part" "$url" && $SUDO mv -f "${dst}.part" "$dst" || $SUDO rm -f "${dst}.part"
+          }
+          if [ "$FREE_MB" -ge 900 ]; then
+            dl_if_missing "https://huggingface.co/MahtaFetrat/Mana-Persian-Piper/resolve/main/fa_IR-mana-medium.onnx" "$VOICE_DIR/piper/fa_IR-mana-medium.onnx" 1048576
+            dl_if_missing "https://huggingface.co/MahtaFetrat/Mana-Persian-Piper/resolve/main/fa_IR-mana-medium.onnx.json" "$VOICE_DIR/piper/fa_IR-mana-medium.onnx.json" 128
+            dl_if_missing "https://huggingface.co/rhasspy/piper-voices/resolve/main/fa/fa_IR/gyro/medium/fa_IR-gyro-medium.onnx" "$VOICE_DIR/piper/fa_IR-gyro-medium.onnx" 1048576
+            dl_if_missing "https://huggingface.co/rhasspy/piper-voices/resolve/main/fa/fa_IR/gyro/medium/fa_IR-gyro-medium.onnx.json" "$VOICE_DIR/piper/fa_IR-gyro-medium.onnx.json" 128
+            dl_if_missing "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/hfc_female/medium/en_US-hfc_female-medium.onnx" "$VOICE_DIR/piper/en_US-hfc_female-medium.onnx" 1048576
+            dl_if_missing "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/hfc_female/medium/en_US-hfc_female-medium.onnx.json" "$VOICE_DIR/piper/en_US-hfc_female-medium.onnx.json" 128
+            dl_if_missing "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin" "$VOICE_DIR/whisper/ggml-small-q5_1.bin" 10485760
+          else
+            echo "::warning::skipping pre-download of default voice models (free disk ${FREE_MB}MB < 900MB; models can download on demand via /voice download)"
+          fi
+          $SUDO chmod -R a+rX /opt/sylvie-agent/venv >/dev/null 2>&1 || true
+          $SUDO chown -R sylvie:sylvie "$VOICE_DIR" >/dev/null 2>&1 || true
+          echo "Voice stack check: ffmpeg=$(command -v ffmpeg || echo missing) piper=$(command -v piper || echo missing) whisper=$(command -v whisper-cli || ([ $HAS_PYWHISPER -eq 1 ] && echo pywhispercpp || echo missing)) diskFree=${FREE_MB}MB"
+          EOS
 
       - name: Provision the fresh agent token (late — shrinks rotation window)
         env:

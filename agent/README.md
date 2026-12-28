@@ -84,6 +84,10 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | `SYLVIE_AGENT_POLL_INTERVAL` | `3` ثانیه | فاصلهٔ poll |
 | `SYLVIE_AGENT_TERM_TIMEOUT` | `15` ثانیه | سقف اجرای هر دستور ترمینال |
 | `SYLVIE_AGENT_TERM_ALLOWLIST` | خالی = آزاد (برای مالک) | مثل `echo,pwd,ls,uptime,git` — فقط این پیشوندها اجرا می‌شوند |
+| `SYLVIE_VOICE_DIR` | `$WORKSPACE/.sylvie-voice` | مسیر کش مدل‌های Piper TTS (`.onnx`) و `whisper.cpp` (`.bin`) |
+| `SYLVIE_PIPER_BIN` | شناسایی خودکار | مسیر باینری `piper` (در نبودش `/opt/sylvie-agent/venv` یا `python3 -m piper`) |
+| `SYLVIE_WHISPER_BIN` | شناسایی خودکار | مسیر باینری `whisper-cli` (در نبودش `pywhispercpp`) |
+| `SYLVIE_WHISPER_MODEL` | `ggml-small.bin` | مدل پیش‌فرض STT روی VPS (`tiny`/`base`/`small`/`medium`/`large-v3-turbo-fa`) |
 
 ## چرخش آی‌پی خروجی (Egress Manager — چرخهٔ ۶۴)
 
@@ -135,7 +139,11 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | job نوع `plan` (از `/vpsplan` در ورکر) | پلن چندمرحله‌ای ماندگار با چک‌پوینت per-step و ادامه بعد از رستارت |
 | job نوع `feedwatch` (از `/vpsfeeds` در ورکر) | پایش RSS/Atom: افزودن، فهرست، اسکن تغییرات و حذف (جایگزین باینری blogwatcher) |
 | `/vpsresult <jobId>` | دوباره‌خوانی نتیجهٔ ذخیره‌شده (نگهداری ۲۴ ساعت) |
-| `/vpsstatus` | وضعیت پل: توکن، آخرین تپش ایجنت، طول صف |
+| `/vpsstatus` | وضعیت پل: توکن، آخرین تپش ایجنت، طول صف و وضعیت موتور صوتی VPS |
+| `/voice` | پنل تنظیمات صوت (انتخاب گویندهٔ Piper، سرعت و حالت پاسخ ویسی خودکار/دستی) |
+| job نوع `tts` (از `/tts` و پاسخ‌های ویسی در ورکر) | تبدیل متن به گفتار فارسی/انگلیسی روی VPS با `Piper TTS` (پیش‌فرض زن طبیعی `fa_IR-mana-medium`) + کدگذاری `OGG/Opus` با `ffmpeg` برای ارسال نیتیو به‌صورت وویس تلگرام |
+| job نوع `stt` (از دریافت voice/audio/video_note در ورکر) | تبدیل گفتار به متن روی VPS با `whisper.cpp` (و دکود `ffmpeg` ۱۶kHz مونو) — با fallback خودکار به Groq در نبود VPS؛ فایل‌های بزرگ از `/agent/blob/<id>` رمز‌شده رله می‌شوند |
+| job نوع `voice` (از `/voice download` در ورکر، مالک) | مدیریت/بررسی وضعیت و دانلود مدل‌های Piper و Whisper در `.sylvie-voice` روی VPS |
 | `/egress [rotate\|rotate telegram\|probe\|harvest]` | وضعیت/چرخش آی‌پی خروجی VPS (چرخه‌های ۶۴–۶۵) |
 
 ## اسنپ‌شات کد خودِ سیلوی

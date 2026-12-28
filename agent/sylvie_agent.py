@@ -3781,7 +3781,198 @@ JOB_HANDLERS = {
     "pdf": lambda j: run_pdf(j),
     "browser": lambda j: run_browser(j),
     "egress": lambda j: run_egress(j),
+    "tts": lambda j: run_tts_job(j),
+    "stt": lambda j: run_stt_job(j),
+    "voice": lambda j: run_voice_job(j),
 }
+
+
+_VOICE_ENGINE = None
+_VOICE_STATUS_CACHE = {"ts": 0.0, "val": None}
+
+
+def _load_voice_engine_module():
+    try:
+        import voice_engine as _ve
+        return _ve
+    except ImportError:
+        ve_dir = str(Path(__file__).resolve().parent)
+        if ve_dir not in sys.path:
+            sys.path.insert(0, ve_dir)
+        import voice_engine as _ve
+        return _ve
+
+
+def _voice_engine():
+    global _VOICE_ENGINE
+    if _VOICE_ENGINE is None:
+        ve = _load_voice_engine_module()
+        _VOICE_ENGINE = ve.VoiceEngine(WORKSPACE, proxy=PROXY, opener=_OPENER, logger=log)
+    elif _OPENER is not None and _VOICE_ENGINE.opener is not _OPENER:
+        _VOICE_ENGINE.opener = _OPENER
+    return _VOICE_ENGINE
+
+
+def _voice_status_cached(force=False):
+    now = time.time()
+    if not force and _VOICE_STATUS_CACHE["val"] is not None and (now - _VOICE_STATUS_CACHE["ts"]) < 60.0:
+        return _VOICE_STATUS_CACHE["val"]
+    try:
+        st = _voice_engine().status()
+        _VOICE_STATUS_CACHE["ts"] = now
+        _VOICE_STATUS_CACHE["val"] = st
+        return st
+    except Exception:
+        return {"piperReady": False, "whisperReady": False, "ffmpeg": False, "installedTts": [], "installedStt": []}
+
+
+def _fetch_blob_bytes(blob_id):
+    bid = re.sub(r"[^A-Za-z0-9_.-]", "", str(blob_id or "").strip())
+    if not bid or ".." in bid:
+        raise ValueError("invalid blobId")
+    def _get_one(idx):
+        resp = http_json("GET", "/agent/blob/%s?chunk=%d" % (urllib.parse.quote(bid, safe=""), idx), timeout=60)
+        if E2E_KEY and isinstance(resp, dict) and resp.get("sealed"):
+            inner = unseal_json(E2E_KEY, resp["sealed"])
+            if not isinstance(inner, dict):
+                raise ValueError("sealed blob failed to unseal")
+            resp = inner
+        return resp
+
+    first = _get_one(0)
+    if not isinstance(first, dict):
+        raise ValueError("invalid blob response")
+    if first.get("audioB64"):
+        raw = base64.b64decode(first["audioB64"])
+        expected_sha = str(first.get("sha256") or "").strip().lower()
+        if expected_sha and hashlib.sha256(raw).hexdigest() != expected_sha:
+            raise ValueError("blob sha256 mismatch")
+        return raw
+    if not first.get("chunkB64"):
+        raise ValueError(first.get("error") or "blob missing chunkB64")
+    total = max(1, int(first.get("totalChunks") or 1))
+    chunks = [base64.b64decode(first["chunkB64"])]
+    for idx in range(1, total):
+        part = _get_one(idx)
+        if not isinstance(part, dict) or not part.get("chunkB64"):
+            raise ValueError("missing blob chunk %d" % idx)
+        chunks.append(base64.b64decode(part["chunkB64"]))
+    raw = b"".join(chunks)
+    expected_sha = str(first.get("sha256") or "").strip().lower()
+    if expected_sha and hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise ValueError("blob sha256 mismatch")
+    return raw
+
+
+def run_tts_job(job):
+    job = job or {}
+    text = str(job.get("text") or "").strip()
+    if not text:
+        return _err("tts job requires text")
+    voice = str(job.get("voice") or "auto").strip()
+    try:
+        speed = float(job.get("speed") or 1.0)
+    except (TypeError, ValueError):
+        speed = 1.0
+    fmt = str(job.get("format") or "ogg").strip().lower()
+    eng = _voice_engine()
+    res = eng.synthesize(text, voice=voice, speed=speed, output_format=fmt)
+    _VOICE_STATUS_CACHE["ts"] = 0.0
+    if not res.get("ok"):
+        return _err(res.get("error") or "tts synthesis failed")
+    raw_bytes = res.get("bytes") or b""
+    b64 = base64.b64encode(raw_bytes).decode("ascii")
+    if len(b64) > 1900000:
+        return _err("synthesized audio exceeds bridge payload cap (%d bytes)" % len(raw_bytes))
+    out = _ok("tts ok: %s (%ss)" % (res.get("voice_id") or voice, res.get("duration_sec") or 1))
+    out["content_b64"] = b64
+    out["file_name"] = res.get("file_name") or "voice.ogg"
+    out["meta"] = {
+        "voiceId": res.get("voice_id"),
+        "duration": res.get("duration_sec") or 1,
+        "mime": res.get("mime") or "audio/ogg",
+        "pitchFeminized": bool(res.get("pitch_feminized")),
+    }
+    return out
+
+
+def run_stt_job(job):
+    job = job or {}
+    audio_bytes = b""
+    if job.get("audioB64"):
+        try:
+            audio_bytes = base64.b64decode(str(job["audioB64"]))
+        except Exception as exc:
+            return _err("invalid inline audioB64: %s" % str(exc)[:120])
+    elif job.get("blobId"):
+        try:
+            audio_bytes = _fetch_blob_bytes(job["blobId"])
+        except Exception as exc:
+            return _err("failed to fetch audio blob: %s" % str(exc)[:160])
+    else:
+        return _err("stt job requires audioB64 or blobId")
+    file_name = str(job.get("fileName") or "voice.ogg").strip()
+    language = str(job.get("language") or "fa").strip()
+    model = str(job.get("model") or "").strip()
+    eng = _voice_engine()
+    res = eng.transcribe(audio_bytes, file_name=file_name, language=language, model=model)
+    _VOICE_STATUS_CACHE["ts"] = 0.0
+    if not res.get("ok"):
+        return _err(res.get("error") or "stt transcription failed")
+    out = _ok(res.get("text") or "")
+    out["meta"] = {
+        "modelId": res.get("model_id"),
+        "language": res.get("language") or language,
+    }
+    return out
+
+
+def run_voice_job(job):
+    job = job or {}
+    action = str(job.get("action") or "status").strip().lower()
+    eng = _voice_engine()
+    if action == "status":
+        st = _voice_status_cached(force=True)
+        return _ok(json.dumps(st, ensure_ascii=False))
+    if action == "download":
+        ve = _load_voice_engine_module()
+        scope = str(job.get("scope") or "all").strip().lower()
+        target = str(job.get("model") or "").strip()
+        downloaded = []
+        errors = []
+        if target:
+            resolved_v, _ = eng.resolve_voice(target)
+            if target in ve.PIPER_VOICES or target.lower() in ve.VOICE_ALIASES:
+                if eng.ensure_piper_voice(resolved_v, auto_download=True):
+                    downloaded.append("tts:" + resolved_v)
+                else:
+                    errors.append("tts:" + resolved_v)
+            elif target in ve.WHISPER_MODELS:
+                if eng.ensure_whisper_model(target, auto_download=True):
+                    downloaded.append("stt:" + target)
+                else:
+                    errors.append("stt:" + target)
+            else:
+                return _err("unknown voice/whisper model: %s" % target[:80])
+        else:
+            if scope in ("tts", "all"):
+                for vid in ("fa_IR-mana-medium", "fa_IR-gyro-medium", "en_US-hfc_female-medium"):
+                    if eng.ensure_piper_voice(vid, auto_download=True):
+                        downloaded.append("tts:" + vid)
+                    else:
+                        errors.append("tts:" + vid)
+            if scope in ("stt", "all"):
+                w_id = eng.select_whisper_model()
+                if eng.ensure_whisper_model(w_id, auto_download=True):
+                    downloaded.append("stt:" + w_id)
+                else:
+                    errors.append("stt:" + w_id)
+        st = _voice_status_cached(force=True)
+        summary = {"downloaded": downloaded, "errors": errors, "status": st}
+        if not downloaded and errors:
+            return _err(json.dumps(summary, ensure_ascii=False))
+        return _ok(json.dumps(summary, ensure_ascii=False))
+    return _err("unknown voice action: %s (status|download)" % action[:40])
 
 
 def execute_job(job):
@@ -3852,6 +4043,21 @@ def poll_once():
                "browser": os.path.basename(_b) if _b else ""}
     payload.update(snapshot_stats())
     try:
+        vs = _voice_status_cached()
+        payload["voice"] = {
+            "piper": bool(vs.get("piper")),
+            "piperReady": bool(vs.get("piperReady")),
+            "whisper": bool(vs.get("whisper")),
+            "whisperReady": bool(vs.get("whisperReady")),
+            "ffmpeg": bool(vs.get("ffmpeg")),
+            "ttsModels": list(vs.get("installedTts") or [])[:6],
+            "sttModels": list(vs.get("installedStt") or [])[:4],
+            "defaultTts": vs.get("defaultTts") or "fa_IR-mana-medium",
+            "defaultStt": vs.get("defaultStt") or "persian-v3-turbo-q5_0",
+        }
+    except Exception:
+        pass
+    try:
         payload["cronNotes"] = _cron_drain_notes()
         payload["cronJobs"] = len(_cron_load().get("jobs") or [])
         payload["skillsCount"] = _skills_count()
@@ -3886,6 +4092,8 @@ def post_result(job_id, result):
         "contentB64": result.get("content_b64") or "",
         "fileName": result.get("file_name") or "",
     }
+    if isinstance(result.get("meta"), dict):
+        inner["meta"] = result["meta"]
     if E2E_KEY:
         http_json("POST", "/agent/result",
                   {"jobId": job_id, "sealed": seal_json(E2E_KEY, inner)},
@@ -3904,6 +4112,8 @@ def setup():
     log("seeded skills:", _skills_count(), "seedError=", _seed_error)
     log("bridge e2e sealed:", bool(E2E_KEY), "state encryption:", bool(_state_secret()))
     _OPENER = make_opener()
+    if _VOICE_ENGINE is not None:
+        _VOICE_ENGINE.opener = _OPENER
     try:
         _egress_init()
     except Exception as exc:

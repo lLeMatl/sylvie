@@ -2207,5 +2207,63 @@ console.log("✓ Edge cases and security tests passed!");
   console.log("✓ Cycle 66 proxy intent (پروکسی بده)!");
 }
 
+// Self-hosted Piper TTS + whisper.cpp STT helper suite (worker/sylvie/voice.js + skills.js)
+{
+  const voiceMod = await import("../worker/sylvie/voice.js");
+  const skillsMod = await import("../worker/skills.js");
+  const idxSrc = (await import("node:fs")).readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+
+  // Clean text normalization & Persian stripping
+  assert.strictEqual(voiceMod.cleanTextForSpeech("<b>سلام</b> [دنیا](https://x.com) `code`"), "سلام دنیا code");
+  assert.ok(!voiceMod.cleanTextForSpeech("```js\nconst a = 1;\n```\nمتن اصلی").includes("const a"));
+
+  // Default voice & user override resolution
+  const cDef = voiceMod.resolveVoiceChoice("سلام خوبی", voiceMod.DEFAULT_VOICE_PREF);
+  assert.strictEqual(cDef.piperVoice, "fa_IR-mana-medium");
+  assert.strictEqual(cDef.cloudVoice, "nova");
+  const cMale = voiceMod.resolveVoiceChoice("با صدای مرد بگو سلام", voiceMod.DEFAULT_VOICE_PREF);
+  assert.strictEqual(cMale.piperVoice, "fa_IR-gyro-medium");
+  assert.strictEqual(cMale.cloudVoice, "onyx");
+  assert.strictEqual(cMale.cleanedText, "سلام");
+  const cEn = voiceMod.resolveVoiceChoice("Hello world today", voiceMod.DEFAULT_VOICE_PREF);
+  assert.strictEqual(cEn.piperVoice, "en_US-hfc_female-medium");
+
+  // /voice command parsing & pref normalization
+  assert.strictEqual(voiceMod.parseVoiceCommand("on", voiceMod.DEFAULT_VOICE_PREF).pref.replyMode, "on");
+  assert.strictEqual(voiceMod.parseVoiceCommand("off", voiceMod.DEFAULT_VOICE_PREF).pref.replyMode, "off");
+  assert.strictEqual(voiceMod.parseVoiceCommand("auto", voiceMod.DEFAULT_VOICE_PREF).pref.replyMode, "auto");
+  assert.strictEqual(voiceMod.parseVoiceCommand("speed 1.25", voiceMod.DEFAULT_VOICE_PREF).pref.speed, 1.25);
+  assert.strictEqual(voiceMod.parseVoiceCommand("gyro-female", voiceMod.DEFAULT_VOICE_PREF).pref.voice, "gyro-female");
+  assert.strictEqual(voiceMod.parseVoiceCommand("download stt", voiceMod.DEFAULT_VOICE_PREF).action, "download");
+
+  // Voice reply intent detection + /tts bypass
+  const vr1 = voiceMod.detectVoiceReplyIntent("با ویس جواب بده چرا آسمان آبی است؟");
+  assert.ok(vr1 && vr1.wantsVoice && vr1.cleanPrompt.includes("آسمان آبی"));
+  assert.strictEqual(voiceMod.detectVoiceReplyIntent("ویس بده بگو سلام"), null, "literal read must stay /tts");
+  assert.strictEqual(skillsMod.detectNaturalCommandIntent("با ویس جواب بده چرا آسمان آبی است؟"), null, "voice-reply AI prompt must bypass literal /tts intent");
+  assert.strictEqual(skillsMod.detectNaturalCommandIntent("تنظیمات صدا").command, "/voice");
+  assert.strictEqual(skillsMod.detectNaturalCommandIntent("ویس بده بگو سلام").command, "/tts");
+
+  // MP3 ID3v2 concatenation & OGG/WAV validation
+  const mkId3Mp3 = (payloadByte) => {
+    const out = new Uint8Array(12);
+    out.set([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]); // ID3 header (size=0 -> 10 bytes)
+    out[10] = 0xff;
+    out[11] = payloadByte;
+    return out;
+  };
+  const merged = voiceMod.concatMp3Chunks([mkId3Mp3(0xfb), mkId3Mp3(0xf3)]);
+  assert.strictEqual(merged.length, 14, "second chunk's 10-byte ID3 tag must be stripped");
+  assert.ok(voiceMod.isOggAudioBytes(new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 0, 0, 0])));
+  assert.ok(voiceMod.isWavAudioBytes(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])));
+  assert.ok(!voiceMod.isAudioPayloadBytes(new TextEncoder().encode("<html>error</html>")));
+
+  // Every voice_* callback data defined cleanly in worker/index.js
+  for (const cb of ["voice_menu", "voice_refresh", "voice_mode_auto", "voice_mode_on", "voice_mode_off", "voice_pick_mana", "voice_pick_gyrofem", "voice_spd_115"]) {
+    assert.ok(idxSrc.includes(`data === "${cb}"`), `worker/index.js must handle ${cb}`);
+  }
+  console.log("✓ Self-hosted Piper TTS + Whisper STT helper & wiring suite!");
+}
+
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
