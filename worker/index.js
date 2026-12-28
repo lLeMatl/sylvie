@@ -568,12 +568,60 @@ function buildEvalPackText() {
 
 // Cycle 49: every bundled skill as a button (2 per row), active
 // sticky skill marked. Tapping toggles sticky activation.
+// Cycle 56: all 30 bundled skills are active by default via auto-routing;
+// sticky toggle allows locking a specific skill for all subsequent turns.
 function skillsMenuHeaderText54(page = 0) {
   // Cycle 54: page-aware header (replaces the self-page nav button).
   const total54 = Object.keys(ALL_SKILLS).length;
   const pages54 = Math.max(1, Math.ceil(total54 / SKILLALL_PAGE_SIZE));
   const p54 = Math.min(Math.max(0, page | 0), pages54 - 1);
-  return `🧩 <b>همهٔ مهارت‌ها (${total54})</b>${pages54 > 1 ? ` — صفحهٔ ${p54 + 1} از ${pages54}` : ""}\nروی هر مهارت بزنید تا در همهٔ پیام‌های بعدی فعال شود (با 🔘 مشخص است)؛ دوباره زدن، غیرفعالش می‌کند.\nهمچنین در متن چت با ‎$نام‌مهارت‎ همان پیام فعال می‌شود.`;
+  return `🧩 <b>همهٔ مهارت‌ها (${total54})</b>${pages54 > 1 ? ` — صفحهٔ ${p54 + 1} از ${pages54}` : ""}\n` +
+    `⚡️ <b>وضعیت هوشمند:</b> تمامی ۳۰ مهارت به‌صورت پیش‌فرض فعال هستند و بر اساس محتوای پیام شما به‌طور خودکار استفاده می‌شوند.\n` +
+    `🔘 روی هر مهارت بزنید تا به‌صورت ثابت و چسبان در همهٔ پیام‌ها فعال شود؛ دوباره زدن آن را به حالت خودکار برمی‌گرداند.\n` +
+    `همچنین در متن پیام با ‎$نام‌مهارت‎ همان مهارت برای آن پیام فراخوانی می‌شود.`;
+}
+
+// Cycle 56: auto-routed bundled skills token index. Matches user intent
+// to the 30 bundled nanobot skills so all bundled skills are active by
+// default without requiring manual toggling.
+const BUNDLED_STOP56 = new Set([
+  "the", "and", "for", "with", "this", "that", "from", "use", "using",
+  "when", "your", "you", "are", "can", "into", "set", "setup", "create",
+  "make", "write", "help", "skill", "skills", "agent", "sylvie",
+]);
+const BUNDLED_NAMES56 = Object.keys(ALL_SKILLS);
+const BUNDLED_PARTS56 = BUNDLED_NAMES56.map((name) => new Set(name.split("-").filter(Boolean)));
+const BUNDLED_TOKEN_MAP56 = new Map();
+for (let i56 = 0; i56 < BUNDLED_NAMES56.length; i56++) {
+  const name56 = BUNDLED_NAMES56[i56];
+  const meta56 = getSkillDescription(name56);
+  const toks56 = new Set([
+    ...BUNDLED_PARTS56[i56],
+    ...(String(meta56.description || "").toLowerCase().match(/[a-z0-9][a-z0-9-]*/g) || [])
+      .filter((w) => w.length >= 3 && !BUNDLED_STOP56.has(w)),
+  ]);
+  for (const t56 of toks56) {
+    const arr56 = BUNDLED_TOKEN_MAP56.get(t56);
+    if (arr56) arr56.push(i56); else BUNDLED_TOKEN_MAP56.set(t56, [i56]);
+  }
+}
+export function pickBundledSkill56(text) {
+  const toks56 = new Set(String(text || "").toLowerCase().match(/[a-z0-9][a-z0-9-]*/g) || []);
+  if (!toks56.size) return null;
+  for (const t56 of [...toks56]) if (t56.includes("-")) t56.split("-").forEach((part) => toks56.add(part));
+  const scores56 = new Map();
+  for (const t56 of toks56) {
+    const hits56 = BUNDLED_TOKEN_MAP56.get(t56);
+    if (!hits56) continue;
+    for (const idx56 of hits56) {
+      scores56.set(idx56, (scores56.get(idx56) || 0) + (BUNDLED_PARTS56[idx56].has(t56) ? 3 : 1));
+    }
+  }
+  let best56 = -1; let bestScore56 = 0;
+  for (const [idx56, sc56] of scores56) {
+    if (sc56 > bestScore56) { bestScore56 = sc56; best56 = idx56; }
+  }
+  return bestScore56 >= 4 ? BUNDLED_NAMES56[best56] : null;
 }
 
 function buildSkillsMenuKeyboard(activeSlug, page = 0) {
@@ -3935,6 +3983,23 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       if (!already52) {
         systemPrompt += `\n\n### Skill: ${e52.name}\n\n` + stripSkillFrontmatter(SKILL_BODIES[autoIdx52]).slice(0, 12000);
         logEvent("info", "registry_autoroute", { skill: e52.name, index: autoIdx52 });
+      }
+    }
+  }
+  // Cycle 56: auto-routed bundled skills (ALL_SKILLS) — ensures all 30
+  // bundled skills are active by default and automatically injected when
+  // contextually relevant, without manual button pressing.
+  {
+    const autoBundled56 = pickBundledSkill56(turnText);
+    if (autoBundled56 && ALL_SKILLS[autoBundled56] && !disabledSkills51.has(mergedIdxOfName53(autoBundled56))) {
+      const refs56 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
+      const already56 = refs56.has(autoBundled56) || stickyBundledSkills[chatId] === autoBundled56;
+      if (!already56) {
+        const blk56 = buildSkillBodyBlock(autoBundled56);
+        if (blk56) {
+          systemPrompt += "\n\n" + blk56;
+          logEvent("info", "bundled_autoroute", { skill: autoBundled56 });
+        }
       }
     }
   }
