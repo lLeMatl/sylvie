@@ -411,7 +411,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.23.0";
+const RELEASE_VERSION = "1.24.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -510,8 +510,74 @@ function buildMainKeyboard(currentSkillKey, currentModeKey) {
   return { inline_keyboard: rows };
 }
 
+// ---------------------------------------------------------------------------
+// Persistent store fallback: Durable Object SylvieStore (Cycle 29)
+//
+// The SYLVIE_KV namespace could not be provisioned from CI (the
+// deploy token apparently lacks KV-storage scope), leaving the
+// Worker KV-less: all bridge/memory state fell back to isolate
+// heap maps and vanished on cold starts. A Durable Object needs
+// no separately-provisioned resource id — wrangler creates its
+// namespace implicitly from the binding below — so it works with
+// a Workers-Scripts-only token. When a real SYLVIE_KV binding is
+// present it still wins (see withStore); the DO is the safety net
+// that guarantees persistence either way.
+// ---------------------------------------------------------------------------
+export class SylvieStore {
+  constructor(ctx, env) {
+    this.storage = ctx.storage;
+  }
+  async kvGet(key) {
+    const rec = await this.storage.get(key);
+    if (rec == null) return null;
+    if (typeof rec === "object" && "v" in rec) {
+      if (rec.exp && Date.now() > rec.exp) {
+        await this.storage.delete(key).catch(() => {});
+        return null;
+      }
+      return rec.v;
+    }
+    return typeof rec === "string" ? rec : JSON.stringify(rec);
+  }
+  async kvPut(key, value, ttlSec) {
+    const exp = ttlSec && Number(ttlSec) > 0 ? Date.now() + Number(ttlSec) * 1000 : 0;
+    await this.storage.put(key, { v: String(value), exp });
+  }
+  async kvDelete(key) {
+    await this.storage.delete(key);
+  }
+}
+
+const doKvByBinding = new WeakMap();
+function doKvAdapter(env) {
+  let adapter = doKvByBinding.get(env.SYLVIE_DO);
+  if (adapter) return adapter;
+  const stub = env.SYLVIE_DO.get(env.SYLVIE_DO.idFromName("sylvie-main"));
+  adapter = {
+    get: (k) => stub.kvGet(k).catch(() => null),
+    put: (k, v, opts) => stub.kvPut(k, v, (opts && opts.expirationTtl) || 0).catch(() => {}),
+    delete: (k) => stub.kvDelete(k).catch(() => {}),
+  };
+  doKvByBinding.set(env.SYLVIE_DO, adapter);
+  return adapter;
+}
+
+// Normalize env once per request: present the DO-backed adapter as
+// SYLVIE_KV when no real KV binding exists, so every existing
+// kv.get/put/delete call site (bridge, memory, knowledge, diag)
+// persists without code changes. Real KV always takes precedence.
+function withStore(env) {
+  if (!env || env.SYLVIE_KV || !env.SYLVIE_DO) return env;
+  try {
+    return { ...env, SYLVIE_KV: doKvAdapter(env) };
+  } catch {
+    return env;
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
+    env = withStore(env);
     const pathname = new URL(request.url).pathname;
     if (pathname === "/health/live" || pathname === "/health") {
       if (request.method !== "GET" && request.method !== "HEAD") {

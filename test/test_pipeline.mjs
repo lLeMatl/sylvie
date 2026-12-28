@@ -986,6 +986,22 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 28 KV auto-provisioning guard (deploy injects the binding)!");
 }
 
+// Test 53: Cycle 29 — Durable Object store fallback wiring:
+// wrangler.toml binds SYLVIE_DO to the exported SylvieStore class
+// with a migration, and withStore prefers a real KV binding.
+{
+  const { readFileSync } = await import("node:fs");
+  const toml = readFileSync(new URL("../worker/wrangler.toml", import.meta.url), "utf8");
+  assert.ok(toml.includes('name = "SYLVIE_DO"') && toml.includes('class_name = "SylvieStore"'), "wrangler must bind SYLVIE_DO to SylvieStore");
+  assert.ok(toml.includes('new_sqlite_classes = ["SylvieStore"]'), "DO migration must declare the store class");
+  const idx = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(idx.includes("export class SylvieStore"), "worker must export the DO class");
+  assert.ok(idx.includes("if (!env || env.SYLVIE_KV || !env.SYLVIE_DO) return env;"), "withStore must prefer a real KV binding");
+  assert.ok(idx.includes("env = withStore(env);"), "fetch entry must normalize env through withStore");
+  assert.ok(idx.includes('idFromName("sylvie-main")'), "DO adapter must use the singleton store instance");
+  console.log("✓ Cycle 29 Durable Object store wiring!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
