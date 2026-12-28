@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.40.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.41.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.14.0"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.40.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.41.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.14.0"']) {
@@ -1709,6 +1709,37 @@ console.log("✓ JWT decoder and security inspector passed!");
   const agentSrc77 = rfs77(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
   assert.ok(agentSrc77.includes("def run_skilldelete"), "agent must implement skilldelete");
   console.log("✓ Cycle 53 skill management + guards + TTS endpoint!");
+}
+
+// Test 78: Cycle 54 — every emitted callback_data literal has
+// a handler branch (prefix-parsed dynamics covered too), and
+// keyboard dimensions stay inside Telegram client limits.
+{
+  const { readFileSync: rfs78 } = await import("node:fs");
+  const idx78 = rfs78(new URL("../worker/index.js", import.meta.url), "utf8");
+  const sk78 = rfs78(new URL("../worker/skills.js", import.meta.url), "utf8");
+  const nano78 = await import("../worker/nano-skills.js");
+  const dyn78 = ["skill_", "skillall_", "skillall_page_", "reg_page_", "reginfo_", "reginfos_", "regact_", "regdisable_", "regdel_", "guardtoggle_"];
+  const emitted78 = new Set();
+  for (const m78 of (idx78 + "\n" + sk78).matchAll(/callback_data:\s*"([a-z0-9_]+)"/g)) emitted78.add(m78[1]);
+  assert.ok(emitted78.size >= 20, `expected 20+ literal callbacks, got ${emitted78.size}`);
+  for (const lit78 of emitted78) {
+    const covered78 = idx78.includes(`data === "${lit78}"`) || dyn78.some((p78) => lit78.startsWith(p78));
+    assert.ok(covered78, `emitted callback ${lit78} has no handler branch (dead button)`);
+  }
+  for (const p78 of dyn78) {
+    assert.ok(idx78.includes(`startsWith("${p78}")`), `dynamic callback prefix ${p78} is not parsed`);
+  }
+  const size78 = Number(idx78.match(/const REG_PAGE_SIZE = (\d+);/)?.[1]);
+  assert.strictEqual(size78, 16, "registry page size must be 16 (Cycle 54)");
+  assert.ok(size78 + 5 <= 100, "registry keyboard must stay under the 100-button client cap");
+  assert.ok(Math.ceil(size78 / 2) + 2 <= 12, "registry keyboard must stay compact");
+  const maxSlug78 = Math.max(...Object.keys(nano78.ALL_SKILLS).map((s78) => s78.length));
+  assert.ok(("skillall_" + "x".repeat(maxSlug78) + "@9").length <= 64, "skillall callback_data must fit the 64-byte cap");
+  for (const n78 of ["SKILLALL_PAGE_SIZE", "skillall_page_", "truncLabel54", "⏮ اول", "⏭ آخر", "HELP_KEYBOARD54", "skillsMenuHeaderText54", "buildSearchResultsView53", "regsearchback"]) {
+    assert.ok(idx78.includes(n78), `index.js missing Cycle 54 wiring: ${n78}`);
+  }
+  console.log("✓ Cycle 54 callback audit + keyboard limits!");
 }
 
 console.log("✓ Edge cases and security tests passed!");

@@ -462,7 +462,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.40.0";
+const RELEASE_VERSION = "1.41.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -568,29 +568,72 @@ function buildEvalPackText() {
 
 // Cycle 49: every bundled skill as a button (2 per row), active
 // sticky skill marked. Tapping toggles sticky activation.
-function buildSkillsMenuKeyboard(activeSlug) {
+function skillsMenuHeaderText54(page = 0) {
+  // Cycle 54: page-aware header (replaces the self-page nav button).
+  const total54 = Object.keys(ALL_SKILLS).length;
+  const pages54 = Math.max(1, Math.ceil(total54 / SKILLALL_PAGE_SIZE));
+  const p54 = Math.min(Math.max(0, page | 0), pages54 - 1);
+  return `🧩 <b>همهٔ مهارت‌ها (${total54})</b>${pages54 > 1 ? ` — صفحهٔ ${p54 + 1} از ${pages54}` : ""}\nروی هر مهارت بزنید تا در همهٔ پیام‌های بعدی فعال شود (با 🔘 مشخص است)؛ دوباره زدن، غیرفعالش می‌کند.\nهمچنین در متن چت با ‎$نام‌مهارت‎ همان پیام فعال می‌شود.`;
+}
+
+function buildSkillsMenuKeyboard(activeSlug, page = 0) {
+  // Cycle 54: actions moved to the TOP (search/add used to sit
+  // under 15 rows of bundled skills) and the 30-skill grid
+  // paginates 12/page (3 pages) instead of one long keyboard.
+  // skillall_ callbacks carry "@<page>" so toggling keeps the
+  // user on their page; legacy buttons without "@" = page 0.
   const names = Object.keys(ALL_SKILLS);
-  const rows = [];
-  for (let i = 0; i < names.length; i += 2) {
-    rows.push(names.slice(i, i + 2).map((slug) => {
+  const pages = Math.max(1, Math.ceil(names.length / SKILLALL_PAGE_SIZE));
+  const p = Math.min(Math.max(0, page | 0), pages - 1);
+  const rows = [
+    [{ text: `📚 همهٔ اسکیل‌ها (${REGISTRY_TOTAL - disabledSkills51.size})`, callback_data: "reg_page_0" }],
+    [{ text: "🔍 جستجوی اسکیل", callback_data: "reg_search" }],
+    [{ text: "➕ افزودن اسکیل از لینک", callback_data: "reg_add" }],
+  ];
+  const slice = names.slice(p * SKILLALL_PAGE_SIZE, p * SKILLALL_PAGE_SIZE + SKILLALL_PAGE_SIZE);
+  for (let i = 0; i < slice.length; i += 2) {
+    rows.push(slice.slice(i, i + 2).map((slug) => {
       const meta = getSkillDescription(slug);
       return {
-        text: `${activeSlug === slug ? "🔘 " : ""}${meta.emoji || "🧩"} ${slug}`,
-        callback_data: `skillall_${slug}`,
+        text: `${activeSlug === slug ? "🔘 " : ""}${meta.emoji || "🧩"} ${truncLabel54(slug)}`,
+        callback_data: `skillall_${slug}@${p}`,
       };
     }));
   }
-  rows.push([{ text: `📚 همهٔ اسکیل‌ها (${REGISTRY_TOTAL - disabledSkills51.size})`, callback_data: "reg_page_0" }]);
-  rows.push([{ text: "🔍 جستجوی اسکیل", callback_data: "reg_search" }]);
-  rows.push([{ text: "➕ افزودن اسکیل از لینک", callback_data: "reg_add" }]);
+  if (pages > 1) {
+    const nav = [];
+    if (p > 0) nav.push({ text: "⏮ اول", callback_data: "skillall_page_0" });
+    if (p > 0) nav.push({ text: "◀ قبلی", callback_data: `skillall_page_${p - 1}` });
+    if (p < pages - 1) nav.push({ text: "بعدی ▶", callback_data: `skillall_page_${p + 1}` });
+    if (p < pages - 1) nav.push({ text: "⏭ آخر", callback_data: `skillall_page_${pages - 1}` });
+    rows.push(nav);
+  }
   rows.push([{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]);
   return { inline_keyboard: rows };
 }
 
 // Cycle 50: browsable 200-entry registry with pagination
-// (12 per page; callbacks carry the global index, so the four
-// cross-source duplicate names stay distinct).
-const REG_PAGE_SIZE = 12;
+// (callbacks carry the global index, so the four cross-source
+// duplicate names stay distinct). Cycle 54: 16 per page
+// (220 skills = 14 pages instead of 19) + first/last jumps.
+const REG_PAGE_SIZE = 16;
+const SKILLALL_PAGE_SIZE = 12; // Cycle 54: bundled grid paginates (30 = 3 pages)
+// Cycle 54: long labels truncate on narrow clients; the full
+// name always shows in the detail view.
+function truncLabel54(name, max = 30) {
+  const s54 = String(name || "");
+  return s54.length > max ? s54.slice(0, max - 1) + "…" : s54;
+}
+// Cycle 54: /help carries navigation (was a bare wall of text in
+// a new message; button entry now edits in place like every
+// other menu, and the /help command attaches the same keyboard).
+const HELP_KEYBOARD54 = { inline_keyboard: [
+  [
+    { text: "🧰 جعبه‌ابزار", callback_data: "cmd_tools_menu" },
+    { text: "🧩 مهارت‌ها", callback_data: "cmd_skills_menu" },
+  ],
+  [{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }],
+] };
 // Cycle 52: the panel's "all skills" list is the registry PLUS
 // bundled skills that never entered the registry (17: weather,
 // memory, agent-browser, ...). Registry indexes 0..199 keep
@@ -673,16 +716,19 @@ function buildRegistryKeyboard(page, chatId) {
       const nm52 = registryNameAt(gi);
       const on52 = stickyRegistrySkills[chatId]?.has(gi) || Boolean(GUARD_SKILLS[nm52] && stickyGuardSkills[chatId]?.has(nm52));
       return {
-        text: `${on52 ? "🔘 " : ALL_SKILLS[nm52] || GUARD_SKILLS[nm52] ? "✅ " : ""}${nm52}`,
+        text: `${on52 ? "🔘 " : ALL_SKILLS[nm52] || GUARD_SKILLS[nm52] ? "✅ " : ""}${truncLabel54(nm52)}`,
         callback_data: `reginfo_${gi}`,
       };
     }));
   }
+  // Cycle 54: first/last jumps replace the self-page indicator
+  // button (the header already shows «صفحهٔ X از N»).
   const nav = [];
+  if (p > 0) nav.push({ text: "⏮ اول", callback_data: "reg_page_0" });
   if (p > 0) nav.push({ text: "◀ قبلی", callback_data: `reg_page_${p - 1}` });
-  nav.push({ text: `${p + 1} / ${pages}`, callback_data: `reg_page_${p}` });
   if (p < pages - 1) nav.push({ text: "بعدی ▶", callback_data: `reg_page_${p + 1}` });
-  rows.push(nav);
+  if (p < pages - 1) nav.push({ text: "⏭ آخر", callback_data: `reg_page_${pages - 1}` });
+  if (nav.length) rows.push(nav);
   rows.push([{ text: "🔙 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" }]);
   return { inline_keyboard: rows };
 }
@@ -747,8 +793,8 @@ function buildMainKeyboard(currentSkillKey, currentModeKey) {
       { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ پرسرعت", callback_data: "set_mode_fast" }
     ],
     [
-      { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 بدون محدودیت اخلاقی", callback_data: "set_mode_uncensored" },
-      { text: (currentModeKey === "strict" ? "🔘 " : "") + "🛡 با محدودیت اخلاقی شدید", callback_data: "set_mode_strict" }
+      { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 بدون محدودیت", callback_data: "set_mode_uncensored" },
+      { text: (currentModeKey === "strict" ? "🔘 " : "") + "🛡 محدودیت شدید", callback_data: "set_mode_strict" }
     ]
   );
   return { inline_keyboard: rows };
@@ -1773,7 +1819,7 @@ export default {
         // Help / Documentation Trigger
         if (text === "/help" || text === "راهنما") {
           const helpMsg = buildHelpText();
-          ctx.waitUntil(sendMessage(token, chatId, helpMsg));
+          ctx.waitUntil(sendMessageWithKeyboard(token, chatId, helpMsg, HELP_KEYBOARD54));
           return okResponse();
         }
 
@@ -2809,6 +2855,7 @@ const stickyRegistrySkills = {};
 const pendingTtsByChat = new Map();
 // Cycle 53: panel skill management pendings + guard stickies.
 const pendingSearchByChat = new Map();
+const lastSearchByChat54 = new Map(); // chatId -> {query} (search-origin back nav, Cycle 54)
 const pendingAddByChat = new Map();
 const stickyGuardSkills = {}; // chatId -> Set<guard slug>; OFF by default
 // Cycle 53: owner-disabled skills (hidden from the panel list,
@@ -2871,7 +2918,8 @@ function mgmtRows53(idx53, env53, chatId53) {
   ];
 }
 
-function registryInfoView(idx51, chatId, env) {
+function registryInfoView(idx51, chatId, env, backOverride54 = null) {
+  const backRow54 = backOverride54 || null;
   const entry51 = SKILL_REGISTRY[idx51];
   if (!entry51) {
     // Cycle 53: morality-guard skills (appended last, OFF by default).
@@ -2891,7 +2939,7 @@ function registryInfoView(idx51, chatId, env) {
         keyboard: { inline_keyboard: [
           [{ text: onG53 ? "🔘 فعال است (کلیک = خاموش)" : "▶️ فعال‌سازی محافظ", callback_data: `guardtoggle_${slugG53}` }],
           ...mgmtRows53(idx51, env, chatId),
-          [{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPageG53}` }],
+          [backRow54 || { text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPageG53}` }],
         ] },
       };
     }
@@ -2910,7 +2958,7 @@ function registryInfoView(idx51, chatId, env) {
       keyboard: { inline_keyboard: [
         [{ text: onB52 ? "🔘 فعال است (کلیک = خاموش)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${nameB52}` }],
         ...mgmtRows53(idx51, env, chatId),
-        [{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPageB52}` }],
+        [backRow54 || { text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPageB52}` }],
       ] },
     };
   }
@@ -2930,7 +2978,7 @@ function registryInfoView(idx51, chatId, env) {
   const kb51 = [];
   if (bundled51) kb51.push([{ text: stickyBundledSkills[chatId] === entry51.name ? "🔘 فعال است (کلیک = خاموش)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${entry51.name}` }]);
   else kb51.push([{ text: regOn51 ? "🔘 فعال است (کلیک = خاموش)" : "▶️ فعال‌سازی بدنهٔ کامل", callback_data: `regact_${idx51}` }]);
-  kb51.push([{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPage51}` }]);
+  kb51.push([backRow54 || { text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPage51}` }]);
   kb51.push(...mgmtRows53(idx51, env, chatId));
   return { text: info51, keyboard: { inline_keyboard: kb51 } };
 }
@@ -2938,7 +2986,9 @@ function registryInfoView(idx51, chatId, env) {
 // Cycle 53: panel skill search — name substring wins, then
 // description hits, then multi-token overlap. Disabled skills
 // stay findable (marked 🚫) so the owner can re-enable them.
-async function sendRegistrySearch53(token, chatId, query) {
+function buildSearchResultsView53(chatId, query) {
+  // Cycle 54: pure view builder shared by the first send and
+  // the search-origin back navigation (regsearchback).
   const q53 = String(query || "").trim().toLowerCase();
   const hits53 = [];
   for (let i = 0; i < REGISTRY_TOTAL; i++) {
@@ -2963,20 +3013,38 @@ async function sendRegistrySearch53(token, chatId, query) {
   hits53.sort((a, b) => b.score - a.score || a.i - b.i);
   const top53 = hits53.slice(0, 12);
   if (!top53.length) {
-    await sendMessage(token, chatId, `🔍 برای «${escapeHtml(String(query || "").slice(0, 120))}» اسکیلی پیدا نشد.`);
-    return;
+    return { keyboard: null, text: `🔍 برای «${escapeHtml(String(query || "").slice(0, 120))}» اسکیلی پیدا نشد.` };
   }
   const rows53 = [];
   for (let k = 0; k < top53.length; k += 2) {
-    rows53.push(top53.slice(k, k + 2).map((h) => ({
-      text: `${disabledSkills51.has(h.i) ? "🚫 " : ""}${registryNameAt(h.i)}`,
-      callback_data: `reginfo_${h.i}`,
-    })));
+    rows53.push(top53.slice(k, k + 2).map((h) => {
+      // Cycle 54: same state markers as the registry list;
+      // reginfos_ marks search-origin detail (back -> results).
+      const nm53 = registryNameAt(h.i);
+      const on53 = stickyRegistrySkills[chatId]?.has(h.i) || Boolean(GUARD_SKILLS[nm53] && stickyGuardSkills[chatId]?.has(nm53));
+      const st53 = on53 ? "🔘 " : ALL_SKILLS[nm53] || GUARD_SKILLS[nm53] ? "✅ " : "";
+      return {
+        text: `${disabledSkills51.has(h.i) ? "🚫 " : ""}${st53}${truncLabel54(nm53)}`,
+        callback_data: `reginfos_${h.i}`,
+      };
+    }));
   }
+  rows53.push([{ text: "🔍 جستجوی دوباره", callback_data: "reg_search" }]);
   rows53.push([{ text: "🔙 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" }]);
-  await sendMessageWithKeyboard(token, chatId,
-    `🔍 نتایج جستجو برای «${escapeHtml(String(query || "").slice(0, 120))}» (${hits53.length} مورد):`,
-    { inline_keyboard: rows53 });
+  return {
+    keyboard: { inline_keyboard: rows53 },
+    text: `🔍 نتایج جستجو برای «${escapeHtml(String(query || "").slice(0, 120))}» (${hits53.length} مورد):`,
+  };
+}
+
+async function sendRegistrySearch53(token, chatId, query) {
+  lastSearchByChat54.set(chatId, { query: String(query || "") });
+  const view53 = buildSearchResultsView53(chatId, query);
+  if (!view53.keyboard) {
+    await sendMessage(token, chatId, view53.text);
+    return;
+  }
+  await sendMessageWithKeyboard(token, chatId, view53.text, view53.keyboard);
 }
 
 async function handleCallbackQuery(token, callbackQuery, env) {
@@ -2987,9 +3055,13 @@ async function handleCallbackQuery(token, callbackQuery, env) {
 
   await ensureDisabledLoaded51(env);
   const knownSkillId = data.startsWith("skill_") ? data.slice(6) : null;
-  const skillAllSlug = data.startsWith("skillall_") ? data.slice(9) : null;
+  const skillAllRaw54 = data.startsWith("skillall_") && !data.startsWith("skillall_page_") ? data.slice(9) : null;
+  const skillAllSlug = skillAllRaw54 ? skillAllRaw54.split("@")[0] : null;
+  const skillAllPageOf54 = skillAllRaw54 && skillAllRaw54.includes("@") ? Number.parseInt(skillAllRaw54.split("@")[1], 10) || 0 : 0;
+  const skillAllNavPage54 = data.startsWith("skillall_page_") ? Number.parseInt(data.slice(14), 10) : null;
   const regPage51 = data.startsWith("reg_page_") ? Number.parseInt(data.slice(9), 10) : null;
   const regInfoIdx51 = data.startsWith("reginfo_") ? Number.parseInt(data.slice(8), 10) : null;
+  const regInfoSearchIdx54 = data.startsWith("reginfos_") ? Number.parseInt(data.slice(9), 10) : null;
   const regActIdx51 = data.startsWith("regact_") ? Number.parseInt(data.slice(7), 10) : null;
   const regDisableIdx53 = data.startsWith("regdisable_") ? Number.parseInt(data.slice(11), 10) : null;
   const regDelIdx53 = data.startsWith("regdel_") ? Number.parseInt(data.slice(7), 10) : null;
@@ -2998,7 +3070,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
     "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored", "set_mode_strict",
     "tool_uuid", "tool_password", "tool_time", "tool_quote", "know_view",
-    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no",
+    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no", "regsearchback",
   ]);
   const toastText = knownSkill
     ? `مهارت فعال شد: ${knownSkill.buttonLabel || knownSkillId}`
@@ -3014,7 +3086,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         : regDisableIdx53 !== null ? (disabledSkills51.has(regDisableIdx53) ? `بازفعال شد: ${registryNameAt(regDisableIdx53)}` : `از لیست حذف شد: ${registryNameAt(regDisableIdx53)}`)
         : regDelIdx53 !== null ? "در حال حذف از VPS…"
         : null)
-    : (regPage51 !== null || regInfoIdx51 !== null) ? null
+    : skillAllNavPage54 !== null ? null
+    : (regPage51 !== null || regInfoIdx51 !== null || regInfoSearchIdx54 !== null) ? null
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
   await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
@@ -3040,7 +3113,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await handleExportChatPipeline(token, chatId, env);
   } else if (data === "cmd_help") {
     const helpMsg = buildHelpText();
-    await sendMessage(token, chatId, helpMsg);
+    await editMessageWithKeyboard(token, chatId, messageId, helpMsg, HELP_KEYBOARD54);
   } else if (data === "set_mode_auto") {
     userModes[chatId] = "auto";
     await editMessageWithKeyboard(token, chatId, messageId, "🤖 <b>حالت پردازش: هوشمند و خودکار</b>\nمسیریابی بین مدل‌ها بر اساس سرعت و سلامت انجام می‌شود.", buildMainKeyboard(userSkills[chatId] || "general", "auto"));
@@ -3056,8 +3129,13 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "cmd_skills_menu") {
     const active49 = stickyBundledSkills[chatId] || null;
     await editMessageWithKeyboard(token, chatId, messageId,
-      `🧩 <b>همهٔ مهارت‌ها (${Object.keys(ALL_SKILLS).length})</b>\nروی هر مهارت بزنید تا در همهٔ پیام‌های بعدی فعال شود (با 🔘 مشخص است)؛ دوباره زدن، غیرفعالش می‌کند.\nهمچنین در متن چت با ‎$نام‌مهارت‎ همان پیام فعال می‌شود.`,
-      buildSkillsMenuKeyboard(active49));
+      skillsMenuHeaderText54(0),
+      buildSkillsMenuKeyboard(active49, 0));
+  } else if (skillAllNavPage54 !== null && !Number.isNaN(skillAllNavPage54)) {
+    const active54 = stickyBundledSkills[chatId] || null;
+    await editMessageWithKeyboard(token, chatId, messageId,
+      skillsMenuHeaderText54(skillAllNavPage54),
+      buildSkillsMenuKeyboard(active54, skillAllNavPage54));
   } else if (skillAllSlug && ALL_SKILLS[skillAllSlug]) {
     const turningOn49 = stickyBundledSkills[chatId] !== skillAllSlug;
     if (turningOn49) stickyBundledSkills[chatId] = skillAllSlug;
@@ -3069,7 +3147,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
           ? `از پیام بعدی، بدنهٔ این مهارت در هر پاسخ تزریق می‌شود. برای یک پیام تنها هم می‌توانید بنویسید: <code>$${escapeHtml(skillAllSlug)}</code>`
           : "بدنهٔ مهارت دیگر تزریق نمی‌شود (استفادهٔ تکی با ‎$نام همچنان ممکن است)."}`
       ,
-      buildSkillsMenuKeyboard(turningOn49 ? skillAllSlug : null));
+      buildSkillsMenuKeyboard(turningOn49 ? skillAllSlug : null, skillAllPageOf54));
   } else if (regPage51 !== null && !Number.isNaN(regPage51)) {
     const pages51 = Math.max(1, Math.ceil(Math.max(REGISTRY_TOTAL - disabledSkills51.size, 1) / REG_PAGE_SIZE));
     const p51 = Math.min(Math.max(0, regPage51), pages51 - 1);
@@ -3082,6 +3160,27 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       await editMessageWithKeyboard(token, chatId, messageId, "⚠️ این ورودی رجیستری پیدا نشد.", buildRegistryKeyboard(0, chatId));
     } else {
       await editMessageWithKeyboard(token, chatId, messageId, view51.text, view51.keyboard);
+    }
+  } else if (regInfoSearchIdx54 !== null && !Number.isNaN(regInfoSearchIdx54)) {
+    // Cycle 54: detail opened from search results — back
+    // returns to the results instead of the registry list.
+    const view54s = registryInfoView(regInfoSearchIdx54, chatId, env, { text: "🔙 نتایج جستجو", callback_data: "regsearchback" });
+    if (!view54s) {
+      await editMessageWithKeyboard(token, chatId, messageId, "⚠️ این ورودی رجیستری پیدا نشد.", buildRegistryKeyboard(0, chatId));
+    } else {
+      await editMessageWithKeyboard(token, chatId, messageId, view54s.text, view54s.keyboard);
+    }
+  } else if (data === "regsearchback") {
+    const saved54 = lastSearchByChat54.get(chatId);
+    if (saved54?.query) {
+      const view54r = buildSearchResultsView53(chatId, saved54.query);
+      if (view54r.keyboard) {
+        await editMessageWithKeyboard(token, chatId, messageId, view54r.text, view54r.keyboard);
+      } else {
+        await editMessageWithKeyboard(token, chatId, messageId, view54r.text, buildSkillsMenuKeyboard(stickyBundledSkills[chatId] || null, 0));
+      }
+    } else {
+      await editMessageWithKeyboard(token, chatId, messageId, skillsMenuHeaderText54(0), buildSkillsMenuKeyboard(stickyBundledSkills[chatId] || null, 0));
     }
   } else if (regActIdx51 !== null && !Number.isNaN(regActIdx51) && SKILL_REGISTRY[regActIdx51]) {
     const set51 = stickyRegistrySkills[chatId] || (stickyRegistrySkills[chatId] = new Set());
