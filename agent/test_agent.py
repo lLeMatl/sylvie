@@ -261,7 +261,10 @@ _skills34 = _pl34.Path(agent.WORKSPACE) / "skills"
 (_skills34 / "github").mkdir(parents=True, exist_ok=True)
 # a DIRECTORY at the SKILL.md path makes is_file() False and the
 # write fail with IsADirectoryError (OSError) for that one skill
-(_skills34 / "github" / "SKILL.md").mkdir(parents=True, exist_ok=True)
+_gh_md34 = _skills34 / "github" / "SKILL.md"
+if _gh_md34.is_file():
+    _gh_md34.unlink()
+_gh_md34.mkdir(parents=True, exist_ok=True)
 agent._seed_error = None
 agent.ensure_seed_skills()
 check("seed failure isolated + remembered",
