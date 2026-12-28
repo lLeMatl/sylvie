@@ -637,6 +637,437 @@ def http_json(method, path, payload=None, timeout=10):
         return json.loads(raw) if raw else {}
 
 
+# ── Egress manager (Cycle 64): rotating outbound identity ─────────
+# Pentest-class jobs (browse/shot/browser/term/cron/feedwatch/pdf)
+# rotate their exit IP every SYLVIE_EGRESS_ROTATE_SEC seconds
+# (default 300 = 5 minutes, clamped 60..3600). Telegram-class jobs
+# rotate ONLY on smart triggers — block signals (HTTP 403/429/407 or
+# rate-limit/forbidden text), repeated transport failures, or an
+# explicit rotate request — never on a timer. The sealed
+# Worker<->agent bridge (poll/result) is management traffic and is
+# NEVER rotated: it keeps the plain _OPENER egress.
+#
+# Rotation mechanisms (first configured wins):
+#   1. SYLVIE_EGRESS_PROXIES — comma-separated http(s) proxy URLs;
+#      rotation advances to the next healthy candidate.
+#   2. SYLVIE_EGRESS_TOR_CONTROL — host:port of a Tor control port;
+#      rotation sends SIGNAL NEWNYM (SYLVIE_EGRESS_TOR_PASSWORD
+#      optional). Pair with a local HTTP bridge (e.g. Privoxy) via
+#      SYLVIE_AGENT_PROXY for urllib/browser traffic.
+#   3. SYLVIE_EGRESS_ROTATE_CMD — operator shell command executed on
+#      rotation (e.g. switching WireGuard configs); the exit IP is
+#      re-probed directly afterwards.
+# With none configured, egress is the VPS's direct IP: rotation is a
+# documented no-op and the status line says so honestly.
+#
+# Health gate — only healthy, non-suspicious exit IPs are used: a
+# candidate must pass a live probe (SYLVIE_EGRESS_PROBE_URL, default
+# https://api.ipify.org?format=json), resolve to a public unicast
+# address, not match SYLVIE_EGRESS_BLOCK_IPS (IPs/CIDRs), and its
+# reverse-DNS name (when resolvable) must carry no tor/vpn/proxy/
+# abuse markers. Two consecutive probe failures quarantine a proxy
+# candidate for the rest of the process run.
+
+_EGRESS_ROTATE_MIN = 60
+_EGRESS_ROTATE_MAX = 3600
+_EGRESS_TG_FAIL_TRIGGER = 3
+_EGRESS_CLASS_KINDS = {"browse", "shot", "browser", "term", "feedwatch", "pdf", "cron"}
+_EGRESS_TELEGRAM_HOSTS = ("telegram.org", "telegram.me", "t.me", "telegra.ph")
+_EGRESS_NAME_MARKERS = {"tor", "vpn", "proxy", "abuse", "exit", "relay", "anonym"}
+_EGRESS = {
+    "pentestIndex": 0,
+    "telegramIndex": 0,
+    "lastRotate": 0.0,
+    "ip": None,
+    "telegramIp": None,
+    "tgFail": 0,
+    "tgBlockedAt": 0.0,
+    "quarantine": set(),
+    "probes": {},
+}
+_EGRESS_ACTIVE_PROXY = None  # proxy URL for the currently running job
+
+
+def _egress_rotate_sec():
+    try:
+        v = int(_env("SYLVIE_EGRESS_ROTATE_SEC", "300") or 300)
+    except ValueError:
+        v = 300
+    return max(_EGRESS_ROTATE_MIN, min(_EGRESS_ROTATE_MAX, v))
+
+
+def _egress_candidates():
+    out = []
+    for p in _env("SYLVIE_EGRESS_PROXIES").split(","):
+        p = p.strip()
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def _egress_block_networks():
+    nets = []
+    for tok in _env("SYLVIE_EGRESS_BLOCK_IPS").split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(tok, strict=False))
+        except ValueError:
+            continue
+    return nets
+
+
+def _egress_name_suspicious(name):
+    tokens = re.split(r"[^a-z0-9]+", (name or "").lower())
+    return any(t in _EGRESS_NAME_MARKERS for t in tokens)
+
+
+def _egress_ip_suspicious(ip_text):
+    try:
+        ip = ipaddress.ip_address(ip_text or "")
+    except ValueError:
+        return True
+    if not ip.is_global:
+        return True
+    for net in _egress_block_networks():
+        try:
+            if ip in net:
+                return True
+        except TypeError:
+            continue
+    try:
+        name = socket.gethostbyaddr(ip_text)[0]
+    except Exception:
+        name = ""
+    return _egress_name_suspicious(name)
+
+
+def _looks_like_ip(s):
+    try:
+        ipaddress.ip_address(s)
+        return True
+    except ValueError:
+        return False
+
+
+def _egress_parse_ip(text):
+    text = (text or "")[:512]
+    try:
+        data = json.loads(text)
+        if isinstance(data, dict):
+            for key in ("ip", "address", "query"):
+                v = data.get(key)
+                if v and _looks_like_ip(str(v)):
+                    return str(v)
+    except Exception:
+        pass
+    m = re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", text)
+    if m and _looks_like_ip(m.group(0)):
+        return m.group(0)
+    m = re.search(r"\b[0-9a-fA-F:]{2,}(?::[0-9a-fA-F:]{2,})+\b", text)
+    if m and _looks_like_ip(m.group(0)):
+        return m.group(0)
+    return None
+
+
+def _egress_opener(proxy):
+    if proxy:
+        return urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    return urllib.request.build_opener(urllib.request.ProxyHandler())
+
+
+def _egress_probe(proxy):
+    """Probe one exit candidate; returns (ip_or_None, latency_ms)."""
+    url = _env("SYLVIE_EGRESS_PROBE_URL", "https://api.ipify.org?format=json")
+    try:
+        opener = _egress_opener(proxy)
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "sylvie-agent/" + VERSION})
+        t0 = time.time()
+        with opener.open(req, timeout=6) as resp:
+            body = resp.read(512).decode("utf-8", "replace")
+        return _egress_parse_ip(body), int((time.time() - t0) * 1000)
+    except Exception:
+        return None, -1
+
+
+def _egress_probe_health(proxy):
+    """Probe a candidate; the exit IP if healthy, else None.
+
+    Updates per-candidate scores and quarantines a proxy after two
+    consecutive failures (dead or suspicious exits are never used).
+    """
+    ip, lat = _egress_probe(proxy)
+    key = proxy or "<direct>"
+    rec = _EGRESS["probes"].setdefault(
+        key, {"ok": 0, "fail": 0, "ip": None, "lat": -1})
+    if ip and not _egress_ip_suspicious(ip):
+        rec["ok"] += 1
+        rec["fail"] = 0
+        rec["ip"] = ip
+        rec["lat"] = lat
+        return ip
+    rec["fail"] += 1
+    if rec["fail"] >= 2 and proxy:
+        _EGRESS["quarantine"].add(proxy)
+    return None
+
+
+def _egress_mechanism():
+    if _egress_candidates():
+        return "proxy-pool"
+    if _env("SYLVIE_EGRESS_TOR_CONTROL"):
+        return "tor"
+    if _env("SYLVIE_EGRESS_ROTATE_CMD"):
+        return "hook"
+    return "direct"
+
+
+def _tor_control_read(f):
+    out = ""
+    for _ in range(10):
+        line = f.readline(1024).decode("utf-8", "replace")
+        if not line:
+            break
+        out += line
+        if line.startswith(("250 ", "251 ", "552 ", "553 ", "554 ", "555 ")):
+            break
+        if not line.startswith(("250-", "251-")):
+            break
+    return out
+
+
+def _egress_tor_newnym():
+    ctrl = _env("SYLVIE_EGRESS_TOR_CONTROL")
+    if not ctrl:
+        return False
+    host, sep, port_text = ctrl.rpartition(":")
+    if not sep:
+        return False
+    try:
+        port = int(port_text)
+    except ValueError:
+        return False
+    try:
+        with socket.create_connection((host or "127.0.0.1", port), timeout=5) as s:
+            f = s.makefile("rwb")
+            pw = _env("SYLVIE_EGRESS_TOR_PASSWORD")
+            if pw:
+                esc = pw.replace("\\", "\\\\").replace('"', '\\"')
+                f.write(('AUTHENTICATE "%s"\r\n' % esc).encode("utf-8"))
+                f.flush()
+                _tor_control_read(f)
+            f.write(b"SIGNAL NEWNYM\r\n")
+            f.flush()
+            return _tor_control_read(f).startswith("250")
+    except Exception:
+        return False
+
+
+def _egress_run_hook():
+    cmd = _env("SYLVIE_EGRESS_ROTATE_CMD")
+    if not cmd:
+        return False
+    try:
+        r = subprocess.run(cmd, shell=True, timeout=25,
+                           capture_output=True, text=True, cwd="/tmp")
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _egress_active_proxy(cls):
+    pool = _egress_candidates()
+    if not pool:
+        return _env("SYLVIE_AGENT_PROXY") or None
+    if cls == "telegram":
+        return pool[_EGRESS["telegramIndex"] % len(pool)]
+    return pool[_EGRESS["pentestIndex"] % len(pool)]
+
+
+def _egress_proxy_flag():
+    """Chromium --proxy-server value for the active job, or None."""
+    p = _EGRESS_ACTIVE_PROXY
+    if not p:
+        return None
+    if "://" not in p:
+        p = "http://" + p
+    return "--proxy-server=%s" % p
+
+
+def _egress_close_browser_for_rotation(cls):
+    # A running Chromium keeps the proxy it was launched with; after
+    # a pentest rotation it must relaunch to pick up the new exit.
+    if cls != "pentest":
+        return
+    try:
+        _browser_close_internal()
+    except Exception:
+        pass
+
+
+def _egress_rotate_now(cls):
+    """Advance the exit identity for cls now. Returns the new IP or None."""
+    mech = _egress_mechanism()
+    ip = None
+    if mech == "proxy-pool":
+        pool = _egress_candidates()
+        key = "telegramIndex" if cls == "telegram" else "pentestIndex"
+        n = len(pool)
+        for step in range(1, n + 1):
+            idx = (_EGRESS[key] + step) % n
+            cand = pool[idx]
+            if cand in _EGRESS["quarantine"]:
+                continue
+            got = _egress_probe_health(cand)
+            if got:
+                _EGRESS[key] = idx
+                ip = got
+                break
+        if ip is None:
+            log("egress rotate (%s): no healthy candidate; keeping current exit" % cls)
+            if len(_EGRESS["quarantine"]) >= n:
+                # A full outage quarantined everything: clear the
+                # slate so the next window probes afresh instead of
+                # pinning the agent to dead exits forever.
+                _EGRESS["quarantine"].clear()
+                log("egress rotate (%s): quarantine cleared for a fresh probe cycle" % cls)
+    elif mech == "tor":
+        if _egress_tor_newnym():
+            time.sleep(1)  # NEWNYM takes effect asynchronously in tor
+        ip = _egress_probe_health(_egress_active_proxy(cls))
+    elif mech == "hook":
+        _egress_run_hook()
+        ip = _egress_probe_health(_egress_active_proxy(cls))
+    else:
+        ip = _egress_probe_health(_egress_active_proxy(cls))
+    _EGRESS["lastRotate"] = time.time()
+    if cls == "telegram":
+        _EGRESS["tgFail"] = 0
+        _EGRESS["tgBlockedAt"] = 0.0
+        if ip:
+            _EGRESS["telegramIp"] = ip
+    elif ip:
+        _EGRESS["ip"] = ip
+    _egress_close_browser_for_rotation(cls)
+    log("egress rotate (%s/%s): ip=%s" % (cls, mech, ip or "unchanged"))
+    return ip
+
+
+def _egress_tg_triggered():
+    """Smart Telegram rotation: only sensitive conditions count."""
+    if _EGRESS["tgFail"] >= _EGRESS_TG_FAIL_TRIGGER:
+        return True
+    return _EGRESS["tgBlockedAt"] > 0 and _EGRESS["tgFail"] >= 1
+
+
+def _egress_ensure(cls):
+    """Set the active egress proxy for a job of this class.
+
+    Pentest: rotates when the 5-minute (configurable) window passed.
+    Telegram: rotates only when a smart trigger fired. Local jobs:
+    no egress change. Returns the active proxy URL or None.
+    """
+    global _EGRESS_ACTIVE_PROXY
+    _EGRESS_ACTIVE_PROXY = None  # never leak a previous job's proxy
+    if cls == "pentest":
+        if time.time() - _EGRESS["lastRotate"] >= _egress_rotate_sec():
+            _egress_rotate_now("pentest")
+        _EGRESS_ACTIVE_PROXY = _egress_active_proxy("pentest")
+    elif cls == "telegram":
+        if _egress_tg_triggered():
+            _egress_rotate_now("telegram")
+        _EGRESS_ACTIVE_PROXY = _egress_active_proxy("telegram")
+    else:
+        _EGRESS_ACTIVE_PROXY = None
+    return _EGRESS_ACTIVE_PROXY
+
+
+def _egress_note_result(cls, result):
+    """Feed a finished job's outcome into the smart triggers."""
+    if cls != "telegram":
+        return
+    if result.get("ok"):
+        _EGRESS["tgFail"] = 0
+        return
+    text = "%s %s" % (result.get("error") or "",
+                      (result.get("output") or "")[:2000])
+    low = text.lower()
+    if (re.search(r"\b(403|429|407)\b", text) or "rate limit" in low
+            or "forbidden" in low or "too many requests" in low):
+        _EGRESS["tgBlockedAt"] = time.time()
+    _EGRESS["tgFail"] += 1
+
+
+def _is_telegram_host(host):
+    h = (host or "").lower().rstrip(".")
+    return any(h == d or h.endswith("." + d) for d in _EGRESS_TELEGRAM_HOSTS)
+
+
+def _egress_classify(job):
+    job = job or {}
+    # Any URL-bearing field pointing at Telegram makes the whole job
+    # Telegram-class: stable identity, smart rotation only.
+    for key in ("url", "target", "href"):
+        v = job.get(key)
+        if isinstance(v, str) and v:
+            try:
+                host = urllib.parse.urlparse(v).hostname or ""
+            except Exception:
+                host = ""
+            if _is_telegram_host(host):
+                return "telegram"
+    cmd = job.get("cmd") or job.get("command") or ""
+    if isinstance(cmd, str) and ("telegram.org" in cmd or "t.me/" in cmd
+                                  or "telegra.ph" in cmd):
+        return "telegram"
+    if (job.get("kind") or "") in _EGRESS_CLASS_KINDS:
+        return "pentest"
+    return "local"
+
+
+def _egress_status():
+    mech = _egress_mechanism()
+    if mech == "proxy-pool":
+        return ("mech=proxy-pool pool=%d ip=%s rot=%ds tgIp=%s tgFail=%d q=%d" % (
+            len(_egress_candidates()), _EGRESS["ip"] or "?",
+            _egress_rotate_sec(), _EGRESS["telegramIp"] or "?",
+            _EGRESS["tgFail"], len(_EGRESS["quarantine"])))
+    if mech in ("tor", "hook"):
+        return ("mech=%s ip=%s pentestRot=%ds tgIp=%s tgFail=%d" % (
+            mech, _EGRESS["ip"] or "?", _egress_rotate_sec(),
+            _EGRESS["telegramIp"] or "?", _EGRESS["tgFail"]))
+    return "mech=direct ip=%s (no rotation configured)" % (_EGRESS["ip"] or "?")
+
+
+def _egress_init():
+    """Probe the starting exit so status/heartbeat carry a real IP."""
+    _EGRESS["lastRotate"] = time.time()
+    ip = _egress_probe_health(_egress_active_proxy("pentest"))
+    if ip:
+        _EGRESS["ip"] = ip
+        _EGRESS["telegramIp"] = ip
+    log("egress ready: mech=%s ip=%s rotate=%ds" % (
+        _egress_mechanism(), _EGRESS["ip"] or "?", _egress_rotate_sec()))
+
+
+def run_egress(job):
+    action = str((job or {}).get("action") or "status").lower()
+    if action == "rotate":
+        cls = "telegram" if str(job.get("cls") or "") == "telegram" else "pentest"
+        before = _EGRESS["telegramIp"] if cls == "telegram" else _EGRESS["ip"]
+        _egress_rotate_now(cls)
+        after = _EGRESS["telegramIp"] if cls == "telegram" else _EGRESS["ip"]
+        return _ok("egress rotate %s: %s -> %s\n%s" % (
+            cls, before or "?", after or "?", _egress_status()))
+    if action == "probe":
+        got = _egress_probe_health(_egress_active_proxy("pentest"))
+        return _ok("probe: %s\n%s" % (got or "failed", _egress_status()))
+    return _ok(_egress_status())
+
+
 def cap_output(text):
     if len(text) <= OUTPUT_CAP:
         return text, False
@@ -660,11 +1091,22 @@ def resolve_in_workspace(user_path):
 
 
 def _scrubbed_env():
-    return {
+    env = {
         "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "HOME": str(WORKSPACE),
         "LANG": "C.UTF-8",
     }
+    # Egress manager (Cycle 64): terminal-class jobs inherit the
+    # active rotation proxy so curl/wget honor it. The agent token
+    # and other secrets stay scrubbed as before.
+    if _EGRESS_ACTIVE_PROXY:
+        env["http_proxy"] = _EGRESS_ACTIVE_PROXY
+        env["https_proxy"] = _EGRESS_ACTIVE_PROXY
+        env["HTTP_PROXY"] = _EGRESS_ACTIVE_PROXY
+        env["HTTPS_PROXY"] = _EGRESS_ACTIVE_PROXY
+        env["no_proxy"] = "127.0.0.1,localhost"
+        env["NO_PROXY"] = "127.0.0.1,localhost"
+    return env
 
 
 def run_term(cmd):
@@ -887,6 +1329,9 @@ def run_shot(url, wait_sec=0):
                     "--screenshot=" + str(out), url] + (["--allow-file-access-from-files"] if url.startswith("file://") else [])
             # --headless=new needs Chromium >= 132; older builds
             # need the legacy --headless. Try both, in order.
+            _pf = _egress_proxy_flag()
+            if _pf:
+                tail = [_pf] + tail
             argv_variants = [[browser, "--headless=new"] + tail,
                              [browser, "--headless"] + tail]
         proc = None
@@ -2704,10 +3149,12 @@ def _browser_close_internal():
                 pass
 
 
-def _browser_try_launch(browser, port, profile, headless_flag):
+def _browser_try_launch(browser, port, profile, headless_flag, proxy_flag=None):
     args = [browser, headless_flag, "--remote-debugging-port=%d" % port,
             "--user-data-dir=%s" % profile, "--no-sandbox", "--disable-gpu",
             "--disable-dev-shm-usage", "--window-size=1280,900", "about:blank"]
+    if proxy_flag:
+        args.insert(2, proxy_flag)
     proc = subprocess.Popen(args, cwd=str(WORKSPACE), env=_scrubbed_env(),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 10
@@ -2745,7 +3192,7 @@ def _browser_ensure():
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
         probe.close()
-        proc, ws_url = _browser_try_launch(browser, port, profile, flag)
+        proc, ws_url = _browser_try_launch(browser, port, profile, flag, _egress_proxy_flag())
         if not ws_url:
             if proc:
                 try:
@@ -2762,7 +3209,7 @@ def _browser_ensure():
             except Exception:
                 pass
             continue
-        sess.update(proc=proc, sock=sock, port=port)
+        sess.update(proc=proc, sock=sock, port=port, proxyFlag=_egress_proxy_flag())
         try:
             _cdp_call("Page.enable", {})
             _cdp_call("Runtime.enable", {})
@@ -2972,6 +3419,7 @@ JOB_HANDLERS = {
     "feedwatch": lambda j: run_feedwatch(j),
     "pdf": lambda j: run_pdf(j),
     "browser": lambda j: run_browser(j),
+    "egress": lambda j: run_egress(j),
 }
 
 
@@ -2980,12 +3428,25 @@ def execute_job(job):
     handler = JOB_HANDLERS.get(kind)
     if not handler:
         return _err("unknown job kind: %s" % kind)
+    # Egress manager (Cycle 64): set the job's outbound identity
+    # before it runs (pentest: 5-minute rotation; telegram: stable
+    # until a smart trigger; the bridge itself never rotates).
+    cls = _egress_classify(job)
     try:
-        return handler(job)
+        _egress_ensure(cls)
+    except Exception as exc:
+        log("egress ensure failed:", type(exc).__name__, str(exc)[:160])
+    try:
+        result = handler(job)
     except ValueError as exc:
-        return _err(str(exc))
+        result = _err(str(exc))
     except Exception as exc:  # never crash the poll loop on one job
-        return _err("%s: %s" % (type(exc).__name__, exc))
+        result = _err("%s: %s" % (type(exc).__name__, exc))
+    try:
+        _egress_note_result(cls, result)
+    except Exception:
+        pass
+    return result
 
 
 _poll_state = {"ok": 0, "fail_streak": 0}
@@ -3081,6 +3542,10 @@ def setup():
     log("seeded skills:", _skills_count(), "seedError=", _seed_error)
     log("bridge e2e sealed:", bool(E2E_KEY), "state encryption:", bool(_state_secret()))
     _OPENER = make_opener()
+    try:
+        _egress_init()
+    except Exception as exc:
+        log("egress init failed:", type(exc).__name__, str(exc)[:160])
     return True
 
 
@@ -3115,6 +3580,7 @@ def main():
             "on" if TERM_ALLOWLIST else "off",
         )
     )
+    log("egress:", _egress_status())
     stopped = {"flag": False}
 
     def on_signal(signum, frame):

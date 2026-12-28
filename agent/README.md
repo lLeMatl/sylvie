@@ -74,9 +74,29 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | `SYLVIE_AGENT_STATE_KEY` | پیش‌فرض = `SYLVIE_E2E_KEY` | کلید رمز فایل‌های حالت ایجنت (cron.json، feeds.json، plans/) در حالت سکون |
 | `SYLVIE_AGENT_WORKSPACE` | `~/sylvie-workspace` | پوشهٔ سندباکس؛ همهٔ فایل‌ها و دستورها اینجاست |
 | `SYLVIE_AGENT_PROXY` | خالی | پراکسی HTTP لوکال برای عبور از فیلتر |
+| `SYLVIE_EGRESS_PROXIES` | خالی | استخر پراکسی چرخش خروجی: چند `http(s)` با ویرگول جدا (مکانیزم ۱) |
+| `SYLVIE_EGRESS_ROTATE_SEC` | `300` | دورهٔ چرخش خروجی کلاس تست‌نفوذ (بین ۶۰ تا ۳۶۰۰ بریده می‌شود) |
+| `SYLVIE_EGRESS_PROBE_URL` | `https://api.ipify.org?format=json` | آدرس تست سلامت خروجی (باید IP خروجی را برگرداند) |
+| `SYLVIE_EGRESS_BLOCK_IPS` | خالی | آی‌پی/CIDRهای مسدودشدهٔ خروجی (همیشه رد می‌شوند) |
+| `SYLVIE_EGRESS_TOR_CONTROL` | خالی | `host:port` کنترل تور برای NEWNYM (مکانیزم ۲؛ + `SYLVIE_EGRESS_TOR_PASSWORD` اختیاری) |
+| `SYLVIE_EGRESS_ROTATE_CMD` | خالی | دستور اپراتور هنگام چرخش، مثل سوییچ کانفیگ WireGuard (مکانیزم ۳) |
 | `SYLVIE_AGENT_POLL_INTERVAL` | `3` ثانیه | فاصلهٔ poll |
 | `SYLVIE_AGENT_TERM_TIMEOUT` | `15` ثانیه | سقف اجرای هر دستور ترمینال |
 | `SYLVIE_AGENT_TERM_ALLOWLIST` | خالی = آزاد (برای مالک) | مثل `echo,pwd,ls,uptime,git` — فقط این پیشوندها اجرا می‌شوند |
+
+## چرخش آی‌پی خروجی (Egress Manager — چرخهٔ ۶۴)
+
+ایجنت برای هر job یک هویت خروجی جدا نگه می‌دارد:
+
+- **کلاس تست‌نفوذ** (browse/shot/browser/term/cron/feedwatch/pdf): آی‌پی خروجی هر ۵ دقیقه (`SYLVIE_EGRESS_ROTATE_SEC`) عوض می‌شود.
+- **کلاس تلگرام** (هر job‌ که مقصدش telegram.org/t.me/telegra.ph باشد): هویت ثابت می‌ماند و **فقط** با تریگر هوشمند عوض می‌شود — سیگنال بلاک (HTTP 403/429/407 یا متن rate-limit)، ۳ خطای متوالی، یا درخواست دستی. هرگز با تایمر.
+- **پل Worker↔ایجنت** (poll/result رمز‌شده): هرگز چرخانده نمی‌شود؛ کانال مدیریت روی خروجی ثابت می‌ماند.
+
+مکانیزم چرخش (اولینِ پیکربندی‌شده برنده است): `SYLVIE_EGRESS_PROXIES` (استخر پراکسی HTTP(S)، چرخش = پراکسی سالم بعدی) → `SYLVIE_EGRESS_TOR_CONTROL` (SIGNAL NEWNYM) → `SYLVIE_EGRESS_ROTATE_CMD` (هوک اپراتور، مثل `wg-quick down wg0 && wg-quick up wg1`). هیچ‌کدام ست نباشد، خروجی همان آی‌پی مستقیم VPS است و وضعیت صادقانه همین را می‌گوید.
+
+**فقط آی‌پی سالم و غیرمشکوک:** هر کاندید قبل از استفاده پروب زنده می‌شود (`SYLVIE_EGRESS_PROBE_URL`)؛ باید آی‌پی عمومی unicast باشد، در `SYLVIE_EGRESS_BLOCK_IPS` نباشد و نام reverse-DNS آن (اگر resolve شد) نشان tor/vpn/proxy/abuse نداشته باشد. دو پروب ناموفقِ متوالی = قرنطینه تا پایان عمر پروسه. کرون مرورگر بعد از چرخش با پروکسی جدید relaunch می‌شود (`--proxy-server`) و jobهای ترمینال `http_proxy` را به ارث می‌برند.
+
+از تلگرام (فقط مالک): ‏`/egress` وضعیت · ‏`/egress rotate` چرخش فوری کلاس تست‌نفوذ · ‏`/egress rotate telegram` چرخش دستی هویت تلگرام · ‏`/egress probe` تست سلامت خروجی فعلی. وضعیت نشست هم در ‏`/vpsstatus` دیده می‌شود. توجه: خروجی مستقیم خودِ Worker از استخر اشتراکی کلودفلر است و انتخاب/چرخش آی‌پی توسط کد Worker ممکن نیست — چرخش واقعی روی VPS انجام می‌شود.
 
 ## امنیت — مهم
 
@@ -113,6 +133,7 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | job نوع `feedwatch` (از `/vpsfeeds` در ورکر) | پایش RSS/Atom: افزودن، فهرست، اسکن تغییرات و حذف (جایگزین باینری blogwatcher) |
 | `/vpsresult <jobId>` | دوباره‌خوانی نتیجهٔ ذخیره‌شده (نگهداری ۲۴ ساعت) |
 | `/vpsstatus` | وضعیت پل: توکن، آخرین تپش ایجنت، طول صف |
+| `/egress [rotate\|rotate telegram\|probe]` | وضعیت/چرخش آی‌پی خروجی VPS (چرخهٔ ۶۴) |
 
 ## اسنپ‌شات کد خودِ سیلوی
 

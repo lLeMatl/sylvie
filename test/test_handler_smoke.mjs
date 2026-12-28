@@ -914,6 +914,38 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
   console.log("✓ stale heartbeat flagged probably-offline!");
 }
 
+// 4y. Cycle 64: /egress enqueues an egress job for the agent
+//     (status / rotate / rotate telegram / probe / usage), and the
+//     heartbeat egress line surfaces in /vpsstatus next to the
+//     honest note that Worker-direct egress is Cloudflare-shared.
+{
+  providerBodies.length = 0; calls.length = 0;
+  await sendAgent("/egress");
+  const d64a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.17.0", browser: "chromium", egress: "mech=proxy-pool pool=3 ip=198.51.100.7 rot=300s tgIp=198.51.100.9 tgFail=0 q=0" });
+  const j64a = (await d64a.json()).job;
+  assert.ok(j64a && j64a.kind === "egress" && j64a.action === "status", "/egress must enqueue a status egress job");
+  await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j64a.id, ok: true, output: "mech=proxy-pool pool=3 ip=198.51.100.7 rot=300s tgIp=198.51.100.9 tgFail=0 q=0" });
+  assert.ok(telegramTexts().join("\n").includes("mech=proxy-pool"), "egress status must relay to chat");
+  calls.length = 0;
+  await sendAgent("/egress rotate telegram");
+  const poll64 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.17.0", browser: "chromium", egress: "mech=proxy-pool pool=3 ip=198.51.100.7 rot=300s tgIp=198.51.100.9 tgFail=0 q=0" });
+  const j64b = (await poll64.json()).job;
+  assert.ok(j64b && j64b.kind === "egress" && j64b.action === "rotate" && j64b.cls === "telegram", "/egress rotate telegram must enqueue a telegram rotate job");
+  calls.length = 0; providerBodies.length = 0;
+  await sendAgent("/egress frobnicate");
+  assert.ok(telegramTexts().join("\n").includes("کاربرد"), "/egress with junk arg must show usage");
+  const poll64b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.17.0", browser: "chromium", egress: "mech=proxy-pool pool=3 ip=198.51.100.7 rot=300s tgIp=198.51.100.9 tgFail=0 q=0" });
+  const j64c = (await poll64b.json()).job;
+  assert.strictEqual(j64c, null, "usage path must not enqueue a job");
+  calls.length = 0;
+  await sendAgent("/vpsstatus");
+  const st64 = telegramTexts().join("\n");
+  assert.ok(st64.includes("خروجی VPS") && st64.includes("mech=proxy-pool"), "/vpsstatus must show heartbeat egress");
+  assert.ok(st64.includes("کلودفلر"), "/vpsstatus must note Worker egress is Cloudflare-shared");
+  assert.strictEqual(providerBodies.length, 0, "Cycle 64 egress paths must not call providers");
+  console.log("✓ Cycle 64 egress: /egress jobs + heartbeat egress in /vpsstatus!");
+}
+
 // 4x. Cycle 31: /vpsskills enqueues a skills job and relays the
 //     list; /vpscron add parses schedule+payload into a cron job;
 //     cronNotes arriving in a poll payload push to the owner.

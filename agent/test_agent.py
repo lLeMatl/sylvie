@@ -918,5 +918,123 @@ _lo61, _hi61 = agent.POLL_INTERVAL * 0.75, agent.POLL_INTERVAL * 1.25
 check("poll jitter stays within +/-25% bounds",
       all(_lo61 - 1e-9 <= agent._poll_sleep() <= _hi61 + 1e-9 for _ in range(60)))
 
+# ── Cycle 64: egress manager (pure logic, no network) ─────────────
+_eg_saved_env = {k: os.environ.get(k) for k in (
+    "SYLVIE_EGRESS_PROXIES", "SYLVIE_EGRESS_ROTATE_SEC",
+    "SYLVIE_EGRESS_BLOCK_IPS", "SYLVIE_EGRESS_TOR_CONTROL",
+    "SYLVIE_EGRESS_ROTATE_CMD")}
+for _k in _eg_saved_env:
+    os.environ.pop(_k, None)
+
+check("egress parse json ip", agent._egress_parse_ip('{"ip":"1.2.3.4"}') == "1.2.3.4")
+check("egress parse plain ip", agent._egress_parse_ip("your ip is 5.6.7.8 ok") == "5.6.7.8")
+check("egress parse ipv6", agent._egress_parse_ip('{"ip":"2001:db8::1"}') == "2001:db8::1")
+check("egress parse garbage", agent._egress_parse_ip("no address here") is None)
+check("egress name marker tor-exit", agent._egress_name_suspicious("node7.tor-exit.example"))
+check("egress name benign", not agent._egress_name_suspicious("mail.google.com"))
+check("egress name victor not tor", not agent._egress_name_suspicious("victor.example.com"))
+check("egress private ip suspicious", agent._egress_ip_suspicious("192.168.1.1"))
+check("egress doc-range ip suspicious", agent._egress_ip_suspicious("203.0.113.7"))
+check("egress garbage ip suspicious", agent._egress_ip_suspicious("not-an-ip"))
+os.environ["SYLVIE_EGRESS_BLOCK_IPS"] = "198.51.100.0/24"
+check("egress blocklisted cidr suspicious", agent._egress_ip_suspicious("198.51.100.9"))
+os.environ.pop("SYLVIE_EGRESS_BLOCK_IPS", None)
+
+check("egress rotate default 300", agent._egress_rotate_sec() == 300)
+os.environ["SYLVIE_EGRESS_ROTATE_SEC"] = "10"
+check("egress rotate clamped low", agent._egress_rotate_sec() == 60)
+os.environ["SYLVIE_EGRESS_ROTATE_SEC"] = "99999"
+check("egress rotate clamped high", agent._egress_rotate_sec() == 3600)
+os.environ["SYLVIE_EGRESS_ROTATE_SEC"] = "abc"
+check("egress rotate junk -> 300", agent._egress_rotate_sec() == 300)
+os.environ.pop("SYLVIE_EGRESS_ROTATE_SEC", None)
+
+os.environ["SYLVIE_EGRESS_PROXIES"] = " http://a:1 , http://b:2,http://a:1,"
+check("egress candidates dedupe+trim",
+      agent._egress_candidates() == ["http://a:1", "http://b:2"])
+check("egress mech proxy-pool", agent._egress_mechanism() == "proxy-pool")
+os.environ.pop("SYLVIE_EGRESS_PROXIES", None)
+os.environ["SYLVIE_EGRESS_TOR_CONTROL"] = "127.0.0.1:9051"
+check("egress mech tor", agent._egress_mechanism() == "tor")
+os.environ.pop("SYLVIE_EGRESS_TOR_CONTROL", None)
+os.environ["SYLVIE_EGRESS_ROTATE_CMD"] = "true"
+check("egress mech hook", agent._egress_mechanism() == "hook")
+os.environ.pop("SYLVIE_EGRESS_ROTATE_CMD", None)
+check("egress mech direct default", agent._egress_mechanism() == "direct")
+
+check("telegram host web", agent._is_telegram_host("web.telegram.org"))
+check("telegram host bare", agent._is_telegram_host("telegram.org"))
+check("telegram host t.me", agent._is_telegram_host("t.me"))
+check("telegram host case", agent._is_telegram_host("WEB.Telegram.ORG"))
+check("telegram host suffix trap", not agent._is_telegram_host("eviltelegram.org"))
+check("telegram host subdomain trap", not agent._is_telegram_host("telegram.org.evil.com"))
+
+check("classify telegram browse",
+      agent._egress_classify({"kind": "browse", "url": "https://web.telegram.org/k/"}) == "telegram")
+check("classify pentest browse",
+      agent._egress_classify({"kind": "browse", "url": "https://example.com/"}) == "pentest")
+check("classify telegram term",
+      agent._egress_classify({"kind": "term", "cmd": "curl https://t.me/s/x"}) == "telegram")
+check("classify pentest term",
+      agent._egress_classify({"kind": "term", "cmd": "curl https://example.com"}) == "pentest")
+check("classify local ls", agent._egress_classify({"kind": "ls"}) == "local")
+check("classify egress job local",
+      agent._egress_classify({"kind": "egress", "action": "status"}) == "local")
+
+agent._EGRESS["tgFail"] = 0
+agent._EGRESS["tgBlockedAt"] = 0.0
+check("tg trigger idle", not agent._egress_tg_triggered())
+agent._egress_note_result("telegram", {"ok": False, "error": "HTTP 429 Too Many Requests", "output": ""})
+check("tg 429 sets blocked+fail",
+      agent._EGRESS["tgFail"] == 1 and agent._EGRESS["tgBlockedAt"] > 0)
+check("tg trigger after block", agent._egress_tg_triggered())
+agent._egress_note_result("pentest", {"ok": False, "error": "HTTP 403", "output": ""})
+check("pentest result does not touch tg", agent._EGRESS["tgFail"] == 1)
+agent._egress_note_result("telegram", {"ok": True, "output": "ok"})
+check("tg success resets fail", agent._EGRESS["tgFail"] == 0)
+agent._EGRESS["tgFail"] = 3
+check("tg trigger at 3 fails", agent._egress_tg_triggered())
+agent._EGRESS["tgFail"] = 0
+agent._EGRESS["tgBlockedAt"] = 0.0
+
+_prev_active = agent._EGRESS_ACTIVE_PROXY
+agent._EGRESS_ACTIVE_PROXY = "127.0.0.1:8118"
+check("proxy flag adds scheme", agent._egress_proxy_flag() == "--proxy-server=http://127.0.0.1:8118")
+agent._EGRESS_ACTIVE_PROXY = "http://127.0.0.1:8118"
+check("proxy flag keeps scheme", agent._egress_proxy_flag() == "--proxy-server=http://127.0.0.1:8118")
+agent._EGRESS_ACTIVE_PROXY = None
+check("proxy flag none", agent._egress_proxy_flag() is None)
+agent._EGRESS_ACTIVE_PROXY = _prev_active
+
+_envp = agent._scrubbed_env()
+check("scrubbed env has no token", "SYLVIE_AGENT_TOKEN" not in _envp)
+agent._EGRESS_ACTIVE_PROXY = "http://127.0.0.1:9"
+_envp2 = agent._scrubbed_env()
+check("scrubbed env carries egress proxy",
+      _envp2.get("https_proxy") == "http://127.0.0.1:9" and "SYLVIE_AGENT_TOKEN" not in _envp2)
+agent._EGRESS_ACTIVE_PROXY = _prev_active
+
+check("egress status direct", agent._egress_status().startswith("mech=direct"))
+_res_eg = agent.run_egress({"action": "status"})
+check("run_egress status ok", _res_eg["ok"] and "mech=" in _res_eg["output"], str(_res_eg))
+check("egress jobhandler wired", "egress" in agent.JOB_HANDLERS)
+
+# All-quarantined pool must reset instead of pinning dead exits.
+os.environ["SYLVIE_EGRESS_PROXIES"] = "http://a:1,http://b:2"
+_orig_probe_health = agent._egress_probe_health
+agent._egress_probe_health = lambda proxy: None
+agent._EGRESS["quarantine"] = {"http://a:1", "http://b:2"}
+agent._EGRESS["pentestIndex"] = 0
+agent._egress_rotate_now("pentest")
+check("egress all-quarantined resets", len(agent._EGRESS["quarantine"]) == 0)
+agent._egress_probe_health = _orig_probe_health
+os.environ.pop("SYLVIE_EGRESS_PROXIES", None)
+
+for _k, _v in _eg_saved_env.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

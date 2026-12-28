@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.49.0] - 2026-12-28
+
+### Added
+- Cycle 64: rotating egress identity (Worker 1.49.0, agent 1.17.0).
+  The VPS agent gains an egress manager: pentest-class jobs
+  (browse/shot/browser/term/cron/feedwatch/pdf) rotate their exit
+  IP every 5 minutes (`SYLVIE_EGRESS_ROTATE_SEC`, clamped 60..3600);
+  Telegram-class jobs keep a stable identity and rotate only on
+  smart triggers (HTTP 403/429/407 or rate-limit text, >=3
+  consecutive failures, or a manual request) — never on a timer.
+  The sealed Worker<->agent bridge is never rotated. Mechanisms,
+  first configured wins: `SYLVIE_EGRESS_PROXIES` proxy pool,
+  `SYLVIE_EGRESS_TOR_CONTROL` Tor NEWNYM, or
+  `SYLVIE_EGRESS_ROTATE_CMD` operator hook (e.g. WireGuard config
+  switching); with none set, egress stays the VPS direct IP and the
+  status line says so. Health gate: candidates must pass a live
+  probe (`SYLVIE_EGRESS_PROBE_URL`), be public unicast, avoid
+  `SYLVIE_EGRESS_BLOCK_IPS`, and carry no tor/vpn/proxy/abuse
+  reverse-DNS markers; two consecutive probe failures quarantine a
+  candidate. Chromium jobs (browse/shot/CDP browser) receive
+  `--proxy-server`, terminal jobs inherit proxy env vars, and a
+  running browser relaunches after rotation. New `/egress`
+  command (status / rotate / rotate telegram / probe) and the
+  egress state in `/vpsstatus`, which also states honestly that
+  Worker-direct egress IPs are Cloudflare-shared and cannot be
+  selected or rotated by Worker code. Bot menu 87/100.
+
 ## [1.48.0] - 2026-12-28
 
 ### Added
