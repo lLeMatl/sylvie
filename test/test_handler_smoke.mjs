@@ -475,6 +475,18 @@ await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: wBody.j
 assert.ok(telegramTexts().join("\n").includes("wrote notes/smoke.txt"), "write result must relay to the owner chat");
 console.log("✓ /vpswrite guarded write loop works!");
 
+// 4k. Natural-language intent routes deterministically, casual
+//     chat still falls through to the LLM (Cycle 19).
+providerBodies.length = 0; calls.length = 0;
+await send("این توکن رو واسم باز کن eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIn0.signaturepart123");
+assert.ok(telegramTexts().join("\n").includes("HS256"), "natural JWT phrasing must decode via the /jwt handler");
+assert.strictEqual(providerBodies.length, 0, "natural intent must not call providers");
+console.log("✓ natural-language JWT intent routes deterministically!");
+providerBodies.length = 0;
+await send("سلام، خوبی؟ یه سوال کلی دارم");
+assert.ok(providerBodies.length > 0, "casual chat must still reach the LLM");
+console.log("✓ casual chat still falls through to the LLM!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

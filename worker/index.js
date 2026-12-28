@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, detectSearchIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
@@ -393,7 +393,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.13.0";
+const RELEASE_VERSION = "1.14.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -640,7 +640,19 @@ export default {
 
       // 3. Text & Commands
       if (message.text) {
-        const text = message.text.trim();
+        let text = message.text.trim();
+
+        // Natural-language intent (Cycle 19): confident natural
+        // phrasings rewrite to canonical slash commands so every
+        // handler — and its owner/allowlist gates — applies as-is.
+        // Uncertain text falls through to skill routing + LLM.
+        if (!text.startsWith("/")) {
+          const naturalIntent = detectNaturalCommandIntent(text);
+          if (naturalIntent && naturalIntent.rewritten) {
+            logEvent("info", "natural_intent", { command: naturalIntent.command, confidence: naturalIntent.confidence });
+            text = naturalIntent.rewritten;
+          }
+        }
 
         if (text === "/start") {
           await loadPersistedSkill(env, chatId);
@@ -2212,7 +2224,12 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     ...chatMemory[chatId]
   ];
 
-  const mode = userModes[chatId] || "auto";
+  let mode = userModes[chatId] || "auto";
+  // Natural fast-mode hint: an explicit "answer fast" phrasing on an
+  // auto-mode turn switches this turn only (sticky choice untouched).
+  if (mode === "auto" && /(سریع جواب بده|فقط سریع|زود جواب بده|عجله دارم|answer fast|quick answer)/i.test(turnText)) {
+    mode = "fast";
+  }
   const providers = getOrderedProviders(env, mode);
 
   let messageId = reusableMessageId;
