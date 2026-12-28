@@ -2447,7 +2447,7 @@ export default {
                   const shown = recon.robots.disallows.slice(0, 12);
                   for (const d of shown) lines.push(` • <code>${escapeHtml(d)}</code>`);
                   if (disCount > shown.length) {
-                    lines.push(` <i>… و ${disCount - shown.length} مسیرِ دیگر (برایِ لیستِ کامل، robots.txt را مستقیم بخون).</i>`);
+                    lines.push(` <i>… و ${disCount - shown.length} مسیرِ دیگر (برایِ لیستِ کامل، <code>/fetch ${escapeHtml(rawReconUrl)}/robots.txt</code> رو بفرست).</i>`);
                   }
                 }
                 if (recon.robots.sitemaps.length) {
@@ -2544,6 +2544,8 @@ export default {
               await sendMessage(token, chatId, `🛡️ <b>دریافت‌شد.</b> ممیزیِ امنیتیِ حرفه‌ای (WSTG: CORS · methods · cookies · headers · redirect) روی <code>${escapeHtml(rawSecurityUrl)}</code> در حال انجام است…`);
               const findings = await runSecurityAudit(rawSecurityUrl);
               const exposed = findings.filter((f) => f.exposed);
+              const sevOrder = { high: 0, medium: 1, low: 2 };
+              exposed.sort((a, b) => (sevOrder[a.severity] ?? 9) - (sevOrder[b.severity] ?? 9));
               const crit = exposed.filter((f) => f.severity === "high").length;
               const med = exposed.filter((f) => f.severity === "medium").length;
               const riskLabel = crit > 0 ? "🔴 Critical/High" : med > 0 ? "🟡 Medium" : "✅ Low";
@@ -2564,10 +2566,10 @@ export default {
                   lines.push(` <i>رفع:</i> ${escapeHtml(f.remediation)}`);
                 }
               }
-              lines.push(`\n<i>برایِ گزارشِ کاملِ نفوذ (recon + اسکن + probes)، /pentest <url> رو بفرست.</i>`);
+              lines.push(`\n<i>💡فرمول‌ش: <code>/security &lt;url&gt;</code> — مثال: <code>/security https://site.com</code>. برایِ گزارشِ کاملِ نفوذ، /pentest <url> رو بفرست.</i>`);
               await sendMessage(token, chatId, lines.join("\n"));
             } catch (e) {
-              await sendMessage(token, chatId, `⚠️ <b>خطا در ممیزیِ امنیتی:</b> ${escapeHtml(e && e.message ? e.message : e)}\n<i>یک URL عمومی معتبر (https://…) بفرستید وتأكد کنید که هدف مالکِ شماست یا مجوزِ تست دارد.</i>`);
+              await sendMessage(token, chatId, `⚠️ <b>خطا در ممیزیِ امنیتی:</b> ${escapeHtml(e && e.message ? e.message : e)}\n<i>فرمول‌ش: <code>/security &lt;url&gt;</code> — یک URL عمومی معتبر (https://…) بفرستید وتأكد کنید که هدف مالکِ شماست یا مجوزِ تست دارد.</i>`);
             }
           })());
           return okResponse();
