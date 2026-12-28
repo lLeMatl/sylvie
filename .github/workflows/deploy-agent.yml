@@ -213,7 +213,7 @@ jobs:
           if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 \
             "$VPS_USER@$VPS_HOST" \
-            "chmod 600 /opt/sylvie-agent/agent.env && $SUDO cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/sylvie-agent.service && $SUDO systemctl daemon-reload && $SUDO systemctl enable --now sylvie-agent && sleep 3 && systemctl is-active sylvie-agent"
+            "chmod 600 /opt/sylvie-agent/agent.env && $SUDO cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/sylvie-agent.service && $SUDO systemctl daemon-reload && $SUDO systemctl enable sylvie-agent && $SUDO systemctl restart sylvie-agent && sleep 3 && systemctl is-active sylvie-agent"
 
       - name: Smoke-check agent connectivity from its journal
         env:
