@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.66.0] - 2026-12-29
+
+### Polite-colloquial Persian register (Cycle 77)
+- Sylvie now speaks Persian the way a courteous native speaker talks (محاوره‌ای ملایم, mild colloquial): contracted spoken verbs (می‌خوام، می‌شه، نمی‌ریم), object marker رو, اون/اگه/واسه, attached copula (خوبه، خونه‌ست), همیشه با خطاب شما — no bookish رسمی stiffness, no street slang, no تو-forms. Formal/official requests (نامه رسمی، خواهشمند است…) keep the formal register (mirroring rule), and a kill-switch exists: `SYLVIE_FA_STYLE=off` (or `normalize` for orthography-only) via Secrets; `/doctor` shows the active register.
+- Algorithmic, not just prompting: a new register engine (`worker/sylvie/persian.js`) normalizes orthography (ی/ک, ZWNJ joins, tanvin), applies 592 formal→spoken verb/word mappings adapted from the MIT-licensed persian-colloquial-skill project, rewrites را→رو and predicative است→ـه/‌ست, and leaves HTML tags, code, URLs and quotes untouched. Applied to the final AI reply (chat display, memory and auto voice-reply share the styled text) and to streamed placeholder edits so the register never flips mid-reply.
+- Doctrine upgraded: the answer-quality guidance now teaches the register explicitly (with the Finglish-mirroring clause).
+- Speech shaping: TTS text now normalizes Persian orthography and spells numbers out as spoken words (دوازده و سی، پنجاه درصد، هزار و دویست تومان) so Piper/Google voices pronounce natural numbers instead of digit strings.
+
 ## [1.65.0] - 2026-12-29
 
 ### Hardening of the Cycle 76 voice path (merge follow-up)
