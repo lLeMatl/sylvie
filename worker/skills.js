@@ -321,6 +321,7 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/vpsls", triggers: [], group: "tools", title: "فهرست فایل‌های سندباکس VPS", emoji: "🖥", usage: "[مسیر]", blurb: "list the agent workspace directory on the VPS" },
   { fn: null, command: "/vpsfile", triggers: [], group: "tools", title: "خواندن فایل از سندباکس VPS", emoji: "🖥", usage: "<مسیر>", blurb: "read a text file from the agent workspace (capped, traversal-guarded)" },
   { fn: null, command: "/vpsresult", triggers: [], group: "tools", title: "نتیجهٔ ذخیره‌شدهٔ کار VPS", emoji: "🖥", usage: "<jobId>", blurb: "re-read a stored VPS job result (24h retention)" },
+  { fn: null, command: "/vpswrite", triggers: [], group: "tools", title: "نوشتن فایل در سندباکس VPS", emoji: "🖥", usage: "<مسیر> + متن فایل در خط بعد", blurb: "owner-only: write a text file into the agent workspace (path-guarded, atomic, capped)" },
   { fn: null, command: "/vpsstatus", triggers: ["وضعیت VPS"], group: "tools", title: "وضعیت پل VPS", emoji: "🖥", usage: "", blurb: "agent heartbeat, token/KV readiness, queue depth" },
   { fn: null, command: "/skills", triggers: ["مهارت‌ها"], group: "tools", title: "فهرست مهارت‌ها و ابزارها", emoji: "🎯", usage: "", blurb: "deterministic catalog listing of all skills and tools" },
   { fn: null, command: "/help", triggers: ["راهنما"], group: "tools", title: "راهنمای دستورات", emoji: "📖", usage: "", blurb: "this catalog rendered as the bot guide" },

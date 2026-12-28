@@ -248,6 +248,8 @@ async function touchAgentHeartbeat(env, info = {}) {
     ts: now,
     version: String(info.version || "unknown").slice(0, 32),
     uptimeSec: Number.isFinite(info.uptimeSec) ? Math.floor(info.uptimeSec) : null,
+    srcFiles: Number.isFinite(info.srcFiles) ? Math.max(0, Math.floor(info.srcFiles)) : null,
+    srcSyncedAt: Number.isFinite(info.srcSyncedAt) ? Math.floor(info.srcSyncedAt) : null,
   };
   localAgentHeartbeat = record;
   const kv = env?.SYLVIE_KV || null;
@@ -391,7 +393,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.12.4";
+const RELEASE_VERSION = "1.13.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -813,8 +815,9 @@ export default {
             `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
             `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · KV: ${env.SYLVIE_KV ? "✅" : "➖"}\n` +
             `▫️ ${escapeHtml(hbText)}\n` +
+            `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
             `▫️ کارهای در صف: ${qLen}\n\n` +
-            `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));
+            `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));
           return okResponse();
         }
 
@@ -830,6 +833,30 @@ export default {
           }
           const body = (record.ok ? (record.output || "(خالی)") : (record.error || "خطای نامشخص")).slice(0, AGENT_DELIVER_CAP);
           ctx.waitUntil(sendMessage(token, chatId, renderAgentResult(jobId, "result", { ...record, output: body, truncated: false })));
+          return okResponse();
+        }
+
+        // VPS guarded file write (/vpswrite) — owner only, queued to the agent
+        if (text.startsWith("/vpswrite") && (text === "/vpswrite" || text.startsWith("/vpswrite "))) {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const nl = text.indexOf("\n");
+          const headLine = (nl === -1 ? text : text.slice(0, nl)).trim();
+          const wpath = headLine.slice("/vpswrite".length).trim().slice(0, 200);
+          const wcontent = nl === -1 ? "" : text.slice(nl + 1);
+          if (!wpath || !wcontent) {
+            ctx.waitUntil(sendMessage(token, chatId, "✍️ <b>نوشتن فایل در سندباکس VPS</b>\nخط اول: ‏<code>/vpswrite &lt;مسیر&gt;</code>\nخط‌های بعد: متن فایل (تا ۱۲۰۰۰ نویسه)\nمثال:\n<code>/vpswrite notes/todo.txt\nخرید نان</code>"));
+            return okResponse();
+          }
+          if (wcontent.length > 12000) {
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ متن فایل بیش از ۱۲۰۰۰ نویسه است؛ تکه‌تکه بنویسید."));
+            return okResponse();
+          }
+          const jobId = await enqueueAgentJob(env, { kind: "write", path: wpath, content: wcontent, chatId }).catch(() => null);
+          const ack = jobId
+            ? `✍️ نوشتن ارسال شد · job: <code>${escapeHtml(jobId)}</code> · مسیر: <code>${escapeHtml(wpath)}</code>\nنتیجه همین‌جا می‌آید.`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
           return okResponse();
         }
 
@@ -2593,6 +2620,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
   if (!env.TELEGRAM_WEBHOOK_SECRET) hints.push("وبهوک بدون سکرت است: <code>TELEGRAM_WEBHOOK_SECRET</code> را در Secrets ست کنید و همان مقدار را هنگام <code>setWebhook</code> تلگرام بفرستید.");
   if (!env.SYLVIE_OWNER_CHAT_ID) hints.push("حالت مالک خاموش است: <code>SYLVIE_OWNER_CHAT_ID</code> را برابر آیدی عددی چت خودتان بگذارید تا خودتغییری (/selfrule، /term، /propose) فعال شود.");
   if (agentTokenConfigured(env) && !agentHb) hints.push("توکن VPS ست شده ولی ایجنتی وصل نشده: ورک‌فلو «Deploy VPS agent» را در گیت‌هاب اجرا کنید یا <code>agent/</code> را روی VPS نصب کنید (راهنما: agent/README.md)؛ با <code>/vpsstatus</code> وضعیت را چک کنید.");
+  if (agentHb && Date.now() - (agentHb.ts || 0) > 15 * 60000) hints.push("ایجنت VPS بیش از ۱۵ دقیقه است که تپش ندارد: روی VPS، <code>systemctl status sylvie-agent</code> و <code>journalctl -u sylvie-agent -n 30</code> را چک کنید؛ در صورت نیاز ورک‌فلو Deploy VPS agent را دوباره اجرا کنید.");
   if (!configuredProviders.size) hints.push("هیچ ارائه‌دهندهٔ AI دارای کلید پیکربندی نشده است؛ ارائه‌دهنده‌های رایگان ناشناس داخلی همیشه در دسترس‌اند، ولی برای کیفیت پایدار یکی از کلیدها (GROQ_API_KEY، GEMINI_API_KEY، CROWLLM_API_KEY و…) را در Secrets بگذارید.");
 
   const providerLines = Object.keys(providerRegistry)

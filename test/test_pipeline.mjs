@@ -615,6 +615,14 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ VPS bridge commands catalogued (help/menu surfaces)!");
 }
 
+// Test 41: VPS write command catalog surface (Cycle 18)
+{
+  const sk41 = await import("../worker/skills.js");
+  assert(sk41.TOOL_CATALOG.some((t) => t.command === "/vpswrite"), "catalog must include /vpswrite");
+  assert(sk41.buildBotCommands().some((c) => c.command === "vpswrite"), "bot commands must include vpswrite");
+  console.log("✓ /vpswrite catalogued!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

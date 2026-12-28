@@ -92,8 +92,34 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | `/vps <دستور>` | اجرای واقعی دستور در سندباکس VPS؛ نتیجه در همان چت می‌آید |
 | `/vpsls [مسیر]` | فهرست فایل‌های سندباکس |
 | `/vpsfile <مسیر>` | خواندن فایل متنی (سقف‌دار، ضد traversal) |
+| `/vpswrite <مسیر>` + متن در خط‌های بعد | نوشتن فایل متنی در سندباکس (محافظت‌شده، اتمیک، سقف ۱۲۰۰۰ نویسه) |
 | `/vpsresult <jobId>` | دوباره‌خوانی نتیجهٔ ذخیره‌شده (نگهداری ۲۴ ساعت) |
 | `/vpsstatus` | وضعیت پل: توکن، آخرین تپش ایجنت، طول صف |
+
+## اسنپ‌شات کد خودِ سیلوی
+
+هر dispatch ورک‌فلو، یک کپی از کد فعلی (`worker/`, `agent/`, README و CHANGELOG — بدون `node_modules`)
+را در `sylvie-src/` داخل سندباکس همگام می‌کند؛ پس سیلوی می‌تواند کد خودش را بخواند:
+
+`/vpsfile sylvie-src/worker/index.js` · `/vpsls sylvie-src/worker`
+
+وضعیت همگام‌سازی (تعداد فایل و آخرین زمان) در `/vpsstatus` و تپش قلب ایجنت دیده می‌شود.
+این اسنپ‌شات **پیش‌نویس** است؛ تغییر واقعی کد از مسیر گیت انجام می‌شود (بخش بعدی).
+
+## مسیر واقعی تغییر کد: گیت روی VPS (اختیاری، مالک)
+
+```bash
+# روی VPS، یک‌بار: کلید SSH فقط‌خواندنی برای همین ریپو بسازید
+ssh-keygen -t ed25519 -f ~/.ssh/sylvie-deploy -C sylvie-vps -N ""
+cat ~/.ssh/sylvie-deploy.pub
+# کلید عمومی را در GitHub › Settings › Deploy keys اضافه کنید.
+# پیش‌فرض read-only است؛ فقط اگر سیلوی اجازهٔ push می‌خواهید تیک Allow write access را بزنید.
+mkdir -p ~/sylvie-workspace/repo && cd ~/sylvie-workspace/repo
+GIT_SSH_COMMAND="ssh -i ~/.ssh/sylvie-deploy" git clone git@github.com:lLeMatl/sylvie.git .
+```
+
+بعد از آن از تلگرام با `/vps` می‌توانید روی همین کلون کار کنید (`git status`, `git diff`, ویرایش، تست، commit و push)؛
+دیپلوی نهایی همچنان از مسیر PR/CI خودکار انجام می‌شود. کلید write یعنی دسترسی کامل نوشتن به ریپو — مثل توکن از آن نگه‌داری کنید.
 
 ## تست
 

@@ -462,6 +462,19 @@ calls.length = 0;
 assert.ok(telegramTexts().join("\n").includes("bridge-ok"), "agent result must relay to the owner chat");
 console.log("✓ VPS agent bridge loop (503-off, 401-auth, queue, relay) works!");
 
+// 4j. Guarded VPS file write: owner queues, agent drains, result relays.
+calls.length = 0;
+await sendAgent("/vpswrite notes/smoke.txt\nsalam write");
+const wAck = telegramTexts().join("\n");
+assert.ok(wAck.includes("نوشتن ارسال شد"), "owner /vpswrite must acknowledge queueing");
+const wDrained = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+const wBody = await wDrained.json();
+assert.ok(wBody.job && wBody.job.kind === "write" && wBody.job.path === "notes/smoke.txt" && wBody.job.content === "salam write", "write job payload must arrive intact");
+calls.length = 0;
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: wBody.job.id, ok: true, output: "wrote notes/smoke.txt (11 bytes)" });
+assert.ok(telegramTexts().join("\n").includes("wrote notes/smoke.txt"), "write result must relay to the owner chat");
+console.log("✓ /vpswrite guarded write loop works!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");
