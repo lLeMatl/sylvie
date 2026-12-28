@@ -858,5 +858,44 @@ check("log scrubber redacts tokens", "[REDACTED]" in _scrubbed59 and "ok" in _sc
 check("log scrubber leaves plain text alone",
       agent.scrub_secrets("agent poll ok version 1.14.0") == "agent poll ok version 1.14.0")
 
+# Cycle 60: ChaCha20 interop vector (same OpenSSL-derived anchor as the
+# JS suite in test/test_security_hardening.mjs) + seal/state checks.
+_ct60 = agent._chacha20_crypt(
+    bytes(range(32)), bytes.fromhex("000000000000004a00000000"),
+    b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.").hex()
+check("chacha20 matches openssl vector (JS interop anchor)",
+      _ct60 == "e3647a29ded31528ef56bac70f7a7ac3b735c7444da42d99823ef9938c8ebfdcf05bb71a822c62981aa1ea608f47933f2ed755b62d9312ae72037674f3e93e244c2328d32f75bcc15bb7574fde0c6fcdf87b7aa25b5972970c2ae6cced86a10be9496fc61c407dfdc01510ed8f4eb35d0d62",
+      _ct60[:80])
+_s60 = agent.seal_text("e2e-py-secret-60", "sealed hello 60")
+check("seal roundtrip", agent.unseal_text("e2e-py-secret-60", _s60) == "sealed hello 60")
+check("seal tamper rejected", agent.unseal_text("e2e-py-secret-60", _s60[:-2] + "AA") is None)
+check("seal wrong key rejected", agent.unseal_text("other-secret-60", _s60) is None)
+check("seal json roundtrip",
+      agent.unseal_json("k60", agent.seal_json("k60", {"jobId": "j60", "output": "x60"})) == {"jobId": "j60", "output": "x60"})
+
+# Cycle 60: agent state files sealed at rest when a secret is set,
+# legacy plaintext still loads when it is not.
+agent.STATE_SECRET = "cycle60-state-secret"
+try:
+    agent._cron_save({"jobs": [{"id": "c60", "payload": {"type": "prompt", "text": "STATESECRET60-MARKER"}}],
+                     "log": [], "pendingNotes": [], "counter": 1})
+    _raw60 = agent._cron_path().read_text(encoding="utf-8")
+    check("cron state sealed at rest",
+          _raw60.startswith("sealed:v1:") and "STATESECRET60-MARKER" not in _raw60, _raw60[:80])
+    check("cron state loads sealed",
+          agent._cron_load()["jobs"][0]["payload"]["text"] == "STATESECRET60-MARKER")
+    agent._feeds_save({"feeds": [{"url": "https://example.com/feed60", "seen": []}]})
+    check("feeds sealed + loads",
+          agent._feeds_load()["feeds"][0]["url"].endswith("feed60")
+          and "feed60" not in (agent.WORKSPACE / "feeds.json").read_text(encoding="utf-8"))
+    agent._plan_save({"id": "plan60", "steps": [{"cmd": "echo PLANSECRET60"}], "cursor": 0, "results": []})
+    check("plan sealed + loads",
+          "PLANSECRET60" not in agent._plan_path("plan60").read_text(encoding="utf-8")
+          and agent._plan_load("plan60")["steps"][0]["cmd"] == "echo PLANSECRET60")
+finally:
+    agent.STATE_SECRET = ""
+agent._cron_save({"jobs": [], "log": [], "pendingNotes": [], "counter": 3})
+check("legacy plaintext state loads", agent._cron_load()["counter"] == 3)
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

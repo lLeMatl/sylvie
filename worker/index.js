@@ -7,7 +7,7 @@ import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { SKILL_BODIES } from "./skill-bodies.js";
 import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
-import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode } from "./sylvie/security.js";
+import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 
@@ -508,7 +508,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.44.0";
+const RELEASE_VERSION = "1.45.0";
 
 // Cycle 59: every response carries the same hardening headers. The
 // Worker serves only JSON/text API answers (no HTML UI), so a
@@ -1144,12 +1144,13 @@ export default {
         await bumpDiagCounter(env, "agent_auth_failed").catch(() => {});
         return jsonResponse({ error: "unauthorized" }, 401);
       }
-      clearDiagErrors(["agent_auth_failed", "agent_touch_failed"]);
+      clearDiagErrors(["agent_auth_failed", "agent_touch_failed", "agent_unsealed"]);
       const kv = env?.SYLVIE_KV || null;
       if (kv) {
         try {
           await kv.put("sylvie:diag:agent_auth_failed", "0");
           await kv.put("sylvie:diag:agent_touch_failed", "0");
+          await kv.put("sylvie:diag:agent_unsealed", "0");
         } catch {}
       }
       return jsonResponse({ ok: true });
@@ -1167,6 +1168,20 @@ export default {
       if (pathname === "/agent/poll") {
         let info = {};
         try { info = (await request.json()) || {}; } catch { info = {}; }
+        // Cycle 60 sealed bridge: the agent seals its poll info
+        // (heartbeat + cron notes, which can carry user prompts).
+        // Legacy plaintext polls still work during rollout but are
+        // counted, so /vpsstatus shows when sealing is incomplete.
+        if (info && typeof info.sealed === "string") {
+          const opened = e2eEnabled(env) ? await unsealE2E(env, info.sealed) : null;
+          if (!opened || typeof opened !== "object") {
+            await bumpDiagCounter(env, "agent_unsealed").catch(() => {});
+            return jsonResponse({ error: "sealed poll rejected" }, 400);
+          }
+          info = opened;
+        } else if (e2eEnabled(env)) {
+          await bumpDiagCounter(env, "agent_unsealed").catch(() => {});
+        }
         await touchAgentHeartbeat(env, info).catch(async () => { await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); });
         if (Array.isArray(info.cronNotes) && info.cronNotes.length && env.SYLVIE_OWNER_CHAT_ID && env.TELEGRAM_BOT_TOKEN) {
           const textNotes = info.cronNotes.filter((n) => typeof n === "string").slice(0, 5);
@@ -1183,11 +1198,27 @@ export default {
         const queue = await loadAgentQueue(env);
         const job = queue.shift() || null;
         if (job) await saveAgentQueue(env, queue);
+        if (job && e2eEnabled(env)) {
+          const sealedJob = await sealE2E(env, job);
+          if (sealedJob) return jsonResponse({ sealedJob });
+        }
         return jsonResponse({ job });
       }
       let res = null;
       try { res = await request.json(); } catch { res = null; }
       if (!res || !res.jobId) return jsonResponse({ error: "jobId required" }, 400);
+      // Cycle 60: results arrive sealed (output/error/file bytes) when
+      // the agent has SYLVIE_E2E_KEY; the outer jobId only routes.
+      if (typeof res.sealed === "string") {
+        const opened = e2eEnabled(env) ? await unsealE2E(env, res.sealed) : null;
+        if (!opened || opened.jobId !== res.jobId) {
+          await bumpDiagCounter(env, "agent_unsealed").catch(() => {});
+          return jsonResponse({ error: "sealed result rejected" }, 400);
+        }
+        res = opened;
+      } else if (e2eEnabled(env)) {
+        await bumpDiagCounter(env, "agent_unsealed").catch(() => {});
+      }
       const record = {
         ok: Boolean(res.ok),
         output: String(res.output ?? "").slice(0, AGENT_RESULT_CAP),
@@ -1547,6 +1578,7 @@ export default {
           const hbAgeMin = hb ? Math.max(0, Math.round((Date.now() - (hb.ts || 0)) / 60000)) : null;
           const authFails = await readDiagCounter(env, "agent_auth_failed").catch(() => 0);
           const touchFails = await readDiagCounter(env, "agent_touch_failed").catch(() => 0);
+          const unsealedCount = e2eEnabled(env) ? await readDiagCounter(env, "agent_unsealed").catch(() => 0) : 0;
           const hbText = !agentTokenConfigured(env)
             ? "پل غیرفعال است (توکن ست نشده)"
             : !hb
@@ -1564,6 +1596,7 @@ export default {
             `▫️ کارهای در صف: ${qLen}\n` +
             (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (از آخرین دیسپچ موفق؛ توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
             (touchFails > 0 ? `▫️ ⚠️ ثبت heartbeat ناموفق: ${touchFails} بار (جزئیات: ‏<code>/doctor</code>)\n` : "") +
+            `▫️ پل VPS رمز‌شده: ${e2eEnabled(env) ? "✅ (SYLVIE_E2E_KEY ست است)" : "➖ خاموش (بدون کلید E2E)"}${unsealedCount > 0 ? ` · ⚠️ ${unsealedCount} پیام بدون مهر از آخرین دیسپچ (ایجنت قدیمی؟ دیسپچ دوباره بزنید)` : ""}\n` +
             "\n" +
             `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));
           return okResponse();
@@ -4631,7 +4664,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
     `⏱ uptime این isolate: ${uptimeMin} دقیقه · ابزارها: ${TOOL_CATALOG.length} · مهارت‌ها: ${Object.keys(SKILL_PRESETS).length}\n\n` +
     `<b>قابلیت‌ها</b>\n` +
     `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))}\n\n` +
-    `▫️ رمزنگاری در حالت سکون (SYLVIE_DATA_KEY): ${boolFa(dataEncryptionEnabled(env))} · حالت حریم خصوصی (SYLVIE_PRIVACY_MODE): ${boolFa(isPrivacyMode(env))}\n\n` +
+    `▫️ رمزنگاری در حالت سکون (SYLVIE_DATA_KEY): ${boolFa(dataEncryptionEnabled(env))} · حالت حریم خصوصی (SYLVIE_PRIVACY_MODE): ${boolFa(isPrivacyMode(env))} · پل VPS رمز‌شده (SYLVIE_E2E_KEY): ${boolFa(e2eEnabled(env))}\n\n` +
     `<b>ارائه‌دهنده‌های AI</b>\n${providerLines}\n` +
     `▫️ مدارهای باز (cooldown): ${openCircuits.length}${openCircuits.length ? ` (${escapeHtml(openCircuits.join(", "))})` : ""}\n\n` +
     `<b>سلامت داده</b>\n` +

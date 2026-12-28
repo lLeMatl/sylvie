@@ -123,6 +123,12 @@ jobs:
           TOKEN="$(openssl rand -hex 32)"
           echo "::add-mask::$TOKEN"
           printf '%s' "$TOKEN" > /tmp/agent-token.txt
+          # Cycle 60: bridge E2E key, generated fresh each dispatch and
+          # provisioned to both sides (late put below + agent.env), so
+          # the Worker<->agent channel is application-layer sealed.
+          E2E_KEY="$(openssl rand -hex 32)"
+          echo "::add-mask::$E2E_KEY"
+          printf '%s' "$E2E_KEY" > /tmp/agent-e2e-key.txt
           cd worker
           export PATH="$PWD/node_modules/.bin:$PATH"
           # deploy.yml (deploy-bot) is the ONLY deployer: it injects
@@ -322,6 +328,18 @@ jobs:
             echo "attempt $attempt: secret put failed, retrying"; sleep 6
             [ "$attempt" = "3" ] && exit 1
           done
+          # Cycle 60: E2E key out with the same late put, so the sealed
+          # channel starts exactly when the fresh token does. The
+          # Worker accepts legacy plaintext polls during rollout
+          # (grace), counting them in /vpsstatus.
+          for attempt in 1 2 3; do
+            if wrangler secret put SYLVIE_E2E_KEY < /tmp/agent-e2e-key.txt; then
+              echo "attempt $attempt: E2E key provisioned to the Worker"
+              break
+            fi
+            echo "attempt $attempt: E2E secret put failed, retrying"; sleep 6
+            [ "$attempt" = "3" ] && exit 1
+          done
 
       - name: Verify the Worker accepts the fresh agent token (with retries)
         id: verify
@@ -360,6 +378,7 @@ jobs:
           {
             echo "SYLVIE_WORKER_URL=$WORKER_URL"
             echo "SYLVIE_AGENT_TOKEN=$(cat /tmp/agent-token.txt)"
+            echo "SYLVIE_E2E_KEY=$(cat /tmp/agent-e2e-key.txt)"
             echo "SYLVIE_AGENT_WORKSPACE=$WORKSPACE"
             if [ -n "$PROXY" ]; then echo "SYLVIE_AGENT_PROXY=$PROXY"; fi
           } > /tmp/agent.env
@@ -450,6 +469,7 @@ jobs:
             echo "|---|---|"
             echo "| Worker URL | \`$WORKER_URL\` |"
             echo "| Agent token | provisioned to Worker + VPS (value never printed; rotated on every dispatch) |"
+            echo "| Bridge E2E key (Cycle 60) | provisioned to Worker + VPS (value never printed; sealed poll/jobs/results + encrypted agent state) |"
             echo "| Token verify (/agent/poll) | ${VERIFY_RESULT:-unknown} |"
             if [ "$OWNER_SET" = "yes" ]; then
               echo "| SYLVIE_OWNER_CHAT_ID | ✅ set from dispatch input |"
