@@ -1242,6 +1242,32 @@ await send("/redevalpack redteam/nope.md");
 assert.ok(telegramTexts().join("\n").includes("VPS") || telegramTexts().join("\n").length > 0, "non-owner redevalpack must be gated with an honest reply");
 console.log("✓ Cycle 47 knobs + redevalpack!");
 
+// 4zm. Cycle 49: skills panel buttons + sticky activation,
+// TTS female-voice default and ویس بده intent.
+await sendCallback("cmd_skills_menu");
+assert.ok(JSON.stringify(calls).includes("skillall_weather"), "skills panel must render every skill as a button");
+assert.ok(JSON.stringify(calls).includes("همهٔ مهارت‌ها"), "skills panel button must be labeled");
+await sendCallback("skillall_weather");
+assert.ok(JSON.stringify(calls).includes("فعال شد: weather"), "sticky activation toast must fire");
+providerBodies.length = 0;
+await send("هوای تهران چطور است؟");
+assert.ok((providerBodies[providerBodies.length - 1] || "").includes("### Skill: weather"), "sticky skill body must inject into the system prompt");
+await sendCallback("skillall_weather");
+assert.ok(JSON.stringify(calls).includes("غیرفعال شد: weather"), "second tap must deactivate with its toast");
+providerBodies.length = 0;
+await send("یک سوال عمومی دیگر بپرس");
+assert.ok(!(providerBodies[providerBodies.length - 1] || "").includes("### Skill: weather"), "deactivated skill must stop injecting");
+const callsBeforeTts49 = calls.length;
+await send("/tts سلام دنیا، این یک تست صوتی است");
+const ttsCalls49 = JSON.stringify(calls.slice(callsBeforeTts49));
+assert.ok(ttsCalls49.includes("sendAudio") && ttsCalls49.includes("text.pollinations.ai") && ttsCalls49.includes("voice=nova"), "TTS must send audio with the female default voice");
+await send("/tts با صدای مرد سلام دنیا");
+assert.ok(JSON.stringify(calls).includes("voice=onyx"), "male voice phrase must switch the TTS voice");
+const callsBeforeVoice49 = calls.length;
+await send("ویس بده: امروز هوا عالی است");
+assert.ok(JSON.stringify(calls.slice(callsBeforeVoice49)).includes("sendAudio"), "«ویس بده» must route to TTS");
+console.log("✓ Cycle 49 skills panel + TTS!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");
@@ -1741,7 +1767,7 @@ console.log("✓ /start displays preset skill names!");
 
   calls.length = 0;
   await sendRawUpdate({ text: "/tts سلام تست" });
-  assert.ok(calls.some((c) => c.url.includes("/sendVoice")), "tts pipeline must send the voice");
+  assert.ok(calls.some((c) => c.url.includes("/sendAudio")), "tts pipeline must send the audio (Cycle 49)");
   assert.ok(calls.some((c) => c.url.includes("/deleteMessage")), "tts progress receipt must be cleaned up");
 
   calls.length = 0;

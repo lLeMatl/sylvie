@@ -222,6 +222,35 @@ export async function fetchPublicHeaders(raw, { timeoutMs = 10000, maxRedirects 
   }
 }
 
+// Bytes twin of fetchPublicText (Cycle 49): same SSRF guard and
+// manual-redirect revalidation, returns capped bytes for media
+// upload fallbacks. Over-cap bodies reject (never truncated).
+export async function fetchPublicBytes(raw, { maxBytes = 10 * 1024 * 1024, timeoutMs = 20000, maxRedirects = 3 } = {}) {
+  let url = assertPublicUrl(raw);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        redirect: "manual",
+        headers: { "User-Agent": "Sylvie-Worker/1.0" },
+      });
+      if ([301, 302, 303, 307, 308].includes(resp.status)) {
+        const location = resp.headers.get("location");
+        if (!location || hop === maxRedirects) throw new Error(`HTTP ${resp.status}`);
+        url = assertPublicUrl(new URL(location, url).href);
+        continue;
+      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await readBytesCapped(resp, maxBytes);
+    }
+    throw new Error("تعداد ریدایرکت بیش از حد مجاز است");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000, maxRedirects = 3 } = {}) {
   let url = assertPublicUrl(raw);
   const controller = new AbortController();

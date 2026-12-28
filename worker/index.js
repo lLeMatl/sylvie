@@ -3,8 +3,8 @@ import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, b
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
-import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
-import { buildExplicitSkillContext, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
+import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
+import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 
 // Constant-time secret comparison: hash both values with SHA-256 and
@@ -459,7 +459,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.35.0";
+const RELEASE_VERSION = "1.36.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -563,10 +563,30 @@ function buildEvalPackText() {
   ].join("\n");
 }
 
+// Cycle 49: every bundled skill as a button (2 per row), active
+// sticky skill marked. Tapping toggles sticky activation.
+function buildSkillsMenuKeyboard(activeSlug) {
+  const names = Object.keys(ALL_SKILLS);
+  const rows = [];
+  for (let i = 0; i < names.length; i += 2) {
+    rows.push(names.slice(i, i + 2).map((slug) => {
+      const meta = getSkillDescription(slug);
+      return {
+        text: `${activeSlug === slug ? "🔘 " : ""}${meta.emoji || "🧩"} ${slug}`,
+        callback_data: `skillall_${slug}`,
+      };
+    }));
+  }
+  rows.push([{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]);
+  return { inline_keyboard: rows };
+}
+
 function buildWelcomeText(chatId, compact = false) {
-  const currentSkill = userSkills[chatId]
-    ? getSkillName(userSkills[chatId])
-    : `خودکار (پیش‌فرض: ${getSkillName("general")})`;
+  const currentSkill = stickyBundledSkills[chatId] && ALL_SKILLS[stickyBundledSkills[chatId]]
+    ? `${stickyBundledSkills[chatId]} (همهٔ مهارت‌ها)`
+    : userSkills[chatId]
+      ? getSkillName(userSkills[chatId])
+      : `خودکار (پیش‌فرض: ${getSkillName("general")})`;
   const currentMode = getModeName(userModes[chatId] || "auto");
   const welcomeExamples = ["buildTtsAudioUrl", "buildImageGenerationUrl", "buildSummarizerPrompt", "trySolveCalculation", "searchWeb"]
     .map((fn) => TOOL_CATALOG.find((t) => t.fn === fn))
@@ -603,6 +623,9 @@ function buildMainKeyboard(currentSkillKey, currentModeKey) {
     rows.push(skillButtons.slice(i, i + 2));
   }
   rows.push(
+    [
+      { text: "🧩 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" }
+    ],
     [
       { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
       { text: "📦 خروجی چت", callback_data: "cmd_export" },
@@ -2597,6 +2620,10 @@ const drawFileIdByPrompt = new Map();
 const mediaInFlight = new Set();
 const lastShotBytesByChat = new Map();
 const userSkills = {};
+// Cycle 49: sticky bundled-skill activation from the skills
+// panel (all 30 ALL_SKILLS slugs; presets keep using
+// userSkills). Memory-only, like userModes.
+const stickyBundledSkills = {};
 
 // Per-isolate maps keyed by chat id must not grow without bound for the
 // lifetime of a warm isolate. Telegram chat ids are broadly increasing,
@@ -2627,9 +2654,10 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const queryId = callbackQuery.id;
 
   const knownSkillId = data.startsWith("skill_") ? data.slice(6) : null;
+  const skillAllSlug = data.startsWith("skillall_") ? data.slice(9) : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
-    "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu",
+    "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
     "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored", "set_mode_strict",
     "tool_uuid", "tool_password", "tool_time", "tool_quote", "know_view",
     "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no",
@@ -2640,6 +2668,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     : data === "set_mode_fast" ? "حالت فعال شد: ⚡️ پرسرعت"
     : data === "set_mode_uncensored" ? "حالت فعال شد: 🔓 بدون محدودیت اخلاقی"
     : data === "set_mode_strict" ? "حالت فعال شد: 🛡 با محدودیت اخلاقی شدید"
+    : skillAllSlug ? (stickyBundledSkills[chatId] === skillAllSlug ? `غیرفعال شد: ${skillAllSlug}` : `فعال شد: ${skillAllSlug}`)
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
   await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
@@ -2678,6 +2707,23 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "set_mode_strict") {
     userModes[chatId] = "strict";
     await editMessageWithKeyboard(token, chatId, messageId, "🛡 <b>حالت پردازش: با محدودیت اخلاقی شدید فعال شد</b>\nبات محافظه‌کارانه پاسخ می‌دهد: فقط کمک روشن و بی‌خطر یا دفاعی، و در درخواست‌های خاکستری/دوکاربردی با یک جایگزین امن پاسخ می‌دهد.", buildMainKeyboard(userSkills[chatId] || "general", "strict"));
+  } else if (data === "cmd_skills_menu") {
+    const active49 = stickyBundledSkills[chatId] || null;
+    await editMessageWithKeyboard(token, chatId, messageId,
+      `🧩 <b>همهٔ مهارت‌ها (${Object.keys(ALL_SKILLS).length})</b>\nروی هر مهارت بزنید تا در همهٔ پیام‌های بعدی فعال شود (با 🔘 مشخص است)؛ دوباره زدن، غیرفعالش می‌کند.\nهمچنین در متن چت با ‎$نام‌مهارت‎ همان پیام فعال می‌شود.`,
+      buildSkillsMenuKeyboard(active49));
+  } else if (skillAllSlug && ALL_SKILLS[skillAllSlug]) {
+    const turningOn49 = stickyBundledSkills[chatId] !== skillAllSlug;
+    if (turningOn49) stickyBundledSkills[chatId] = skillAllSlug;
+    else delete stickyBundledSkills[chatId];
+    const meta49 = getSkillDescription(skillAllSlug);
+    await editMessageWithKeyboard(token, chatId, messageId,
+      `${turningOn49 ? "✅" : "⏹"} <b>${escapeHtml(meta49.emoji || "🧩")} ${escapeHtml(skillAllSlug)}</b> ${turningOn49 ? "فعال شد" : "غیرفعال شد"}\n${escapeHtml((meta49.description || "").slice(0, 300))}\n\n${
+        turningOn49
+          ? `از پیام بعدی، بدنهٔ این مهارت در هر پاسخ تزریق می‌شود. برای یک پیام تنها هم می‌توانید بنویسید: <code>$${escapeHtml(skillAllSlug)}</code>`
+          : "بدنهٔ مهارت دیگر تزریق نمی‌شود (استفادهٔ تکی با ‎$نام همچنان ممکن است)."}`
+      ,
+      buildSkillsMenuKeyboard(turningOn49 ? skillAllSlug : null));
   } else if (data.startsWith("skill_") && SKILL_PRESETS[data.slice(6)]) {
     const skillId = data.slice(6);
     const preset = SKILL_PRESETS[skillId];
@@ -3040,19 +3086,30 @@ async function handleTtsPipeline(token, chatId, text) {
 
   const progressMessageId = await sendProgressMessage(token, chatId, `🗣 <i>در حال تبدیل متن به گفتار صوتی...</i>`);
 
-  const clean = String(text || "").trim();
+  // Cycle 49: voice selection — female (nova) by default per
+  // operator request; «صدای مرد» switches to onyx. The phrases are
+  // stripped from the spoken text.
+  let voice49 = "nova";
+  let clean = String(text || "").trim();
+  if (/صدای\s*مرد|مردانه/.test(clean)) voice49 = "onyx";
+  clean = clean
+    .replace(/^با\s*صدای\s*(?:زن|مرد)\s*(?:بگو|بخون)?\s*[:؛]?\s*/i, "")
+    .replace(/صدای\s*(?:زن|مرد)\s*[:؛]?\s*/gi, "")
+    .trim();
+  if (!clean) clean = String(text || "").trim();
   const caption = `🗣 <i>"${escapeHtml(clean.slice(0, 300))}"</i>`;
-  const tryVoice = async (u) => {
-    const res = await telegramPost(token, "sendVoice", { chat_id: chatId, voice: u, caption, parse_mode: "HTML" }, 60000).catch(() => null);
+  const tryAudio = async (u) => {
+    // Pollinations returns mp3: sendAudio by URL (sendVoice would
+    // reject mp3 on the bytes path, and the old Google endpoint
+    // silently failed from Telegram's fetcher).
+    const res = await telegramPost(token, "sendAudio", { chat_id: chatId, audio: u, caption, parse_mode: "HTML" }, 60000).catch(() => null);
     return Boolean(res && res.ok);
   };
 
-  let sent = await tryVoice(buildTtsAudioUrl(clean));
-  if (!sent) sent = await tryVoice(buildTtsAudioUrl(clean));
+  let sent = await tryAudio(buildTtsAudioUrl(clean, "fa", voice49));
   if (!sent) {
-    // Byte fallback: Google's endpoint caps query length, so
-    // fetch per-segment audio (<=180 chars) and upload the merged
-    // mp3 ourselves (plays as an audio file in chat).
+    // Byte fallback: fetch per-segment audio (<=180 chars) and
+    // upload the merged mp3 ourselves as an audio file.
     try {
       const segments = [];
       let rest = clean.slice(0, 1200);
@@ -3065,7 +3122,7 @@ async function handleTtsPipeline(token, chatId, text) {
       }
       const chunks = [];
       for (const seg of segments) {
-        const resp = await fetchWithTimeout(buildTtsAudioUrl(seg), {}, 30000);
+        const resp = await fetchWithTimeout(buildTtsAudioUrl(seg, "fa", voice49), { headers: { "User-Agent": "Sylvie-Worker/1.0" } }, 30000);
         if (!resp.ok) throw new Error("tts segment fetch failed");
         chunks.push(new Uint8Array(await resp.arrayBuffer()));
       }
@@ -3080,7 +3137,7 @@ async function handleTtsPipeline(token, chatId, text) {
   }
 
   if (!sent) {
-    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ خطا در ارسال فایل صوتی. می‌توانید صوت را از اینجا گوش دهید:\n${buildTtsAudioUrl(clean)}`);
+    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ خطا در ارسال فایل صوتی. می‌توانید صوت را از اینجا گوش دهید:\n${buildTtsAudioUrl(clean, "fa", voice49)}`);
   } else {
     await deleteTelegramMessage(token, chatId, progressMessageId);
   }
@@ -3234,6 +3291,14 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // refs in the user text inject bundled SKILL.md bodies for this turn.
   const nanoSkillCtx = buildExplicitSkillContext(turnText);
   if (nanoSkillCtx) systemPrompt += "\n\n" + nanoSkillCtx;
+  // Cycle 49: sticky bundled skill from the skills panel.
+  {
+    const stickySlug49 = stickyBundledSkills[chatId];
+    if (stickySlug49 && ALL_SKILLS[stickySlug49] && !findExplicitSkillRefs(turnText).includes(stickySlug49)) {
+      const blk49 = buildSkillBodyBlock(stickySlug49);
+      if (blk49) systemPrompt += "\n\n" + blk49;
+    }
+  }
   // Runtime-installed skills (Cycle 41): bodies cached in KV by the
   // skillinstall result relay; unknown $refs resolve from there.
   if (env?.SYLVIE_KV) {
@@ -3960,7 +4025,23 @@ async function sendOneMediaUrl(token, chatId, url, kind) {
   const safeKind = methodByKind[kind] ? kind : "document";
   const res = await telegramPost(token, methodByKind[safeKind], { chat_id: chatId, [fieldByKind[safeKind]]: url });
   if (res && res.ok) return true;
-  if (safeKind !== "document") return sendOneMediaUrl(token, chatId, url, "document");
+  if (safeKind !== "document") {
+    try { return await sendOneMediaUrl(token, chatId, url, "document"); } catch {}
+  }
+  // Cycle 49 bytes fallback: Telegram-side URL fetch fails for
+  // some hosts (hotlink protection, slow origins). Fetch the
+  // bytes through the SSRF guard (capped) and upload ourselves.
+  // Video stays URL-only (upload caps/memory); photos/audio/
+  // animation/documents get the bounded retry.
+  if (safeKind !== "video") {
+    try {
+      const bytes49 = await fetchPublicBytes(url, { maxBytes: 10 * 1024 * 1024, timeoutMs: 25000 });
+      const base49 = String(url).split(/[?#]/)[0].split("/").pop().replace(/[^a-zA-Z0-9._-]/g, "") || "";
+      const fname49 = base49 && base49.includes(".") ? base49 : `file.${classifyMediaUrl(url).ext || "bin"}`;
+      const sent49 = await sendTelegramFileBytes(token, chatId, bytes49, fname49);
+      if (sent49) return true;
+    } catch {}
+  }
   throw new Error("telegram_media_failed");
 }
 
