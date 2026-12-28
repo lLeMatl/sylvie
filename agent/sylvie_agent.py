@@ -44,7 +44,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -196,7 +196,7 @@ def run_ls(user_path):
 B64_CAP = 1000000
 
 
-def run_read(user_path, encoding=None):
+def run_read(user_path, encoding=None, start_line=0, line_count=0):
     target = resolve_in_workspace(user_path or "")
     if not target.is_file():
         return _err("not a file: %s" % user_path)
@@ -209,6 +209,25 @@ def run_read(user_path, encoding=None):
         result["content_b64"] = base64.b64encode(data).decode("ascii")
         result["file_name"] = target.name
         return result
+    try:
+        sl = max(0, int(start_line or 0))
+        lc = max(0, int(line_count or 0))
+    except Exception:
+        sl, lc = 0, 0
+    if sl or lc:
+        # Line window (Cycle 27): paginate big files like the
+        # 470KB Worker source instead of a head-only dump.
+        data = target.read_bytes()[:2000000]
+        if b"\x00" in data:
+            return _err("binary file (not shown): %s" % user_path)
+        lines = data.decode("utf-8", "replace").splitlines()
+        total = len(lines)
+        lo = min(sl, total)
+        hi = total if lc == 0 else min(total, lo + lc)
+        body = "\n".join(lines[lo:hi])
+        note = "[lines %d-%d of %d]\n" % ((lo + 1) if total else 0, hi, total)
+        out, trunc = cap_output(note + body)
+        return _ok(out, trunc or hi < total or len(data) >= 2000000)
     data = target.read_bytes()[:24000]
     if b"\x00" in data:
         return _err("binary file (not shown): %s" % user_path)
@@ -246,12 +265,15 @@ def snapshot_stats():
     try:
         files = [p for p in src.rglob("*") if p.is_file()]
         newest = 0
+        total_bytes = 0
         for p in files:
             try:
-                newest = max(newest, int(p.stat().st_mtime * 1000))
+                st = p.stat()
+                newest = max(newest, int(st.st_mtime * 1000))
+                total_bytes += st.st_size
             except OSError:
                 pass
-        return {"srcFiles": len(files), "srcSyncedAt": newest}
+        return {"srcFiles": len(files), "srcSyncedAt": newest, "srcBytes": total_bytes}
     except OSError:
         return {}
 
@@ -329,6 +351,109 @@ def run_shot(url, wait_sec=0):
             pass
 
 
+GREP_SKIP_DIRS = {".git", "node_modules", "__pycache__"}
+GREP_SKIP_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".zip", ".gz",
+                 ".bz2", ".xz", ".7z", ".pdf", ".woff", ".woff2", ".ttf", ".otf",
+                 ".mp3", ".mp4", ".mov", ".avi", ".pyc", ".so", ".bin", ".exe",
+                 ".db", ".sqlite", ".wasm"}
+
+
+def run_grep(pattern, user_path=""):
+    """Literal-text grep over the workspace (Cycle 27).
+
+    Plain substring matching only (no regex): deterministic,
+    no ReDoS, and the pattern travels as data, never shell.
+    Caps: 100-char pattern, 400 files scanned, 50 matches,
+    512 KiB per file, binary extensions skipped.
+    """
+    pat = str(pattern or "").strip()
+    if not pat:
+        return _err("pattern needed: grep <text> [path]")
+    if len(pat) > 100:
+        return _err("pattern too long (<=100 chars)")
+    base = resolve_in_workspace(user_path or ".")
+    if base.is_file():
+        files = [base]
+    elif base.is_dir():
+        files = sorted(p for p in base.rglob("*") if p.is_file())
+    else:
+        return _err("not a path in workspace: %s" % user_path)
+    matches = []
+    scanned = 0
+    for f in files:
+        if len(matches) >= 50 or scanned >= 400:
+            break
+        if any(part in GREP_SKIP_DIRS for part in f.parts):
+            continue
+        if f.suffix.lower() in GREP_SKIP_EXT:
+            continue
+        try:
+            if f.stat().st_size > 524288:
+                continue
+            data = f.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in data[:4096]:
+            continue
+        scanned += 1
+        try:
+            rel = str(f.relative_to(WORKSPACE))
+        except ValueError:
+            rel = f.name
+        for i, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+            if pat in line:
+                matches.append("%s:%d:%s" % (rel, i, line.strip()[:180]))
+                if len(matches) >= 50:
+                    break
+    head = "grep '%s' — %d match(es) in %d scanned file(s)" % (pat, len(matches), scanned)
+    body = head + ("\n" + "\n".join(matches) if matches else "\n(no matches)")
+    out, trunc = cap_output(body)
+    return _ok(out, trunc or len(matches) >= 50)
+
+
+def run_browse(url, wait_sec=0):
+    """Real-browser page read (Cycle 27): headless Chromium loads
+    the page with JS running (--virtual-time-budget lets the SPA
+    settle), then dumps the rendered DOM for the Worker to turn
+    into readable text. URL is argv-only, never shell."""
+    url = str(url or "").strip()
+    if not re.match(r"^https?://[^\s\"'<>]+$", url):
+        return _err("browse needs a clean http(s) url")
+    browser = find_browser()
+    if not browser:
+        return _err("no headless browser installed on VPS (chromium/google-chrome/firefox)")
+    try:
+        ws = int(wait_sec)
+    except Exception:
+        ws = 0
+    budget_ms = (min(max(ws, 0), 30) * 1000) if ws > 0 else 12000
+    ua = ("--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+    if os.path.basename(browser).startswith("firefox"):
+        argv_variants = [[browser, "--headless", "--dump-dom", url]]
+    else:
+        tail = ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+                "--hide-scrollbars", ua,
+                "--virtual-time-budget=%d" % budget_ms, "--dump-dom", url]
+        argv_variants = [[browser, "--headless=new"] + tail,
+                         [browser, "--headless"] + tail]
+    proc = None
+    for argv in argv_variants:
+        try:
+            proc = subprocess.run(argv, cwd=str(WORKSPACE), capture_output=True,
+                                  text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            continue
+        if proc.returncode == 0 and (proc.stdout or "").strip():
+            break
+    dom = (proc.stdout or "") if proc else ""
+    if not dom.strip():
+        tail_lines = ((proc.stderr if proc else "") or "").strip().splitlines()
+        return _err("browser produced no page content: %s" % (tail_lines[-1][:200] if tail_lines else "empty"))
+    out, trunc = cap_output(dom[:300000])
+    return _ok(out, trunc or len(dom) >= 300000)
+
+
 def execute_job(job):
     kind = (job or {}).get("kind")
     try:
@@ -337,7 +462,12 @@ def execute_job(job):
         if kind == "ls":
             return run_ls(job.get("path") or ".")
         if kind == "read":
-            return run_read(job.get("path") or "", job.get("encoding"))
+            return run_read(job.get("path") or "", job.get("encoding"),
+                            job.get("startLine") or 0, job.get("lineCount") or 0)
+        if kind == "grep":
+            return run_grep(job.get("pattern") or "", job.get("path") or "")
+        if kind == "browse":
+            return run_browse(job.get("url") or "", int(job.get("waitSec") or 0))
         if kind == "write":
             return run_write(job.get("path") or "", job.get("content"))
         if kind == "shot":

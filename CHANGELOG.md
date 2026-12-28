@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-28
+
+### Added
+- Full tool/skill activation audit (Cycle 27): a permanent
+  wiring-audit test now mechanically verifies every catalog
+  entry (fn export + handler branch), every preset tool, and
+  every announced bot command resolves — dead references fail
+  CI instead of silently rotting. Audit confirmed 66/66 wired
+  (the /search indirection via detectSearchIntent is now
+  explicitly guarded too).
+- Browser interaction activated: **/browse** opens a URL in the
+  VPS headless Chromium (JS runs, virtual-time budget waits
+  for the SPA), dumps the rendered DOM, and relays readable
+  text into chat. Owner-only; natural phrasings («با مرورگر باز
+  کن», "open in browser") route to it. /fetch remains the
+  allowed-chat static reader; /browse is its rendered sister.
+- Own-code access professionalized: **/vpsgrep <pattern> [path]**
+  literal-searches the agent workspace (default: the sylvie-src
+  snapshot; «تو کدت دنبال X بگرد» routes here), and
+  **/vpsfile <path>:<start>:<count>** paginates big files by
+  line window instead of a head-only dump. /vpsstatus snapshot
+  line now shows total KB. Catalog grows 66 -> 68 entries.
+
 ## [1.21.0] - 2026-12-28
 
 ### Fixed

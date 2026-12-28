@@ -221,7 +221,7 @@ async function enqueueAgentJob(env, job) {
   queue.push(job);
   await saveAgentQueue(env, queue);
   const pending = await loadAgentPending(env);
-  pending[job.id] = { chatId: job.chatId, ts: Date.now(), kind: job.kind, encoding: job.encoding || null, url: job.kind === "shot" ? String(job.url || "").slice(0, 300) : null };
+  pending[job.id] = { chatId: job.chatId, ts: Date.now(), kind: job.kind, encoding: job.encoding || null, url: (job.kind === "shot" || job.kind === "browse") ? String(job.url || "").slice(0, 300) : null };
   await saveAgentPending(env, pending);
   return job.id;
 }
@@ -266,6 +266,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     uptimeSec: Number.isFinite(info.uptimeSec) ? Math.floor(info.uptimeSec) : null,
     srcFiles: Number.isFinite(info.srcFiles) ? Math.max(0, Math.floor(info.srcFiles)) : null,
     srcSyncedAt: Number.isFinite(info.srcSyncedAt) ? Math.floor(info.srcSyncedAt) : null,
+    srcBytes: Number.isFinite(info.srcBytes) ? Math.max(0, Math.floor(info.srcBytes)) : null,
     browser: info.browser ? String(info.browser).slice(0, 32) : null,
   };
   localAgentHeartbeat = record;
@@ -410,7 +411,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.21.0";
+const RELEASE_VERSION = "1.22.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -584,6 +585,13 @@ export default {
           const sent = await sendTelegramFileBytes(env.TELEGRAM_BOT_TOKEN, meta.chatId, bytes, record.fileName || "file", shotCaption).catch(() => false);
           if (!sent) await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, "⚠️ فایل از VPS رسید ولی ارسال آن به تلگرام ناموفق بود (حجم یا قالب پشتیبانی نمی‌شود).").catch(() => {});
           else if (record.truncated) await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, "⚠️ این فایل از سقف ۱ مگابایتی ارسال VPS بزرگ‌تر بود و نسخهٔ ناقص فرستاده شد.").catch(() => {});
+        } else if (meta.kind === "browse" && record.ok) {
+          const rendered = htmlToText(String(record.output || ""), 60000).trim();
+          const body = rendered ? rendered.slice(0, 3800) : "(صفحه متن قابل‌خواندنی نداشت)";
+          const more = rendered && rendered.length > 3800 ? "\n… (ادامه در خروجی بریده شد)" : "";
+          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `🌐 <b>متن رندرشدهٔ صفحه${meta.url ? ` — ${escapeHtml(meta.url)}` : ""}</b> (مرورگر VPS):\n${escapeHtml(body)}${more}${record.truncated ? "\n<i>(خروجی مرورگر به سقف رسید؛ بخش آغازین صفحه آمده است.)</i>" : ""}`).catch(() => {});
+        } else if (meta.kind === "browse" && meta.url && !record.ok) {
+          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست صفحه را باز کند (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 160))}).`).catch(() => {});
         } else if (meta.kind === "shot" && meta.url && !record.ok) {
           const attempt = buildScreenshotUrls(meta.url, 0)[0] || meta.url;
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست اسکرین‌شات بگیرد (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 160))}). تلاش آنلاین: ${escapeHtml(attempt)}`).catch(() => {});
@@ -858,7 +866,7 @@ export default {
             `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
             `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · KV: ${env.SYLVIE_KV ? "✅" : "➖"}\n` +
             `▫️ ${escapeHtml(hbText)}\n` +
-            `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
+            `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcBytes ? ` (~${Math.round(hb.srcBytes / 1024)}KB)` : ""}${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
             `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +
             `▫️ کارهای در صف: ${qLen}\n\n` +
             `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));
@@ -905,6 +913,31 @@ export default {
         }
 
         // VPS terminal / listing / reading — owner only, queued to the agent
+        // Workspace literal grep (/vpsgrep <pattern> [path]) — owner-only
+        if (text.startsWith("/vpsgrep ") || text === "/vpsgrep") {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const rest = text.slice("/vpsgrep".length).trim();
+          if (!rest) {
+            ctx.waitUntil(sendMessage(token, chatId, "🔍 <b>جستجو در کد و فایل‌های VPS</b> — مثال: ‏<code>/vpsgrep handleShot</code> (پیش‌فرض: اسنپ‌شات کد خودم sylvie-src) · <code>/vpsgrep TODO notes</code>"));
+            return okResponse();
+          }
+          const pm = rest.match(/^(.*?)\s+(\S*\/\S*)$/);
+          const pattern = (pm ? pm[1] : rest).trim().slice(0, 100);
+          const grepPath = pm ? pm[2].slice(0, 200) : "sylvie-src";
+          if (!pattern) {
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ عبارت جستجو بدهید؛ مثال: ‏<code>/vpsgrep handleShot</code>"));
+            return okResponse();
+          }
+          const job = { kind: "grep", pattern, path: grepPath, chatId };
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          const ack = jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
+          return okResponse();
+        }
+
         if (text.startsWith("/vpsfile ") || text === "/vpsfile" || text === "/vpsls" || text.startsWith("/vpsls ") || text.startsWith("/vpssend ") || text === "/vpssend" || text.startsWith("/vps ") || text === "/vps") {
           const gateMsg = agentGateReply(env, chatId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
@@ -918,9 +951,12 @@ export default {
             if (!path) { ctx.waitUntil(sendMessage(token, chatId, "⚠️ مسیر فایل بدهید؛ مثال: ‏<code>/vpssend notes/photo.jpg</code>")); return okResponse(); }
             job = { kind: "read", path, encoding: "base64", chatId };
           } else if (text.startsWith("/vpsfile ")) {
-            const path = text.slice("/vpsfile ".length).trim().slice(0, 200);
-            if (!path) { ctx.waitUntil(sendMessage(token, chatId, "⚠️ مسیر بدهید؛ مثال: ‏<code>/vpsfile notes.txt</code>")); return okResponse(); }
-            job = { kind: "read", path, chatId };
+            let path = text.slice("/vpsfile ".length).trim().slice(0, 200);
+            if (!path) { ctx.waitUntil(sendMessage(token, chatId, "⚠️ مسیر بدهید؛ مثال: ‏<code>/vpsfile notes.txt</code> (پنجرهٔ خطوط: ‏<code>path:شروع:تعداد</code>)")); return okResponse(); }
+            let startLine = 0, lineCount = 0;
+            const win = path.match(/^(.*?):(\d+):(\d+)$/);
+            if (win) { path = win[1]; startLine = parseInt(win[2], 10) || 0; lineCount = parseInt(win[3], 10) || 0; }
+            job = { kind: "read", path, startLine, lineCount, chatId };
           } else if (text === "/vpsls" || text.startsWith("/vpsls ")) {
             job = { kind: "ls", path: text.slice("/vpsls".length).trim().slice(0, 200) || ".", chatId };
           } else {
@@ -1796,6 +1832,38 @@ export default {
             }
             await replaceProgressMessage(token, chatId, progressId, `⚠️ اسکرین‌شات ساخته نشد (سایت/سرویس در دسترس نبود). تلاش مستقیم: ${shotUrls[0] || target}`);
           })().finally(() => mediaInFlight.delete(shotKey)));
+          return okResponse();
+        }
+
+        // Real-browser page read (/browse <url> [--wait=N]) — the
+        // VPS headless Chromium renders the page (JS included) and
+        // dumps the DOM; the result relay turns it into readable
+        // text here. Owner-only (VPS browser is a shared resource).
+        if (text === "/browse" || text.startsWith("/browse ")) {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const tokens = text.slice("/browse".length).trim().split(/\s+/).filter(Boolean);
+          let waitSec = 0;
+          let targetTok = "";
+          for (const t of tokens) {
+            const wm = t.match(/^--wait=(\d{1,2})$/);
+            if (wm) { waitSec = Math.min(20, Math.max(0, parseInt(wm[1], 10) || 0)); continue; }
+            if (!targetTok) targetTok = t;
+          }
+          const target = normalizeShotTarget(targetTok);
+          if (!target) {
+            ctx.waitUntil(sendMessage(token, chatId, "🌐 <b>بازکردن صفحه در مرورگر VPS</b> — لینک بدهید؛ مثال: <code>/browse https://www.digikala.com</code> (با <code>--wait=10</code> صبر بیشتر تا لود کامل). متن رندرشدهٔ صفحه (با جاوااسکریپت) برمی‌گردد."));
+            return okResponse();
+          }
+          ctx.waitUntil((async () => {
+            const progressId = await sendProgressMessage(token, chatId, `🌐 <i>در حال بازکردن ${escapeHtml(target)} در مرورگر VPS${waitSec > 0 ? ` (با صبر ${waitSec} ثانیه‌ای)` : ""}…</i>`);
+            const jobId = await enqueueAgentJob(env, { kind: "browse", url: target, waitSec, chatId }).catch(() => null);
+            if (!jobId) {
+              await replaceProgressMessage(token, chatId, progressId, "⚠️ صف VPS پر است یا ایجنت آنلاین نیست؛ کمی بعد دوباره تلاش کنید. وضعیت: ‏<code>/vpsstatus</code>");
+              return;
+            }
+            await replaceProgressMessage(token, chatId, progressId, "🖥 صفحه در مرورگر VPS در حال رندر است… متن کامل‌شده همین‌جا می‌آید.");
+          })());
           return okResponse();
         }
 
