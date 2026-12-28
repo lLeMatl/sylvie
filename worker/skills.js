@@ -318,6 +318,7 @@ export const TOOL_CATALOG = [
   { fn: "analyzeEntropy", command: "/entropy", triggers: ["آنتروپی"], group: "tools", title: "تحلیل آنتروپی داده", emoji: "🎲", usage: "<داده>", blurb: "Shannon entropy — packed/encrypted data detector" },
   { fn: "identifyMagicBytes", command: "/magic", triggers: ["شناسایی فایل"], group: "tools", title: "شناسایی نوع فایل", emoji: "🪄", usage: "<هگز>", blurb: "magic-byte file-type ID + basic ELF/PE header parse" },
   { fn: "classifyMediaUrl", command: "/send", triggers: ["بفرست"], group: "media", title: "ارسال رسانه از لینک", emoji: "📤", usage: "<لینک…>", blurb: "send photo/video/audio/voice/animation/document/album from public URLs" },
+  { fn: null, command: "/browse", triggers: ["با مرورگر باز کن"], group: "tools", title: "صفحه در مرورگر VPS", emoji: "🌐", usage: "<لینک> [--wait=N]", blurb: "open a URL in the VPS headless browser and read its rendered (JS-run) text; owner-only" },
   { fn: "buildScreenshotUrls", command: "/shot", triggers: ["اسکرین شات"], group: "media", title: "اسکرین‌شات", emoji: "📸", usage: "<لینک>", blurb: "website screenshot (mShots + thum.io ladder, VPS browser fallback)" },
   { fn: null, command: "/dice", triggers: ["تاس بنداز"], group: "tools", title: "تاس متحرک در چت", emoji: "🎲", usage: "", blurb: "animated dice/slot/ball throw in chat" },
   { fn: null, command: "/poll", triggers: ["نظرسنجی"], group: "tools", title: "ساخت نظرسنجی در چت", emoji: "📊", usage: "<سوال> | <گزینه۱> | <گزینه۲>", blurb: "native Telegram poll from chat text" },
@@ -333,6 +334,7 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/delpropose", triggers: [], group: "tools", title: "حذف پیشنهاد بهبود", emoji: "💡", usage: "<شماره>", blurb: "remove a queued proposal by number" },
   { fn: null, command: "/vps", triggers: ["دستور VPS"], group: "tools", title: "ترمینال واقعی VPS (از طریق ایجنت)", emoji: "🖥", usage: "<دستور>", blurb: "owner-only: queue a real shell command on the VPS agent sandbox, result relayed back to chat" },
   { fn: null, command: "/vpsls", triggers: [], group: "tools", title: "فهرست فایل‌های سندباکس VPS", emoji: "🖥", usage: "[مسیر]", blurb: "list the agent workspace directory on the VPS" },
+  { fn: null, command: "/vpsgrep", triggers: [], group: "tools", title: "جستجوی کد در VPS", emoji: "🔍", usage: "<عبارت> [مسیر]", blurb: "literal-text grep over the agent workspace (default: sylvie-src own-code snapshot); owner-only" },
   { fn: null, command: "/vpsfile", triggers: [], group: "tools", title: "خواندن فایل از سندباکس VPS", emoji: "🖥", usage: "<مسیر>", blurb: "read a text file from the agent workspace (capped, traversal-guarded)" },
   { fn: null, command: "/vpsresult", triggers: [], group: "tools", title: "نتیجهٔ ذخیره‌شدهٔ کار VPS", emoji: "🖥", usage: "<jobId>", blurb: "re-read a stored VPS job result (24h retention)" },
   { fn: null, command: "/vpswrite", triggers: [], group: "tools", title: "نوشتن فایل در سندباکس VPS", emoji: "🖥", usage: "<مسیر> + متن فایل در خط بعد", blurb: "owner-only: write a text file into the agent workspace (path-guarded, atomic, capped)" },
@@ -402,7 +404,7 @@ export function buildHelpText() {
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
     `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n${tools}\n\n` +
-    `<i>💡 لازم نیست با / بنویسید؛ طبیعی بنویسید؛ مثل «هدرهای سایت رو چک کن»، «روی VPS دستور بزن») و سیلوی خودش تشخیص می‌دهد.\nیا مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
+    `<i>💡 طبیعی بنویسید؛ سیلوی تشخیص می‌دهد.</i>`;
   return helpCache;
 }
 
@@ -2974,6 +2976,14 @@ export function detectNaturalCommandIntent(raw) {
     return hit("/shot", "--wait=10");
   }
 
+  // Real-browser interaction ("با مرورگر باز کن <url>", "open in
+  // browser"): rendered-page read via the VPS Chromium (the
+  // /fetch path cannot run JS). Owner-gated downstream.
+  if ((has("مرورگر") && has("باز کن", "بازش کن")) || (has("browser") && has("open", "load", "visit"))) {
+    const um = text.match(/https?:\/\/[^\s"'<>]+/i) || text.match(/\b[a-z0-9-]+\.[a-z]{2,}(?:\/[^\s"'<>]*)?/i);
+    return hit("/browse", um ? um[0] : "");
+  }
+
   // Self-code mentions ("کدت رو داری؟", "کدت رو نشون بده",
   // "به سورس خودت دسترسی داری؟", "show me your code"): these must
   // never reach the LLM — it denies access it actually has.
@@ -2987,6 +2997,14 @@ export function detectNaturalCommandIntent(raw) {
     const improveVerbs = ["درست کن", "اصلاح کن", "اعمال کن", "فیکس کن", "بهبود بده", "بهتر کن", "ارتقا بده", "تغییر بده", "آپدیت کن", "improve your", "fix your", "change your", "update your", "upgrade your"];
     if (selfCodeRef && has(...improveVerbs)) return hit("/propose", text.slice(0, 600));
     if (selfCodeRef) {
+      const gm = text.match(/(?:دنبال|برای|for)\s+(.+?)\s*[؟?]?$/i);
+      let gpat = gm ? gm[1].trim() : "";
+      gpat = gpat.replace(/\s*(بگرد|جستجو\s*کن|سرچ\s*کن)\s*[؟?]?$/i, "").trim();
+      gpat = gpat.replace(/\s*تو\s*(کدت|کد\s*خودت)\s*[؟?]?$/, "").trim();
+      gpat = gpat.replace(/^(تو\s+)?(کدت|کد\s*خودت)\s*(رو\s+)?/, "").trim().slice(0, 100);
+      if (/(بگرد|جستجو\s*کن|سرچ\s*کن)/.test(m) || (gpat && /(جستجو|سرچ|پیدا\s*کن|search|grep)/i.test(m))) {
+        return hit("/vpsgrep", gpat);
+      }
       const questionish = /(دسترسی|داری|نداری|دستته|می\s*تونی|میتونی|یا\s*نه)/.test(m)
         || /(have access|can you|do you|access to your|what is your|where is your)/i.test(m)
         || m.includes("؟") || m.includes("?");

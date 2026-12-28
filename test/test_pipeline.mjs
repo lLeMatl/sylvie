@@ -920,6 +920,57 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 26 self-code phrasing coverage + space-form brands!");
 }
 
+// Test 50: Cycle 27 — permanent wiring audit: every catalog
+// entry (fn export + handler branch), every preset tool, and
+// every announced bot command must resolve. /search is wired
+// through detectSearchIntent + handleWebSearchPipeline.
+{
+  const { readFileSync } = await import("node:fs");
+  const sk50 = await import("../worker/skills.js");
+  const idx50 = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+  const handled50 = (cmd) => idx50.includes(`"${cmd}"`) || idx50.includes(`"${cmd} `) || idx50.includes(`startsWith("${cmd} `) || idx50.includes(`startsWith("${cmd}")`) || idx50.includes(`'${cmd}'`);
+  const problems50 = [];
+  for (const t of sk50.TOOL_CATALOG) {
+    if (t.fn && typeof sk50[t.fn] !== "function") problems50.push(`fn missing export: ${t.fn}`);
+    if (t.fn && !idx50.includes(t.fn)) problems50.push(`fn unreferenced in index.js: ${t.fn}`);
+    if (t.command && t.command !== "/search" && !handled50(t.command)) problems50.push(`command unwired: ${t.command}`);
+    if (!t.fn && !t.command) problems50.push(`entry with neither fn nor command: ${t.title}`);
+  }
+  assert.ok(idx50.includes("detectSearchIntent(text)") && idx50.includes("handleWebSearchPipeline"), "/search must stay wired via detectSearchIntent");
+  for (const [pid, preset] of Object.entries(sk50.SKILL_PRESETS)) {
+    for (const key of (preset.tools || [])) {
+      if (!sk50.TOOL_CATALOG.find((t) => t.fn === key || t.command === key)) problems50.push(`preset ${pid} missing tool ${key}`);
+    }
+  }
+  const cmds50 = new Set(sk50.TOOL_CATALOG.map((t) => t.command).filter(Boolean));
+  for (const c of sk50.buildBotCommands()) {
+    const cmd = "/" + c.command;
+    if (!handled50(cmd) && cmd !== "/search" && !cmds50.has(cmd)) problems50.push(`menu command unwired: ${cmd}`);
+  }
+  assert.ok(sk50.buildBotCommands().length <= 100, "bot menu must fit Telegram's 100-command cap");
+  assert.deepStrictEqual(problems50, [], "every tool, skill and reference must resolve");
+  console.log("✓ Cycle 27 wiring audit: all tools/skills/references resolve!");
+}
+
+// Test 51: Cycle 27 — browser-interaction and code-grep routes.
+{
+  const sk51 = await import("../worker/skills.js");
+  const det51 = (t) => sk51.detectNaturalCommandIntent(t);
+  const b1 = det51("با مرورگر باز کن https://www.digikala.com");
+  assert.strictEqual(b1?.command, "/browse", "FA browser-open with URL");
+  assert.ok((b1?.args || "").includes("digikala.com"), "browse keeps the URL");
+  assert.strictEqual(det51("open https://example.com in browser")?.command, "/browse", "EN open-in-browser");
+  assert.strictEqual(det51("تو مرورگر بازش کن digikala.com")?.command, "/browse", "بازش کن variant");
+  assert.strictEqual(det51("تو کدت دنبال handleShot بگرد")?.args, "handleShot", "grep pattern extraction trims trigger verbs");
+  assert.strictEqual(det51("search your code for handleShot")?.command, "/vpsgrep", "EN code search");
+  assert.strictEqual(det51("دنبال TODO تو کدت بگرد")?.args, "TODO", "grep pattern drops trailing تو کدت");
+  assert.strictEqual(det51("این کد رو بگرد"), null, "foreign-code grep stays conversational");
+  assert.strictEqual(det51("در وب جستجو کن"), null, "web search must not hijack to vpsgrep");
+  assert.ok(sk51.TOOL_CATALOG.some((t) => t.command === "/browse"), "catalog must announce /browse");
+  assert.ok(sk51.TOOL_CATALOG.some((t) => t.command === "/vpsgrep"), "catalog must announce /vpsgrep");
+  console.log("✓ Cycle 27 browser-open + code-grep routing!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

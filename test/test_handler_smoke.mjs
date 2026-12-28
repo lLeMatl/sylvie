@@ -675,6 +675,41 @@ assert.ok(txt26.includes("مرورگر VPS نتوانست") && txt26.includes("w
 assert.strictEqual(providerBodies.length, 0, "Cycle 26 paths must not call providers");
 console.log("✓ VPS shot failure -> honest Persian fallback + online attempt!");
 
+// 4t. Cycle 27: /vpsgrep enqueues a grep job (default path
+//     sylvie-src) and relays matches; /vpsfile path:start:count
+//     windows the read job; /browse queues a browser job whose
+//     rendered-HTML result relays as readable text; non-owner
+//     /browse is gated and enqueues nothing.
+providerBodies.length = 0; calls.length = 0;
+await sendAgent("/vpsgrep handleShot");
+const d27a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.3.0", browser: "chromium" });
+const j27a = (await d27a.json()).job;
+assert.ok(j27a && j27a.kind === "grep" && j27a.pattern === "handleShot" && j27a.path === "sylvie-src", "grep job must default to the own-code snapshot");
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j27a.id, ok: true, output: "sylvie-src/worker/index.js:42:handleShotneedle" });
+assert.ok(telegramTexts().join("\n").includes("handleShotneedle"), "grep matches must relay to chat");
+calls.length = 0;
+await sendAgent("/vpsfile sylvie-src/worker/index.js:10:5");
+const d27b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.3.0", browser: "chromium" });
+const j27b = (await d27b.json()).job;
+assert.ok(j27b && j27b.kind === "read" && j27b.startLine === 10 && j27b.lineCount === 5, "vpsfile window must reach the read job");
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j27b.id, ok: true, output: "[lines 11-15 of 9000]\nwindowed code body" });
+assert.ok(telegramTexts().join("\n").includes("windowed code body"), "windowed read must relay");
+calls.length = 0;
+await sendAgent("/browse https://example.com --wait=5");
+const d27c = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.3.0", browser: "chromium" });
+const j27c = (await d27c.json()).job;
+assert.ok(j27c && j27c.kind === "browse" && j27c.url === "https://example.com" && j27c.waitSec === 5, "browse job must queue with its wait");
+calls.length = 0;
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j27c.id, ok: true, output: "<html><body><h1>عنوان</h1><p>متن رندرشده مرورگر</p></body></html>" });
+assert.ok(telegramTexts().join("\n").includes("متن رندرشده مرورگر"), "rendered DOM must relay as readable text");
+const d27d = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+assert.strictEqual((await d27d.json()).job, null, "queue must be drained between steps");
+await send("/browse https://example.com");
+const d27e = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+assert.strictEqual((await d27e.json()).job, null, "non-owner browse must not enqueue");
+assert.strictEqual(providerBodies.length, 0, "Cycle 27 tool paths must not call providers");
+console.log("✓ /vpsgrep + windowed /vpsfile + /browse job flows (owner-gated)!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

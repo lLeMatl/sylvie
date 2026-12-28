@@ -128,6 +128,47 @@ finally:
     agent.subprocess.run = _real_run
     agent.find_browser = _real_find
 
+# grep + read window + browse (Cycle 27)
+_gdir = TMP / "sylvie-src" / "worker"
+_gdir.mkdir(parents=True, exist_ok=True)
+(_gdir / "probe.js").write_text(
+    "line one\nconst handleShot = () => 1;\nline three handleShot again\nline four\nline five\n",
+    encoding="utf-8")
+res = agent.execute_job({"kind": "grep", "pattern": "handleShot", "path": "sylvie-src"})
+check("grep finds literal matches",
+      res["ok"] and "probe.js:2:" in res["output"] and "probe.js:3:" in res["output"],
+      str(res)[:200])
+res = agent.execute_job({"kind": "grep", "pattern": "no-such-needle", "path": "sylvie-src/worker/probe.js"})
+check("grep no matches honest", res["ok"] and "(no matches)" in res["output"], str(res)[:160])
+res = agent.execute_job({"kind": "grep", "pattern": "x", "path": "../escape"})
+check("grep path escape blocked", not res["ok"], str(res)[:160])
+res = agent.execute_job({"kind": "read", "path": "sylvie-src/worker/probe.js", "startLine": 1, "lineCount": 2})
+check("read line window paginates",
+      res["ok"] and "line three" in res["output"] and "line five" not in res["output"]
+      and "[lines 2-3 of 5]" in res["output"], str(res)[:200])
+_stats27 = agent.snapshot_stats()
+check("snapshot stats include bytes", _stats27.get("srcBytes", 0) > 0, str(_stats27))
+_browse_calls = []
+
+
+def _fake_run_browse(argv, cwd=None, capture_output=True, text=True, timeout=None):
+    _browse_calls.append(list(argv))
+    return agent.subprocess.CompletedProcess(argv, 0, "<html><body>rendered needle text</body></html>", "")
+
+
+try:
+    agent.find_browser = lambda: "/usr/bin/chromium"
+    agent.subprocess.run = _fake_run_browse
+    res = agent.execute_job({"kind": "browse", "url": "https://example.com", "waitSec": 5})
+    _b0 = " ".join(_browse_calls[0]) if _browse_calls else ""
+    check("browse dumps rendered DOM",
+          res["ok"] and "rendered needle text" in res["output"]
+          and "--dump-dom" in _b0 and "--virtual-time-budget=5000" in _b0,
+          str(res)[:160])
+finally:
+    agent.subprocess.run = _real_run
+    agent.find_browser = _real_find
+
 # term
 res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})
 check("term echo", res["ok"] and "hello-from-term" in res["output"], str(res))
