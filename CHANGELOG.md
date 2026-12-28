@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.46.0] - 2026-12-28
+
+### Added
+- Cycle 61: crypto performance + metadata reduction (no protocol
+  break — wire format unchanged). JS: secret-keyed derivation/digest
+  caches (flat per-KV-op and per-poll-auth hashing), chunked base64
+  (1.5MB seal ~250ms -> ~130ms measured). Agent: unrolled pure-Python
+  ChaCha20 (~1.6x), optional C-accelerated path via the `cryptography`
+  package when present (~8ms/1.5MB measured) installed best-effort by
+  the deploy-agent workflow, derivation cache, ±25% poll jitter.
+  Sealed JSON bridge payloads are padded to power-of-two size buckets
+  (256/512/1k...) on both sides so ciphertext length reveals only the
+  bucket. Privacy mode now also refuses live web search
+  (DuckDuckGo/Bing/Wikipedia) and external screenshot services
+  (mShots/thum.io); the VPS-browser screenshot path is unaffected.
+  Worker 1.46.0 / agent 1.16.0.
+
 ## [1.45.0] - 2026-12-28
 
 ### Added

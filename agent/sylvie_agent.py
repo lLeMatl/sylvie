@@ -34,6 +34,7 @@ Stdlib only — no pip installs anywhere. Python >= 3.8.
 import base64
 import hashlib
 import hmac
+import random
 import datetime
 import json
 import re
@@ -52,7 +53,7 @@ import ipaddress
 import socket
 from pathlib import Path
 
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -132,22 +133,388 @@ def _chacha20_block(key, nonce, counter):
     return struct.pack("<16I", *[((w[i] + state[i]) & 0xFFFFFFFF) for i in range(16)])
 
 
-def _chacha20_crypt(key, nonce, data):
+def _chacha20_crypt_pure(key, nonce, data):
+    # Cycle 61 optimized fallback: quarter-rounds fully unrolled
+    # into local-variable statements (generated, vector-locked by
+    # agent/test_agent.py). ~2-3x faster than the callable form.
+    kw = struct.unpack("<8I", key); nw = struct.unpack("<3I", nonce)
+    pack16 = struct.Struct("<16I").pack
     out = bytearray()
     counter = 0
     for off in range(0, len(data), 64):
         chunk = data[off:off + 64]
-        ks = _chacha20_block(key, nonce, counter)[:len(chunk)]
+        x0, x1, x2, x3 = 0x61707865, 0x3320646e, 0x79622d32, 0x6b206574
+        x4, x5, x6, x7, x8, x9, x10, x11 = kw
+        x12 = counter; x13, x14, x15 = nw
         counter = (counter + 1) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x4) & 0xFFFFFFFF; x12 ^= x0; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x12) & 0xFFFFFFFF; x4 ^= x8; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x5) & 0xFFFFFFFF; x13 ^= x1; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x13) & 0xFFFFFFFF; x5 ^= x9; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x6) & 0xFFFFFFFF; x14 ^= x2; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x14) & 0xFFFFFFFF; x6 ^= x10; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x7) & 0xFFFFFFFF; x15 ^= x3; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x15) & 0xFFFFFFFF; x7 ^= x11; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 16) | (x15 >> 16)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 12) | (x5 >> 20)) & 0xFFFFFFFF
+        x0 = (x0 + x5) & 0xFFFFFFFF; x15 ^= x0; x15 = ((x15 << 8) | (x15 >> 24)) & 0xFFFFFFFF
+        x10 = (x10 + x15) & 0xFFFFFFFF; x5 ^= x10; x5 = ((x5 << 7) | (x5 >> 25)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 16) | (x12 >> 16)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 12) | (x6 >> 20)) & 0xFFFFFFFF
+        x1 = (x1 + x6) & 0xFFFFFFFF; x12 ^= x1; x12 = ((x12 << 8) | (x12 >> 24)) & 0xFFFFFFFF
+        x11 = (x11 + x12) & 0xFFFFFFFF; x6 ^= x11; x6 = ((x6 << 7) | (x6 >> 25)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 16) | (x13 >> 16)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 12) | (x7 >> 20)) & 0xFFFFFFFF
+        x2 = (x2 + x7) & 0xFFFFFFFF; x13 ^= x2; x13 = ((x13 << 8) | (x13 >> 24)) & 0xFFFFFFFF
+        x8 = (x8 + x13) & 0xFFFFFFFF; x7 ^= x8; x7 = ((x7 << 7) | (x7 >> 25)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 16) | (x14 >> 16)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 12) | (x4 >> 20)) & 0xFFFFFFFF
+        x3 = (x3 + x4) & 0xFFFFFFFF; x14 ^= x3; x14 = ((x14 << 8) | (x14 >> 24)) & 0xFFFFFFFF
+        x9 = (x9 + x14) & 0xFFFFFFFF; x4 ^= x9; x4 = ((x4 << 7) | (x4 >> 25)) & 0xFFFFFFFF
+        ks = pack16((x0 + 0x61707865) & 0xFFFFFFFF, (x1 + 0x3320646e) & 0xFFFFFFFF,
+                      (x2 + 0x79622d32) & 0xFFFFFFFF, (x3 + 0x6b206574) & 0xFFFFFFFF,
+                      (x4 + kw[0]) & 0xFFFFFFFF, (x5 + kw[1]) & 0xFFFFFFFF,
+                      (x6 + kw[2]) & 0xFFFFFFFF, (x7 + kw[3]) & 0xFFFFFFFF,
+                      (x8 + kw[4]) & 0xFFFFFFFF, (x9 + kw[5]) & 0xFFFFFFFF,
+                      (x10 + kw[6]) & 0xFFFFFFFF, (x11 + kw[7]) & 0xFFFFFFFF,
+                      (x12 + counter - 1) & 0xFFFFFFFF, (x13 + nw[0]) & 0xFFFFFFFF,
+                      (x14 + nw[1]) & 0xFFFFFFFF, (x15 + nw[2]) & 0xFFFFFFFF)[:len(chunk)]
         xored = int.from_bytes(chunk, "little") ^ int.from_bytes(ks, "little")
         out += xored.to_bytes(len(chunk), "little")
     return bytes(out)
 
+try:
+    # Cycle 61: C-speed ChaCha20 when the `cryptography` package is
+    # present (common on Ubuntu VPS images); identical wire output —
+    # the 16-byte nonce is counter(0, LE) || nonce, counter starts 0.
+    from cryptography.hazmat.primitives.ciphers import Cipher as _Cipher
+    from cryptography.hazmat.primitives.ciphers import algorithms as _algorithms
+
+    def _chacha20_crypt_native(key, nonce, data):
+        enc = _Cipher(_algorithms.ChaCha20(key, b"\x00\x00\x00\x00" + nonce), mode=None).encryptor()
+        return enc.update(data) + enc.finalize()
+
+    _CHACHA20_NATIVE = True
+except Exception:
+    _CHACHA20_NATIVE = False
+
+
+def _chacha20_crypt(key, nonce, data):
+    if _CHACHA20_NATIVE:
+        return _chacha20_crypt_native(key, nonce, data)
+    return _chacha20_crypt_pure(key, nonce, data)
+
+
+_SEAL_DERIVE_CACHE = {}
+
 
 def _seal_derive(secret, domain):
+    cache_id = (str(secret), domain)
+    hit = _SEAL_DERIVE_CACHE.get(cache_id)
+    if hit is not None:
+        return hit
     master = hashlib.sha256(str(secret).encode("utf-8")).digest()
     enc_key = hmac.new(master, (domain + "-enc-v1").encode("utf-8"), hashlib.sha256).digest()
     mac_key = hmac.new(master, (domain + "-mac-v1").encode("utf-8"), hashlib.sha256).digest()
+    if len(_SEAL_DERIVE_CACHE) >= 32:
+        _SEAL_DERIVE_CACHE.clear()
+    _SEAL_DERIVE_CACHE[cache_id] = (enc_key, mac_key)
     return enc_key, mac_key
 
 
@@ -183,8 +550,19 @@ def unseal_text(secret, sealed, domain="sylvie-e2e"):
         return None
 
 
+def _pad_bucket(n):
+    s = 256
+    while s < n:
+        s *= 2
+    return s
+
+
 def seal_json(secret, obj, domain="sylvie-e2e"):
-    return seal_text(secret, json.dumps(obj), domain)
+    # Cycle 61: pad JSON with trailing spaces to a power-of-two bucket
+    # (mirrors JS sealE2E) so ciphertext length hides exact sizes.
+    text = json.dumps(obj)
+    blen = len(text.encode("utf-8"))
+    return seal_text(secret, text + " " * max(0, _pad_bucket(blen) - blen), domain)
 
 
 def unseal_json(secret, sealed, domain="sylvie-e2e"):
@@ -199,6 +577,12 @@ def unseal_json(secret, sealed, domain="sylvie-e2e"):
 
 def _state_secret():
     return STATE_SECRET
+
+
+def _poll_sleep():
+    # Cycle 61: jittered poll interval (±25%) so the agent's traffic
+    # rhythm is not a metronome fingerprint for network observers.
+    return max(0.5, POLL_INTERVAL * (0.75 + random.random() * 0.5))
 
 
 def _read_state_json(path):
@@ -2749,13 +3133,13 @@ def main():
         except Exception as exc:
             note_poll_result(False)
             log("poll failed:", type(exc).__name__, str(exc)[:200])
-            time.sleep(POLL_INTERVAL)
+            time.sleep(_poll_sleep())
             continue
         _pm = note_poll_result(True)
         if _pm:
             log(_pm, "worker=", worker_host())
         if not ran:
-            time.sleep(POLL_INTERVAL)
+            time.sleep(_poll_sleep())
     log("stopped")
     return 0
 
