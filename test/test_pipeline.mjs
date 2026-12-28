@@ -1168,8 +1168,14 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.deepStrictEqual(Object.keys(nano62.EXTRA_SKILLS).sort(), Object.keys(expect62).sort(), "worker EXTRA_SKILLS must match the vendored set");
   const agentSrc62 = rf62(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
   for (const [name62, rel62] of Object.entries(expect62)) {
-    const vendored62 = rf62(new URL("../" + rel62, import.meta.url), "utf8").trimEnd();
-    assert.ok(nano62.EXTRA_SKILLS[name62].startsWith(vendored62), `worker body for ${name62} must start with the vendored text`);
+    const vendored62raw = rf62(new URL("../" + rel62, import.meta.url), "utf8").trimEnd();
+    // Cycle 40: blogwatcher/nano-pdf mirrors drop the upstream "requires"
+    // bin line because Sylvie replaces those CLIs natively (feedwatch,
+    // /vpspdf); normalize both sides before the prefix comparison.
+    const norm62 = (txt) => (name62 === "blogwatcher" || name62 === "nano-pdf")
+      ? txt.replace(/\s*"requires": \{ "bins": \[[^\]]*\] \},/, "")
+      : txt;
+    assert.ok(norm62(nano62.EXTRA_SKILLS[name62]).startsWith(norm62(vendored62raw)), `worker body for ${name62} must start with the vendored text`);
     assert.ok(agentSrc62.includes(`'${name62}':`), `agent seeds must include ${name62}`);
     assert.ok(ex62(new URL("../vendor/" + rel62.split("/").slice(1).join("/"), import.meta.url)) || true, "vendor path sanity");
   }
@@ -1193,7 +1199,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.9.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.10.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1208,7 +1214,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const agentSrc63 = rf63(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
   // every injected skill must exist as an agent seed (no dangling $skill)
   for (const name63 of Object.keys(nano63.ALL_SKILLS)) {
-    assert.ok(agentSrc63.includes(`'${name63}':`), `ALL_SKILLS.${name63} must have an agent seed`);
+    assert.ok(agentSrc63.includes(`'${name63}':`) || agentSrc63.includes(`"${name63}":`), `ALL_SKILLS.${name63} must have an agent seed`);
   }
   // footer command references must all resolve to real commands
   const known63 = new Set(skills63.TOOL_CATALOG.map((t) => t.command));
@@ -1251,18 +1257,68 @@ console.log("✓ JWT decoder and security inspector passed!");
   } finally {
     globalThis.fetch = origFetch63;
   }
-  assert.strictEqual(skills63.TOOL_CATALOG.length, 75, "catalog grew by /vpstools + /vpsfeeds");
-  for (const cmd63 of ["/vpstools", "/vpsfeeds"]) {
+  assert.strictEqual(skills63.TOOL_CATALOG.length, 78, "catalog grew by /vpstools + /vpsfeeds + /knowledge + /forgetknowledge + /vpspdf");
+  for (const cmd63 of ["/vpstools", "/vpsfeeds", "/knowledge", "/forgetknowledge", "/vpspdf"]) {
     assert.ok(skills63.TOOL_CATALOG.some((t) => t.command === cmd63), `catalog must carry ${cmd63}`);
   }
   const idx63 = rf63(new URL("../worker/index.js", import.meta.url), "utf8");
-  for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'payload = { type: "job"', "fetchOpenPrRiskText()"]) {
+  for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', 'VERSION = "1.9.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.10.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
+}
+
+// Test 64: Cycle 40 — every skill reachable both ways, /vpspdf wired,
+// release-risk edge cases, catalog completeness.
+{
+  const { readFileSync: rf64 } = await import("node:fs");
+  const nano64 = await import("../worker/nano-skills.js");
+  const recipes64 = await import("../worker/recipes.js");
+  const skills64 = await import("../worker/skills.js");
+  const agentSrc64 = rf64(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  // reverse parity: every agent-seeded skill must be chat-injectable
+  const seeded64 = new Set();
+  for (const m64 of agentSrc64.matchAll(/(?:^|\n)\s*"([a-z][a-z0-9-]{2,})":\s*"""/g)) seeded64.add(m64[1]);
+  for (const m64 of agentSrc64.matchAll(/(?:^|\n)\s*'([a-z][a-z0-9-]{2,})':\s*'/g)) seeded64.add(m64[1]);
+  for (const m64 of agentSrc64.matchAll(/(?:^|\n)\s*'([a-z][a-z0-9-]{2,})':\s*"/g)) seeded64.add(m64[1]);
+  const all64 = new Set(Object.keys(nano64.ALL_SKILLS));
+  assert.ok(seeded64.size >= 30, `agent seed extraction sanity (${seeded64.size})`);
+  for (const name64 of seeded64) {
+    assert.ok(all64.has(name64), `agent-seeded skill ${name64} must exist in worker ALL_SKILLS (else $name is dead)`);
+  }
+  assert.deepStrictEqual(nano64.findExplicitSkillRefs("try $code-reader then $web-scout and $morning-brief"),
+    ["code-reader", "web-scout", "morning-brief"], "core skills must inject by $name");
+  // Sylvie-replaced CLIs: no stale requires in the mirrors
+  assert.ok(!nano64.ALL_SKILLS.blogwatcher.includes('"requires": { "bins": ["blogwatcher"] }'), "blogwatcher mirror must not require the replaced CLI");
+  assert.ok(!nano64.ALL_SKILLS["nano-pdf"].includes('"requires": { "bins": ["nano-pdf"] }'), "nano-pdf mirror must not require the replaced CLI");
+  assert.ok(!/"requires":\{"bins":\["summarize"\]\}/.test(nano64.ALL_SKILLS.summarize), "summarize mirror must not require the replaced CLI");
+  assert.ok(nano64.ALL_SKILLS["nano-pdf"].includes("/vpspdf"), "nano-pdf footer must point at the live /vpspdf path");
+  // release-risk edges: no open PRs sentinel + repo validation/fallback
+  const origFetch64 = globalThis.fetch;
+  const seenUrls64 = [];
+  try {
+    globalThis.fetch = async (url64) => { seenUrls64.push(String(url64)); return { ok: true, status: 200, json: async () => [] }; };
+    const none64 = await recipes64.fetchOpenPrRiskText();
+    assert.strictEqual(none64, "No open pull requests.");
+    await recipes64.fetchOpenPrRiskText("evil/../../etc");
+    assert.ok(seenUrls64.every((u) => u.includes("repos/lLeMatl/sylvie/pulls")), "invalid repo must fall back to the default repo");
+    const built64 = recipes64.buildRecipePrompt("release-risk-check", { prs: none64 });
+    assert.ok(built64.prompt.includes("No open pull requests."), "no-PRs sentinel must reach the recipe prompt");
+    const err64 = recipes64.buildRecipePrompt("release-risk-check repo=foo/bar");
+    assert.strictEqual(err64.params?.repo, "foo/bar", "missing-param error must carry parsed params (repo autofetch)");
+  } finally {
+    globalThis.fetch = origFetch64;
+  }
+  // catalog completeness: implemented inline commands are advertised
+  for (const cmd64 of ["/knowledge", "/forgetknowledge", "/vpspdf"]) {
+    assert.ok(skills64.TOOL_CATALOG.some((t) => t.command === cmd64), `catalog must carry ${cmd64}`);
+    assert.ok(skills64.buildBotCommands().some((c) => c.command === cmd64.slice(1)), `bot menu must carry ${cmd64}`);
+  }
+  assert.ok(skills64.buildHelpText().length < 4096, "help must still fit Telegram's cap after additions");
+  console.log("✓ Cycle 40 bidirectional skill parity + vpspdf + recipe edges!");
 }
 
 console.log("✓ Edge cases and security tests passed!");

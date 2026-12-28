@@ -459,7 +459,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.30.0";
+const RELEASE_VERSION = "1.31.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -1171,7 +1171,7 @@ export default {
         }
 
         // Agent tool-spec registry (/vpstools) — owner-only.
-        if (text.startsWith("/vpstools")) {
+        if (text === "/vpstools" || text.startsWith("/vpstools ")) {
           const gateMsg = agentGateReply(env, chatId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const jobId = await enqueueAgentJob(env, { kind: "tools", chatId }).catch(() => null);
@@ -1307,7 +1307,7 @@ export default {
 
         // RSS/Atom feeds on the VPS agent (blogwatcher activation) — owner-only.
         // /vpsfeeds [list] | scan | add <url> | del <url|index>
-        if (text.startsWith("/vpsfeeds") || text === "/vpsfeeds") {
+        if (text === "/vpsfeeds" || text.startsWith("/vpsfeeds ")) {
           const gateMsg = agentGateReply(env, chatId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const feedsUsage = "📰 <b>فیدهای RSS در VPS</b> — مثال‌ها:\n<code>/vpsfeeds</code> فهرست · <code>/vpsfeeds scan</code> بررسی تازگی‌ها · <code>/vpsfeeds add https://example.com/feed.xml</code> · <code>/vpsfeeds del 1</code>\nاسکن زمان‌بندی‌شده: ‏<code>/vpscron add every 6h job feedwatch</code>";
@@ -1318,6 +1318,40 @@ export default {
           else if (tokens[0] === "add" && tokens[1]) job = { kind: "feedwatch", action: "add", url: tokens[1].slice(0, 500), chatId };
           else if (tokens[0] === "del" && tokens[1]) job = { kind: "feedwatch", action: "del", url: tokens[1].slice(0, 500), index: tokens[1].slice(0, 20), chatId };
           if (!job) { ctx.waitUntil(sendMessage(token, chatId, feedsUsage)); return okResponse(); }
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          const ack = jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
+          return okResponse();
+        }
+
+        // Workspace PDFs on the VPS agent (nano-pdf activation) — owner-only.
+        // /vpspdf info|extract <path> | replace <path> <old> => <new>
+        if (text === "/vpspdf" || text.startsWith("/vpspdf ")) {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const pdfUsage = "📄 <b>PDF در VPS</b> — مثال‌ها:\n<code>/vpspdf info docs/a.pdf</code> مشخصات · <code>/vpspdf extract docs/a.pdf</code> متن · <code>/vpspdf replace docs/a.pdf قدیمی =&gt; جدید</code> جایگزینی (خروجی: a.edited.pdf، اصل دست‌نخورده)";
+          const rest = text.slice("/vpspdf".length).trim();
+          const sp = rest.indexOf(" ");
+          const action = (sp < 0 ? rest : rest.slice(0, sp)).toLowerCase();
+          const tail = sp < 0 ? "" : rest.slice(sp + 1).trim();
+          let job = null;
+          if ((action === "info" || action === "extract") && tail) {
+            job = { kind: "pdf", action, path: tail.split(/\s+/)[0].slice(0, 300), chatId };
+          } else if (action === "replace" && tail) {
+            const firstSp = tail.indexOf(" ");
+            const arrow = tail.indexOf("=>");
+            if (firstSp > 0 && arrow > firstSp) {
+              job = { kind: "pdf", action: "replace", path: tail.slice(0, firstSp).slice(0, 300),
+                      old: tail.slice(firstSp + 1, arrow).trim().slice(0, 200),
+                      new: tail.slice(arrow + 2).trim().slice(0, 200), chatId };
+            }
+          }
+          if (!job || (job.action === "replace" && (!job.old || job.new === undefined))) {
+            ctx.waitUntil(sendMessage(token, chatId, pdfUsage));
+            return okResponse();
+          }
           const jobId = await enqueueAgentJob(env, job).catch(() => null);
           const ack = jobId
             ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
@@ -1526,10 +1560,15 @@ export default {
           if (built.error && built.recipeId === "release-risk-check") {
             // Goose step 1, activated: pull open PRs + touched files
             // from GitHub and feed the heuristic lines into the recipe.
+            // A fetch failure is reported as itself, not as a missing
+            // parameter (Cycle 40).
+            const wantRepo = String(built.params?.repo || "").trim();
             try {
-              const prsText = await fetchOpenPrRiskText();
-              if (prsText) built = buildRecipePrompt(rawRecipe, { prs: prsText });
-            } catch { /* fall through to the helpful missing-param error */ }
+              const prsText = await fetchOpenPrRiskText(wantRepo || undefined);
+              built = buildRecipePrompt(rawRecipe, { prs: prsText });
+            } catch {
+              built = { error: "⚠️ دریافت خودکار PRهای باز از GitHub ناموفق بود (محدودیت نرخ یا شبکه).\nدستی بدهید: ‏<code>/recipe release-risk-check prs=PR-12: ...</code>" };
+            }
           }
           if (built.error) ctx.waitUntil(sendMessage(token, chatId, built.error));
           else ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, built.prompt, env));

@@ -19,6 +19,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.31.0] - 2026-12-28
+
+### Added
+- Reference-completion + activation bugfix pass (Cycle 40,
+  v1.31.0 / agent 1.10.0; owner bug report: "everything in the
+  project must really work in the product and every reference
+  must be checked"):
+  - Bidirectional skill parity: code-reader, morning-brief and
+    web-scout were seeded in the agent workspace but missing
+    from the Worker mirrors, so `$name` injection was dead for
+    them. They join worker `CORE_SKILLS` (ALL_SKILLS 27 -> 30);
+    Test 64 guards both directions.
+  - nano-pdf activated for real: new agent `pdf` job +
+    `/vpspdf info|extract|replace <path>` (stdlib; pdftotext
+    when present; replace supports classic-xref PDFs, literal
+    text only, writes `<name>.edited.pdf`, never overwrites).
+  - `/knowledge` and `/forgetknowledge` were implemented and
+    documented but absent from the catalog /help / bot menu;
+    now catalogued (78 tools; help re-trimmed to 4051 chars).
+- Fixes:
+  - blogwatcher/nano-pdf/summarize mirrors no longer declare
+    the upstream CLI bins Sylvie replaces natively, and the
+    agent requirements parser now scopes bin/env reads to the
+    `requires` object (install manifests false-flagged before).
+  - `/recipe release-risk-check`: honours `repo=` in auto-fetch,
+    validates the repo shape, reports "No open pull requests."
+    instead of a missing-parameter error, and reports GitHub
+    fetch failures distinctly.
+  - `/vpstools` and `/vpsfeeds` match on a command boundary
+    (`/vpsfeedsXYZ` no longer misroutes).
+  - Cron `job` payloads now also reject `plan` and
+    `skillinstall` kinds (recursion/install-on-schedule).
+  - Workspace `recipes/README.md` seeded, marking runnable
+    sources vs templates (goose run.sh needs the goose CLI).
+- Persona review fixes: UI — /vpsskills no longer shows stale
+  ⚠️ missing-bin warnings for Sylvie-replaced CLIs; UX —
+  /knowledge discoverable in /help and the bot menu, and
+  release-risk failure modes are reported honestly.
+
 ## [1.30.0] - 2026-12-28
 
 ### Added

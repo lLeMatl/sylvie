@@ -7,6 +7,13 @@ completely"). Everything else stays upstream; deliberate
 exclusions are recorded per repo below so nothing is silently
 missing. Pipeline Tests 61–62 lock the vendored skills to the live
 mirrors (vendor == worker == agent seeds) — drift fails CI.
+Cycle 40 reference pass: bidirectional skill parity is
+test-guarded (every agent-seeded skill is chat-injectable via
+`$name` and vice versa — code-reader, morning-brief, web-scout
+joined the worker mirrors as CORE_SKILLS), stale CLI
+requirements were removed from mirrors Sylvie replaces
+natively, and the workspace `recipes/` tree gained a README
+marking which sources are runnable vs templates.
 Cycle 39 activation pass: everything vendored is reachable at
 runtime — recipe/persona sources are seeded into the agent
 workspace `recipes/` tree, the blogwatcher skill is active via
@@ -81,8 +88,17 @@ Wired: five skills in worker `EXTRA_SKILLS` + agent seeds.
 blogwatcher is active without its Go binary via the agent
 `feedwatch` job (`/vpsfeeds add|list|scan|del`, scheduled with
 `/vpscron add every 6h job feedwatch`) — the skill footer maps
-there; nano-pdf honestly shows ⚠️ missing-bin until the pip
-package is installed (reading PDFs works via `/summarize`).
+there; nano-pdf is active via the agent `pdf` job (`/vpspdf
+info|extract|replace`, Cycle 40 — stdlib extraction and
+classic-xref literal replacement, original never overwritten;
+URL PDFs still read via `/summarize`).
+Cycle 40 mirror note: for blogwatcher, nano-pdf and nanobot's
+summarize, the Sylvie mirrors (worker + agent seeds) drop the
+upstream frontmatter `requires` bin because Sylvie provides a
+native replacement (feedwatch job, /vpspdf job, /summarize
+command); the vendored upstream files stay verbatim, and the
+agent's requirements parser now reads bins only inside a
+`requires` object (install manifests no longer false-flag).
 Overlap skills (clawhub/github/weather/tmux/summarize/
 skill-creator) already wired via the nanobot set.
 Not taken: platform skills (apple-*, bear-notes, things-mac,
