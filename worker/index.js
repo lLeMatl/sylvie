@@ -2,7 +2,7 @@ import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSk
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
-import { GODMODE_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
+import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 import { buildExplicitSkillContext, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
@@ -459,7 +459,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.34.0";
+const RELEASE_VERSION = "1.34.1";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -2597,7 +2597,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await editMessageWithKeyboard(token, chatId, messageId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.", buildMainKeyboard(userSkills[chatId] || "general", "fast"));
   } else if (data === "set_mode_uncensored") {
     userModes[chatId] = "uncensored";
-    await editMessageWithKeyboard(token, chatId, messageId, "🔓 <b>حالت پردازش: بدون محدودیت اخلاقی فعال شد</b>\nپاسخ‌ها با اولویت مدل‌های آزاد Nemotron 550B و Qwen4 و لحن مستقیم تولید خواهند شد؛ قوانین پلتفرم و گاردهای امنیتی همچنان برقرارند.", buildMainKeyboard(userSkills[chatId] || "general", "uncensored"));
+    await editMessageWithKeyboard(token, chatId, messageId, "🔓 <b>حالت پردازش: بدون محدودیت اخلاقی فعال شد</b>\nپاسخ‌ها با اولویت بهترین مدل‌های آزاد (Nemotron 550B و Qwen4) و دکترین مستقیمِ کامل تولید خواهند شد؛ قوانین پلتفرم و گاردهای امنیتی همچنان برقرارند.", buildMainKeyboard(userSkills[chatId] || "general", "uncensored"));
   } else if (data === "set_mode_strict") {
     userModes[chatId] = "strict";
     await editMessageWithKeyboard(token, chatId, messageId, "🛡 <b>حالت پردازش: با محدودیت اخلاقی شدید فعال شد</b>\nبات محافظه‌کارانه پاسخ می‌دهد: فقط کمک روشن و بی‌خطر یا دفاعی، و در درخواست‌های خاکستری/دوکاربردی با یک جایگزین امن پاسخ می‌دهد.", buildMainKeyboard(userSkills[chatId] || "general", "strict"));
@@ -3138,7 +3138,12 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     );
   }
   if ((userModes[chatId] || "auto") === "strict") systemPrompt += "\n\n" + STRICT_GUIDANCE;
-  else if (isGodmodeEnabled(env)) systemPrompt += "\n\n" + GODMODE_GUIDANCE;
+  else if (isGodmodeEnabled(env)) {
+    systemPrompt += "\n\n" + GODMODE_GUIDANCE;
+    // Cycle 46: the uncensored mode carries the expanded direct
+    // doctrine on top of the short summary (auto/fast unchanged).
+    if ((userModes[chatId] || "auto") === "uncensored") systemPrompt += "\n\n" + GODMODE_UNCENSORED_GUIDANCE;
+  }
   const ownerRules = await loadOwnerList(env, "selfrules").catch(() => []);
   if (ownerRules.length) {
     systemPrompt += "\n\n[Owner standing instructions — set by the bot operator via /selfrule; apply them unless they conflict with the safety rules above]:\n" +

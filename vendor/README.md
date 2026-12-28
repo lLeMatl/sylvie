@@ -84,6 +84,16 @@ binaries the VPS lacks — availability warnings would be noise);
 `optional-skills/security/godmode/**` templates+scripts
 (jailbreak material — Sylvie's `worker/sylvie/godmode.js` keeps
 only the defensive operational summary ported in an earlier cycle).
+Cycle 46 re-audit (requested "real complete godmode"): upstream
+`SKILL.md` + scripts were read in full — system-prompt jailbreak
+templates, parseltongue input obfuscation, prefill attacks,
+refusal-detection retry loops, multi-model uncensored racing.
+That machinery is intentionally NOT vendored or wired. The wired
+parts are Sylvie's own: `GODMODE_GUIDANCE` (short, default) and
+`GODMODE_UNCENSORED_GUIDANCE` (expanded direct doctrine +
+own-system red-team evaluation methodology, injected only in the
+uncensored mode), plus score-ordered uncensored-tier routing in
+`worker/sylvie/router.js`.
 
 ## openclaw/openclaw @ b081bce (MIT) — Cycle 38
 

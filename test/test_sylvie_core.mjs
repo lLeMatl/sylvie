@@ -146,6 +146,14 @@ assert.strictEqual(generic.url, "https://api.deepseek.com/v1/chat/completions");
 assert.strictEqual(generic.model, "deepseek-chat");
 assert.strictEqual(getOrderedProviders(allEnv, "fast")[0].tier, "fast");
 assert.strictEqual(getOrderedProviders(allEnv, "smart")[0].tier, "smart");
+{
+  const unc46 = getOrderedProviders(allEnv, "uncensored");
+  assert.strictEqual(unc46[0].tier, "uncensored", "uncensored mode must lead with the uncensored tier");
+  const scores46 = unc46.filter((p) => p.tier === "uncensored").map((p) => providerRegistry[p.id]?.score || 0);
+  assert.ok(scores46.length >= 2, "uncensored tier needs multiple lanes in the full env");
+  assert.deepStrictEqual(scores46, [...scores46].sort((a, b) => b - a), "uncensored tier must be score-ordered best-first");
+  console.log("✓ Cycle 46 uncensored cascade ordering!");
+}
 // MASTER ENV style: CrowLLM pool rotation, Ahura AI_* slot, keyless lanes.
 const master = buildProviders({
   GROQ_API_KEY: "k-groq", GROQ_MODEL: "openai/gpt-oss-20b",

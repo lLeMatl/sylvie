@@ -255,19 +255,24 @@ export function buildProviders(env = {}) {
 export function getOrderedProviders(env, targetMode = "auto") {
   const allProviders = buildProviders(env);
   let ordered;
+  const byScore = (a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0);
+  const tierFirst = (tier) =>
+    allProviders.filter(p => p.tier === tier).sort(byScore).concat(allProviders.filter(p => p.tier !== tier));
   if (targetMode === "uncensored") {
-    ordered = allProviders.filter(p => p.tier === "uncensored").concat(allProviders.filter(p => p.tier !== "uncensored"));
+    // Cycle 46: preferred tier is score-ordered (best uncensored
+    // lane first: Nemotron 550B-class before the smaller lanes).
+    ordered = tierFirst("uncensored");
   } else if (targetMode === "fast") {
-    ordered = allProviders.filter(p => p.tier === "fast").concat(allProviders.filter(p => p.tier !== "fast"));
+    ordered = tierFirst("fast");
   } else if (targetMode === "strict") {
     // Strict-ethics mode (Cycle 45): no tier preference — plain
     // score ordering, same as auto; the strictness lives in the
     // system-prompt guidance, not provider selection.
-    ordered = allProviders.sort((a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0));
+    ordered = allProviders.sort(byScore);
   } else if (targetMode === "smart") {
-    ordered = allProviders.filter(p => p.tier === "smart").concat(allProviders.filter(p => p.tier !== "smart"));
+    ordered = tierFirst("smart");
   } else {
-    ordered = allProviders.sort((a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0));
+    ordered = allProviders.sort(byScore);
   }
   // Fail fast around sick providers: skip any whose circuit is open.
   // If every provider is open, fall back to the full ordered list as a
