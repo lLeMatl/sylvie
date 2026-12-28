@@ -728,6 +728,72 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 20 natural coverage (mid-sentence tools, Arabic folding, search widening)!");
 }
 
+// Test 44: Cycle 21 — reverse-engineering helpers, media sending
+// classification, natural media/RE triggers, complete skill wiring.
+{
+  const sk44 = await import("../worker/skills.js");
+  const toHex44 = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  // decodeReInput modes
+  assert.strictEqual(sk44.decodeReInput("89504e47").mode, "hex", "hex blob decodes as bytes");
+  assert.strictEqual(sk44.decodeReInput("aGVsbG8gd29ybGQ=").mode, "base64", "base64 blob decodes as bytes");
+  assert.strictEqual(sk44.decodeReInput("hello world plain").mode, "text", "plain text stays text");
+  // strings extraction (ASCII junk-framed)
+  const junk = new Uint8Array([0, 1, 2, ...new TextEncoder().encode("SECRET_TOKEN_abc123"), 0, 255, ...new TextEncoder().encode("hi"), 0]);
+  const strs = sk44.extractStrings(toHex44(junk));
+  assert(strs.strings.includes("SECRET_TOKEN_abc123"), "strings finds the embedded token");
+  assert(!strs.strings.includes("hi"), "strings respects min length 4");
+  // hexdump shape
+  const hd = sk44.hexDump(toHex44(new TextEncoder().encode("Hello, World! 1234")));
+  assert(hd.dump.startsWith("00000000") && hd.dump.includes("|Hello, World! 12|"), "hexdump offset + ASCII gutter");
+  // entropy: repeated byte vs LCG bytes
+  assert(sk44.analyzeEntropy("a".repeat(200)).entropy < 1, "low entropy for repeated byte");
+  let seed44 = 42;
+  const rnd44 = new Uint8Array(512);
+  for (let i = 0; i < 512; i++) { seed44 = (seed44 * 1103515245 + 12345) & 0x7fffffff; rnd44[i] = (seed44 >> 8) & 0xff; }
+  assert(sk44.analyzeEntropy(toHex44(rnd44)).entropy > 6.5, "high entropy for random bytes");
+  // magic bytes + ELF/PE detail
+  assert(sk44.identifyMagicBytes("89504e470d0a1a0a").matches.some((x) => x.name.includes("PNG")), "PNG magic");
+  assert(sk44.identifyMagicBytes("504b0304").matches.some((x) => x.name.includes("ZIP")), "ZIP magic");
+  const elf44 = new Uint8Array(20); elf44.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0); elf44[16] = 2; elf44[18] = 0x3e;
+  assert(sk44.identifyMagicBytes(toHex44(elf44)).notes.some((n) => n.includes("x86-64")), "ELF machine parse");
+  const pe44 = new Uint8Array(0x90); pe44[0] = 0x4d; pe44[1] = 0x5a;
+  const dv44 = new DataView(pe44.buffer); dv44.setUint32(0x3c, 0x80, true);
+  pe44.set([0x50, 0x45, 0, 0], 0x80); dv44.setUint16(0x84, 0x8664, true); dv44.setUint16(0x86, 3, true);
+  assert(sk44.identifyMagicBytes(toHex44(pe44)).notes.some((n) => n.includes("AMD64") && n.includes("3 sections")), "PE machine/sections parse");
+  // media classification
+  assert.strictEqual(sk44.classifyMediaUrl("https://x/clip.MP4?a=1").kind, "video");
+  assert.strictEqual(sk44.classifyMediaUrl("https://x/song.mp3").kind, "audio");
+  assert.strictEqual(sk44.classifyMediaUrl("https://x/a.gif").kind, "animation");
+  assert.strictEqual(sk44.classifyMediaUrl("https://x/doc.pdf").kind, "document");
+  assert.strictEqual(sk44.classifyMediaUrl("https://x/v.ogg").kind === "voice", true);
+  // detector: media send / RE / dice / poll / vpssend
+  const det = sk44.detectNaturalCommandIntent;
+  assert.strictEqual(det("این ویدیو رو برام بفرست https://x/clip.mp4")?.command, "/send", "media-send phrase + URL");
+  assert(det("اینو به صورت استیکر بفرست https://x/st.webp")?.args.startsWith("sticker https://"), "sticker kind prefix");
+  assert.strictEqual(det("این عکس رو بفرست"), null, "media-send without URL stays null");
+  assert.strictEqual(det("رشته‌های مخفی این داده رو دربیار: 00112233445566778899aabb")?.command, "/strings", "strings phrase + blob");
+  assert.strictEqual(det("این چه فایلیه 89504e470d0a1a0a")?.command, "/magic", "file-type question + hex blob");
+  assert.strictEqual(det("یه تاس بنداز")?.command, "/dice", "dice phrase");
+  const pollHit = det("نظرسنجی بساز: بهترین فصل؟ بهار، تابستان، پاییز");
+  assert(pollHit && pollHit.command === "/poll" && pollHit.args.includes("تابستان"), "poll phrase parses options");
+  assert.strictEqual(det("روی VPS فایل notes/photo.jpg رو بفرست")?.command, "/vpssend", "vps file-send phrase");
+  assert.strictEqual(det("روی VPS دستور `uptime` رو اجرا کن")?.command, "/vps", "generic vps run intact");
+  // complete skill wiring: every preset tool resolves, focused prompts carry the new tools
+  const catalogKeys = new Set();
+  for (const t of sk44.TOOL_CATALOG) { if (t.fn) catalogKeys.add(t.fn); if (t.command) catalogKeys.add(t.command); }
+  for (const preset of Object.values(sk44.SKILL_PRESETS)) {
+    for (const k of (preset.tools || [])) assert(catalogKeys.has(k), `preset ${preset.id} tool ${k} must exist in catalog`);
+  }
+  assert(sk44.buildFocusedCapabilitiesPrompt("general").includes("/send"), "general focused prompt includes media send");
+  assert(sk44.buildFocusedCapabilitiesPrompt("general").includes("/time"), "general focused prompt includes core utilities");
+  assert(sk44.buildFocusedCapabilitiesPrompt("code").includes("/strings"), "code focused prompt includes RE strings");
+  assert(sk44.buildFocusedCapabilitiesPrompt("security").includes("/vpssend"), "security focused prompt includes vpssend");
+  assert(sk44.buildFocusedCapabilitiesPrompt("security").includes("/magic"), "security focused prompt includes magic");
+  assert(sk44.buildFocusedCapabilitiesPrompt("translator").includes("/tts"), "translator focused prompt includes TTS");
+  assert(sk44.buildFocusedCapabilitiesPrompt("qa").includes("/qr"), "qa focused prompt includes QR");
+  console.log("✓ Cycle 21 RE helpers + media classification + complete skill wiring!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
@@ -735,7 +801,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "buildBotCommands", "analyzeSecurityHeaders"]);
+  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "buildBotCommands", "analyzeSecurityHeaders"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {
@@ -842,7 +908,7 @@ console.log("✓ Edge cases and security tests passed!");
   // uniquely (fa + en), examples exist, declared tools are real
   // catalog entries, and the machine-readable manifest covers all.
   const m = await import("../worker/skills.js");
-  const catalogFns = new Set(m.TOOL_CATALOG.map((t) => t.fn).filter(Boolean));
+  const catalogFns = new Set(m.TOOL_CATALOG.flatMap((t) => [t.fn, t.command]).filter(Boolean));
   for (const [key, preset] of Object.entries(m.SKILL_PRESETS)) {
     assert.strictEqual(preset.id, key, `preset key ${key} must equal its id`);
     assert.strictEqual(m.getSkillName(key), preset.name);

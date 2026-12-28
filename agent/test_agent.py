@@ -68,6 +68,21 @@ check("read missing refused", not res["ok"], str(res))
 res = agent.execute_job({"kind": "read", "path": "big.txt"})
 check("read capped + truncated flag", res["ok"] and len(res["output"]) <= 8000 and res["truncated"], str(len(res.get("output", ""))))
 
+# read base64 (Cycle 21 /vpssend relay)
+import base64 as _b64
+_orig_blob = (TMP / "blob.bin").read_bytes()
+res = agent.execute_job({"kind": "read", "path": "blob.bin", "encoding": "base64"})
+check("read b64 roundtrip", res["ok"] and _b64.b64decode(res.get("content_b64", "")) == _orig_blob and res.get("file_name") == "blob.bin", str(res)[:200])
+res = agent.execute_job({"kind": "read", "path": "../blob.bin", "encoding": "base64"})
+check("read b64 traversal refused", not res["ok"] and "escapes workspace" in (res["error"] or ""), str(res))
+_old_cap = agent.B64_CAP
+agent.B64_CAP = 4
+try:
+    res = agent.execute_job({"kind": "read", "path": "hello.txt", "encoding": "base64"})
+    check("read b64 cap truncates", res["ok"] and res["truncated"] and len(_b64.b64decode(res.get("content_b64", ""))) == 4, str(res)[:200])
+finally:
+    agent.B64_CAP = _old_cap
+
 # term
 res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})
 check("term echo", res["ok"] and "hello-from-term" in res["output"], str(res))
