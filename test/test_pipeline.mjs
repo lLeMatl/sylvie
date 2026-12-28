@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.36.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.37.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.1"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.36.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.37.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.1"']) {
@@ -1567,6 +1567,30 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.ok(guard73.includes("export async function fetchPublicBytes"), "SSRF-safe bytes fetcher must exist");
   assert.ok(idx73.includes("fetchPublicBytes(url"), "send fallback must use the guarded fetcher");
   console.log("✓ Cycle 49 panel/TTS/media wiring!");
+}
+
+// Test 74: Cycle 50 — 200-entry skill registry restored from
+// the pre-Worker catalog; install URLs well-formed; overlap
+// with the 30 bundled skills detected.
+{
+  const reg74 = await import("../worker/skill-registry.js");
+  const nano74 = await import("../worker/nano-skills.js");
+  assert.strictEqual(reg74.SKILL_REGISTRY.length, 200, "registry must hold the full 200 entries (185 hermes + 15 superpowers)");
+  for (const e74 of reg74.SKILL_REGISTRY) {
+    assert.ok(e74.name && e74.description && e74.source && e74.repo && e74.commit && e74.path, `incomplete registry entry: ${JSON.stringify(e74).slice(0, 100)}`);
+  }
+  const hermes74 = reg74.SKILL_REGISTRY.filter((e) => e.source === "hermes");
+  const super74 = reg74.SKILL_REGISTRY.filter((e) => e.source === "superpowers");
+  assert.strictEqual(hermes74.length, 185);
+  assert.strictEqual(super74.length, 15);
+  const url74 = reg74.skillRegistryInstallUrl(hermes74[0]);
+  assert.ok(/^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[0-9a-f]{40}\//.test(url74), `bad install URL: ${url74}`);
+  assert.ok(url74.endsWith("/SKILL.md"), "install URL must point at SKILL.md");
+  const overlap74 = Object.keys(nano74.ALL_SKILLS).filter((n) => reg74.SKILL_REGISTRY.some((e) => e.name === n));
+  assert.ok(overlap74.length >= 8, `bundled<->registry overlap expected >=8, got ${overlap74.length}: ${overlap74.join(",")}`);
+  const dupCount74 = reg74.SKILL_REGISTRY.length - new Set(reg74.SKILL_REGISTRY.map((e) => e.name)).size;
+  assert.strictEqual(dupCount74, 4, "four names exist in both sources");
+  console.log("✓ Cycle 50 skill registry integrity!");
 }
 
 console.log("✓ Edge cases and security tests passed!");

@@ -3,6 +3,7 @@ import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, b
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
+import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
@@ -459,7 +460,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.36.0";
+const RELEASE_VERSION = "1.37.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -577,7 +578,33 @@ function buildSkillsMenuKeyboard(activeSlug) {
       };
     }));
   }
+  rows.push([{ text: `📚 رجیستری کامل اسکیل‌ها (${SKILL_REGISTRY.length})`, callback_data: "reg_page_0" }]);
   rows.push([{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]);
+  return { inline_keyboard: rows };
+}
+
+// Cycle 50: browsable 200-entry registry with pagination
+// (12 per page; callbacks carry the global index, so the four
+// cross-source duplicate names stay distinct).
+const REG_PAGE_SIZE = 12;
+function buildRegistryKeyboard(page) {
+  const total = SKILL_REGISTRY.length;
+  const pages = Math.max(1, Math.ceil(total / REG_PAGE_SIZE));
+  const p = Math.min(Math.max(0, page | 0), pages - 1);
+  const slice = SKILL_REGISTRY.slice(p * REG_PAGE_SIZE, p * REG_PAGE_SIZE + REG_PAGE_SIZE);
+  const rows = [];
+  for (let i = 0; i < slice.length; i += 2) {
+    rows.push(slice.slice(i, i + 2).map((e, j) => ({
+      text: `${ALL_SKILLS[e.name] ? "✅ " : ""}${e.name}`,
+      callback_data: `reginfo_${p * REG_PAGE_SIZE + i + j}`,
+    })));
+  }
+  const nav = [];
+  if (p > 0) nav.push({ text: "◀ قبلی", callback_data: `reg_page_${p - 1}` });
+  nav.push({ text: `${p + 1} / ${pages}`, callback_data: `reg_page_${p}` });
+  if (p < pages - 1) nav.push({ text: "بعدی ▶", callback_data: `reg_page_${p + 1}` });
+  rows.push(nav);
+  rows.push([{ text: "🔙 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" }]);
   return { inline_keyboard: rows };
 }
 
@@ -2655,6 +2682,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
 
   const knownSkillId = data.startsWith("skill_") ? data.slice(6) : null;
   const skillAllSlug = data.startsWith("skillall_") ? data.slice(9) : null;
+  const regPage51 = data.startsWith("reg_page_") ? Number.parseInt(data.slice(9), 10) : null;
+  const regInfoIdx51 = data.startsWith("reginfo_") ? Number.parseInt(data.slice(8), 10) : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
@@ -2669,6 +2698,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     : data === "set_mode_uncensored" ? "حالت فعال شد: 🔓 بدون محدودیت اخلاقی"
     : data === "set_mode_strict" ? "حالت فعال شد: 🛡 با محدودیت اخلاقی شدید"
     : skillAllSlug ? (stickyBundledSkills[chatId] === skillAllSlug ? `غیرفعال شد: ${skillAllSlug}` : `فعال شد: ${skillAllSlug}`)
+    : (regPage51 !== null || regInfoIdx51 !== null) ? null
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
   await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
@@ -2724,6 +2754,31 @@ async function handleCallbackQuery(token, callbackQuery, env) {
           : "بدنهٔ مهارت دیگر تزریق نمی‌شود (استفادهٔ تکی با ‎$نام همچنان ممکن است)."}`
       ,
       buildSkillsMenuKeyboard(turningOn49 ? skillAllSlug : null));
+  } else if (regPage51 !== null && !Number.isNaN(regPage51)) {
+    const pages51 = Math.max(1, Math.ceil(SKILL_REGISTRY.length / REG_PAGE_SIZE));
+    const p51 = Math.min(Math.max(0, regPage51), pages51 - 1);
+    await editMessageWithKeyboard(token, chatId, messageId,
+      `📚 <b>رجیستری کامل اسکیل‌ها (${SKILL_REGISTRY.length})</b> — صفحهٔ ${p51 + 1} از ${pages51}\n✅ یعنی همین حالا به‌صورت داخلی در بات فعال است. روی هر مورد بزنید تا جزئیات و دستور نصبش را ببینید.`,
+      buildRegistryKeyboard(p51));
+  } else if (regInfoIdx51 !== null && !Number.isNaN(regInfoIdx51)) {
+    const entry51 = SKILL_REGISTRY[regInfoIdx51];
+    if (!entry51) {
+      await editMessageWithKeyboard(token, chatId, messageId, "⚠️ این ورودی رجیستری پیدا نشد.", buildRegistryKeyboard(0));
+    } else {
+      const bundled51 = Boolean(ALL_SKILLS[entry51.name]);
+      const url51 = skillRegistryInstallUrl(entry51);
+      const repoShort51 = String(entry51.repo || "").replace(/^https?:\/\//, "").replace(/\.git$/, "");
+      const info51 = `🧩 <b>${escapeHtml(entry51.name)}</b>\n` +
+        `<i>${escapeHtml(entry51.source)} · ${escapeHtml(repoShort51)}@${escapeHtml(String(entry51.commit || "").slice(0, 7))}</i>\n\n` +
+        `${escapeHtml((entry51.description || "").slice(0, 300))}\n\n` +
+        (bundled51
+          ? `✅ این اسکیل همین حالا به‌صورت داخلی در بات فعال است؛ از منوی «همهٔ مهارت‌ها» می‌توانید چسبانش کنید یا در چت بنویسید: <code>$${escapeHtml(entry51.name)}</code>`
+          : `برای نصب روی VPS و فعال‌سازی با ‎$${escapeHtml(entry51.name)}‎:\n<code>/vpsskills install ${escapeHtml(url51)}</code>\n(اگر لینک خام خطا داد، لینک مستقیم فایل SKILL.md در گیت‌هاب را بفرستید.)`);
+      const backPage51 = Math.floor(regInfoIdx51 / REG_PAGE_SIZE);
+      const kb51 = [[{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPage51}` }]];
+      if (bundled51) kb51.unshift([{ text: "✅ فعال‌سازی در پنل", callback_data: `skillall_${entry51.name}` }]);
+      await editMessageWithKeyboard(token, chatId, messageId, info51, { inline_keyboard: kb51 });
+    }
   } else if (data.startsWith("skill_") && SKILL_PRESETS[data.slice(6)]) {
     const skillId = data.slice(6);
     const preset = SKILL_PRESETS[skillId];
