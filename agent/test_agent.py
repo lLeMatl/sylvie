@@ -169,6 +169,19 @@ finally:
     agent.subprocess.run = _real_run
     agent.find_browser = _real_find
 
+# poll-outcome journal evidence (Cycle 30)
+agent._poll_state["ok"] = 0
+agent._poll_state["fail_streak"] = 0
+_seq30 = [agent.note_poll_result(False), agent.note_poll_result(False),
+          agent.note_poll_result(True), agent.note_poll_result(True),
+          agent.note_poll_result(False), agent.note_poll_result(True)]
+check("poll outcome lines: first+recovery only",
+      _seq30[0] is None and _seq30[1] is None
+      and _seq30[2] == "poll ok (first success)"
+      and _seq30[3] is None and _seq30[4] is None
+      and _seq30[5] == "poll recovered",
+      str(_seq30))
+
 # term
 res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})
 check("term echo", res["ok"] and "hello-from-term" in res["output"], str(res))
