@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.63.0] - 2026-12-29
+
+### Merge of Cycle 75 (per-user account scopes) into the Cycle 67-refinement merge
+- Merged the parallel main-line Cycle 75 (in groups, memory,
+  knowledge, skills, mode, voice prefs and pending state are
+  scoped per user — user-id account keys, PV unchanged). The
+  merge keeps every Cycle 67 guarantee: the account key and the
+  role tag ride together (`accountKey` for state scoping,
+  `speakerId` for the «پدر»/«مادر» role tags), voice/STT jobs
+  carry both, and per-user group budgets still apply.
+- Version collision resolved again: main had shipped the
+  per-user-scopes work as 1.62.0, which this branch had already
+  claimed for itself; this merged tag is 1.63.0 (the 1.62.0
+  entries in this file are the two parallel 1.62.0 releases).
+
 ## [1.62.0] - 2026-12-29
 
 ### Merge of Cycle 74 into the Cycle 67-refinement merge
@@ -126,6 +141,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - /doctor shows the mother-addressing state and the name-call
   group rule.
 - README/CHANGELOG updated; version bumped to 1.53.0.
+
+## [1.62.0] - 2026-12-29
+
+### Per-user accounts in groups (Cycle 75)
+- Every person who talks to Sylvie — PV or group — now has their own account scope keyed by user id: conversation history, long-term memory, learned knowledge, sticky skills/panels, processing mode, voice preferences and pending confirmations are all per-person. Nothing pools under the group chat or the owner anymore.
+- What a member connects (documents, links, /remember facts, voice notes, photos) lands in their own memory/knowledge, and their provider context never contains another member's turns.
+- In PV the account key equals the chat id, so owner behavior is unchanged; anonymous group posters without a user id fall back to a chat bucket (still not the owner's).
 
 ## [1.61.0] - 2026-12-29
 

@@ -1526,9 +1526,9 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.62.0"']) {
-    assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);  }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.19.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.63.0"']) {
+    assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
+  }  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1541,9 +1541,9 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.62.0"']) {
-    assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);  }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.19.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.63.0"']) {
+    assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
+  }  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -1697,7 +1697,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.ok(idx69.includes("🔓 بدون محدودیت اخلاقی") && idx69.includes("🛡 با محدودیت اخلاقی شدید"), "both moral-mode buttons must render");
   assert.ok(idx69.includes('"set_mode_strict"'), "handledCallbacks must know set_mode_strict");
   assert.ok(idx69.includes('data === "set_mode_strict"'), "strict callback branch must exist");
-  assert.ok(idx69.includes('(userModes[chatId] || "auto") === "strict"'), "strict guidance injection must be mode-gated");
+  assert.ok(idx69.includes('(userModes[acct75] || "auto") === "strict"'), "strict guidance injection must be mode-gated per account (Cycle 75)");
   assert.ok(rtr69.includes('targetMode === "strict"'), "router must have an explicit strict branch");
   console.log("✓ Cycle 45 moral modes wired!");
 }
@@ -2481,6 +2481,17 @@ console.log("✓ Edge cases and security tests passed!");
   assert.ok(src74.includes("PRIMARY_SKILL_IDS74"), "main keyboard primaries wired (Hick's law)");
   assert.ok(src74.includes("aiRetryAfterSec73"), "concrete retry-after wired");
   console.log("✓ Cycle 74 staged card + concrete waits!");
+}
+
+// Test 75: Cycle 75 — per-user account keys.
+{
+  const idx75 = await import("../worker/index.js");
+  assert.strictEqual(idx75.accountKeyFor75(555, 555), "555", "PV account = user id (= chat id)");
+  assert.strictEqual(idx75.accountKeyFor75(-700, 777), "777", "group account = member user id, never the group");
+  assert.strictEqual(idx75.accountKeyFor75(-700, 888), "888");
+  assert.strictEqual(idx75.accountKeyFor75(-700, undefined), "-700", "anonymous poster falls back to chat bucket");
+  assert.strictEqual(idx75.accountKeyFor75(-700, null), "-700");
+  console.log("✓ Cycle 75 account keys!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
