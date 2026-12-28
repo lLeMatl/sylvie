@@ -5,16 +5,23 @@
 // bot operator (a user's private chat id equals their user id).
 //
 // Policy (Cycle 67, requested by the owner):
-//   private chat  — Sylvie answers ONLY the owner; everyone else
+//   private chat  — Sylvie answers ONLY the family (the owner «پدر»
+//                   and, when configured, his wife — the mother
+//                   «مادر» via SYLVIE_MOTHER_CHAT_ID); everyone else
 //                   gets a short, polite, professional refusal.
-//   group/supergroup («گروه») — Sylvie answers everyone and helps,
-//                   but (a) only while the owner is a member of the
-//                   chat; without the owner present she stays silent
-//                   and explains, politely and professionally, that
-//                   she does not operate in groups where her father
-//                   is absent, and (b) for sensitive matters she
-//                   listens ONLY to the owner; everyone else's
-//                   requests in that category are declined politely.
+//   group/supergroup («گروه») — Sylvie answers ONLY when she is
+//                   addressed by name («سیلوی» / «Sylvie» …, or any
+//                   slash command, traveling as an explicit summons);
+//                   unaddressed chatter gets complete silence. On top
+//                   of that (a) she operates only while the owner is
+//                   a member of the chat; without the owner present
+//                   she stays silent and, only for addressed
+//                   messages, explains politely and professionally
+//                   that she does not operate in groups where her
+//                   father is absent, and (b) for sensitive matters
+//                   she listens ONLY to the owner; everyone else's
+//                   requests in that category — including the
+//                   mother's — are declined politely.
 //   channel       — no personal reply can be made; non-owner channel
 //                   traffic is ignored silently (logged), never
 //                   broadcast to subscribers.
@@ -67,6 +74,59 @@ export function isOwnerUserId(env, userId) {
   return String(userId) === owner;
 }
 
+// ── Mother (همسر مالک) identity ───────────────────────────────────
+// The wife is family: she may talk with Sylvie in private chat and is
+// addressed as «مادر». She is NOT the owner — sensitive matters
+// remain owner-only — and she is not consulted for the presence
+// ledger. Optional: unset = no mother role exists at all.
+export function getMotherId(env) {
+  const raw = env?.SYLVIE_MOTHER_CHAT_ID;
+  if (raw == null) return null;
+  const trimmed = String(raw).trim();
+  return trimmed === "" ? null : trimmed;
+}
+export function isMotherUserId(env, userId) {
+  const mother = getMotherId(env);
+  if (!mother || userId == null) return false;
+  return String(userId) === mother;
+}
+export function isFamilyUserId(env, userId) {
+  return isOwnerUserId(env, userId) || isMotherUserId(env, userId);
+}
+
+// ── Group addressing: answer only when the name is called ──────────
+// Groups are noisy; Sylvie answers ONLY messages that address her:
+//   • the text/caption contains her name in Persian or Latin
+//     («سیلوی», «سیلویی», «Sylvie», «Sylvi», «Sylvia»; Arabic ی/ي
+//     normalized; punctuation/space separators ignored), or
+//   • it is an explicit slash command (an unambiguous summons), or
+//   • a caption on a media message (judged the same way).
+// Everything else gets complete silence — no reply, no AI, no store.
+// Normalization handles the common Arabic/Persian ی/ي and ک/ك mix.
+function normalizeName67(text) {
+  return String(text || "")
+    .replace(/[؜‏‎‎‎‏‪-‮]/g, "")
+    .replace(/ي/g, "ی")
+    .replace(/ك/g, "ک");
+}
+export function mentionsSylvie(text) {
+  const t = normalizeName67(text);
+  if (!t.trim()) return false;
+  return /(سیلوی|سیلویی|sylvi[aey]?)/i.test(t);
+}
+export function isSylvieAddressed(text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  if (t.startsWith("/")) return true; // explicit command — always an address
+  return mentionsSylvie(t);
+}
+
+// Owner-only rewrites the natural-intent layer can produce. A guest
+// whose message happens to match a privileged trigger («خروجی چت»,
+// «پاک کن» carrying /export//clear) must not end up in a privileged
+// command just because it passed the name gate.
+export const OWNER_ONLY_REWRITE_RE = /^(\/clear\b|\/export\b|\/skill\s+godmode\b)/i;
+
 // ── Telegram member status → presence ───────────────────────────────
 // getChatMember statuses: creator | administrator | member |
 // restricted (with is_member) | left | kicked. A restricted member
@@ -81,22 +141,26 @@ export function memberStatusPresent(status, isMember) {
 // ── Polite, professional notice texts ───────────────────────────────
 // Kept here so wording is auditable in one place. «پدرم» = my father.
 export const PRIVATE_OWNER_ONLY_NOTICE =
-  `سلام و احترام 🌱\\nمن «سیلوی» هستم؛ دستیار اختصاصیِ پدرم (مالک ربات) و گفتگوی خصوصی‌ام فقط در اختیار پدرم است.\\nدر گروهی که پدرم حضور دارد با کمال میل به شما کمک می‌کنم. متشکرم. 🙏`;
+  `سلام و احترام 🌱
+من «سیلوی» هستم؛ دستیار اختصاصیِ پدر و مادرم (مالک ربات و همسرش) و گفتگوی خصوصی‌ام فقط در اختیار خانوادهٔ پدرم است.
+در گروهی که پدرم حضور دارد و مرا صدا می‌زنید («سیلوی …») با کمال میل کمکتان می‌کنم. متشکرم. 🙏`;
 
 export const GROUP_FATHER_ABSENT_NOTICE =
-  `با سلام و احترام 🌱\\nمن سیلوی‌ام؛ دستیار اختصاصیِ پدرم. من در گروه‌هایی که پدرم حضور ندارد فعالیت نمی‌کنم، لذا اینجا سکوت می‌کنم. اگر به کمک نیاز دارید، حضور پدرم در گروه لازم است. سپاس از درک شما. 🙏`;
+  `با سلام و احترام 🌱
+من سیلوی‌ام؛ دستیار اختصاصیِ پدرم. من در گروه‌هایی که پدرم حضور ندارد فعالیت نمی‌کنم، لذا اینجا سکوت می‌کنم. اگر به کمک نیاز دارید، حضور پدرم در گروه لازم است. سپاس از درک شما. 🙏`;
 
 export const GROUP_FATHER_ABSENT_TOAST =
   "من در گروه‌هایی که پدرم حضور ندارد فعالیت نمی‌کنم.";
 
 export const PRIVATE_OWNER_ONLY_TOAST =
-  "گفتگوی خصوصی فقط در اختیار پدرم است.";
+  "گفتگوی خصوصی فقط در اختیار پدر و مادرم است.";
 
 export const SENSITIVE_OWNER_ONLY_TOAST =
   "🔒 این مورد فقط با اجازهٔ پدرم انجام می‌شود.";
 
 export const SENSITIVE_OWNER_ONLY_NOTICE =
-  `🔒 این مورد فقط با اجازهٔ پدرم انجام می‌شود.\\nدر موارد عادی با کمال میل کمکتان می‌کنم؛ برای این خواستهٔ حساس بفرمایید موضوع را با پدرم در میان بگذارید. 🌱`;
+  `🔒 این مورد فقط با اجازهٔ پدرم انجام می‌شود.
+در موارد عادی با کمال میل کمکتان می‌کنم؛ برای این خواستهٔ حساس بفرمایید موضوع را با پدرم در میان بگذارید. 🌱`;
 
 // ── Sensitive-matter classifier (deterministic, conservative) ──────
 // Sensitive = requires the owner's authority: changes to the bot's

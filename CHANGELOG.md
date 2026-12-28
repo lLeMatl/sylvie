@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.53.0] - 2026-12-28
+
+### Changed
+- Cycle 67 refinements requested by the owner after review:
+  - **Groups: Sylvie now answers ONLY when she is addressed by
+    name.** A group message is answered iff the text/caption
+    contains «سیلوی» (Persian, Arabic ی/ي normalized, or the
+    Latin forms «Sylvie», «Sylvi», «Sylvia») or is an explicit
+    slash command (an unambiguous summons); look-alikes such as
+    «سیلور» never trigger her, and voice/media without an
+    addressing caption get complete silence (STT is not called).
+    Unaddressed chatter — including the father's own — gets
+    absolute silence; the rule applies before presence probing
+    or any work, so groups stay quiet by default. Note: the
+    documented behavior is name-call only; replies to the bot's
+    own messages are intentionally NOT treated as addresses.
+  - **The mother role («مادر»).** When SYLVIE_MOTHER_CHAT_ID is
+    set (the owner's wife), she gets the same private-chat access
+    as the owner, is greeted as «مادر» (own /start greeting,
+    family control keyboard) and is tagged as the mother in the
+    system prompt. Sensitive matters remain owner-only — the
+    mother is family, not the owner (her sensitive taps/requests
+    are deferred to the father). The private refusal notice now
+    speaks for the whole family («پدر و مادر»).
+  - **Group members' forwarded/bot buttons can no longer flip
+    owner-only state** — the callback gate blocks uncensored /
+    strict mode keys, the godmode skill button, /clear, /export,
+    the memory/knowledge wipe callbacks and guard toggles for
+    non-owners. The message gate additionally refuses the typed
+    equivalents (/clear, /export, /skill godmode), and the
+    natural-intent layer's privileged rewrites («خروجی چت» →
+    /export …) from non-owners are intercepted before dispatch —
+    previously a guest typing «سیلوی خروجی چت» could dump the
+    group's chat history to the group. Found and fixed in review.
+  - **Owner-only typed commands in father-present groups now
+    need naming too** — addressed naturally: the gate identifies
+    privileged natural-intent rewrites and blocks them for
+    non-owners with the father-only notice.
+- **Bugfix (user-visible):** the Cycle 67 polite notices
+  (father-absent / private-refusal / sensitive) shipped with
+  literal «\n» two-character sequences in the message text
+  instead of line breaks — the notices now render as real
+  multi-line messages.
+
+### Added
+- `SYLVIE_MOTHER_CHAT_ID` wiring end-to-end: worker gate
+  (family private access + «مادر» addressing everywhere),
+  deploy workflow passes it (and SYLVIE_OWNER_CHAT_ID, which was
+  previously MASTER_ENV-only) to the Worker as a secret, the
+  deploy + test gates now run the access-policy suite, and
+  wrangler.toml documents both. The IDs themselves are NOT
+  committed — set them as GitHub secrets (Settings → Secrets →
+  Actions) or inside MASTER_ENV.
+- /doctor shows the mother-addressing state and the name-call
+  group rule.
+- README/CHANGELOG updated; version bumped to 1.53.0.
+
 ## [1.52.0] - 2026-12-28
 
 ### Added
