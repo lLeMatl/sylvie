@@ -243,6 +243,34 @@ Kerberos در `/hashid`، قوانین OpenAI/PyPI/Bearer و حذف هم‌پو�
 روی شکل رشته «فهرست احتمالات» است نه قطعیت. ابزارها فقط برای
 سیستم‌ها و داده‌های خود کاربر یا محیط مجاز (لابراتوار/CTF) طراحی شده‌اند.
 
+## چرخهٔ ۶۳ — امنیت DNS و دامنه، و قانون‌های تازهٔ اسکن
+
+- **`/dnscheck`:** ممیزی وضعیت DNS دامنه از طریق DNS-over-HTTPS
+  (رکوردهای A/AAAA/MX/TXT/CAA/CNAME و ‎_dmarc‎): قدرت SPF (از جمله
+  نامعتبر بودن SPF تکراری طبق RFC 7208)، سیاست DMARC، وجود CAA، پرچم
+  AD در پاسخ ریزالور (DNSSEC)، و نشانه‌های تصاحب ساب‌دامین با CNAME
+  آویزان (github.io، herokuapp.com و…).
+  در حالت حریم خصوصی رد می‌شود، چون کوئری DoH نام دامنه را به ریزالور
+  بیرونی لو می‌دهد. تحلیلگر خالص است (`analyzeDnsRecords`)؛ شبکه فقط از
+  مسیر محافظت‌شدهٔ `fetchPublicText` (SSRF guard) انجام می‌شود.
+- **زنجیرهٔ ریدایرکت در `/headers`:** `fetchPublicHeaders` حالا `hops`
+  محدود برمی‌گرداند و هندلر تنزل https→http و عبور از چند دامنه را
+  برجسته می‌کند.
+- **JWT v3:** هدرهای تزریق کلید (jwk/jku/x5u/x5c) و ‏kid به‌صورت URL
+  به‌عنوان الگوی حملهٔ alg-confusion علامت‌گذاری می‌شوند.
+- **قوانین تازه:** ‏secretscan ‏۲۲ قانون (Anthropic، Discord، Azure،
+  GitLab، Hugging Face، Vault، Age، Pulumi) و codescan ‏۲۳ قانون
+  (راز در localStorage، پایپ ‎curl|bash‎، ‏unserialize در PHP، و
+  پوشش ‎createHash('md5')‎). شناسه‌های هش تازه: WPA ‏hc22000،
+  NetNTLMv1 ‏۵۵۰۰، گونه‌های ‎{SSHA256}‎ در LDAP و ULID.
+- **`/url` v2:** نام برند در ساب‌دامنه، پسوندهای پرریسک فیشینگ، و
+  نویسهٔ غیرلاتین خام در میزبان.
+
+مرز صادقانه: پرچم AD یعنی ریزالور (dns.google) اعتبارسنجی کرده، نه
+اینکه ما امضای DNSSEC را خودمان چک کنیم؛ فهرست hintهای تصاحب CNAME
+heuristic است و claim نشدن سرویس مقصد را اثبات نمی‌کند؛ فهرست برندها
+در `/url` کوتاه و دستی است.
+
 ## تست‌ها
 
 `test/test_security_hardening.mjs` (چرخهٔ ۵۹ و ۶۰: پاکت مهر، بردار ChaCha20، poll/job/result مهرشدهٔ سر‌به‌سر، ردِ دست‌کاری، grace با شمارنده) (و تست‌های اسکرابر و حالت در

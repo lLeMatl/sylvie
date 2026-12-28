@@ -196,6 +196,7 @@ export async function fetchPublicHeaders(raw, { timeoutMs = 10000, maxRedirects 
   let url = assertPublicUrl(raw);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const hops = [];
   try {
     for (let hop = 0; hop <= maxRedirects; hop++) {
       const resp = await fetch(url, {
@@ -203,6 +204,7 @@ export async function fetchPublicHeaders(raw, { timeoutMs = 10000, maxRedirects 
         redirect: "manual",
         headers: { "User-Agent": "Sylvie-Worker/1.0" },
       });
+      hops.push({ status: resp.status, url });
       if ([301, 302, 303, 307, 308].includes(resp.status)) {
         const location = resp.headers.get("location");
         if (!location || hop === maxRedirects) throw new Error(`HTTP ${resp.status}`);
@@ -214,7 +216,7 @@ export async function fetchPublicHeaders(raw, { timeoutMs = 10000, maxRedirects 
       let cookies = [];
       try { cookies = resp.headers.getSetCookie ? resp.headers.getSetCookie() : []; } catch {}
       try { await readTextCapped(resp, 0); } catch {}
-      return { ok: true, status: resp.status, finalUrl: url, headers, cookies };
+      return { ok: true, status: resp.status, finalUrl: url, headers, cookies, hops };
     }
     throw new Error("تعداد ریدایرکت بیش از حد مجاز است");
   } finally {

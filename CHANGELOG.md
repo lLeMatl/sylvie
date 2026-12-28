@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.48.0] - 2026-12-28
+
+### Added
+- Cycle 63: security toolkit v3 (Worker 1.48.0; agent unchanged).
+  New `/dnscheck` DNS posture audit over DNS-over-HTTPS (SPF tiers
+  incl. duplicate-record invalidity, DMARC policy strength, CAA,
+  DNSSEC AD flag, dangling-CNAME takeover hints; refused in privacy
+  mode since DoH leaks the queried domain). `/headers` now renders
+  the redirect chain with https->http downgrade and multi-domain
+  detection (netguard returns bounded `hops`). `/jwt` v3 flags
+  embedded-key injection headers (jwk/jku/x5u/x5c) and kid-as-URL.
+  `/hashid` v3 recognizes WPA PMKID/EAPOL (hc22000), NetNTLMv1
+  (5500), LDAP {SSHA256}/{SSHA512}/{SMD5}, ULID shapes, and surfaces
+  UUID version. `/secretscan` grows to 22 rules (Anthropic, Discord
+  webhook/bot, Azure connection strings, GitLab, Hugging Face,
+  Vault, Age keys, Pulumi). `/codescan` grows to 23 rules
+  (localStorage secrets, curl|bash pipe-to-shell, PHP unserialize,
+  Node createHash('md5') weak-hash coverage). `/passaudit` gains a
+  tier-2 common-password list and full keyboard-row walks.
+  `/attack` KB grows 43 -> 59 techniques. `/url` v2 flags brand
+  names hiding in subdomains, phishing-prone TLDs, and raw non-Latin
+  host homoglyphs. Catalog 82 (bot menu 86/100).
+
 ## [1.47.0] - 2026-12-28
 
 ### Added
