@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.1] - 2026-12-28
+
+### Fixed
+- Cron term payloads recorded run status "ok" even when the command
+  exited non-zero (run_term treats any completed process as ok and
+  appends "[exit N]"). The cron executor now surfaces a non-zero
+  exit as status "err" in the run log and owner notification.
+  Agent VERSION 1.5.0 -> 1.5.1.
+
 ## [1.26.0] - 2026-12-28
 
 ### Added
