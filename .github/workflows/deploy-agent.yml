@@ -225,9 +225,14 @@ jobs:
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
           sleep 12
-          LOG="$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "journalctl -u sylvie-agent --no-pager -n 40" || true)"
+          LOG="$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "journalctl -u sylvie-agent --no-pager -n 60" || true)"
           echo "$LOG"
-          if printf '%s' "$LOG" | grep -qiE 'HTTPError|poll failed'; then
+          # Only judge lines after the latest agent startup banner:
+          # pre-restart lines may carry poll failures from the
+          # previous token during the rotation window.
+          SINCE_RESTART="$(printf '%s\n' "$LOG" | awk '/sylvie-agent [0-9.]+ workspace=/{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}')"
+          if [ -z "$SINCE_RESTART" ]; then SINCE_RESTART="$LOG"; fi
+          if printf '%s' "$SINCE_RESTART" | grep -qiE 'HTTPError|poll failed'; then
             echo "::warning::agent poll problems in the journal above. If this VPS needs a filter bypass to reach Cloudflare, re-run this workflow with the proxy input set (e.g. http://127.0.0.1:8118)."
           else
             echo "No poll failures in the first journal lines."

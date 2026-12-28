@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.4] - 2026-12-27
+
+### Fixed
+- Deploy VPS agent journal smoke-check now evaluates only lines
+  after the latest agent startup banner, so poll failures logged by
+  the previous process during token rotation no longer raise a
+  false alarm on (re)install dispatches.
+
 ## [1.12.3] - 2026-12-27
 
 ### Fixed
