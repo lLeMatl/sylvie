@@ -78,8 +78,19 @@ except ValueError:
 _OPENER = None
 
 
+_SECRET_RE = re.compile(
+    r"(Bearer\s+\S+|bot\d+:[\w-]{20,}|(?:ghp|gho|ghu|ghs|ghr)_\S+"
+    r"|github_pat_\S+|sk-[A-Za-z0-9_-]{10,})"
+)
+
+
+def scrub_secrets(text):
+    """Redact token-shaped substrings before anything reaches the journal."""
+    return _SECRET_RE.sub("[REDACTED]", str(text))
+
+
 def log(*parts):
-    print(time.strftime("[%Y-%m-%d %H:%M:%S]"), *parts, flush=True)
+    print(time.strftime("[%Y-%m-%d %H:%M:%S]"), *[scrub_secrets(x) for x in parts], flush=True)
 
 
 def make_opener():

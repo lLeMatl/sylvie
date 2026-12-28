@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.44.0] - 2026-12-28
+
+### Added
+- Cycle 59: security & privacy hardening (see SECURITY_HARDENING.md):
+  shared `worker/sylvie/security.js` — AES-256-GCM at-rest encryption
+  of every store value when `SYLVIE_DATA_KEY` is set (fail-closed on
+  key rotation/removal, transparent legacy migration), stronger log
+  scrubbing (credential + user-content URL params, chat ids removed
+  from log fields, knowledge-warn routed through redaction, agent
+  journal scrubber), privacy mode `SYLVIE_PRIVACY_MODE=1` refusing
+  URL-leaking third-party tools (QR render, keyless/Google TTS,
+  free image gen) with a clear explanation, deny-all CSP +
+  Permissions-Policy + HSTS on every response, hash-only quarantine
+  fingerprints, hardened systemd unit (UMask 0077, ProtectHome,
+  kernel protections, address-family restriction), checkout
+  `persist-credentials: false` in all workflows, widened CI secret
+  scan, `.gitignore` coverage for keys/env files, and a
+  `/doctor` privacy-posture line. `test/test_security_hardening.mjs`
+  locks the envelope, scrubbing, privacy refusals, sealed store
+  writes, and headers. Opt-in: with neither new secret set, behavior
+  is unchanged and all prior suites pass unmodified in behavior.
+
 ## [1.43.0] - 2026-12-28
 
 ### Added

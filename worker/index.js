@@ -7,43 +7,21 @@ import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { SKILL_BODIES } from "./skill-bodies.js";
 import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
+import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 
-// Constant-time secret comparison: hash both values with SHA-256 and
-// XOR-fold the digests, so neither length nor content leaks via timing.
-async function secretTokenMatches(received, expected) {
-  const enc = new TextEncoder();
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(String(received || ""))),
-    crypto.subtle.digest("SHA-256", enc.encode(String(expected || ""))),
-  ]);
-  const ua = new Uint8Array(a);
-  const ub = new Uint8Array(b);
-  let diff = 0;
-  for (let i = 0; i < ua.length; i++) diff |= ua[i] ^ ub[i];
-  return diff === 0;
-}
-
+// Constant-time secret comparison and log scrubbing live in
+// sylvie/security.js (Cycle 59): timingSafeEqualStr is imported
+// above under both names, and scrubLogValue there also redacts
+// credential/user-content query parameters from logged URLs.
+//
 // Structured JSON logging for Workers Logs / Observability: one JSON
 // object per line so dashboard queries can filter by event + fields.
-// Error strings from fetch failures can embed request URLs — and a
-// Telegram bot URL embeds the bot token itself. Scrub token-shaped
-// substrings from every log field before it leaves the isolate.
-const LOG_SCRUB_PATTERNS = [
-  /bot\d+:[\w-]{20,}/g,
-  /(?:ghp|gho|ghu|ghs|ghr)_\S+/g,
-  /github_pat_\S+/g,
-  /sk-[A-Za-z0-9_-]{10,}/g,
-  /Bearer\s+\S+/gi,
-  /\b\d{6,}:[\w-]{30,}\b/g,
-];
-function scrubLogValue(value) {
-  if (typeof value !== "string") return value;
-  let out = value;
-  for (const pattern of LOG_SCRUB_PATTERNS) out = out.replace(pattern, "[REDACTED]");
-  return out;
-}
+// Error strings from fetch failures can embed request URLs and a
+// Telegram bot token itself. Every field is scrubbed before it
+// leaves the isolate (scrubLogValue, sylvie/security.js).
+
 function logEvent(level, event, fields = {}) {
   const cleanFields = {};
   for (const [k, v] of Object.entries(fields)) cleanFields[k] = scrubLogValue(v);
@@ -159,17 +137,7 @@ function agentTokenConfigured(env) {
   return Boolean(prev && String(prev).trim());
 }
 
-async function timingSafeEqualStr(a, b) {
-  const enc = new TextEncoder();
-  const [da, db] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(String(a))),
-    crypto.subtle.digest("SHA-256", enc.encode(String(b))),
-  ]);
-  const ua = new Uint8Array(da), ub = new Uint8Array(db);
-  let diff = 0;
-  for (let i = 0; i < ua.length; i++) diff |= ua[i] ^ ub[i];
-  return diff === 0;
-}
+// timingSafeEqualStr: imported from sylvie/security.js (Cycle 59).
 
 // Returns "disabled" | false | true (Promise).
 async function agentAuthorized(env, request) {
@@ -540,15 +508,25 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.43.0";
+const RELEASE_VERSION = "1.44.0";
 
+// Cycle 59: every response carries the same hardening headers. The
+// Worker serves only JSON/text API answers (no HTML UI), so a
+// deny-all CSP is safe and makes any future reflected-content bug
+// inert. HSTS + Permissions-Policy close the remaining defaults.
+const SECURITY_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+};
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
     status,
-    headers: {
-      "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", ...extraHeaders,
-    },
+    headers: { ...SECURITY_HEADERS, ...extraHeaders },
   });
 }
 function methodNotAllowedResponse(allowedMethods) {
@@ -561,12 +539,7 @@ function okResponse() {
 function jsonResponse(data, status = 200) {
   return Response.json(data, {
     status,
-    headers: {
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "no-referrer",
-      "X-Frame-Options": "DENY",
-    },
+    headers: { ...SECURITY_HEADERS },
   });
 }
 
@@ -1054,12 +1027,38 @@ async function readDiagCounter(env, kind) {
 }
 
 function withStore(env) {
-  if (!env || env.SYLVIE_KV || !env.SYLVIE_DO) return env;
-  try {
-    return { ...env, SYLVIE_KV: doKvAdapter(env) };
-  } catch {
-    return env;
+  if (!env) return env;
+  let base = env;
+  if (!env.SYLVIE_KV && env.SYLVIE_DO) {
+    try {
+      base = { ...env, SYLVIE_KV: doKvAdapter(env) };
+    } catch {
+      return env;
+    }
   }
+  // Cycle 59: at-rest encryption. With SYLVIE_DATA_KEY set, every
+  // value crossing the store is AES-256-GCM sealed (sylvie/security.js),
+  // so KV/DO contents hold ciphertext — memory entries, agent job
+  // output, owner lists — instead of readable text. Legacy plaintext
+  // reads back transparently and migrates on the next write. The
+  // __sylvieDoStore flag is preserved for storeKindOf.
+  const kv = base.SYLVIE_KV;
+  if (!kv || kv.__sylvieEncStore || !dataEncryptionEnabled(base)) return base;
+  const wrapped = {
+    ...(kv.__sylvieDoStore ? { __sylvieDoStore: true } : {}),
+    __sylvieEncStore: true,
+    get: async (k, opts) => {
+      const raw = await kv.get(k, opts);
+      if (raw == null) return raw;
+      // Unopenable ciphertext (rotated/removed key) reads as missing:
+      // stores then start clean rather than exposing plaintext.
+      return decryptText(base, String(raw));
+    },
+    put: async (k, v, opts) => kv.put(k, await encryptText(base, String(v)), opts),
+    delete: (k) => kv.delete(k),
+    list: (opts) => (typeof kv.list === "function" ? kv.list(opts) : Promise.resolve({ keys: [], list_complete: true })),
+  };
+  return { ...base, SYLVIE_KV: wrapped };
 }
 
 // Which persistent store backs env.SYLVIE_KV right now: a real KV
@@ -1321,7 +1320,7 @@ export default {
       const chatId = message.chat.id;
       pruneTrackedChats(chatId);
       if (!isAllowedChat(env, chatId)) {
-        logEvent("warn", "chat_not_allowed", { kind: "message", chat_id: chatId });
+        logEvent("warn", "chat_not_allowed", { kind: "message" });
         return okResponse();
       }
       const token = env.TELEGRAM_BOT_TOKEN;
@@ -1355,7 +1354,7 @@ export default {
             } else {
               pendingTtsByChat.delete(chatId);
               if (Date.now() - pend51.at < 10 * 60 * 1000 && text.length >= 2) {
-                ctx.waitUntil(handleTtsPipeline(token, chatId, pend51.onyx ? `با صدای مرد ${text}` : text, (env?.POLLINATIONS_API_KEY || "").trim()));
+                ctx.waitUntil(handleTtsPipeline(token, chatId, pend51.onyx ? `با صدای مرد ${text}` : text, (env?.POLLINATIONS_API_KEY || "").trim(), env));
                 return okResponse();
               }
             }
@@ -2015,7 +2014,7 @@ export default {
             return okResponse();
           }
           pendingTtsByChat.delete(chatId);
-          ctx.waitUntil(handleTtsPipeline(token, chatId, ttsText, (env?.POLLINATIONS_API_KEY || "").trim()));
+          ctx.waitUntil(handleTtsPipeline(token, chatId, ttsText, (env?.POLLINATIONS_API_KEY || "").trim(), env));
           return okResponse();
         }
 
@@ -2025,7 +2024,7 @@ export default {
           const drawKey = `draw:${chatId}`;
           if (mediaInFlight.has(drawKey)) { ctx.waitUntil(sendMessage(token, chatId, "🎨 یک تصویر دیگر در حال ساخت است؛ لحظه‌ای صبر کنید…")); return okResponse(); }
           mediaInFlight.add(drawKey);
-          ctx.waitUntil(handleImageGenerationPipeline(token, chatId, prompt).finally(() => mediaInFlight.delete(drawKey)));
+          ctx.waitUntil(handleImageGenerationPipeline(token, chatId, prompt, env).finally(() => mediaInFlight.delete(drawKey)));
           return okResponse();
         }
 
@@ -2358,6 +2357,12 @@ export default {
         // QR Code Generator (/qr, /qrcode, "تولید کیو آر", "بارکد")
         if (text.startsWith("/qr ") || text.startsWith("/qrcode ") || text.startsWith("تولید کیو آر ") || text.startsWith("بارکد ")) {
           const rawContent = text.replace(/^(\/qr|\/qrcode|تولید کیو آر|بارکد)\s+/i, "").trim();
+          // Cycle 59 privacy mode: QR rendering sends the content to
+          // api.qrserver.com in the URL; refuse instead of leaking it.
+          if (isPrivacyMode(env)) {
+            ctx.waitUntil(sendMessage(token, chatId, "🔒 حالت حریم خصوصی فعال است: ساخت QR محتوای شما را به سرویس بیرونی می‌فرستد، پس خاموش است. برای ساخت QR موقتاً SYLVIE_PRIVACY_MODE را از Secrets بردارید."));
+            return okResponse();
+          }
           const qrRes = generateQrCodeUrl(rawContent);
           if (qrRes.success) {
             const caption = `📱 <b>بارکد اختصاصی QR Code:</b>\n` +
@@ -3270,7 +3275,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   if (!chatId) return;
   pruneTrackedChats(chatId);
   if (!isAllowedChat(env, chatId)) {
-    logEvent("warn", "chat_not_allowed", { kind: "callback", chat_id: chatId });
+    logEvent("warn", "chat_not_allowed", { kind: "callback" });
     return;
   }
 
@@ -3760,7 +3765,7 @@ async function handleExportChatPipeline(token, chatId, env) {
   }
 }
 
-async function fetchPollinationsAudio53(segText, voice53, apiKey53) {
+async function fetchPollinationsAudio53(segText, voice53, apiKey53, env = {}) {
   // Cycle 53/55: Pollinations generation needs a valid secret
   // key for fresh text (cache hits are served keyless); with a
   // configured key we POST the OpenAI-compatible speech
@@ -3777,6 +3782,8 @@ async function fetchPollinationsAudio53(segText, voice53, apiKey53) {
     if (!isMp3AudioBytes(buf)) throw new Error("tts segment not audio");
     return buf;
   }
+  // Cycle 59: keyless GET puts the spoken text in the URL path.
+  if (isPrivacyMode(env)) throw new Error("privacy mode: keyless URL TTS disabled");
   const resp = await fetchWithTimeout(buildTtsAudioUrl(segText, "fa", voice53, ""), { headers: { "User-Agent": "Sylvie-Worker/1.0" } }, 45000);
   if (!resp.ok) { const err53 = new Error("tts segment fetch failed"); err53.status = resp.status; throw err53; }
   const buf = new Uint8Array(await resp.arrayBuffer());
@@ -3798,13 +3805,13 @@ async function fetchGoogleTtsBytes55(segText) {
   return buf;
 }
 
-async function fetchTtsSegment53(segText, voice53, apiKey53) {
+async function fetchTtsSegment53(segText, voice53, apiKey53, env = {}) {
   // Cycle 55: Pollinations first with one retry (their
   // generator is intermittently slow/429/401-keyless), then
   // the Google fallback. Throws only when every provider fails.
   let lastErr55 = null;
   for (let attempt55 = 0; attempt55 < 2; attempt55++) {
-    try { return await fetchPollinationsAudio53(segText, voice53, apiKey53); }
+    try { return await fetchPollinationsAudio53(segText, voice53, apiKey53, env); }
     catch (e55) {
       lastErr55 = e55;
       // Auth failures are deterministic — retrying only delays
@@ -3812,12 +3819,14 @@ async function fetchTtsSegment53(segText, voice53, apiKey53) {
       if (e55?.status === 401 || e55?.status === 403) break;
     }
   }
+  // Cycle 59: the Google fallback sends text as ?q= to a third party.
+  if (isPrivacyMode(env)) throw new Error("privacy mode: external TTS fallback disabled");
   try { return await fetchGoogleTtsBytes55(segText); }
   catch (e55) { lastErr55 = e55; }
   throw lastErr55 || new Error("tts segment failed");
 }
 
-async function handleTtsPipeline(token, chatId, text, apiKey = "") {
+async function handleTtsPipeline(token, chatId, text, apiKey = "", env = {}) {
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -3852,6 +3861,12 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "") {
   // (the key would leak); with a key we fetch segments
   // ourselves and upload. Keyless keeps the URL-send first try.
   const apiKey53 = String(apiKey || "").trim();
+  // Cycle 59 privacy mode: without a Pollinations key every TTS path
+  // sends the text in a URL to a third party. Refuse clearly instead.
+  if (isPrivacyMode(env) && !apiKey53) {
+    await replaceProgressMessage(token, chatId, progressMessageId, "🔒 حالت حریم خصوصی فعال است: تبدیل گفتار بدون کلید، متن شما را به سرویس بیرونی می‌فرستد. کلید POLLINATIONS_API_KEY را در Secrets بگذارید تا گفتار با بدنهٔ درخواست (POST) ساخته شود.").catch(() => {});
+    return;
+  }
   let sent = false;
   if (!apiKey53) sent = await tryAudio(buildTtsAudioUrl(clean, "fa", voice49, ""));
   if (!sent) {
@@ -3869,7 +3884,7 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "") {
       }
       const chunks = [];
       for (const seg of segments) {
-        chunks.push(await fetchTtsSegment53(seg, voice49, apiKey53));
+        chunks.push(await fetchTtsSegment53(seg, voice49, apiKey53, env));
       }
       if (chunks.length) {
         const total = chunks.reduce((acc, c) => acc + c.length, 0);
@@ -3889,7 +3904,13 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "") {
 }
 
 
-async function handleImageGenerationPipeline(token, chatId, prompt) {
+async function handleImageGenerationPipeline(token, chatId, prompt, env = {}) {
+  // Cycle 59 privacy mode: the free image endpoint carries the
+  // prompt in the URL path to a third party. Refuse instead.
+  if (isPrivacyMode(env)) {
+    await sendMessage(token, chatId, "🔒 حالت حریم خصوصی فعال است: تولید تصویر رایگان، پرامپت شما را به سرویس بیرونی می‌فرستد، پس خاموش است. برای تولید تصویر موقتاً SYLVIE_PRIVACY_MODE را از Secrets بردارید.").catch(() => {});
+    return;
+  }
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -4240,7 +4261,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
             } else if (messageId) {
               await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
             }
-            if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim());
+            if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim(), env);
             return;
           }
         }
@@ -4342,7 +4363,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
         } else if (messageId) {
           await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
         }
-        if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim());
+        if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim(), env);
         return;
       } else {
         recordStats(provider.id, Date.now() - startTime, false, { kind: "empty" });
@@ -4610,6 +4631,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
     `⏱ uptime این isolate: ${uptimeMin} دقیقه · ابزارها: ${TOOL_CATALOG.length} · مهارت‌ها: ${Object.keys(SKILL_PRESETS).length}\n\n` +
     `<b>قابلیت‌ها</b>\n` +
     `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))}\n\n` +
+    `▫️ رمزنگاری در حالت سکون (SYLVIE_DATA_KEY): ${boolFa(dataEncryptionEnabled(env))} · حالت حریم خصوصی (SYLVIE_PRIVACY_MODE): ${boolFa(isPrivacyMode(env))}\n\n` +
     `<b>ارائه‌دهنده‌های AI</b>\n${providerLines}\n` +
     `▫️ مدارهای باز (cooldown): ${openCircuits.length}${openCircuits.length ? ` (${escapeHtml(openCircuits.join(", "))})` : ""}\n\n` +
     `<b>سلامت داده</b>\n` +
