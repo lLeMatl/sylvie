@@ -7,7 +7,7 @@ import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { SKILL_BODIES } from "./skill-bodies.js";
 import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
-import { runRecon, runSensitiveScan, runProbeScan, runFullPentest, SENSITIVE_PATHS } from "./sylvie/pentest.js";
+import { runRecon, runSensitiveScan, runProbeScan, runFullPentest, runSecurityAudit, SENSITIVE_PATHS } from "./sylvie/pentest.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 
@@ -2474,12 +2474,18 @@ export default {
               await sendMessage(token, chatId, `🔎 <b>دریافت‌شد.</b> اسکنِ ${SENSITIVE_PATHS.length} مسیرِ حساس روی <code>${escapeHtml(rawScanUrl)}</code> در حال انجام است…`);
               const { findings } = await runSensitiveScan(rawScanUrl);
               const exposed = findings.filter((f) => f.exposed);
+              const crit = exposed.filter((f) => f.severity === "critical").length;
+              const high = exposed.filter((f) => f.severity === "high").length;
+              const med = exposed.filter((f) => f.severity === "medium").length;
+              const low = exposed.filter((f) => f.severity === "low").length;
+              const riskLabel = crit > 0 ? "🔴 Critical" : high > 0 ? "🟠 High" : med > 0 ? "🟡 Medium" : low > 0 ? "🟢 Low" : "✅ None";
               const lines = [];
               lines.push(`🔎 <b>اسکنِ مسیرهای حساس (OWASP WSTG — بررسیِ تنظیمات و deployment)</b>`);
               lines.push(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
               lines.push(`▫️ <b>هدف:</b> <code>${escapeHtml(rawScanUrl)}</code>`);
+              lines.push(`▫️ <b>رتبه‌ی کلی خطور:</b> <code>${riskLabel}</code>`);
               lines.push(`▫️ <b>تعدادِ مسیرهای بررسی‌شده:</b> ${SENSITIVE_PATHS.length}`);
-              lines.push(`▫️ <b>یافته‌های آشکار:</b> ${exposed.length}`);
+              lines.push(`▫️ <b>یافته‌های آشکار:</b> ${exposed.length} (🔴${crit} · 🟠${high} · 🟡${med} · 🔵${low})`);
               if (exposed.length === 0) {
                 lines.push(`\n✅ <b>هیچ مسیرِ حساسی آشکار نشد.</b> تمامِ مسیرهای بررسی‌شده مسدود یا ناموجود بودند. خطرِ فوری وجود ندارد.`);
                 lines.push(`\n<i>برایِ بررسیِ عمیق‌تر، /recon <url> (جدول‌برداری) یا /pentest <url> (تست‌هایِ traversal/IDOR) رو بفرست.</i>`);
@@ -2523,6 +2529,45 @@ export default {
               await sendMessage(token, chatId, reportText);
             } catch (e) {
               await sendMessage(token, chatId, `⚠️ <b>خطا در تستِ نفوذ:</b> ${escapeHtml(e && e.message ? e.message : e)}\n<i>یک URL عمومی معتبر (https://…) بفرستید. اگر endpoint می‌خواهید، به‌صورتِ <code>/pentest &lt;url&gt; &lt;endpoint&gt; &lt;idParam&gt;</code> بیاورید.</i>`);
+            }
+          })());
+              return okResponse();
+        }
+
+        // /security: professional security audit (WSTG-CONF/SESS/CLNT/APIT/ERRH)
+        // Checks CORS, HTTP methods, directory listing, cookie security,
+        // security headers, open redirect, error leakage, API endpoints.
+        if (text.startsWith("/security ") || text.startsWith("ممیزی امنیتی ")) {
+          const rawSecurityUrl = text.replace(/^(\/security|ممیزی امنیتی)\s+/i, "").trim();
+          ctx.waitUntil((async () => {
+            try {
+              await sendMessage(token, chatId, `🛡️ <b>دریافت‌شد.</b> ممیزیِ امنیتیِ حرفه‌ای (WSTG: CORS · methods · cookies · headers · redirect) روی <code>${escapeHtml(rawSecurityUrl)}</code> در حال انجام است…`);
+              const findings = await runSecurityAudit(rawSecurityUrl);
+              const exposed = findings.filter((f) => f.exposed);
+              const crit = exposed.filter((f) => f.severity === "high").length;
+              const med = exposed.filter((f) => f.severity === "medium").length;
+              const riskLabel = crit > 0 ? "🔴 Critical/High" : med > 0 ? "🟡 Medium" : "✅ Low";
+              const lines = [];
+              lines.push(`🛡️ <b>ممیزیِ امنیتیِ حرفه‌ای (OWASP WSTG — CONF/SESS/CLNT/APIT/ERRH)</b>`);
+              lines.push(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
+              lines.push(`▫️ <b>هدف:</b> <code>${escapeHtml(rawSecurityUrl)}</code>`);
+              lines.push(`▫️ <b>رتبه‌ی کلی خطور:</b> <code>${riskLabel}</code>`);
+              lines.push(`▫️ <b>یافته‌های آشکار:</b> ${exposed.length} (🔴${crit} · 🟡${med} · 🔵${exposed.filter((f)=>f.severity==="low").length})`);
+              if (exposed.length === 0) {
+                lines.push(`\n✅ <b>هیچ خلل‌ی تأییدشده‌ای در ممیزیِ امنیتی یافت نشد.</b> تمامِ بررسی‌ها مطابقِ معیارهایِ OWASP WSTG انجام شد.`);
+              } else {
+                lines.push(`\n<b>📋 یافته‌هایِ تأییدشده (به‌ترتیبِ خطور):</b>`);
+                for (const f of exposed) {
+                  const tag = f.severity === "high" ? "🔴" : f.severity === "medium" ? "🟡" : "🔵";
+                  lines.push(`\n${tag} <b>${escapeHtml(f.path)}</b> — ${escapeHtml(f.label)}`);
+                  lines.push(` <i>نشانه:</i> ${escapeHtml(f.evidence)}`);
+                  lines.push(` <i>رفع:</i> ${escapeHtml(f.remediation)}`);
+                }
+              }
+              lines.push(`\n<i>برایِ گزارشِ کاملِ نفوذ (recon + اسکن + probes)، /pentest <url> رو بفرست.</i>`);
+              await sendMessage(token, chatId, lines.join("\n"));
+            } catch (e) {
+              await sendMessage(token, chatId, `⚠️ <b>خطا در ممیزیِ امنیتی:</b> ${escapeHtml(e && e.message ? e.message : e)}\n<i>یک URL عمومی معتبر (https://…) بفرستید وتأكد کنید که هدف مالکِ شماست یا مجوزِ تست دارد.</i>`);
             }
           })());
           return okResponse();
