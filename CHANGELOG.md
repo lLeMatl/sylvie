@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.54.0] - 2026-12-28
+
+### MTProto proxy harvest v3 — buttons, diversity, deadlines memory
+- Inline connect buttons (tg://proxy deep links) replace link-soup text; graceful HTML fallback when buttons fail.
+- Fake-TLS fronting domains surface in replies (🛡SNI from the ee… secret suffix).
+- Display diversification: at most 2 per server and 2 per /24-or-domain group so one dead subnet can't wipe the list.
+- Ping smoothing across harvests (EWMA with the previous cache) for stabler ranking; dead candidates remembered 6h (KV) and skipped on later harvests.
+- Two-wave probing (48 → up to 96) when the first wave finds <12 live proxies; single-flight harvest sharing; 60s/chat forced-refresh cooldown.
+- Reply stats line (checked / alive / handshake-verified) and cache key v4.
+
 ## [1.53.0] - 2026-12-29
 
 ### Added
