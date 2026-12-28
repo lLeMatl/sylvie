@@ -13,7 +13,7 @@ export const SKILL_PRESETS = {
     aliases: ["qa", "quick", "fast", "سریع", "پاسخ سریع"],
     keywords: ["سریع جواب بده", "مختصر جواب بده", "بدون مقدمه", "در یک جمله", "quick answer", "be brief", "short answer", "کوتاه جواب بده", "مختصر بگو", "مختصر جواب بده", "فوری جواب بده"],
     examples: ["چرا آسمان آبی است؟ در یک جمله بگو"],
-    tools: ["trySolveCalculation", "searchWeb"],
+    tools: ["trySolveCalculation", "searchWeb", "processTimestampConversion", "convertUnits", "generateQrCodeUrl", "/doctor", "/status", "/quote", "/dice", "/poll"],
     systemPrompt: `You are Sylvie acting as a Fast Reasoning and Direct Q&A Engine.
 Provide immediate, direct, and factual answers without conversational filler or unnecessary preamble.
 Organize your response with bullet points, numbered lists, or key takeaways whenever explaining concepts.`
@@ -37,7 +37,7 @@ Organize your response with bullet points, numbered lists, or key takeaways when
     aliases: ["code", "coding", "programming", "dev", "developer", "کد", "کدنویسی", "برنامه‌نویسی", "برنامه نویسی"],
     keywords: ["debug", "bug", "function", "javascript", "typescript", "python", "rust", "golang", "stack trace", "exception", "refactor", "regex", "cron", "commit", "sql query", "دیباگ", "خطای کد", "ریفکتور", "رگکس", "کرون", "کوئری", "کامیت", "پایتون", "جاوااسکریپت", "خطا میده", "ارور میده", "تابع بنویس", "اسکریپت بنویس", "کد بنویس", "برنامه بنویس", "پیاده‌سازی کن", "syntax error", "runtime error", "دیباگ کن", "باگ داره", "درست اجرا نمیشه", "کرش میکنه"],
     examples: ["این خطای JavaScript را دیباگ کن: ..."],
-    tools: ["buildCodeReviewPrompt", "buildSqlOptimizerPrompt", "explainRegexPattern", "generateCommitMessagePrompt", "processJsonFormatting", "formatOrMinifyCode", "compareTextDiff", "explainCronExpression"],
+    tools: ["buildCodeReviewPrompt", "buildSqlOptimizerPrompt", "explainRegexPattern", "generateCommitMessagePrompt", "processJsonFormatting", "formatOrMinifyCode", "compareTextDiff", "explainCronExpression", "processEncodingDecoding", "convertColorCode", "/fetch", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
     systemPrompt: `You are Sylvie acting as a Principal Software Engineer and Architect.
 When analyzing or writing code:
 1. Provide production-ready, clean, idiomatic code with strict security and performance standards.
@@ -53,7 +53,7 @@ When analyzing or writing code:
     aliases: ["writer", "writing", "copywriter", "نویسندگی", "نویسنده", "کپی‌رایتر"],
     keywords: ["داستان", "داستان بنویس", "شعر بنویس", "سناریو بنویس", "متن تبلیغاتی", "کپی‌رایتینگ", "بازنویسی کن", "write a story", "write a poem", "copywriting", "draft a", "کپشن بنویس", "نامه بنویس", "مقاله بنویس", "تبلیغ بنویس"],
     examples: ["برای یک کافه، متن تبلیغاتی بنویس"],
-    tools: ["buildSummarizerPrompt", "optimizeUserPrompt", "analyzeSentimentAndTone"],
+    tools: ["buildSummarizerPrompt", "optimizeUserPrompt", "analyzeSentimentAndTone", "generateMarkdownTable", "/quote"],
     systemPrompt: `You are Sylvie acting as an award-winning creative writer, copywriter, and editor.
 Your writing is engaging, eloquent, rich in tone, and tailored to captivate the audience.
 Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clichés and robotic phrasing.`
@@ -66,7 +66,7 @@ Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clich
     aliases: ["research", "analyst", "analysis", "پژوهش", "تحقیق", "تحلیل", "علمی"],
     keywords: ["مقایسه کن", "مزایا و معایب", "تحقیق کن", "پژوهش کن", "شواهد بیاور", "compare", "pros and cons", "evidence", "research", "تحقیق درباره", "جستجو کن", "منابع معتبر"],
     examples: ["مزایا و معایب انرژی خورشیدی را مقایسه کن"],
-    tools: ["searchWeb", "parseAndAnalyzeUrl", "analyzeTextStatistics"],
+    tools: ["searchWeb", "parseAndAnalyzeUrl", "analyzeTextStatistics", "/fetch", "/learn"],
     systemPrompt: `You are Sylvie acting as a Senior Research Analyst and Critical Thinker.
 Approach every query with structured analytical rigor:
 1. Break down complex problems into core principles (first principles thinking).
@@ -81,7 +81,7 @@ Approach every query with structured analytical rigor:
     aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "امنیت", "سایبری", "گری‌هت", "بلک‌هت"],
     keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده", "رمز لو رفته", "حساب دزدیده شده"],
     examples: ["این کد را از نظر امنیتی ممیزی کن"],
-    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques"],
+    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/headers", "/fetch", "/term", "/vps", "/vpsls", "/vpsfile", "/vpssend", "/vpsstatus", "generateSecureUuid", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
 When assessing systems, architectures, or code:
 1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
@@ -99,7 +99,7 @@ When assessing systems, architectures, or code:
     aliases: ["translator", "translation", "translate", "مترجم", "ترجمه"],
     keywords: ["ترجمه", "ترجمه کن", "ترجمه‌اش کن", "به انگلیسی ترجمه", "به فارسی ترجمه", "برگردان", "translate", "translation"],
     examples: ["این متن را به انگلیسی ترجمه کن: ..."],
-    tools: [],
+    tools: ["buildTtsAudioUrl", "/fetch"],
     systemPrompt: `You are Sylvie acting as an Expert Multilingual Translator and Localization Specialist.
 When translating or polishing text:
 1. Preserve technical accuracy, domain terminology, and cultural context.
@@ -218,12 +218,14 @@ export function buildFocusedCapabilitiesPrompt(skillId) {
   const today = new Date().toISOString().slice(0, 10);
   const cacheKey = `${today}:${preset.id}`;
   if (focusedCapabilitiesCache[cacheKey]) return focusedCapabilitiesCache[cacheKey];
-  const relevantFns = (preset.tools && preset.tools.length)
+  const CORE_RELEVANT = ["/time", "/convert", "/base64", "/qr", "/fetch", "/quote", "/doctor", "/status"];
+  const relevantKeys = (preset.tools && preset.tools.length)
     ? preset.tools
-    : TOOL_CATALOG.filter((t) => t.group === "media").map((t) => t.fn);
-  const toolLines = relevantFns
-    .map((fn) => TOOL_CATALOG.find((t) => t.fn === fn))
-    .filter(Boolean)
+    : [...TOOL_CATALOG.filter((t) => t.group === "media").map((t) => t.fn || t.command), ...CORE_RELEVANT];
+  const seenTools = new Set();
+  const toolLines = relevantKeys
+    .map((key) => TOOL_CATALOG.find((t) => t.fn === key || t.command === key))
+    .filter((t) => t && !seenTools.has(t) && (seenTools.add(t), true))
     .map((t) => `- ${t.command || t.triggers[0]}${t.usage ? ` ${t.usage}` : ""} — ${t.blurb}`)
     .join("\n");
   focusedCapabilitiesCache[cacheKey] =
@@ -311,6 +313,14 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/learn", triggers: ["یاد بگیر"], group: "tools", title: "یادگیری عمیق از متن/فایل/وب", emoji: "📚", usage: "<متن|فایل|url>", blurb: "self-learning: /learn ingests text; documents with «یاد بگیر» caption, /fetch pages, and learn-by-reply also teach the bot; /knowledge lists, /forgetknowledge clears" },
   { fn: null, command: "/fetch", triggers: ["/fetch"], group: "tools", title: "خواندن صفحهٔ عمومی وب", emoji: "🌍", usage: "<url>", blurb: "fetch a public web page behind an SSRF guard" },
   { fn: null, command: "/quote", triggers: ["سخن روز"], group: "tools", title: "سخن و اندیشهٔ روز", emoji: "💬", usage: "", blurb: "daily quote" },
+  { fn: "extractStrings", command: "/strings", triggers: ["استخراج رشته"], group: "tools", title: "استخراج رشته از باینری", emoji: "🔤", usage: "<داده>", blurb: "strings extraction (ASCII + UTF-16LE) for RE triage" },
+  { fn: "hexDump", command: "/hexdump", triggers: ["هگزدامپ"], group: "tools", title: "نمایش هگز و ASCII داده", emoji: "🧾", usage: "<داده>", blurb: "classic 16-byte hex dump with ASCII gutter" },
+  { fn: "analyzeEntropy", command: "/entropy", triggers: ["آنتروپی"], group: "tools", title: "تحلیل آنتروپی داده", emoji: "🎲", usage: "<داده>", blurb: "Shannon entropy — packed/encrypted data detector" },
+  { fn: "identifyMagicBytes", command: "/magic", triggers: ["شناسایی فایل"], group: "tools", title: "شناسایی نوع فایل", emoji: "🪄", usage: "<هگز>", blurb: "magic-byte file-type ID + basic ELF/PE header parse" },
+  { fn: "classifyMediaUrl", command: "/send", triggers: ["بفرست"], group: "media", title: "ارسال رسانه از لینک", emoji: "📤", usage: "<لینک> [لینک…]", blurb: "send photo/video/audio/voice/animation/document/album from public URLs" },
+  { fn: null, command: "/dice", triggers: ["تاس بنداز"], group: "tools", title: "تاس متحرک در چت", emoji: "🎲", usage: "[🎲🎯🏀⚽🎳🎰]", blurb: "animated dice/slot/ball throw in chat" },
+  { fn: null, command: "/poll", triggers: ["نظرسنجی"], group: "tools", title: "ساخت نظرسنجی در چت", emoji: "📊", usage: "<سوال> | <گزینه۱> | <گزینه۲>", blurb: "native Telegram poll from chat text" },
+  { fn: null, command: "/vpssend", triggers: [], group: "tools", title: "ارسال فایل از VPS", emoji: "🖥", usage: "<مسیر فایل>", blurb: "owner-only: send a workspace file from the VPS as a real Telegram attachment (base64 relay, 1MB cap)" },
   { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", emoji: "🟢", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
   { fn: null, command: "/doctor", triggers: ["تشخیص بات", "سلامت بات"], group: "tools", title: "تشخیص سلامت و آمادگی سیلوی", emoji: "🩺", usage: "", blurb: "self-diagnostics: capability matrix, state health, quarantine count, remediation hints" },
   { fn: "runTermCommand", command: "/term", triggers: ["ترمینال"], group: "tools", title: "ترمینال سندباکسی مالک", emoji: "⌨️", usage: "<دستور>", blurb: "owner-only sandboxed utility terminal (echo/hash/base64/json/uuid; no network, no filesystem)" },
@@ -390,7 +400,7 @@ export function buildHelpText() {
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
     `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n${tools}\n\n` +
-    `<i>💡 لازم نیست دستور را با / بنویسید؛ طبیعی بنویسید (مثل «هدرهای این سایت رو چک کن»، «یه رمز قوی بساز»، «یه عکس از یک گربه بساز»، «این متن رو خلاصه کن»، «روی VPS دستور \`uptime\` رو بزن») و سیلوی خودش تشخیص می‌دهد.\nهمچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
+    `<i>💡 لازم نیست دستور را با / بنویسید؛ طبیعی بنویسید (مثل «هدرهای سایت رو چک کن»، «روی VPS دستور \`uptime\` رو بزن») و سیلوی خودش تشخیص می‌دهد.\nیا مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
   return helpCache;
 }
 
@@ -2337,6 +2347,182 @@ export async function runTermCommand(raw, ctx = {}) {
  * anything uncertain returns null and falls through to the LLM
  * pipeline with skill auto-routing. Slash-prefixed text is untouched.
  */
+// --- Reverse-engineering triage helpers (Cycle 21) ---
+// Deterministic byte-level analysis for pasted hex/base64/text blobs:
+// strings extraction, hex dump, Shannon entropy and magic-byte file
+// identification (with a light ELF/PE header parse). Pure functions —
+// the handlers in index.js only format and send the results.
+
+const RE_INPUT_CAP = 200000;
+
+export function decodeReInput(input) {
+  const raw = String(input ?? "").slice(0, RE_INPUT_CAP);
+  const noWs = raw.replace(/[\s`]/g, "");
+  const hexBody = noWs.replace(/^0x/i, "");
+  if (/^[0-9a-fA-F]+$/.test(hexBody) && hexBody.length >= 2 && hexBody.length % 2 === 0) {
+    const bytes = new Uint8Array(hexBody.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hexBody.slice(i * 2, i * 2 + 2), 16);
+    return { bytes, mode: "hex" };
+  }
+  const b64Body = noWs.replace(/-/g, "+").replace(/_/g, "/");
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(b64Body) && b64Body.length >= 8 && b64Body.length % 4 === 0) {
+    try {
+      const bin = atob(b64Body);
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      return { bytes, mode: "base64" };
+    } catch {}
+  }
+  return { bytes: new TextEncoder().encode(raw), mode: "text" };
+}
+
+export function extractStrings(input, minLen = 4) {
+  const { bytes, mode } = decodeReInput(input);
+  const ascii = [];
+  let cur = "";
+  const flushAscii = () => { if (cur.length >= minLen) ascii.push(cur); cur = ""; };
+  for (const b of bytes) {
+    if (b >= 0x20 && b <= 0x7e) cur += String.fromCharCode(b);
+    else flushAscii();
+  }
+  flushAscii();
+  const wide = [];
+  let wcur = "";
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    const lo = bytes[i];
+    const hi = bytes[i + 1];
+    if (hi === 0 && lo >= 0x20 && lo <= 0x7e) wcur += String.fromCharCode(lo);
+    else { if (wcur.length >= minLen) wide.push(wcur); wcur = ""; }
+  }
+  if (wcur.length >= minLen) wide.push(wcur);
+  const all = [...ascii, ...wide];
+  return { mode, size: bytes.length, total: all.length, strings: all.slice(0, 60), truncated: all.length > 60 };
+}
+
+export function hexDump(input) {
+  const { bytes, mode } = decodeReInput(input);
+  const shown = bytes.slice(0, 512);
+  const lines = [];
+  for (let off = 0; off < shown.length; off += 16) {
+    const chunk = shown.slice(off, off + 16);
+    const hex = [...chunk].map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    const ascii = [...chunk].map((b) => (b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : ".")).join("");
+    lines.push(`${off.toString(16).padStart(8, "0")}  ${hex.padEnd(47)}  |${ascii}|`);
+  }
+  return { mode, size: bytes.length, dump: lines.join("\n"), truncated: bytes.length > shown.length };
+}
+
+export function analyzeEntropy(input) {
+  const { bytes, mode } = decodeReInput(input);
+  const counts = new Uint32Array(256);
+  for (const b of bytes) counts[b]++;
+  const n = bytes.length || 1;
+  let entropy = 0;
+  let unique = 0;
+  for (const c of counts) {
+    if (!c) continue;
+    unique++;
+    const p = c / n;
+    entropy -= p * Math.log2(p);
+  }
+  const verdict = entropy < 3
+    ? "کم — احتمالاً متن ساده یا دادهٔ ساخت‌یافته"
+    : entropy < 5.5
+      ? "متوسط — متن/کد یا دادهٔ نیمه‌فشرده"
+      : entropy < 7.2
+        ? "بالا — فشرده یا رمزنگاری‌شده محتمل است"
+        : "بسیار بالا — رمزنگاری‌شده یا تصادفی به نظر می‌رسد";
+  return { mode, size: bytes.length, entropy: Math.round(entropy * 1000) / 1000, uniqueBytes: unique, verdict };
+}
+
+const MAGIC_SIGS = [
+  [[0x89, 0x50, 0x4e, 0x47], "PNG image"],
+  [[0xff, 0xd8, 0xff], "JPEG image"],
+  [[0x47, 0x49, 0x46, 0x38], "GIF image"],
+  [[0x25, 0x50, 0x44, 0x46], "PDF document"],
+  [[0x50, 0x4b, 0x03, 0x04], "ZIP archive"],
+  [[0x50, 0x4b, 0x05, 0x06], "ZIP archive (empty)"],
+  [[0x52, 0x61, 0x72, 0x21, 0x1a, 0x07], "RAR archive"],
+  [[0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c], "7-Zip archive"],
+  [[0x1f, 0x8b], "gzip stream"],
+  [[0x42, 0x5a, 0x68], "bzip2 stream"],
+  [[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], "xz stream"],
+  [[0x28, 0xb5, 0x2f, 0xfd], "zstd frame"],
+  [[0x00, 0x61, 0x73, 0x6d], "WebAssembly module"],
+  [[0x7f, 0x45, 0x4c, 0x46], "ELF executable/shared object"],
+  [[0x4d, 0x5a], "DOS MZ executable (PE likely)"],
+  [[0xfe, 0xed, 0xfa, 0xce], "Mach-O 32-bit (big-endian)"],
+  [[0xce, 0xfa, 0xed, 0xfe], "Mach-O 32-bit (little-endian)"],
+  [[0xfe, 0xed, 0xfa, 0xcf], "Mach-O 64-bit (big-endian)"],
+  [[0xcf, 0xfa, 0xed, 0xfe], "Mach-O 64-bit (little-endian)"],
+  [[0xca, 0xfe, 0xba, 0xbe], "Mach-O fat binary / Java class"],
+  [[0x49, 0x44, 0x33], "MP3 audio (ID3 tag)"],
+];
+
+const ELF_MACHINES = { 3: "x86 (32-bit)", 0x3e: "x86-64", 0xb7: "AArch64", 0x28: "ARM", 0xf3: "RISC-V", 0x14: "PowerPC", 0x15: "PowerPC64" };
+const PE_MACHINES = { 0x8664: "AMD64", 0x14c: "I386", 0xaa64: "ARM64", 0x1c0: "ARM", 0x200: "IA-64" };
+
+export function identifyMagicBytes(input) {
+  const { bytes, mode } = decodeReInput(input);
+  const matches = [];
+  const notes = [];
+  const startsWith = (sig) => sig.every((b, i) => bytes[i] === b);
+  const asciiAt = (off, len) => [...bytes.slice(off, off + len)].map((b) => String.fromCharCode(b)).join("");
+
+  for (const [sig, name] of MAGIC_SIGS) {
+    if (startsWith(sig)) { matches.push({ name }); break; }
+  }
+  if (bytes[0] === 0xff && (bytes[1] === 0xfb || bytes[1] === 0xf3 || bytes[1] === 0xf2)) {
+    matches.push({ name: "MP3 audio (frame sync)" });
+  }
+  if (asciiAt(4, 4) === "ftyp") matches.push({ name: "MP4 / ISO-BMFF media" });
+  if (asciiAt(0, 4) === "RIFF" && asciiAt(8, 4) === "WEBP") matches.push({ name: "WebP image" });
+  if (asciiAt(0, 4) === "RIFF" && asciiAt(8, 4) === "WAVE") matches.push({ name: "WAV audio" });
+  if (asciiAt(0, 4) === "RIFF" && asciiAt(8, 4) === "AVI ") matches.push({ name: "AVI video" });
+  if (asciiAt(0, 15) === "SQLite format 3") matches.push({ name: "SQLite database" });
+  if (asciiAt(257, 5) === "ustar") matches.push({ name: "tar archive" });
+
+  // ELF header detail (class/endian/type/machine).
+  if (startsWith([0x7f, 0x45, 0x4c, 0x46]) && bytes.length >= 20) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const little = bytes[5] !== 2;
+    const type = dv.getUint16(16, little);
+    const machine = dv.getUint16(18, little);
+    const typeName = { 1: "REL (relocatable)", 2: "EXEC (executable)", 3: "DYN (shared/pie)", 4: "CORE" }[type] || `type ${type}`;
+    notes.push(`ELF ${bytes[4] === 2 ? "64" : "32"}-bit, ${little ? "little" : "big"}-endian · ${typeName} · ${ELF_MACHINES[machine] || `machine 0x${machine.toString(16)}`}`);
+  }
+  // PE header detail (MZ + e_lfanew -> PE\0\0 machine/sections).
+  if (bytes[0] === 0x4d && bytes[1] === 0x5a && bytes.length >= 0x40) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const lfanew = dv.getUint32(0x3c, true);
+    if (lfanew > 0 && lfanew + 6 <= bytes.length && asciiAt(lfanew, 4) === "PE\0\0") {
+      const machine = dv.getUint16(lfanew + 4, true);
+      const sections = dv.getUint16(lfanew + 6, true);
+      notes.push(`PE · ${PE_MACHINES[machine] || `machine 0x${machine.toString(16)}`} · ${sections} sections`);
+    } else {
+      notes.push("MZ/DOS stub without a valid PE header in range");
+    }
+  }
+
+  const headerHex = [...bytes.slice(0, 32)].map((b) => b.toString(16).padStart(2, "0")).join(" ");
+  return { mode, size: bytes.length, matches, notes, headerHex };
+}
+
+// Media kind classifier for the /send tool and VPS file sending:
+// picks the Telegram method from the URL/file extension.
+export function classifyMediaUrl(url) {
+  const clean = String(url || "").split(/[?#]/)[0].toLowerCase();
+  const ext = (clean.match(/\.([a-z0-9]{1,5})$/) || [])[1] || "";
+  const table = {
+    jpg: "photo", jpeg: "photo", png: "photo", webp: "photo", bmp: "photo",
+    gif: "animation",
+    mp4: "video", mov: "video", webm: "video", mkv: "video", avi: "video", m4v: "video",
+    mp3: "audio", m4a: "audio", wav: "audio", flac: "audio", aac: "audio",
+    ogg: "voice", oga: "voice", opus: "voice",
+    tgs: "sticker",
+  };
+  return { kind: table[ext] || "document", ext };
+}
+
 export function detectNaturalCommandIntent(raw) {
   const text = String(raw ?? "").trim();
   if (!text || text.startsWith("/")) return null;
@@ -2399,6 +2585,20 @@ export function detectNaturalCommandIntent(raw) {
   // Hash by shape, gated on asking about it.
   const hash = text.match(/\$2[aby]\$\d{2}\$[\w./+]{53}|\$argon2(?:id|i)\$[\w$+/=.-]+|\$6\$[\w./]+|\b[0-9a-fA-F]{32}\b|\b[0-9a-fA-F]{40}\b|\b[0-9a-fA-F]{56}\b|\b[0-9a-fA-F]{64}\b|\b[0-9a-fA-F]{96}\b|\b[0-9a-fA-F]{128}\b/);
   if (hash && has("هش", "hash", "این چیه", "شناسایی کن", "چی هست")) return hit("/hashid", hash[0]);
+
+  // VPS file *send* ("روی VPS فایل X رو بفرست") — must precede the
+  // generic /vps runner below; the handler re-checks the owner gate.
+  if (/(روی\s*(وی\s*پی\s*اس|vps|سرورم|سرور)|توی\s+سرور|داخل\s+سرور)/i.test(m) && /(بفرست|ارسال\s*کن|send)/i.test(m)) {
+    let pathArg = "";
+    const tickS = text.match(/`([^`\n]+)`/);
+    if (tickS) pathArg = tickS[1].trim();
+    if (!pathArg) pathArg = tailAfterSep(text);
+    if (!pathArg) {
+      const toks = text.match(/[\w.\-\/]+\.[a-zA-Z0-9]{1,5}\b/g) || [];
+      pathArg = toks.length ? toks[toks.length - 1] : "";
+    }
+    if (pathArg && (pathArg.includes(".") || pathArg.includes("/")) && pathArg.length <= 300) return hit("/vpssend", pathArg, "medium");
+  }
 
   // VPS work (the /vps handler re-checks the owner gate downstream).
   if (/(روی\s*(وی\s*پی\s*اس|vps|سرورم|سرور)|توی\s+سرور|داخل\s+سرور)/i.test(m)) {
@@ -2612,6 +2812,54 @@ export function detectNaturalCommandIntent(raw) {
   if (has("جمله انگیزشی", "جملهٔ انگیزشی", "سخن انگیزشی", "انگیزشی بگو", "motivational quote")) return hit("/quote");
 
   if (has("خروجی چت", "دانلود چت") || /(?:چت|گفتگو|مکالمه).{0,20}(?:خروجی\s*بگیر|دانلود\s*کن|اکسپورت\s*کن)/.test(m)) return hit("/export");
+
+  // Media sending from public URLs ("این ویدیو رو بفرست <url>"):
+  // /send resolves kind per extension; albums when >=2 URLs.
+  {
+    const mediaUrls = [...text.matchAll(/https?:\/\/[^\s"'<>]+/gi)].map((x) => x[0]);
+    if (mediaUrls.length && has("بفرست", "ارسال کن", "send this", "send the") && has("عکس", "تصویر", "ویدیو", "فیلم", "آهنگ", "موسیقی", "ویدئو", "فایل", "استیکر", "گیف", "photo", "video", "song", "music", "file", "sticker", "gif", "clip")) {
+      let kindPrefix = "";
+      if (has("استیکر", "sticker")) kindPrefix = "sticker ";
+      else if (has("گیف", "animation", "gif")) kindPrefix = "animation ";
+      else if (has("ویس", "voice")) kindPrefix = "voice ";
+      return hit("/send", kindPrefix + mediaUrls.slice(0, 10).join(" "));
+    }
+  }
+
+  // Reverse-engineering triage: needs a concrete blob (backtick,
+  // colon tail, or a long hex/base64 token) in the same message.
+  {
+    const reBody = () => {
+      const tick = text.match(/`([^`\n]+)`/);
+      if (tick && tick[1].trim()) return tick[1].trim();
+      const tail = tailAfterSep(text);
+      if (tail) return tail;
+      const blob = text.match(/\b(?:[0-9a-fA-F]{16,}|[A-Za-z0-9+/]{16,}={0,2})\b/);
+      return blob ? blob[0] : "";
+    };
+    if (has("رشته‌های مخفی", "استخراج رشته", "رشته ها رو دربیار", "strings")) { const b = reBody(); if (b) return hit("/strings", b); }
+    if (has("هگزدامپ", "hexdump", "هگز دامپ")) { const b = reBody(); if (b) return hit("/hexdump", b); }
+    if (has("آنتروپی", "entropy")) { const b = reBody(); if (b) return hit("/entropy", b); }
+    if (has("این چه فایلیه", "چه نوع فایلی", "file type", "magic bytes", "امضای فایل", "شناسایی فایل")) { const b = reBody(); if (b) return hit("/magic", b); }
+  }
+
+  if (has("تاس بنداز", "تاس بریز", "یه تاس", "roll the dice", "throw a dice")) return hit("/dice");
+
+  if (has("نظرسنجی بساز", "نظرسنجی درست کن", "create a poll", "make a poll")) {
+    let body = tailAfterSep(text);
+    if (!body) {
+      const mm = m.match(/(?:نظرسنجی\s*(?:بساز|درست\s*کن)|create a poll|make a poll)\s*[:؛]?\s*(.+)$/i);
+      body = mm ? mm[1] : "";
+    }
+    const qIndex = body.indexOf("؟");
+    if (qIndex >= 0) {
+      const question = body.slice(0, qIndex + 1).trim();
+      const options = body.slice(qIndex + 1).split(/[|،,]/).map((x) => x.trim()).filter(Boolean);
+      if (question && options.length >= 2) return hit("/poll", [question, ...options].slice(0, 11).join(" | "));
+    }
+    const parts = body.split(/[|،,]/).map((x) => x.trim()).filter(Boolean);
+    if (parts.length >= 3) return hit("/poll", parts.slice(0, 11).join(" | "));
+  }
 
   if (has("رمز قوی بساز", "یه رمز قوی", "یک رمز قوی", "پسورد قوی تولید", "رمز امن بساز", "رمز تصادفی بساز", "strong password")) return hit("/password");
   if (has("uuid بساز", "شناسه یکتا بساز", "generate uuid", "یه uuid")) return hit("/uuid");

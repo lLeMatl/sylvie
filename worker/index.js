@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
@@ -221,7 +221,7 @@ async function enqueueAgentJob(env, job) {
   queue.push(job);
   await saveAgentQueue(env, queue);
   const pending = await loadAgentPending(env);
-  pending[job.id] = { chatId: job.chatId, ts: Date.now(), kind: job.kind };
+  pending[job.id] = { chatId: job.chatId, ts: Date.now(), kind: job.kind, encoding: job.encoding || null };
   await saveAgentPending(env, pending);
   return job.id;
 }
@@ -393,7 +393,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.15.0";
+const RELEASE_VERSION = "1.16.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -545,6 +545,8 @@ export default {
         output: String(res.output ?? "").slice(0, AGENT_RESULT_CAP),
         error: res.error ? String(res.error).slice(0, 300) : null,
         truncated: Boolean(res.truncated),
+        contentB64: String(res.contentB64 ?? "").slice(0, 2000000),
+        fileName: res.fileName ? String(res.fileName).slice(0, 200) : null,
         ts: Date.now(),
       };
       localAgentResults.set(res.jobId, record);
@@ -558,7 +560,15 @@ export default {
       const pending = await loadAgentPending(env).catch(() => ({}));
       const meta = pending[res.jobId];
       if (meta && env.TELEGRAM_BOT_TOKEN) {
-        await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
+        if (meta.encoding === "base64" && record.ok && record.contentB64) {
+          const bin = atob(record.contentB64);
+          const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+          const sent = await sendTelegramFileBytes(env.TELEGRAM_BOT_TOKEN, meta.chatId, bytes, record.fileName || "file").catch(() => false);
+          if (!sent) await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, "⚠️ فایل از VPS رسید ولی ارسال آن به تلگرام ناموفق بود (حجم یا قالب پشتیبانی نمی‌شود).").catch(() => {});
+          else if (record.truncated) await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, "⚠️ این فایل از سقف ۱ مگابایتی ارسال VPS بزرگ‌تر بود و نسخهٔ ناقص فرستاده شد.").catch(() => {});
+        } else {
+          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
+        }
         delete pending[res.jobId];
         await saveAgentPending(env, pending).catch(() => {});
       }
@@ -873,15 +883,19 @@ export default {
         }
 
         // VPS terminal / listing / reading — owner only, queued to the agent
-        if (text.startsWith("/vpsfile ") || text === "/vpsfile" || text === "/vpsls" || text.startsWith("/vpsls ") || text.startsWith("/vps ") || text === "/vps") {
+        if (text.startsWith("/vpsfile ") || text === "/vpsfile" || text === "/vpsls" || text.startsWith("/vpsls ") || text.startsWith("/vpssend ") || text === "/vpssend" || text.startsWith("/vps ") || text === "/vps") {
           const gateMsg = agentGateReply(env, chatId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           let job = null;
-          if (text === "/vps" || text === "/vpsfile") {
-            ctx.waitUntil(sendMessage(token, chatId, "🖥 <b>ترمینال VPS</b> — دستور را واقعی اجرا می‌کند (داخل پوشهٔ سندباکس ایجنت):\n<code>/vps pwd</code> · <code>/vps ls -la</code> · <code>/vps uptime</code>\nفهرست فایل‌ها: ‏<code>/vpsls</code> · خواندن فایل: ‏<code>/vpsfile راه.txt</code>"));
+          if (text === "/vps" || text === "/vpsfile" || text === "/vpssend") {
+            ctx.waitUntil(sendMessage(token, chatId, "🖥 <b>ترمینال VPS</b> — دستور را واقعی اجرا می‌کند (داخل پوشهٔ سندباکس ایجنت):\n<code>/vps pwd</code> · <code>/vps ls -la</code> · <code>/vps uptime</code>\nفهرست فایل‌ها: ‏<code>/vpsls</code> · خواندن فایل: ‏<code>/vpsfile راه.txt</code> · ارسال فایل واقعی به چت: <code>/vpssend &lt;مسیر&gt;</code>"));
             return okResponse();
           }
-          if (text.startsWith("/vpsfile ")) {
+          if (text.startsWith("/vpssend ")) {
+            const path = text.slice("/vpssend ".length).trim().slice(0, 200);
+            if (!path) { ctx.waitUntil(sendMessage(token, chatId, "⚠️ مسیر فایل بدهید؛ مثال: ‏<code>/vpssend notes/photo.jpg</code>")); return okResponse(); }
+            job = { kind: "read", path, encoding: "base64", chatId };
+          } else if (text.startsWith("/vpsfile ")) {
             const path = text.slice("/vpsfile ".length).trim().slice(0, 200);
             if (!path) { ctx.waitUntil(sendMessage(token, chatId, "⚠️ مسیر بدهید؛ مثال: ‏<code>/vpsfile notes.txt</code>")); return okResponse(); }
             job = { kind: "read", path, chatId };
@@ -1605,6 +1619,109 @@ export default {
           return okResponse();
         }
 
+        // Media sender from public URLs (/send ...) — Telegram
+        // downloads the file itself for URL sends, so no byte is
+        // fetched in the Worker (except the sticker upload below).
+        if (text === "/send" || text.startsWith("/send ")) {
+          const SEND_KINDS = new Set(["photo", "video", "audio", "voice", "animation", "sticker", "document"]);
+          const parts = text.slice("/send".length).trim().split(/\s+/).filter(Boolean);
+          let forcedKind = null;
+          if (parts[0] && SEND_KINDS.has(parts[0].toLowerCase())) forcedKind = parts.shift().toLowerCase();
+          const urls = parts.filter((u) => /^https?:\/\//i.test(u)).slice(0, 10);
+          ctx.waitUntil((async () => {
+            if (!urls.length) {
+              await sendMessage(token, chatId, "📤 <b>ارسال رسانه از لینک</b> — لینک مستقیم بدهید؛ مثال:\n<code>/send https://example.com/clip.mp4</code>\nچند لینک = آلبوم. با پیشوند نوع هم می‌شود: <code>/send sticker &lt;url&gt;</code>");
+              return;
+            }
+            try {
+              if (forcedKind === "sticker") {
+                if (!/^https:\/\//i.test(urls[0])) throw new Error("sticker needs https");
+                const resp = await fetchWithTimeout(urls[0], {}, 15000);
+                if (!resp.ok) throw new Error("sticker fetch failed");
+                const buf = await resp.arrayBuffer();
+                if (buf.byteLength > 512 * 1024) throw new Error("sticker too large");
+                const sent = await sendTelegramFileBytes(token, chatId, new Uint8Array(buf), "sticker.webp");
+                if (!sent) throw new Error("sticker send failed");
+                return;
+              }
+              if (urls.length >= 2 && forcedKind && forcedKind !== "sticker") {
+                for (const u of urls) await sendOneMediaUrl(token, chatId, u, forcedKind);
+                return;
+              }
+              if (urls.length >= 2 && !forcedKind) {
+                const media = urls.map((u) => {
+                  const k = classifyMediaUrl(u).kind;
+                  const type = k === "animation" ? "photo" : (["photo", "video", "audio"].includes(k) ? k : "document");
+                  return { type, media: u };
+                });
+                const sameType = media.every((x) => x.type === media[0].type);
+                const photoVideoMix = media.every((x) => x.type === "photo" || x.type === "video");
+                if (sameType || photoVideoMix) {
+                  const res = await telegramPost(token, "sendMediaGroup", { chat_id: chatId, media });
+                  if (res && res.ok) return;
+                }
+                for (const u of urls) await sendOneMediaUrl(token, chatId, u, classifyMediaUrl(u).kind);
+                return;
+              }
+              await sendOneMediaUrl(token, chatId, urls[0], forcedKind || classifyMediaUrl(urls[0]).kind);
+            } catch {
+              await sendMessage(token, chatId, "⚠️ <b>ارسال رسانه ناموفق بود.</b> لینک باید عمومی و مستقیمِ فایل باشد (لینک صفحهٔ دانلود/درایو معمولاً کار نمی‌کند) و برای عکس زیر ۵MB و بقیه زیر ۲۰MB باشد.");
+            }
+          })());
+          return okResponse();
+        }
+
+        // Animated dice (/dice [emoji])
+        if (text === "/dice" || text.startsWith("/dice ")) {
+          const arg = text.slice("/dice".length).trim();
+          const diceEmoji = ["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"].includes(arg) ? arg : "🎲";
+          ctx.waitUntil(telegramPost(token, "sendDice", { chat_id: chatId, emoji: diceEmoji }).catch(() => {}));
+          return okResponse();
+        }
+
+        // Native polls (/poll question | opt1 | opt2 ...)
+        if (text.startsWith("/poll ")) {
+          const parts = text.slice("/poll ".length).split("|").map((x) => x.trim()).filter(Boolean);
+          const question = (parts[0] || "").slice(0, 300);
+          const options = parts.slice(1, 11).map((x) => x.slice(0, 100));
+          ctx.waitUntil((async () => {
+            if (!question || options.length < 2) {
+              await sendMessage(token, chatId, "📊 <b>نظرسنجی</b> — قالب: <code>/poll بهترین فصل؟ | بهار | تابستان | پاییز</code> (حداقل ۲ گزینه)");
+              return;
+            }
+            const res = await telegramPost(token, "sendPoll", { chat_id: chatId, question, options, is_anonymous: true });
+            if (!res || !res.ok) {
+              await sendMessage(token, chatId, "⚠️ ساخت نظرسنجی ناموفق بود؛ گزینه‌ها را کوتاه‌تر کنید (هرکدام حداکثر ۱۰۰ نویسه).");
+            }
+          })());
+          return okResponse();
+        }
+
+        // Reverse-engineering triage (/strings, /hexdump, /entropy, /magic)
+        if (text.startsWith("/strings ") || text.startsWith("/hexdump ") || text.startsWith("/entropy ") || text.startsWith("/magic ")) {
+          const cmdName = text.slice(1).split(" ")[0];
+          const data = text.slice(cmdName.length + 2).trim();
+          let reply = "";
+          if (cmdName === "strings") {
+            const r = extractStrings(data, 4);
+            const list = r.strings.length ? r.strings.map(escapeHtml).join("\n") : "(رشته‌ای پیدا نشد — حداقل طول ۴)";
+            reply = `🔤 <b>رشته‌های استخراج‌شده</b> · ورودی ${escapeHtml(r.mode)} · ${r.size} بایت · ${r.total} رشته${r.truncated ? " (نمایش ۶۰ تای اول)" : ""}:\n<pre><code>${list}</code></pre>`;
+          } else if (cmdName === "hexdump") {
+            const r = hexDump(data);
+            reply = `🧾 <b>هگزدامپ</b> · ورودی ${escapeHtml(r.mode)} · ${r.size} بایت${r.truncated ? " (نمایش ۵۱۲ بایت اول)" : ""}:\n<pre><code>${escapeHtml(r.dump.slice(0, 3400))}</code></pre>`;
+          } else if (cmdName === "entropy") {
+            const r = analyzeEntropy(data);
+            reply = `🎲 <b>آنتروپی شانون</b> · ورودی ${escapeHtml(r.mode)} · ${r.size} بایت\n▫️ آنتروپی: <b>${r.entropy}</b> بیت/بایت (از ۸)\n▫️ بایت‌های یکتا: ${r.uniqueBytes}\n▫️ نتیجه: ${escapeHtml(r.verdict)}`;
+          } else {
+            const r = identifyMagicBytes(data);
+            const names = r.matches.length ? r.matches.map((x) => `▫️ ${escapeHtml(x.name)}`).join("\n") : "▫️ امضای شناخته‌شده‌ای پیدا نشد";
+            const notes = r.notes.length ? `\n${r.notes.map((x) => `▫️ ${escapeHtml(x)}`).join("\n")}` : "";
+            reply = `🪄 <b>شناسایی نوع فایل</b> · ورودی ${escapeHtml(r.mode)} · ${r.size} بایت:\n${names}${notes}\n▫️ هدر: <code>${escapeHtml(r.headerHex)}</code>`;
+          }
+          ctx.waitUntil(sendMessage(token, chatId, reply));
+          return okResponse();
+        }
+
         // Learn-by-reply: reply to any bot/user message saying «یاد بگیر».
         const replyText = message.reply_to_message?.text || message.reply_to_message?.caption || "";
         if (replyText && /یاد\s*بگیر|به\s*خاطر\s*بسپار|learn\s+(this|it)/i.test(text)) {
@@ -1765,7 +1882,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
   } else if (data === "tool_security_help") {
-    const SEC_CMDS = ["/headers", "/passaudit", "/hashid", "/jwt", "/url", "/ip", "/password", "/hash", "/uuid", "/secretscan", "/codescan", "/lookalike", "/attack"];
+    const SEC_CMDS = ["/headers", "/passaudit", "/hashid", "/jwt", "/url", "/ip", "/password", "/hash", "/uuid", "/secretscan", "/codescan", "/lookalike", "/attack", "/strings", "/hexdump", "/entropy", "/magic"];
     const lines = SEC_CMDS
       .map((cmd) => TOOL_CATALOG.find((t) => t.command === cmd))
       .filter(Boolean)
@@ -2899,6 +3016,28 @@ async function telegramPost(token, method, payload) {
     res = await fetchWithTimeout(url, init);
   }
   return res;
+}
+
+async function sendTelegramFileBytes(token, chatId, bytes, filename) {
+  const { kind, ext } = classifyMediaUrl(`https://files.local/${filename}`);
+  const methodByKind = { photo: ["sendPhoto", "photo"], video: ["sendVideo", "video"], audio: ["sendAudio", "audio"], voice: ["sendVoice", "voice"], animation: ["sendAnimation", "animation"], sticker: ["sendSticker", "sticker"], document: ["sendDocument", "document"] };
+  const [method, field] = methodByKind[kind] || methodByKind.document;
+  const mime = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", bmp: "image/bmp", gif: "image/gif", mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", mkv: "video/x-matroska", mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", pdf: "application/pdf", txt: "text/plain", zip: "application/zip", json: "application/json", md: "text/markdown" }[ext] || "application/octet-stream";
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append(field, new Blob([bytes], { type: mime }), filename || "file");
+  const res = await fetchWithTimeout(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", body: form }, 60000);
+  return Boolean(res && res.ok);
+}
+
+async function sendOneMediaUrl(token, chatId, url, kind) {
+  const methodByKind = { photo: "sendPhoto", video: "sendVideo", audio: "sendAudio", voice: "sendVoice", animation: "sendAnimation", document: "sendDocument" };
+  const fieldByKind = { photo: "photo", video: "video", audio: "audio", voice: "voice", animation: "animation", document: "document" };
+  const safeKind = methodByKind[kind] ? kind : "document";
+  const res = await telegramPost(token, methodByKind[safeKind], { chat_id: chatId, [fieldByKind[safeKind]]: url });
+  if (res && res.ok) return true;
+  if (safeKind !== "document") return sendOneMediaUrl(token, chatId, url, "document");
+  throw new Error("telegram_media_failed");
 }
 
 async function sendMessage(token, chatId, text) {

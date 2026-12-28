@@ -31,6 +31,7 @@ Security model (read agent/README.md before exposing this):
 Stdlib only — no pip installs anywhere. Python >= 3.8.
 """
 
+import base64
 import json
 import os
 import signal
@@ -190,10 +191,22 @@ def run_ls(user_path):
     return _ok("\n".join(lines) if lines else "(empty)")
 
 
-def run_read(user_path):
+B64_CAP = 1000000
+
+
+def run_read(user_path, encoding=None):
     target = resolve_in_workspace(user_path or "")
     if not target.is_file():
         return _err("not a file: %s" % user_path)
+    if encoding == "base64":
+        data = target.read_bytes()
+        truncated = len(data) > B64_CAP
+        if truncated:
+            data = data[:B64_CAP]
+        result = _ok("", truncated)
+        result["content_b64"] = base64.b64encode(data).decode("ascii")
+        result["file_name"] = target.name
+        return result
     data = target.read_bytes()[:24000]
     if b"\x00" in data:
         return _err("binary file (not shown): %s" % user_path)
@@ -249,7 +262,7 @@ def execute_job(job):
         if kind == "ls":
             return run_ls(job.get("path") or ".")
         if kind == "read":
-            return run_read(job.get("path") or "")
+            return run_read(job.get("path") or "", job.get("encoding"))
         if kind == "write":
             return run_write(job.get("path") or "", job.get("content"))
         return _err("unknown job kind: %s" % kind)
@@ -276,6 +289,8 @@ def post_result(job_id, result):
             "output": result.get("output") or "",
             "error": result.get("error"),
             "truncated": bool(result.get("truncated")),
+            "contentB64": result.get("content_b64") or "",
+            "fileName": result.get("file_name") or "",
         },
     )
 

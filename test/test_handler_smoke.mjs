@@ -505,6 +505,42 @@ assert.ok(telegramTexts().join("\n").includes("مایل"), "natural convert phra
 assert.strictEqual(providerBodies.length, 0, "natural convert must not call providers");
 console.log("✓ natural-language unit conversion works with Persian digits!");
 
+// 4m. Cycle 21: natural media sending + RE triage reach their
+//     handlers deterministically, zero text providers.
+providerBodies.length = 0; calls.length = 0;
+await send("این ویدیو رو برام بفرست https://cdn.example/clip.mp4");
+assert.ok(calls.some((c) => c.url.includes("/sendVideo")), "natural media-send must reach sendVideo");
+assert.strictEqual(providerBodies.length, 0, "media send must not call providers");
+console.log("✓ natural-language media send reaches sendVideo!");
+providerBodies.length = 0; calls.length = 0;
+await send("یه تاس بنداز");
+assert.ok(calls.some((c) => c.url.includes("/sendDice")), "natural dice phrase must reach sendDice");
+await send("نظرسنجی بساز: بهترین فصل؟ بهار، تابستان");
+assert.ok(calls.some((c) => c.url.includes("/sendPoll")), "natural poll phrase must reach sendPoll");
+assert.strictEqual(providerBodies.length, 0, "dice/poll must not call providers");
+console.log("✓ natural dice + poll reach their Telegram methods!");
+providerBodies.length = 0; calls.length = 0;
+await send("این چه فایلیه 89504e470d0a1a0a");
+assert.ok(telegramTexts().join("\n").includes("PNG"), "magic-bytes handler must identify the PNG signature");
+await send("/hexdump 48656c6c6f");
+assert.ok(telegramTexts().join("\n").includes("|Hello|"), "hexdump handler must render the ASCII gutter");
+assert.strictEqual(providerBodies.length, 0, "RE triage must not call providers");
+console.log("✓ RE triage (magic + hexdump) works through the handler!");
+
+// 4n. Cycle 21 binary relay: owner /vpssend queues a base64 read,
+//     agent drains it, result returns as a real Telegram attachment.
+calls.length = 0;
+await sendAgent("/vpssend notes/pixel.png");
+assert.ok(telegramTexts().join("\n").includes("job"), "owner /vpssend must acknowledge queueing");
+const sDrained = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+const sBody = await sDrained.json();
+assert.ok(sBody.job && sBody.job.kind === "read" && sBody.job.encoding === "base64" && sBody.job.path === "notes/pixel.png", "vpssend job must carry base64 read encoding");
+calls.length = 0;
+const pngBytesB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString("base64");
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: sBody.job.id, ok: true, output: "", contentB64: pngBytesB64, fileName: "pixel.png" });
+assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "binary result must relay as a real photo attachment");
+console.log("✓ /vpssend binary relay (queue -> poll -> attachment) works!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

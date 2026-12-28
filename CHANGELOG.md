@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-28
+
+### Added
+- Full Telegram media sending (Cycle 21): `/send <url> [url...]`
+  forwards public files into the chat as the right native type —
+  photo, video, audio (songs), voice, animation, document — by
+  extension, or as a 2–10 item album via sendMediaGroup when
+  several links are given. Natural phrasings work too ("این ویدیو
+  رو برام بفرست <url>", sticker/animation/voice kind prefixes).
+  URL sends are fetched by Telegram itself (photo ≤5MB, other
+  ≤20MB); failures fall back to document, then an honest error.
+  Plus `/dice` (animated dice) and `/poll` (native polls).
+- `/vpssend <path>` (owner): sends a real file from the agent
+  workspace as a native Telegram attachment. The agent relays
+  ≤1MB as base64 through the existing KV job queue (same path
+  guards), and the Worker uploads it with the method matching
+  its extension; oversized files send a truncated copy with a
+  warning. Natural form: «روی VPS فایل X رو بفرست».
+- Reverse-engineering triage tools (deterministic, in-Worker):
+  `/strings` (ASCII + UTF-16LE extraction from hex/base64/text),
+  `/hexdump`, `/entropy` (Shannon — packed/encrypted detector),
+  `/magic` (magic-byte identification with basic ELF and PE
+  header parsing: class, machine, sections). Natural forms gate
+  on a concrete blob in the same message.
+
+### Changed
+- Skill wiring completed: preset tool lists now resolve every
+  catalog entry they reference (handler-only commands included,
+  matched by command), the general/translator focused prompts
+  gained core utilities + media tools instead of the bare media
+  fallback, and dispersed tools (QR, color, base64, fetch, time…)
+  are reachable from the relevant skill prompts. Catalog: 65
+  entries; /help and tools menu stay Telegram-sized.
+
 ## [1.15.0] - 2026-12-28
 
 ### Added
