@@ -4,6 +4,7 @@ import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapsho
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
+import { buildExplicitSkillContext } from "./nano-skills.js";
 
 // Constant-time secret comparison: hash both values with SHA-256 and
 // XOR-fold the digests, so neither length nor content leaks via timing.
@@ -248,11 +249,23 @@ async function touchAgentHeartbeat(env, info = {}) {
   const now = Date.now();
   // Isolate-local fast path: most polls land here and skip KV entirely.
   if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < 60000) {
-    // Capability changes (e.g. browser appeared after install)
-    // must become visible immediately, not after the throttle window.
+    // Capability changes (browser appeared, cron/skills counts moved,
+    // agent upgraded) must become visible immediately, not after the
+    // throttle window.
+    const patch = {};
     const newBrowser = info.browser ? String(info.browser).slice(0, 32) : null;
-    if (newBrowser !== (localAgentHeartbeat.browser || null)) {
-      localAgentHeartbeat = { ...localAgentHeartbeat, browser: newBrowser, ts: now };
+    if (newBrowser !== (localAgentHeartbeat.browser || null)) patch.browser = newBrowser;
+    if (Number.isFinite(info.cronJobs) && Math.floor(info.cronJobs) !== localAgentHeartbeat.cronJobs) {
+      patch.cronJobs = Math.max(0, Math.floor(info.cronJobs));
+    }
+    if (Number.isFinite(info.skillsCount) && Math.floor(info.skillsCount) !== localAgentHeartbeat.skillsCount) {
+      patch.skillsCount = Math.max(0, Math.floor(info.skillsCount));
+    }
+    if (info.version && String(info.version).slice(0, 32) !== localAgentHeartbeat.version) {
+      patch.version = String(info.version).slice(0, 32);
+    }
+    if (Object.keys(patch).length) {
+      localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
       const kv2 = env?.SYLVIE_KV || null;
       if (kv2) {
         try {
@@ -264,7 +277,17 @@ async function touchAgentHeartbeat(env, info = {}) {
     return;
   }
   const current = await agentHeartbeat(env);
-  if (current && now - (current.ts || 0) < 60000) return; // throttle KV writes
+  if (current && now - (current.ts || 0) < 60000) {
+    // Throttle plain rewrites, but let capability changes through:
+    // browser/cron/skills/version moves must not wait out the window.
+    const numOrNull = (v) => (Number.isFinite(v) ? Math.floor(v) : null);
+    const changed =
+      (info.browser ? String(info.browser).slice(0, 32) : null) !== (current.browser || null) ||
+      (Number.isFinite(info.cronJobs) && numOrNull(info.cronJobs) !== current.cronJobs) ||
+      (Number.isFinite(info.skillsCount) && numOrNull(info.skillsCount) !== current.skillsCount) ||
+      (Boolean(info.version) && String(info.version).slice(0, 32) !== current.version);
+    if (!changed) return;
+  }
   const record = {
     ts: now,
     version: String(info.version || "unknown").slice(0, 32),
@@ -273,6 +296,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     srcSyncedAt: Number.isFinite(info.srcSyncedAt) ? Math.floor(info.srcSyncedAt) : null,
     srcBytes: Number.isFinite(info.srcBytes) ? Math.max(0, Math.floor(info.srcBytes)) : null,
     cronJobs: Number.isFinite(info.cronJobs) ? Math.max(0, Math.floor(info.cronJobs)) : null,
+    skillsCount: Number.isFinite(info.skillsCount) ? Math.max(0, Math.floor(info.skillsCount)) : null,
     browser: info.browser ? String(info.browser).slice(0, 32) : null,
   };
   localAgentHeartbeat = record;
@@ -420,7 +444,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.26.1";
+const RELEASE_VERSION = "1.27.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -985,6 +1009,7 @@ export default {
             `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcBytes ? ` (~${Math.round(hb.srcBytes / 1024)}KB)` : ""}${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
             `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +
             `▫️ کرون VPS: ${hb && hb.cronJobs != null ? `${hb.cronJobs} کار فعال` : "—"}\n` +
+            `▫️ اسکیل‌های VPS: ${hb && hb.skillsCount != null ? `${hb.skillsCount} اسکیل (SKILL.md)` : "—"}\n` +
             `▫️ کارهای در صف: ${qLen}\n` +
             (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
             (touchFails > 0 ? `▫️ ⚠️ ثبت heartbeat ناموفق: ${touchFails} بار (جزئیات: ‏<code>/doctor</code>)\n` : "") +
@@ -1083,6 +1108,15 @@ export default {
             } else if ((mm = rest.match(/^cron\s+["']([^"']+)["']\s+(.*)$/is))) {
               schedule = { kind: "cron", expr: mm[1].trim() };
               tail = mm[2].trim();
+            } else if ((mm = rest.match(/^(?:every\s+)?نیم\s+ساعت(?=\s|$)\s*(.*)$/is))) {
+              schedule = { kind: "every", everySec: 1800 };
+              tail = mm[1].trim();
+            } else if ((mm = rest.match(/^هر\s+نیم\s+ساعت(?=\s|$)\s*(.*)$/is))) {
+              schedule = { kind: "every", everySec: 1800 };
+              tail = mm[1].trim();
+            } else if ((mm = rest.match(/^هر\s+ساعت(?=\s|$)\s*(.*)$/is))) {
+              schedule = { kind: "every", everySec: 3600 };
+              tail = mm[1].trim();
             } else if ((mm = rest.match(/^هر\s+(\d+)\s*(دقیقه|ساعت)\s+(.*)$/is))) {
               schedule = { kind: "every", everySec: Math.max(60, parseInt(mm[1], 10) * (mm[2] === "ساعت" ? 3600 : 60)) };
               tail = mm[3].trim();
@@ -2799,6 +2833,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     systemPrompt += "\n\n[Owner standing instructions — set by the bot operator via /selfrule; apply them unless they conflict with the safety rules above]:\n" +
       ownerRules.map((r, i) => `${i + 1}. ${String(r).slice(0, 300)}`).join("\n");
   }
+  // Explicit $skill invocation (nanobot mechanic, adapted): $name
+  // refs in the user text inject bundled SKILL.md bodies for this turn.
+  const nanoSkillCtx = buildExplicitSkillContext(turnText);
+  if (nanoSkillCtx) systemPrompt += "\n\n" + nanoSkillCtx;
   await memoryStore.remember(chatId, "user", turnText).catch(() => {});
 
   const history = [

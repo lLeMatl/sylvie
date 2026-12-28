@@ -847,22 +847,42 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
 //     cronNotes arriving in a poll payload push to the owner.
 providerBodies.length = 0; calls.length = 0;
 await sendAgent("/vpsskills");
-const d31a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.5.1", browser: "chromium" });
+const d31a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium" });
 const j31a = (await d31a.json()).job;
 assert.ok(j31a && j31a.kind === "skills", "vpsskills must enqueue a skills job");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j31a.id, ok: true, output: "workspace skills (3):\nweb-scout — pick the right web tool" });
 assert.ok(telegramTexts().join("\n").includes("web-scout"), "skills list must relay to chat");
 calls.length = 0;
 await sendAgent("/vpscron add every 30m note یادآوری تست");
-const d31b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.5.1", browser: "chromium" });
+const d31b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium" });
 const j31b = (await d31b.json()).job;
 assert.ok(j31b && j31b.kind === "cron" && j31b.action === "add" && j31b.schedule.kind === "every" && j31b.schedule.everySec === 1800 && j31b.payload.type === "note" && j31b.payload.text.includes("یادآوری"), "cron add must parse schedule + payload");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j31b.id, ok: true, output: "cron job added: cron-1 next 2026-12-28 13:00" });
 calls.length = 0;
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.5.1", browser: "chromium", cronNotes: ["cron-1 (ok): یادآوری تست"] });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium", cronNotes: ["cron-1 (ok): یادآوری تست"] });
 assert.ok(telegramTexts().join("\n").includes("نتیجهٔ اجرای خودکار VPS") && telegramTexts().join("\n").includes("یادآوری تست"), "cron notes must push to the owner chat");
 assert.strictEqual(providerBodies.length, 0, "Cycle 31 paths must not call providers");
 console.log("✓ /vpsskills + /vpscron add parse + cronNotes push!");
+
+// 4y. Cycle 32: $weather injects the vendored skill into the LLM
+//     prompt; /vpsstatus shows the heartbeat skillsCount; the
+//     نیم ساعت cron form parses to everySec 1800.
+providerBodies.length = 0; calls.length = 0;
+await sendAgent("$weather وضعیت هوای تهران چطور است؟");
+assert.ok(providerBodies.join("\n").includes("### Skill: weather") && providerBodies.join("\n").includes("wttr.in"), "$weather must inject the vendored skill body into the provider prompt");
+calls.length = 0;
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium", skillsCount: 12, cronJobs: 2 });
+await sendAgent("/vpsstatus");
+const st32 = telegramTexts().join("\n");
+assert.ok(st32.includes("اسکیل‌های VPS: 12 اسکیل"), "status must show heartbeat skillsCount");
+assert.ok(st32.includes("کرون VPS: 2 کار فعال"), "status must show heartbeat cronJobs");
+providerBodies.length = 0; calls.length = 0;
+await sendAgent("/vpscron add every نیم ساعت note تست چرخه");
+const d32 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium" });
+const j32 = (await d32.json()).job;
+assert.ok(j32 && j32.kind === "cron" && j32.schedule.kind === "every" && j32.schedule.everySec === 1800 && j32.payload.type === "note", "نیم ساعت must parse to everySec 1800");
+assert.strictEqual(providerBodies.length, 0, "Cycle 32 paths must not call providers beyond the $skill chat");
+console.log("✓ $skill injection + skillsCount status + نیم ساعت cron!");
 
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;

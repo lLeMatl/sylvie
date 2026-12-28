@@ -21,6 +21,18 @@ Worker surface (`worker/index.js`, `worker/skills.js`):
   cron evaluator and a `daily` shorthand, exposed via `/vpscron`.
 - The tool-kind dispatch/registry shape from `nanobot/agent/tools/base.py`,
   adapted as the agent's `JOB_HANDLERS` registry.
+- All nine builtin skill packages from `nanobot/skills/` (clawhub,
+  github, image-generation, memory, nanobot-document, skill-creator
+  incl. its `scripts/`, summarize, tmux incl. its `scripts/`,
+  weather), copied verbatim plus a one-line Sylvie-mapping footer
+  each, as agent seeds (`NANO_SEED_SKILLS`/`NANO_SEED_FILES` in
+  `agent/sylvie_agent.py`) and mirrored in `worker/nano-skills.js`.
+- The explicit `$skill` invocation mechanic (`get_explicitly_invoked_skills`
+  + `load_skills_for_context`) from `nanobot/agent/skills.py`,
+  adapted in `worker/nano-skills.js` and wired into the chat system
+  prompt in `worker/index.js`.
+- (Cycle 31 items above remain: SKILL.md convention, cron schedule
+  model, `JOB_HANDLERS` registry.)
 
 Sylvie does not include nanobot's agent loop, channels, web UI, or
 third-party Python dependencies. Tool names, commands, and guard rails
