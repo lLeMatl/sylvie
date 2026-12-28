@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.60.0] - 2026-12-29
+
+### Professional task cards + access model (Cycle 73)
+- Unified task-card UI for every long-running operation (AI thinking, screenshots, web search, image/TTS/vision/STT/document pipelines): bold title, blockquoted request, requester label in groups, segmented progress bar with Persian digits/duration, checklist steps and an expandable «جزئیات فنی» blockquote. Final completion swaps the card for the clean result.
+- AI pipeline placeholder becomes the thinking card with a live ⏹ توقف button: requester (or owner) can cancel mid-stream; the card settles into a «متوقف شد» state and no provider failover/billing continues.
+- Access model (owner directive): in private chats only the owner may talk to the bot (others silently ignored, callbacks included); in groups everyone may chat, with per-user AI rate budgets, while sensitive commands gate on the USER — owner-only everywhere, including groups.
+
 ## [1.59.0] - 2026-12-29
 
 ### /proxy reply minimalism (Cycle 72)

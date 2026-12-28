@@ -1526,7 +1526,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.59.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.60.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.19.0"']) {
@@ -1542,7 +1542,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.59.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.60.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.19.0"']) {
@@ -2424,6 +2424,36 @@ console.log("✓ Edge cases and security tests passed!");
   assert.ok(dt71 < 3000, "stale serving must not wait on upstream harvest");
   await Promise.race([Promise.resolve(fast71.refreshP).catch(() => {}), new Promise((r) => setTimeout(r, 25000))]);
   console.log("✓ Cycle 71 stale-while-revalidate!");
+}
+
+// Test 73: Cycle 73 — task card rendering + user-based owner gates.
+{
+  const idx73c = await import("../worker/index.js");
+  assert.strictEqual(idx73c.faDigits73(123), "۱۲۳", "digits render Persian");
+  assert.strictEqual(idx73c.faDuration73(5), "۵ ثانیه");
+  assert.strictEqual(idx73c.faDuration73(65), "۱ دقیقه و ۵ ثانیه");
+  assert.strictEqual(idx73c.faDuration73(120), "۲ دقیقه");
+  assert.strictEqual(idx73c.taskProgressBar73(1, 4, 8), "▰▰▱▱▱▱▱▱", "bar fills proportionally");
+  const card73 = idx73c.taskCardHtml73({
+    icon: "✨", title: "دارم روش کار می‌کنم…", request: "سلام <b>دنیا</b>",
+    steps: [{ label: "فهم سوال", state: "done" }, { label: "پاسخ", state: "active" }, { label: "ارسال", state: "todo" }],
+    elapsedSec: 2, detail: "provider=x"
+  });
+  assert.ok(card73.includes("<b>دارم روش کار می‌کنم…</b>"), "card title bold");
+  assert.ok(card73.includes("&lt;b&gt;دنیا&lt;/b&gt;"), "request escaped inside blockquote");
+  assert.ok(card73.includes("۱ از ۳"), "step counter in Persian digits");
+  assert.ok(card73.includes("expandable"), "technical details expandable");
+  assert.ok(card73.includes("✅ فهم سوال") && card73.includes("⏳ پاسخ"), "step marks render");
+  const think73 = idx73c.taskCardHtml73({ title: "<script>x</script>" });
+  assert.ok(!think73.includes("<script>"), "title escaped");
+  // User-based gates.
+  assert.strictEqual(idx73c.ownerGateUser({}, 5), "not-configured");
+  assert.strictEqual(idx73c.ownerGateUser({ SYLVIE_OWNER_CHAT_ID: "555" }, 555), "ok");
+  assert.strictEqual(idx73c.ownerGateUser({ SYLVIE_OWNER_CHAT_ID: "555" }, 777), "not-owner");
+  assert.strictEqual(idx73c.ownerGateUser({ SYLVIE_OWNER_CHAT_ID: "555" }, undefined), "not-owner");
+  assert.ok(idx73c.isOwnerUser({ SYLVIE_OWNER_CHAT_ID: "555" }, "555"));
+  assert.ok(!idx73c.isOwnerUser({ SYLVIE_OWNER_CHAT_ID: "555" }, 556));
+  console.log("✓ Cycle 73 task card + user gates!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
