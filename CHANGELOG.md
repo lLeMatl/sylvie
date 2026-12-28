@@ -19,6 +19,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.33.0] - 2026-12-28
+
+### Added
+- Interactive browser automation (Cycle 42, v1.33.0 / agent
+  1.12.0): the agent-browser skill's full workflow now runs on
+  a real CDP session — new agent `browser` job (stdlib RFC6455
+  WebSocket client + DevTools RPC, one persistent headless
+  Chromium with its profile in the workspace) and worker
+  `/vpsbrowser open|snapshot|click|fill|text|shot|close`
+  (owner-only; snapshot assigns `@eN` refs that click/fill
+  resolve; fill accepts `sel => text` or `sel text`). The
+  mirror drops the upstream `agent-browser` CLI requires bin.
+  Browser sessions are excluded from cron job payloads.
+- Mirror honesty fixes: memory skill states history.jsonl is
+  seeded empty and not auto-written; clawhub footer caveats
+  the node/npx prerequisite on the VPS.
+- Verification: suite 182 checks x2 green; agent tests ALL
+  PASS incl. a fake-WS-server CDP round-trip (fragmented
+  frames + ping/pong), scripted-transport session tests
+  (open/snapshot/click/fill-escaping/text/shot/close,
+  javascript: URL refusal), and cron-browser rejection.
+  Remaining honest missing-bin: tmux only (optional binary;
+  the skill works wherever tmux is installed).
+
 ## [1.32.0] - 2026-12-28
 
 ### Added

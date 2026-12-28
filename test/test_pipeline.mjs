@@ -1174,7 +1174,9 @@ console.log("✓ JWT decoder and security inspector passed!");
     // /vpspdf); normalize both sides before the prefix comparison.
     const norm62 = (txt) => (name62 === "blogwatcher" || name62 === "nano-pdf")
       ? txt.replace(/\s*"requires": \{ "bins": \[[^\]]*\] \},/, "")
-      : txt;
+      : name62 === "agent-browser"
+        ? txt.replace(/,"requires":\{"bins":\[[^\]]*\]\}/, "")
+        : txt;
     assert.ok(norm62(nano62.EXTRA_SKILLS[name62]).startsWith(norm62(vendored62raw)), `worker body for ${name62} must start with the vendored text`);
     assert.ok(agentSrc62.includes(`'${name62}':`), `agent seeds must include ${name62}`);
     assert.ok(ex62(new URL("../vendor/" + rel62.split("/").slice(1).join("/"), import.meta.url)) || true, "vendor path sanity");
@@ -1199,7 +1201,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.11.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.12.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1257,15 +1259,15 @@ console.log("✓ JWT decoder and security inspector passed!");
   } finally {
     globalThis.fetch = origFetch63;
   }
-  assert.strictEqual(skills63.TOOL_CATALOG.length, 78, "catalog grew by /vpstools + /vpsfeeds + /knowledge + /forgetknowledge + /vpspdf");
-  for (const cmd63 of ["/vpstools", "/vpsfeeds", "/knowledge", "/forgetknowledge", "/vpspdf"]) {
+  assert.strictEqual(skills63.TOOL_CATALOG.length, 79, "catalog grew by /vpstools + /vpsfeeds + /knowledge + /forgetknowledge + /vpspdf + /vpsbrowser");
+  for (const cmd63 of ["/vpstools", "/vpsfeeds", "/knowledge", "/forgetknowledge", "/vpspdf", "/vpsbrowser"]) {
     assert.ok(skills63.TOOL_CATALOG.some((t) => t.command === cmd63), `catalog must carry ${cmd63}`);
   }
   const idx63 = rf63(new URL("../worker/index.js", import.meta.url), "utf8");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.11.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.12.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1326,15 +1328,34 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.32.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.33.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.11.0"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
   assert.ok(idx65.includes("hostLike"), "local-path detection must keep bare hosts on the https path");
   console.log("✓ Cycle 41 local shot/browse + dynskill wiring!");
+}
+
+// Test 66: Cycle 42 — CDP browser session wiring + mirror honesty.
+{
+  const { readFileSync: rf66 } = await import("node:fs");
+  const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
+  const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.33.0"']) {
+    assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
+  }
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.0"']) {
+    assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
+  }
+  const nano66 = await import("../worker/nano-skills.js");
+  assert.ok(!nano66.ALL_SKILLS["agent-browser"].includes('"requires":{"bins":["agent-browser"]}'), "agent-browser mirror must drop the replaced CLI requires");
+  assert.ok(nano66.ALL_SKILLS["agent-browser"].includes("/vpsbrowser open"), "agent-browser footer must map to the CDP path");
+  assert.ok(nano66.ALL_SKILLS.memory.includes("not auto-written"), "memory footer must be honest about history.jsonl");
+  assert.ok(nano66.ALL_SKILLS.clawhub.includes("install Node.js there first"), "clawhub footer must caveat node/npx");
+  console.log("✓ Cycle 42 CDP browser wiring + mirror honesty!");
 }
 
 console.log("✓ Edge cases and security tests passed!");

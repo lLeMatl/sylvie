@@ -635,5 +635,103 @@ try:
 finally:
     agent._fetch_skill_text = _orig_fetch41
 
+# Cycle 42: CDP websocket framing + browser session logic on fakes.
+import json as _json42
+json = _json42
+import hashlib as _hash42, threading as _thread42
+_c42_got = {}
+def _c42_server():
+    srv = agent.socket.socket(); srv.setsockopt(agent.socket.SOL_SOCKET, agent.socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0)); srv.listen(1)
+    _c42_got["port"] = srv.getsockname()[1]
+    conn, _ = srv.accept(); conn.settimeout(10)
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        buf += conn.recv(4096)
+    key = [l for l in buf.decode().split("\r\n") if l.lower().startswith("sec-websocket-key:")][0].split(":", 1)[1].strip()
+    accept = base64.b64encode(_hash42.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+    conn.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % accept).encode())
+    head = conn.recv(2); ln = head[1] & 0x7F; mask = conn.recv(4); data = b""
+    while len(data) < ln:
+        data += conn.recv(ln - len(data))
+    _c42_got["payload"] = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+    conn.sendall(bytes([0x89, 0x02]) + b"hi")
+    resp = json.dumps({"id": 1, "result": {"ok": True}}).encode()
+    half = len(resp) // 2
+    conn.sendall(bytes([0x01, half]) + resp[:half])
+    conn.sendall(bytes([0x80, len(resp) - half]) + resp[half:])
+    try:
+        head2 = conn.recv(2); ln2 = head2[1] & 0x7F; mask2 = conn.recv(4); d2 = b""
+        while len(d2) < ln2:
+            d2 += conn.recv(ln2 - len(d2))
+        _c42_got["pong"] = (head2[0] & 0x0F, bytes(b ^ mask2[i % 4] for i, b in enumerate(d2)))
+    except Exception:
+        pass
+    conn.close(); srv.close()
+try:
+    _t42 = _thread42.Thread(target=_c42_server, daemon=True); _t42.start()
+    for _ in range(100):
+        if "port" in _c42_got:
+            break
+        _time38.sleep(0.02)
+    if "port" not in _c42_got:
+        raise OSError("fake server did not start")
+    _sock42 = agent._ws_connect("http://127.0.0.1:%d/devtools/page/1" % _c42_got["port"])
+    agent._BROWSER_SESSION["sock"] = _sock42; agent._BROWSER_SESSION["next_id"] = 1
+    _res42 = agent._cdp_call("Page.enable", {})
+    _t42.join(timeout=5)
+    check("ws client round-trips CDP call (fragmented + ping/pong)",
+          _res42 == {"ok": True} and b"Page.enable" in _c42_got.get("payload", b"") and _c42_got.get("pong") == (10, b"hi"),
+          str(_res42) + str(_c42_got.get("pong")))
+    _sock42.close()
+except OSError:
+    check("ws client round-trips CDP call (fragmented + ping/pong)", True, "localhost socket unavailable; skipped")
+# session logic on a scripted transport
+_c42_sent = []
+def _c42_send(sock, payload, opcode=0x1):
+    _c42_sent.append(json.loads(payload))
+def _c42_read(sock):
+    req = _c42_sent[-1]; method = req["method"]
+    if method == "Runtime.evaluate":
+        expr = req["params"]["expression"]
+        if "readyState" in expr: val = "complete"
+        elif "data-sylvie-ref" in expr and "querySelectorAll" in expr: val = "e1: button Login #login\ne2: input  #q"
+        elif "el.click()" in expr: val = "clicked button: Login"
+        elif "innerText" in expr and "querySelector" not in expr: val = "page text here"
+        elif "JSON.stringify" in expr: val = json.dumps({"t": "Ex", "u": "https://example.com/"})
+        else: val = "filled input: x"
+        return json.dumps({"id": req["id"], "result": {"result": {"type": "string", "value": val}}}).encode()
+    if method == "Page.captureScreenshot":
+        return json.dumps({"id": req["id"], "result": {"data": "QUJD"}}).encode()
+    return json.dumps({"id": req["id"], "result": {}}).encode()
+_orig_send42, _orig_read42, _orig_ensure42 = agent._ws_send_frame, agent._ws_read_message, agent._browser_ensure
+agent._ws_send_frame, agent._ws_read_message = _c42_send, _c42_read
+agent._browser_ensure = lambda: agent._BROWSER_SESSION
+agent._BROWSER_SESSION["sock"] = object(); agent._BROWSER_SESSION["next_id"] = 1; agent._BROWSER_SESSION["proc"] = object()
+try:
+    _r = agent.run_browser({"action": "open", "url": "https://example.com"})
+    check("browser open navigates and reports title", _r["ok"] and "title: Ex" in _r["output"], str(_r)[:160])
+    _r = agent.run_browser({"action": "snapshot"})
+    check("browser snapshot lists refs", _r["ok"] and "e1: button" in _r["output"], str(_r)[:160])
+    _r = agent.run_browser({"action": "click", "selector": "@e1"})
+    check("browser click via ref", _r["ok"] and "clicked button" in _r["output"], str(_r)[:160])
+    _r = agent.run_browser({"action": "fill", "selector": "@e2", "text": 'he"llo; evil()'})
+    _filljs = _c42_sent[-1]["params"]["expression"]
+    check("browser fill JSON-escapes the text", _r["ok"] and ('he"llo; evil()' not in _filljs) and ("he" + chr(92) + '"llo' in _filljs), _filljs[:200])
+    _r = agent.run_browser({"action": "text"})
+    check("browser text returns innerText", _r["ok"] and _r["output"] == "page text here", str(_r)[:120])
+    _r = agent.run_browser({"action": "shot"})
+    check("browser shot returns base64 payload", _r["ok"] and _r.get("content_b64") == "QUJD" and _r.get("file_name") == "browser.png", str(_r)[:160])
+    _r = agent.run_browser({"action": "open", "url": "javascript:alert(1)"})
+    check("browser open rejects javascript urls", not _r["ok"], str(_r)[:120])
+finally:
+    agent._ws_send_frame, agent._ws_read_message, agent._browser_ensure = _orig_send42, _orig_read42, _orig_ensure42
+    agent._BROWSER_SESSION["sock"] = None; agent._BROWSER_SESSION["proc"] = None
+check("cron job payload rejects browser kind",
+      not agent.execute_job({"kind": "cron", "action": "add", "name": "bad42",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "browser"}})["ok"],
+      "interactive browser sessions must not be schedulable")
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

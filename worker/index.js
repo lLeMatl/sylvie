@@ -459,7 +459,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.32.0";
+const RELEASE_VERSION = "1.33.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -1365,6 +1365,44 @@ export default {
             ctx.waitUntil(sendMessage(token, chatId, pdfUsage));
             return okResponse();
           }
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          const ack = jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
+          return okResponse();
+        }
+
+        // Interactive browser session on the VPS (agent-browser activation) — owner-only.
+        // /vpsbrowser open <url> | snapshot | click <sel|@ref> | fill <sel|@ref> => <text> | text | shot | close
+        if (text === "/vpsbrowser" || text.startsWith("/vpsbrowser ")) {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const browserUsage = "🌐 <b>مرورگر تعاملی VPS</b> — مثال‌ها:\n<code>/vpsbrowser open https://example.com</code> · <code>/vpsbrowser snapshot</code> · <code>/vpsbrowser click @e1</code> · <code>/vpsbrowser fill @e2 =&gt; سلام</code> · <code>/vpsbrowser text</code> · <code>/vpsbrowser shot</code> · <code>/vpsbrowser close</code>";
+          const rest = text.slice("/vpsbrowser".length).trim();
+          const sp = rest.indexOf(" ");
+          const action = (sp < 0 ? rest : rest.slice(0, sp)).toLowerCase();
+          const tail = sp < 0 ? "" : rest.slice(sp + 1).trim();
+          let job = null;
+          if (action === "open" && tail) {
+            job = { kind: "browser", action, url: tail.split(/\s+/)[0].slice(0, 500), chatId };
+          } else if (action === "click" && tail) {
+            job = { kind: "browser", action, selector: tail.slice(0, 500), chatId };
+          } else if (action === "fill" && tail) {
+            const arrow = tail.indexOf("=>");
+            if (arrow > 0) {
+              job = { kind: "browser", action, selector: tail.slice(0, arrow).trim().slice(0, 500), text: tail.slice(arrow + 2).trim().slice(0, 2000), chatId };
+            } else {
+              const tsp = tail.indexOf(" ");
+              if (tsp > 0) {
+                job = { kind: "browser", action, selector: tail.slice(0, tsp).trim().slice(0, 500), text: tail.slice(tsp + 1).trim().slice(0, 2000), chatId };
+              }
+            }
+          } else if (action === "snapshot" || action === "text" || action === "shot" || action === "close") {
+            job = { kind: "browser", action, chatId };
+            if (action === "shot") job.encoding = "base64";
+          }
+          if (!job) { ctx.waitUntil(sendMessage(token, chatId, browserUsage)); return okResponse(); }
           const jobId = await enqueueAgentJob(env, job).catch(() => null);
           const ack = jobId
             ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`

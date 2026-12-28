@@ -97,6 +97,8 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | job نوع `grep` (از `/vpsgrep` در ورکر) | جستجوی متن ثابت (بدون regex) در فایل‌های فضای کاری — سقف ۵۰ نتیجه/۴۰۰ فایل، رد کردن باینری‌ها و پوشه‌های سنگین |
 | job نوع `browse` (از `/browse` در ورکر) | بازکردن URL در مرورگر هدلس VPS با اجرای JS و بودجهٔ زمانی مجازی، برگرداندن DOM رندرشده به‌صورت متن (URL فقط http(s) یا مسیر فایل Workspace با پسوند `.html/.svg/.txt/.md` — گارد مسیر و argv-only) |
 | job نوع `shot` (از `/shot` در ورکر) | اسکرین‌شات مرورگر هدلس روی VPS (chromium/chrome/firefox اگر نصب باشد؛ URL فقط http(s) یا مسیر فایل Workspace و بدون شل) و برگشت PNG با همان رلهٔ base64 | — دیسپچ ایجنت مرورگر را خودکار (best-effort) نصب می‌کند و ایجنت وجودش را در heartbeat گزارش می‌دهد تا ورکر اول از VPS بگیرد
+| job نوع `browser` (از `/vpsbrowser` در ورکر) | نشست تعاملی مرورگر روی CDP: `open` با URL یا مسیر فایل Workspace، `snapshot` با ارجاع‌های `@eN`، `click`/`fill` با سلکتور یا رفرنس، `text` و `shot` (برگشت base64) و `close` — یک Chromium ماندگار با پروفایل داخل Workspace؛ فقط مالک و غیرقابل زمان‌بندی با کرون |
+| job نوع `pdf` (از `/vpspdf` در ورکر) | `info`/`extract`/`replace` روی PDFهای Workspace با stdlib (یا `pdftotext` اگر باشد)؛ جایگزینی فقط Classic-Xref و خروجی همیشه `<name>.edited.pdf` |
 | `/vpsresult <jobId>` | دوباره‌خوانی نتیجهٔ ذخیره‌شده (نگهداری ۲۴ ساعت) |
 | `/vpsstatus` | وضعیت پل: توکن، آخرین تپش ایجنت، طول صف |
 
