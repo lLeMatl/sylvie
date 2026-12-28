@@ -915,6 +915,27 @@ assert.ok(st34.includes("خطای ساخت اسکیل‌ها") && st34.includes(
 assert.strictEqual(providerBodies.length, 0, "seedError status path must not call providers");
 console.log("✓ seedError warning line in /vpsstatus!");
 
+// 4zb. Cycle 35: previous-token grace accepts the outgoing token
+//      during rotation; the diag reset clears /vpsstatus counters.
+{
+  const envPrev35 = { ...agentEnv, SYLVIE_AGENT_TOKEN_PREV: "prev-token-35" };
+  const poll35 = (envToUse, token) => agentPost(envToUse, "/agent/poll", token, { version: "1.6.2", browser: "chromium" });
+  assert.strictEqual((await poll35(envPrev35, "prev-token-35")).status, 200, "previous token must be accepted during grace");
+  assert.strictEqual((await poll35(envPrev35, "smoke-agent-token")).status, 200, "primary token must keep working");
+  assert.strictEqual((await poll35(envPrev35, "garbage-35")).status, 401, "unknown token must stay rejected");
+  await agentPost(agentEnv, "/agent/poll", "wrong-reset-probe", {});
+  calls.length = 0;
+  await sendAgent("/vpsstatus");
+  assert.ok(telegramTexts().join("\n").includes("احراز هویت ناموفق"), "auth failure must show before reset");
+  const resetRes35 = await worker.fetch(new Request("http://worker.local/agent/diag/reset", { method: "POST", headers: { Authorization: "Bearer smoke-agent-token" } }), agentEnv, ctx);
+  await Promise.allSettled(pending.splice(0));
+  assert.strictEqual(resetRes35.status, 200, "diag reset with the agent token must succeed");
+  calls.length = 0;
+  await sendAgent("/vpsstatus");
+  assert.ok(!telegramTexts().join("\n").includes("احراز هویت ناموفق"), "auth line must be gone after reset");
+  console.log("✓ dual-token grace + diag reset!");
+}
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

@@ -1,6 +1,6 @@
 import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
-import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError } from "./sylvie/memory.js";
+import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
@@ -147,7 +147,12 @@ let localAgentHeartbeat = null;
 
 function agentTokenConfigured(env) {
   const t = env?.SYLVIE_AGENT_TOKEN;
-  return Boolean(t && String(t).trim());
+  if (t && String(t).trim()) return true;
+  // Previous-token grace (Cycle 35): during dispatch rotation the
+  // Worker accepts the outgoing token too, so the 3s-polling agent
+  // never hits a desync window.
+  const prev = env?.SYLVIE_AGENT_TOKEN_PREV;
+  return Boolean(prev && String(prev).trim());
 }
 
 async function timingSafeEqualStr(a, b) {
@@ -165,12 +170,17 @@ async function timingSafeEqualStr(a, b) {
 // Returns "disabled" | false | true (Promise).
 async function agentAuthorized(env, request) {
   if (!agentTokenConfigured(env)) return "disabled";
-  const expected = String(env.SYLVIE_AGENT_TOKEN).trim();
   const authHeader = request.headers.get("authorization") || "";
   const m = authHeader.match(/^Bearer\s+(.+)$/i);
   const presented = (m ? m[1] : (request.headers.get("x-sylvie-agent-token") || "")).trim();
   if (!presented) return false;
-  return timingSafeEqualStr(presented, expected);
+  const primary = String(env.SYLVIE_AGENT_TOKEN || "").trim();
+  const prev = String(env.SYLVIE_AGENT_TOKEN_PREV || "").trim();
+  // Always run both comparisons (no early-exit oracle); accept a
+  // match against the current token or the previous-token grace.
+  const primaryOk = primary ? await timingSafeEqualStr(presented, primary) : false;
+  const prevOk = prev ? await timingSafeEqualStr(presented, prev) : false;
+  return primaryOk || prevOk;
 }
 
 async function loadAgentQueue(env) {
@@ -448,7 +458,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.27.2";
+const RELEASE_VERSION = "1.27.3";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -715,6 +725,27 @@ export default {
         browser: hb?.browser || null,
         workerVersion: RELEASE_VERSION,
       });
+    }
+    // Post-readback diag reset (Cycle 35): after dispatch proves a
+    // fresh heartbeat, the auth/touch counters restart from zero so
+    // /vpsstatus only ever shows failures since the last dispatch.
+    if (pathname === "/agent/diag/reset") {
+      if (request.method !== "POST") return methodNotAllowedResponse(["POST"]);
+      const auth = await agentAuthorized(env, request);
+      if (auth === "disabled") return jsonResponse({ error: "agent bridge disabled" }, 503);
+      if (!auth) {
+        await bumpDiagCounter(env, "agent_auth_failed").catch(() => {});
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      clearDiagErrors(["agent_auth_failed", "agent_touch_failed"]);
+      const kv = env?.SYLVIE_KV || null;
+      if (kv) {
+        try {
+          await kv.put("sylvie:diag:agent_auth_failed", "0");
+          await kv.put("sylvie:diag:agent_touch_failed", "0");
+        } catch {}
+      }
+      return jsonResponse({ ok: true });
     }
     if (pathname === "/agent/poll" || pathname === "/agent/result") {
       if (request.method !== "POST") {
@@ -1059,7 +1090,7 @@ export default {
             `▫️ اسکیل‌های VPS: ${hb && hb.skillsCount != null ? `${hb.skillsCount} اسکیل (SKILL.md)` : "—"}\n` +
             (hb && hb.seedError ? `▫️ ⚠️ خطای ساخت اسکیل‌ها در VPS: ${escapeHtml(hb.seedError)}\n` : "") +
             `▫️ کارهای در صف: ${qLen}\n` +
-            (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
+            (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (از آخرین دیسپچ موفق؛ توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
             (touchFails > 0 ? `▫️ ⚠️ ثبت heartbeat ناموفق: ${touchFails} بار (جزئیات: ‏<code>/doctor</code>)\n` : "") +
             "\n" +
             `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));

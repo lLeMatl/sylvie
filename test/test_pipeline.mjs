@@ -1097,6 +1097,19 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 34 ownership fix + seedError surfacing + late token!");
 }
 
+// Test 59: Cycle 35 — dual-token grace + post-readback diag reset.
+{
+  const { readFileSync: rf59 } = await import("node:fs");
+  const wf59 = rf59(new URL("../.github/workflows/deploy-agent.yml", import.meta.url), "utf8");
+  assert.ok(wf59.includes("SYLVIE_AGENT_TOKEN_PREV"), "dispatch must publish the PREV grace token");
+  assert.ok(wf59.includes("/agent/diag/reset"), "dispatch must reset counters after a proven readback");
+  assert.ok(wf59.indexOf("Prepare SSH") < wf59.indexOf("Resolve Worker URL"), "SSH must be prepared before the PREV-token read");
+  const idx59 = rf59(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(idx59.includes("SYLVIE_AGENT_TOKEN_PREV"), "worker must accept the previous token during rotation");
+  assert.ok(idx59.includes('pathname === "/agent/diag/reset"'), "worker must expose the diag reset endpoint");
+  console.log("✓ Cycle 35 dual-token grace + diag reset wiring!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
