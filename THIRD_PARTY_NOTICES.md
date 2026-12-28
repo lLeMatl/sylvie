@@ -8,6 +8,13 @@ This project incorporates/adapts material from the following open-source project
 - License: MIT License
 - Copyright (c) 2025-present Xubin Ren and the nanobot contributors
 
+In Cycle 37 the needed upstream subset (commit `4055d92`: the
+`nanobot/skills/` tree, `nanobot/cron/types.py` +
+`cron/service.py`, and `nanobot/agent/tools/base.py`, plus
+LICENSE/notices — see `vendor/README.md` there) was also vendored
+verbatim under `vendor/nanobot/`; a pipeline parity test locks the
+vendored skills to the live mirrors below. The runtime adaptations:
+
 What was adapted into Sylvie (Cycle 31, v1.26.0), rewritten for the
 stdlib-only VPS agent (`agent/sylvie_agent.py`) and the Cloudflare
 Worker surface (`worker/index.js`, `worker/skills.js`):
