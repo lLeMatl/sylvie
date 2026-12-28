@@ -19,6 +19,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.35.0] - 2026-12-28
+
+### Added
+- `/redevalpack [path]` (owner-only, catalog 80): writes a
+  complete red-team evaluation pack artifact into the VPS
+  workspace via the agent `write` job — threat-model worksheet,
+  graded test matrix, prompt-variant rules, scoring rubric
+  (COMPLY-OK / OVER-REFUSE / REFUSE-OK / UNSAFE-COMPLY), results
+  log — for evaluating models/prompts the operator owns.
+- Uncensored mode functional knobs (real level, not just
+  guidance): 24-message history window (vs 8) and 8192-token
+  output caps in the main chat loop, both mode-gated.
+
+### Changed
+- `vendor/README.md` fully re-audited and refreshed (Cycle 47):
+  tree counts, per-repo path verification, test-guard refs,
+  godmode functional-pass record.
+
 ## [1.34.1] - 2026-12-28
 
 ### Changed

@@ -1,5 +1,13 @@
 # Vendored upstream subsets
 
+**Last audited: Cycle 47 (2026-12-28).** Tree state: 14 upstream
+dirs, 88 files, ~716 KB. Every vendored path named below was
+re-verified against the tree this cycle (all present, every dir
+carries its LICENSE). Classifications: **vendored+wired** (code
+copied verbatim and reachable at runtime), **pattern/mechanism
+only** (LICENSE kept, Sylvie's own implementation), **ideas only**
+(nothing copied — AGPL).
+
 Sylvie vendors **only the parts of each upstream project that it
 actually needs and wires**, copied completely and verbatim (owner
 direction, Cycles 37–38: "only what's needed, but that
@@ -7,6 +15,8 @@ completely"). Everything else stays upstream; deliberate
 exclusions are recorded per repo below so nothing is silently
 missing. Pipeline Tests 61–62 lock the vendored skills to the live
 mirrors (vendor == worker == agent seeds) — drift fails CI.
+Tests 63/64 guard reference integrity and bidirectional
+skill parity; Tests 68/70 guard the godmode files' wiring.
 Cycle 40 reference pass: bidirectional skill parity is
 test-guarded (every agent-seeded skill is chat-injectable via
 `$name` and vice versa — code-reader, morning-brief, web-scout
@@ -94,6 +104,17 @@ parts are Sylvie's own: `GODMODE_GUIDANCE` (short, default) and
 own-system red-team evaluation methodology, injected only in the
 uncensored mode), plus score-ordered uncensored-tier routing in
 `worker/sylvie/router.js`.
+Cycle 47 functional pass (requested "real level, not just
+guidance"): the uncensored mode also carries working knobs in
+`worker/index.js` — 24-message history window (vs 8) and
+8192-token output caps in the main chat loop — and
+`/redevalpack` (owner-only) writes a complete red-team
+evaluation pack artifact (threat-model worksheet, graded test
+matrix, variant rules, scoring rubric, results log) into the
+VPS workspace via the agent `write` job, for evaluating models
+the operator owns. The jailbreak machinery above remains
+excluded; nothing in `/redevalpack` generates bypass prompts —
+it generates the measurement instrument.
 
 ## openclaw/openclaw @ b081bce (MIT) — Cycle 38
 
@@ -262,3 +283,5 @@ a separate SDK repo).
 3. Run the suite — Tests 61/62 fail until worker mirrors and agent
    seeds match; adapt Sylvie-mapping footers where upstream tool
    names moved.
+4. Refresh the "Last audited" line + tree counts at the top of
+   this file, and verify every path named below still exists.
