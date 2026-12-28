@@ -1187,6 +1187,32 @@ await sendOwner("/selfrules");
 assert.ok(telegramTexts().join("\n").includes("هنوز قانونی ثبت نشده"), "clear_yes must actually clear the rules");
 console.log("✓ Cycle 43 callback flows!");
 
+// 4zk. Cycle 45: the two moral-restriction settings with buttons —
+// «بدون محدودیت اخلاقی» (uncensored tier + godmode guidance) and the
+// new «با محدودیت اخلاقی شدید» (strict guidance, godmode suppressed).
+providerBodies.length = 0;
+await sendCallback("set_mode_strict");
+assert.ok(JSON.stringify(calls).includes("با محدودیت اخلاقی شدید"), "strict toast/label must render");
+assert.ok(JSON.stringify(calls).includes("set_mode_strict"), "strict button must exist in the keyboard");
+assert.ok(JSON.stringify(calls).includes("بدون محدودیت اخلاقی"), "uncensored button must be labeled as asked");
+await send("یک سوال ساده: پایتخت فرانسه کجاست؟");
+let body45 = providerBodies[providerBodies.length - 1] || "";
+assert.ok(body45.includes("Builtin skill: strict-ethics"), "strict mode must inject STRICT guidance");
+assert.ok(!body45.includes("Builtin skill: godmode"), "strict mode must suppress godmode guidance");
+await sendCallback("set_mode_uncensored");
+assert.ok(JSON.stringify(calls).includes("حالت فعال شد: 🔓 بدون محدودیت اخلاقی"), "uncensored toast must use the new label");
+providerBodies.length = 0;
+await send("یک سوال ساده: پایتخت فرانسه کجاست؟");
+body45 = providerBodies[providerBodies.length - 1] || "";
+assert.ok(body45.includes("Builtin skill: godmode"), "uncensored mode keeps godmode guidance");
+assert.ok(!body45.includes("Builtin skill: strict-ethics"), "uncensored mode must not inject strict guidance");
+await sendCallback("set_mode_auto");
+providerBodies.length = 0;
+await send("یک سوال ساده: پایتخت فرانسه کجاست؟");
+body45 = providerBodies[providerBodies.length - 1] || "";
+assert.ok(body45.includes("Builtin skill: godmode") && !body45.includes("Builtin skill: strict-ethics"), "auto restores the default posture");
+console.log("✓ Cycle 45 moral-restriction mode buttons!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

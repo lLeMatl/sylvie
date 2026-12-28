@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.33.2"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.34.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.1"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.33.2"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.34.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.1"']) {
@@ -1471,6 +1471,25 @@ console.log("✓ JWT decoder and security inspector passed!");
   }
   assert.ok(checked68 >= 90, `expected 90+ import bindings checked, got ${checked68}`);
   console.log("✓ Cycle 44 import/export integrity!");
+}
+
+// Test 69: Cycle 45 — moral-restriction modes fully wired:
+// labels, buttons, callback, router branch, guidance injection.
+{
+  const { readFileSync: rf69 } = await import("node:fs");
+  const idx69 = rf69(new URL("../worker/index.js", import.meta.url), "utf8");
+  const god69 = rf69(new URL("../worker/sylvie/godmode.js", import.meta.url), "utf8");
+  const rtr69 = rf69(new URL("../worker/sylvie/router.js", import.meta.url), "utf8");
+  assert.ok(god69.includes("export const STRICT_GUIDANCE"), "STRICT_GUIDANCE must be exported");
+  assert.ok(idx69.includes("STRICT_GUIDANCE"), "index must import/use STRICT_GUIDANCE");
+  assert.ok(idx69.includes('strict: "با محدودیت اخلاقی شدید"'), "MODE_NAMES must carry the strict label");
+  assert.ok(idx69.includes('uncensored: "بدون محدودیت اخلاقی"'), "MODE_NAMES must carry the uncensored label as asked");
+  assert.ok(idx69.includes("🔓 بدون محدودیت اخلاقی") && idx69.includes("🛡 با محدودیت اخلاقی شدید"), "both moral-mode buttons must render");
+  assert.ok(idx69.includes('"set_mode_strict"'), "handledCallbacks must know set_mode_strict");
+  assert.ok(idx69.includes('data === "set_mode_strict"'), "strict callback branch must exist");
+  assert.ok(idx69.includes('(userModes[chatId] || "auto") === "strict"'), "strict guidance injection must be mode-gated");
+  assert.ok(rtr69.includes('targetMode === "strict"'), "router must have an explicit strict branch");
+  console.log("✓ Cycle 45 moral modes wired!");
 }
 
 console.log("✓ Edge cases and security tests passed!");

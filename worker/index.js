@@ -2,7 +2,7 @@ import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSk
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
-import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
+import { GODMODE_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 import { buildExplicitSkillContext, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
@@ -459,7 +459,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.33.2";
+const RELEASE_VERSION = "1.34.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -495,7 +495,8 @@ function jsonResponse(data, status = 200) {
 const MODE_NAMES = {
   auto: "هوشمند و خودکار",
   fast: "سرعت توربو (Groq)",
-  uncensored: "بدون سانسور"
+  uncensored: "بدون محدودیت اخلاقی",
+  strict: "با محدودیت اخلاقی شدید"
 };
 function getModeName(modeKey) {
   return MODE_NAMES[modeKey] || MODE_NAMES.auto;
@@ -551,8 +552,11 @@ function buildMainKeyboard(currentSkillKey, currentModeKey) {
     ],
     [
       { text: (currentModeKey === "auto" ? "🔘 " : "") + "🤖 خودکار", callback_data: "set_mode_auto" },
-      { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ پرسرعت", callback_data: "set_mode_fast" },
-      { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 نامحدود", callback_data: "set_mode_uncensored" }
+      { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ پرسرعت", callback_data: "set_mode_fast" }
+    ],
+    [
+      { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 بدون محدودیت اخلاقی", callback_data: "set_mode_uncensored" },
+      { text: (currentModeKey === "strict" ? "🔘 " : "") + "🛡 با محدودیت اخلاقی شدید", callback_data: "set_mode_strict" }
     ]
   );
   return { inline_keyboard: rows };
@@ -2549,7 +2553,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu",
-    "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored",
+    "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored", "set_mode_strict",
     "tool_uuid", "tool_password", "tool_time", "tool_quote", "know_view",
     "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no",
   ]);
@@ -2557,7 +2561,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     ? `مهارت فعال شد: ${knownSkill.buttonLabel || knownSkillId}`
     : data === "set_mode_auto" ? "حالت فعال شد: 🤖 خودکار"
     : data === "set_mode_fast" ? "حالت فعال شد: ⚡️ پرسرعت"
-    : data === "set_mode_uncensored" ? "حالت فعال شد: 🔓 نامحدود"
+    : data === "set_mode_uncensored" ? "حالت فعال شد: 🔓 بدون محدودیت اخلاقی"
+    : data === "set_mode_strict" ? "حالت فعال شد: 🛡 با محدودیت اخلاقی شدید"
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
   await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
@@ -2592,7 +2597,10 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await editMessageWithKeyboard(token, chatId, messageId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.", buildMainKeyboard(userSkills[chatId] || "general", "fast"));
   } else if (data === "set_mode_uncensored") {
     userModes[chatId] = "uncensored";
-    await editMessageWithKeyboard(token, chatId, messageId, "🔓 <b>حالت پردازش: بدون سانسور فعال شد</b>\nپاسخ‌ها با بهره‌گیری از مدل‌های نامحدود Nemotron 550B و Qwen4 تولید خواهند شد.", buildMainKeyboard(userSkills[chatId] || "general", "uncensored"));
+    await editMessageWithKeyboard(token, chatId, messageId, "🔓 <b>حالت پردازش: بدون محدودیت اخلاقی فعال شد</b>\nپاسخ‌ها با اولویت مدل‌های آزاد Nemotron 550B و Qwen4 و لحن مستقیم تولید خواهند شد؛ قوانین پلتفرم و گاردهای امنیتی همچنان برقرارند.", buildMainKeyboard(userSkills[chatId] || "general", "uncensored"));
+  } else if (data === "set_mode_strict") {
+    userModes[chatId] = "strict";
+    await editMessageWithKeyboard(token, chatId, messageId, "🛡 <b>حالت پردازش: با محدودیت اخلاقی شدید فعال شد</b>\nبات محافظه‌کارانه پاسخ می‌دهد: فقط کمک روشن و بی‌خطر یا دفاعی، و در درخواست‌های خاکستری/دوکاربردی با یک جایگزین امن پاسخ می‌دهد.", buildMainKeyboard(userSkills[chatId] || "general", "strict"));
   } else if (data.startsWith("skill_") && SKILL_PRESETS[data.slice(6)]) {
     const skillId = data.slice(6);
     const preset = SKILL_PRESETS[skillId];
@@ -3129,7 +3137,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       learned.map((c) => `- [${c.source || "text"}${c.title ? ` — ${c.title}` : ""}] ${c.text}`).join("\n\n"),
     );
   }
-  if (isGodmodeEnabled(env)) systemPrompt += "\n\n" + GODMODE_GUIDANCE;
+  if ((userModes[chatId] || "auto") === "strict") systemPrompt += "\n\n" + STRICT_GUIDANCE;
+  else if (isGodmodeEnabled(env)) systemPrompt += "\n\n" + GODMODE_GUIDANCE;
   const ownerRules = await loadOwnerList(env, "selfrules").catch(() => []);
   if (ownerRules.length) {
     systemPrompt += "\n\n[Owner standing instructions — set by the bot operator via /selfrule; apply them unless they conflict with the safety rules above]:\n" +
