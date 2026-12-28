@@ -512,7 +512,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.50.0";
+const RELEASE_VERSION = "1.51.0";
 
 // Cycle 59: every response carries the same hardening headers. The
 // Worker serves only JSON/text API answers (no HTML UI), so a
@@ -1073,6 +1073,133 @@ function storeKindOf(env) {
   const kv = env?.SYLVIE_KV || null;
   if (!kv) return "none";
   return kv.__sylvieDoStore ? "do" : "kv";
+}
+
+// ── Telegram MTProto proxies (Cycle 66) ─────────────────────────
+// Community lists are harvested, strictly parsed, TCP-pinged from
+// the edge (cloudflare:sockets), and answered fastest-first as
+// one-tap tg:// links. The ping measures edge->proxy latency, not
+// the user's last mile — the reply says so honestly. List fetches
+// carry no user data and no queried target, so privacy mode does
+// not refuse this; results are cached 10 minutes (KV + isolate
+// memo) so repeat asks are instant.
+const MTPROXY_SOURCES = [
+  "https://raw.githubusercontent.com/tgmtproxy/telegram-mtproto-proxy-list/main/proxies.txt",
+  "https://raw.githubusercontent.com/kort0881/telegram-proxy-collector/main/verified/proxy_links_tme_clean.txt",
+];
+const MTPROXY_CACHE_KEY = "sylvie:mtproxy:cache:v1";
+const MTPROXY_CACHE_TTL_MS = 10 * 60 * 1000;
+const MTPROXY_PROBE_CAP = 48;
+const MTPROXY_KEEP = 24;
+const MTPROXY_SHOW = 8;
+let mtproxyMemo = null;
+let mtproxySocketsMod = null;
+
+function parseMtProxyLink(raw) {
+  const line = String(raw || "").trim();
+  const m = line.match(/(?:tg:\/\/proxy|https?:\/\/t\.me\/proxy|https?:\/\/telegram\.me\/proxy)\?([^\s]+)/i);
+  if (!m) return null;
+  let params;
+  try { params = new URLSearchParams(m[1]); } catch { return null; }
+  const server = String(params.get("server") || "").trim().toLowerCase();
+  const port = parseInt(params.get("port") || "", 10);
+  const secret = String(params.get("secret") || "").trim();
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(server) || server.includes("..") || server.length > 253) return null;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  if (!/^[A-Za-z0-9_-]{16,512}$/.test(secret)) return null;
+  return { server, port, secret };
+}
+
+function parseMtProxyList(text) {
+  const out = [];
+  const seen = new Set();
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const item = parseMtProxyLink(line);
+    if (!item) continue;
+    const key = `${item.server}|${item.port}|${item.secret}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+async function tcpPingMtProxy(server, port, timeoutMs = 2000) {
+  try {
+    if (!mtproxySocketsMod) {
+      try { mtproxySocketsMod = await import("cloudflare:sockets"); }
+      catch { mtproxySocketsMod = false; }
+    }
+    if (!mtproxySocketsMod || typeof mtproxySocketsMod.connect !== "function") return null;
+    const t0 = Date.now();
+    let sock = null;
+    let timer = null;
+    try {
+      sock = mtproxySocketsMod.connect({ hostname: server, port });
+      await Promise.race([
+        sock.opened,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("mtproxy ping timeout")), timeoutMs); }),
+      ]);
+      return Date.now() - t0;
+    } finally {
+      if (timer) clearTimeout(timer);
+      try { sock?.close(); } catch {}
+    }
+  } catch { return null; }
+}
+
+async function loadMtProxies(env) {
+  const now = Date.now();
+  const fresh = (c) => c && Array.isArray(c.items) && c.items.length > 0 && now - (c.ts || 0) < MTPROXY_CACHE_TTL_MS;
+  if (fresh(mtproxyMemo)) return mtproxyMemo.items;
+  try {
+    const raw = await env?.SYLVIE_KV?.get(MTPROXY_CACHE_KEY);
+    const cached = raw ? JSON.parse(raw) : null;
+    if (fresh(cached)) { mtproxyMemo = cached; return cached.items; }
+  } catch {}
+  const perSource = [];
+  for (const url of MTPROXY_SOURCES) {
+    try {
+      const text = await fetchPublicText(url, { maxChars: 262144, timeoutMs: 8000 });
+      perSource.push(parseMtProxyList(text));
+    } catch { perSource.push([]); }
+  }
+  // Interleave sources so the probe cap samples both lists fairly.
+  const candidates = [];
+  const seen = new Set();
+  for (let i = 0; candidates.length < MTPROXY_PROBE_CAP; i++) {
+    let any = false;
+    for (const list of perSource) {
+      const c = list[i];
+      if (!c) continue;
+      any = true;
+      const key = `${c.server}|${c.port}|${c.secret}`;
+      if (!seen.has(key)) { seen.add(key); candidates.push(c); }
+      if (candidates.length >= MTPROXY_PROBE_CAP) break;
+    }
+    if (!any) break;
+  }
+  const probed = await Promise.all(candidates.map(async (c) => ({ ...c, ping: await tcpPingMtProxy(c.server, c.port) })));
+  const alive = probed.filter((c) => c.ping != null);
+  const items = (alive.length ? alive : probed)
+    .sort((a, b) => (a.ping ?? 1e9) - (b.ping ?? 1e9))
+    .slice(0, MTPROXY_KEEP);
+  if (items.length) {
+    mtproxyMemo = { ts: now, items };
+    try { await env?.SYLVIE_KV?.put(MTPROXY_CACHE_KEY, JSON.stringify(mtproxyMemo)); } catch {}
+  }
+  return items;
+}
+
+function renderMtProxyReply(items) {
+  const medal = ["🥇", "🥈", "🥉"];
+  const lines = items.slice(0, MTPROXY_SHOW).map((c, i) => {
+    const link = `tg://proxy?server=${encodeURIComponent(c.server)}&port=${c.port}&secret=${encodeURIComponent(c.secret)}`;
+    const pingText = c.ping != null ? `${Math.round(c.ping)}ms` : "—";
+    const rank = medal[i] || `${i + 1}.`;
+    return `${rank} <a href="${escapeHtml(link)}"><b>اتصال</b></a> · پینگ <code>${pingText}</code> · <code>${escapeHtml(c.server)}:${c.port}</code>`;
+  });
+  return `🚀 <b>پروکسی‌های سریع تلگرام</b> — تست‌شده و مرتب‌شده با پینگ\n━━━━━━━━━━━━━━━━━━━━━━\n\n${lines.join("\n")}\n\n<i>روی «اتصال» بزنید تا در تلگرام اضافه شود. پینگ از سرور ما اندازه‌گیری شده و سرعت واقعی به اینترنت شما هم بستگی دارد؛ پروکسی‌ها زود منقضی می‌شوند — هر وقت لازم شد دوباره بپرسید: «پروکسی بده».</i>`;
 }
 
 export default {
@@ -2494,6 +2621,24 @@ export default {
               await sendMessage(token, chatId, lines.join("\n"));
             } catch {
               await sendMessage(token, chatId, "⚠️ <b>خطا در بررسی هدرها:</b> نشانی قابل‌دسترسی نبود یا عمومی نیست. یک URL عمومی https بفرستید.");
+            }
+          })());
+          return okResponse();
+        }
+
+        // Telegram MTProto proxies (/proxy, "پروکسی بده") — allowed
+        // chats; edge-pinged fastest-first (Cycle 66).
+        if (text === "/proxy" || text.startsWith("/proxy ")) {
+          ctx.waitUntil((async () => {
+            try {
+              const items = await loadMtProxies(env);
+              if (!items.length) {
+                await sendMessage(token, chatId, "⚠️ الان لیست پروکسی در دسترس نیست؛ چند دقیقه دیگر دوباره بپرسید 🙏");
+                return;
+              }
+              await sendMessage(token, chatId, renderMtProxyReply(items));
+            } catch {
+              await sendMessage(token, chatId, "⚠️ خطا در گرفتن پروکسی؛ دوباره تلاش کنید 🙏").catch(() => {});
             }
           })());
           return okResponse();

@@ -508,6 +508,7 @@ const RUNTIME_BOT_COMMANDS = [
   { command: "forget", fa: "پاک‌کردن حافظهٔ بلندمدت", en: "Erase long-term memory" },
   { command: "skill", fa: "انتخاب یا نمایش مهارت فعال", en: "Show or set the active skill" },
   { command: "egress", fa: "وضعیت و چرخش آی‌پی خروجی VPS", en: "VPS egress IP status and rotation" },
+  { command: "proxy", fa: "پروکسی تلگرام ضد تحریم (سریع و تست‌شده)", en: "Fast tested Telegram MTProto proxies" },
 ];
 
 // Telegram-native command menu payload (setMyCommands) generated from
@@ -3141,6 +3142,20 @@ export function detectNaturalCommandIntent(raw) {
   // Hash by shape, gated on asking about it.
   const hash = text.match(/\$2[aby]\$\d{2}\$[\w./+]{53}|\$argon2(?:id|i)\$[\w$+/=.-]+|\$6\$[\w./]+|\b[0-9a-fA-F]{32}\b|\b[0-9a-fA-F]{40}\b|\b[0-9a-fA-F]{56}\b|\b[0-9a-fA-F]{64}\b|\b[0-9a-fA-F]{96}\b|\b[0-9a-fA-F]{128}\b/);
   if (hash && has("هش", "hash", "این چیه", "شناسایی کن", "چی هست")) return hit("/hashid", hash[0]);
+
+  // Telegram proxy request ("پروکسی بده", "پروکسی تلگرام خفن
+  // بده"): the /proxy handler answers with edge-tested MTProto
+  // proxies. The bare topic stays conversational ("پروکسی چیه؟"
+  // explains, it does not fetch).
+  {
+    const proxyWord = /(پروکسی|پراکسی|proxy|mtproto)/i.test(m);
+    const askish = /(بده|بفرست|میخوام|لازم|پیدا کن|سریع|سرعت|پینگ|خفن|ضد تحریم|فیلتر|تلگرام|telegram|give|send|need|want|fast)/i.test(m);
+    const questionish = /(چیه|چی هست|یعنی چی|معنی|توضیح|what is)/i.test(m);
+    const wordCount = m.split(/\s+/).filter(Boolean).length;
+    if (proxyWord && !questionish && (askish || wordCount <= 2)) {
+      return hit("/proxy", "");
+    }
+  }
 
   // VPS file *send* ("روی VPS فایل X رو بفرست") — must precede the
   // generic /vps runner below; the handler re-checks the owner gate.
