@@ -140,7 +140,7 @@ async function send(text) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      message: { message_id: seq, chat: { id: 555 }, text },
+      message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text },
     }),
   });
   const before = pending.length;
@@ -156,7 +156,7 @@ async function sendCallback(data) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      callback_query: { id: `cb-${seq}`, data, message: { message_id: seq, chat: { id: 555 } } },
+      callback_query: { id: `cb-${seq}`, from: { id: 555 }, data, message: { message_id: seq, chat: { id: 555, type: "private" } } },
     }),
   });
   const before = pending.length;
@@ -456,7 +456,7 @@ async function sendOwner(text) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      message: { message_id: seq, chat: { id: 555 }, text },
+      message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text },
     }),
   });
   const before = pending.length;
@@ -509,7 +509,7 @@ async function sendAgent(text) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      message: { message_id: seq, chat: { id: 555 }, text },
+      message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text },
     }),
   });
   const before = pending.length;
@@ -832,7 +832,7 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
     const req = new Request("http://worker.local/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, text } }),
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text } }),
     });
     const before = pending.length;
     const res = await worker.fetch(req, env29, ctx);
@@ -879,7 +879,7 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
     const req = new Request("http://worker.local/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, text } }),
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text } }),
     });
     const before = pending.length;
     const res = await worker.fetch(req, e2, ctx);
@@ -1282,7 +1282,7 @@ async function sendCallbackOwner43(data) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      callback_query: { id: `cb-${seq}`, data, message: { message_id: seq, chat: { id: 555 } } },
+      callback_query: { id: `cb-${seq}`, from: { id: 555 }, data, message: { message_id: seq, chat: { id: 555, type: "private" } } },
     }),
   });
   const before = pending.length;
@@ -1522,7 +1522,7 @@ console.log("✓ Cycle 52 unified list + auto-routing!");
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         update_id: seq,
-        callback_query: { id: `cb-${seq}`, data, message: { message_id: seq, chat: { id: 555 } } },
+        callback_query: { id: `cb-${seq}`, from: { id: 555 }, data, message: { message_id: seq, chat: { id: 555, type: "private" } } },
       }),
     });
     const before = pending.length;
@@ -1655,7 +1655,7 @@ console.log("✓ Cycle 55 TTS fallback + leak interception!");
     const req = new Request("http://worker.local/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ update_id: seq, callback_query: { id: `cb-${seq}`, data: data56, message: { message_id: seq, chat: { id: 555 } } } }),
+      body: JSON.stringify({ update_id: seq, callback_query: { id: `cb-${seq}`, from: { id: 555 }, data: data56, message: { message_id: seq, chat: { id: 555, type: "private" } } } }),
     });
     const before56 = pending.length;
     const res = await wmod.fetch(req, env56, ctx);
@@ -1667,7 +1667,7 @@ console.log("✓ Cycle 55 TTS fallback + leak interception!");
     const req = new Request("http://worker.local/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, text: text56 } }),
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text: text56 } }),
     });
     const before56 = pending.length;
     const res = await wmod.fetch(req, env56, ctx);
@@ -2069,7 +2069,7 @@ console.log("✓ /start displays preset skill names!");
   // Buttons still work and now cover every preset (qa included).
   calls.length = 0;
   await sendChat(880003, "/skill qa", 930008);
-  assert.ok(telegramTexts().some((t) => t.includes("پاسخ سریع") || t.includes("موتور استدلال")), "/skill qa must activate the qa preset");
+  assert.ok(telegramTexts().some((t) => t.includes("پاسخ فوری") || t.includes("پاسخ سریع") || t.includes("موتور استدلال")), "/skill qa must activate the qa preset");
   console.log("✓ skill engine (/skill, sticky, auto, one-shot)!");
 }
 

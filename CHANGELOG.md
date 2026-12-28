@@ -7,6 +7,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.52.0] - 2026-12-28
+
+### Added
+- Cycle 67: owner-presence-aware access policy «سیاست پدر»
+  (Worker 1.52.0, agent unchanged). Sylvie now addresses the
+  operator as «پدر» everywhere (system prompt with a per-turn
+  speaker tag, the `/start` greeting, and the fallback خطاب
+  rule when no owner id is configured). The access model is
+  enforced deterministically before any heavy work:
+  private chats answer ONLY the owner (strangers get one
+  polite, rate-limited refusal; the AI is never called);
+  groups answer everyone ONLY WHILE the owner is present —
+  presence is detected by (1) the owner's own messages
+  (authoritative, pins the ledger), (2) a durable KV/DO
+  presence ledger with isolate caching, (3) a Telegram probe
+  (getChatMember, with getChatAdministrators as the tiebreaker;
+  an explicit "member not found" is treated as absent, while
+  PARTICIPANT_ID_INVALID is treated as ambiguous per the
+  December 2026 alta-bankruptcy incident; failures fail closed),
+  and (4) real-time chat_member webhook updates (now in
+  allowed_updates) that flip the ledger without any probe;
+  when the owner is absent the bot stays silent and says, once
+  per 15 minutes per chat, that it does not operate in groups
+  where its father is absent; channels are silent for
+  non-owners (nothing is ever broadcast). Sensitive matters —
+  bot behavior/rules/modes, secrets and keys, the VPS/agent
+  bridge, memory/knowledge wipes, the proposal queue, skill
+  administration, self-deploy — are answered ONLY for the
+  owner, even inside an owner-present group (deterministic
+  classifier gates text and captions, before the provider,
+  plus an in-context guest tag for the model); everyone else
+  is politely deferred to the father. Owner-only surfaces
+  (/term, /selfrule, /propose, /vps*, admin callbacks, inline
+  queries) remain owner-gated as before, now also behind the
+  presence/identity layers. Operator UX: /doctor shows the
+  policy state and presence-store kind, /start greets the
+  owner as «پدر», and guests get a compact read-only
+  keyboard instead of the owner's control surface. Speed: refused traffic does
+  zero provider/store work, owner activity skips the probe,
+  probe results are cached (5 min present / 45 s absent /
+  30 s failure), and memory/knowledge/owner-rule store reads
+  now run concurrently (one store round-trip instead of three).
+  Design adapted from grammY's chat-members plugin and aiogram's
+  getChatMember guidance (both MIT) and Bot API docs; no
+  third-party code vendored — reimplemented with plain Bot API
+  calls in worker/sylvie/access.js. Requires SYLVIE_OWNER_CHAT_ID
+  to enable (unset = previous zero-config behavior); for
+  presence detection via plain messages leave BotFather
+  Group Privacy OFF, or make the bot a group admin (then
+  chat_member events track joins/leaves in real time). Covered
+  by 31 new unit + mocked end-to-end access-policy tests
+  (test/test_access_policy.mjs) and a wiring bump of the
+  pinned RELEASE_VERSION audit to 1.52.0. Guest-facing UX was
+  tightened end-to-end as well: guests get a compact read-only
+  keyboard (no mode/godmode/skill-pin buttons) on /start and
+  in the «🔙 منوی اصلی» callback, and the uncensored/strict
+  mode keys and the godmode skill button are hard-blocked at
+  the callback site for non-owners (even from a forwarded
+  message's keyboard in another chat) — every guest surface
+  matches the «امور حساس فقط با اجازهٔ پدر» rule. Follow-up
+  hardening in the same cycle: /help and the «جعبه‌ابزار»
+  menu are pinned under Telegram's 4096-char hard limit
+  (a new CI guard fails loudly instead of the menu dying
+  silently in production); the disabled-skills/skill-state
+  KV reads run concurrently on both the message and
+  callback paths, and a transient KV failure no longer
+  poisons the per-isolate load memo (next update retries);
+  the getChatMember "ok but unknown result shape" case now
+  falls through to the administrators tiebreaker instead of
+  being trusted blindly; service messages (joins/leaves/
+  pins) are fully silent even in father-absent groups;
+  and /start + the «🔙 منوی اصلی» callback greet guests
+  contextually («در گروهی که پدرم حضور دارد می‌توانم
+  کمکتان کنم») instead of leaking the owner-only «پدر»
+  address. The voice path is hardened too: a guest's voice
+  transcript passes the same deterministic sensitive gate
+  before the provider is called (test 13c), so speech
+  cannot smuggle an owner-authority request past it. Guest
+  surfaces are fully role-aware end-to-end: guest keyboards
+  are compact and read-only; the uncensored/strict mode keys,
+  the godmode skill button and the memory/data/preference
+  actions (/clear, /export, the memory/knowledge wipe callbacks
+  and the guard toggles) are hard-blocked at the callback site
+  (test 13d/13e/13f) and the matching typed commands
+  (including «/skill godmode») are refused for guests before
+  any state change, so a forwarded old keyboard cannot be
+  weaponized to wipe the shared group memory or dump chat
+  history publicly. The godmode persona is owner-exclusive
+  end-to-end: guests can never receive it via the sticky pin,
+  a one-shot («/godmode …») or keyword auto-route — their
+  turns degrade to «general» and their content question is
+  still answered normally (test 13g).
+
 ## [1.51.0] - 2026-12-29
 
 ### Added

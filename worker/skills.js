@@ -9,7 +9,7 @@ export const SKILL_PRESETS = {
   qa: {
     id: "qa",
     name: "موتور استدلال سریع و پرسش و پاسخ",
-    buttonLabel: "⚡ پاسخ سریع",
+    buttonLabel: "💬 پاسخ فوری",
     description: "پاسخ‌های فشرده، صریح و بدون مقدمه‌چینی برای پرسش‌های فوری و آموزشی",
     aliases: ["qa", "quick", "fast", "سریع", "پاسخ سریع"],
     keywords: ["سریع جواب بده", "مختصر جواب بده", "بدون مقدمه", "در یک جمله", "quick answer", "be brief", "short answer", "کوتاه جواب بده", "مختصر بگو", "مختصر جواب بده", "فوری جواب بده"],
@@ -429,7 +429,10 @@ let toolsMenuCache = null;
 // Full /help text generated from TOOL_CATALOG (grouped media/tools).
 export function buildHelpText() {
   if (helpCache) return helpCache;
-  const line = (t) => `▫️ <code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code>: ${t.title}`;
+  // 82 lines × 2 spaces of wrapper = 164 chars of pure padding; dropping
+  // them keeps the whole help under Telegram's 4096 hard limit with real
+  // headroom (verified by the cycle-67 drift guard in test_pipeline).
+  const line = (t) => `▫️<code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code>:${t.title}`;
   const media = TOOL_CATALOG.filter((t) => t.group === "media").map(line).join("\n");
   const tools = TOOL_CATALOG.filter((t) => t.group !== "media").map(line).join("\n");
   helpCache = `📖 <b>راهنمای دستورات</b>\n` +
@@ -446,7 +449,7 @@ export function buildToolsMenuText() {
     .filter((t) => t.group === "tools")
     .map((t) => `▫️ <b>${t.title}:</b> <code>${catalogCommandLabel(t)}</code>`)
     .join("\n");
-  toolsMenuCache = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie AI Pro</b>\n` +
+  toolsMenuCache = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `برای استفاده سریع، روی هر دستور زیر کلیک کنید یا دکمه‌های شیشه‌ای را بزنید:\n\n` +
     lines +

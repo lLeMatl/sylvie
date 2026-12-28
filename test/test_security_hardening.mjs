@@ -143,7 +143,7 @@ console.log("✓ Worker store path seals heartbeat + job output at rest (AES-256
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: 59001,
-      message: { message_id: 59001, chat: { id: 555 }, text: "/qr https://example.com/secret-qr-path-59" },
+      message: { message_id: 59001, chat: { id: 555, type: "private" }, from: { id: 555 }, text: "/qr https://example.com/secret-qr-path-59" },
     }),
   }), envSecure, ctx);
   assert.strictEqual(res.status, 200);
@@ -235,7 +235,7 @@ console.log("✓ response hardening headers (CSP, Permissions-Policy, HSTS) on A
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         update_id: seq60,
-        message: { message_id: seq60, chat: { id: 555 }, text },
+        message: { message_id: seq60, chat: { id: 555, type: "private" }, from: { id: 555 }, text },
       }),
     }), envE2E, ctx);
     assert.strictEqual(res.status, 200, `handler must answer 200 for ${text}`);

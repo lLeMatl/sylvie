@@ -187,9 +187,9 @@ jobs:
           # the Worker can verify the X-Telegram-Bot-Api-Secret-Token
           # header; the value itself is never printed)
           if [ -n "${TELEGRAM_WEBHOOK_SECRET:-}" ]; then
-            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"allowed_updates\": [\"message\", \"edited_message\", \"callback_query\", \"inline_query\"], \"secret_token\": \"${TELEGRAM_WEBHOOK_SECRET}\"}"
+            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"allowed_updates\": [\"message\", \"edited_message\", \"callback_query\", \"inline_query\", \"chat_member\", \"my_chat_member\"], \"secret_token\": \"${TELEGRAM_WEBHOOK_SECRET}\"}"
           else
-            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"allowed_updates\": [\"message\", \"edited_message\", \"callback_query\", \"inline_query\"]}"
+            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"allowed_updates\": [\"message\", \"edited_message\", \"callback_query\", \"inline_query\", \"chat_member\", \"my_chat_member\"]}"
           fi
           curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
             -H "Content-Type: application/json" \

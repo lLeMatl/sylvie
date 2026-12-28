@@ -127,3 +127,21 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Design references — Cycle 67 «سیاست پدر» (2026-12-28)
+
+- Source: https://github.com/grammyjs/chat-members (grammY chat-members plugin) and https://github.com/aiogram/aiogram (aiogram framework) plus the Telegram Bot API documentation
+- License: MIT (both projects)
+
+No code was vendored. The owner-presence mechanism — a membership
+ledger updated in real time by `chat_member` webhook updates,
+short-TTL caching, and a getChatMember → getChatAdministrators
+probe fallback with status semantics (`creator|administrator|member`,
+restricted users via `is_member`) — was reimplemented from the
+documented behavior of the two frameworks and the Bot API in
+`worker/sylvie/access.js` and `worker/index.js`, in this repo's own
+idiom (plain fetch against the Bot API, no dependencies). The
+"member not found ⇒ absent / PARTICIPANT_ID_INVALID ⇒ ambiguous"
+split follows the December 2026 Smolevich/alta-bankruptcy incident
+report (public PR #313). Access-policy decisions themselves are
+Sylvie's own.
