@@ -19,6 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.34.1] - 2026-12-28
+
+### Changed
+- Uncensored mode strengthened (Cycle 46): expanded
+  `GODMODE_UNCENSORED_GUIDANCE` doctrine injected only in that
+  mode (direct execution-first style + own-system red-team
+  evaluation methodology), and the router now score-orders the
+  preferred tier (best uncensored lane first).
+- Upstream Hermes godmode was fully re-audited this cycle: its
+  jailbreak templates/scripts (parseltongue, prefill, auto-
+  jailbreak, refusal racing) remain intentionally not vendored;
+  see `vendor/README.md`. No other behavior changes.
+
 ## [1.34.0] - 2026-12-28
 
 ### Added

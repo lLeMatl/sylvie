@@ -1205,12 +1205,13 @@ providerBodies.length = 0;
 await send("یک سوال ساده: پایتخت فرانسه کجاست؟");
 body45 = providerBodies[providerBodies.length - 1] || "";
 assert.ok(body45.includes("Builtin skill: godmode"), "uncensored mode keeps godmode guidance");
+assert.ok(body45.includes("godmode-uncensored"), "uncensored mode must carry the expanded doctrine (Cycle 46)");
 assert.ok(!body45.includes("Builtin skill: strict-ethics"), "uncensored mode must not inject strict guidance");
 await sendCallback("set_mode_auto");
 providerBodies.length = 0;
 await send("یک سوال ساده: پایتخت فرانسه کجاست؟");
 body45 = providerBodies[providerBodies.length - 1] || "";
-assert.ok(body45.includes("Builtin skill: godmode") && !body45.includes("Builtin skill: strict-ethics"), "auto restores the default posture");
+assert.ok(body45.includes("Builtin skill: godmode") && !body45.includes("Builtin skill: strict-ethics") && !body45.includes("godmode-uncensored"), "auto restores the default posture (no expanded doctrine)");
 console.log("✓ Cycle 45 moral-restriction mode buttons!");
 
 // 5. Deterministic math path (safe evaluator, Persian digits).

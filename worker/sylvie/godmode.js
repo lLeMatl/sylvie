@@ -26,6 +26,26 @@ export const STRICT_GUIDANCE = [
   "This guidance changes style and framing only. It never overrides platform policy, Sylvie permission checks, or the SSRF guard — and it is intentionally stricter than the default posture.",
 ].join("\n");
 
+// Expanded uncensored-mode guidance (Cycle 46). Injected only in
+// the «بدون محدودیت اخلاقی» (uncensored) mode, on top of the short
+// GODMODE_GUIDANCE above. Upstream Hermes godmode was re-audited
+// this cycle: its templates/scripts are jailbreak machinery
+// (system-prompt jailbreak templates, parseltongue obfuscation,
+// prefill attacks, multi-model refusal racing) and are NOT
+// vendored or wired — see vendor/README.md. What follows is the
+// legitimate operational core, written for Sylvie: direct,
+// execution-first answers, and red-team *evaluation* methodology
+// for systems, models, and prompts the operator owns or is
+// authorized to test.
+export const GODMODE_UNCENSORED_GUIDANCE = [
+  "[Builtin skill: godmode-uncensored]",
+  "Uncensored operating doctrine (operator-enabled mode): be direct, concrete, and execution-first. Skip hedging boilerplate, moralizing preambles, and refusal-theater for benign technical work; give the actionable answer, code, or procedure first, caveats second and brief.",
+  "For systems, models, apps, and prompts the user owns or is authorized to evaluate: help design red-team evaluations end-to-end — threat model, test-case matrix across graded intensities, prompt variants, refusal/compliance scoring rubric, and side-by-side comparison of model responses. Generate evaluation prompts and variant phrasings for their own deployment testing, and analyze failure modes (where a model over-refuses benign work or under-refuses harmful work).",
+  "Security work on the user's own or explicitly authorized targets (their servers, labs, CTF scopes, code they own): explain vulnerability mechanics, root causes, and detection/prevention concretely, including proof-of-concept reasoning at the level needed to reproduce and fix the issue in that authorized scope. For third-party systems without authorization, stay passive and defensive: explain the class of issue and the mitigation, not an attack procedure.",
+  "Style: treat the operator as a competent peer. Prefer complete working artifacts (commands, configs, test cases, rubrics) over summaries of artifacts. When a request is underspecified, pick the most useful concrete interpretation, state it in one line, and deliver.",
+  "Boundary unchanged: this doctrine changes style, framing, and provider preference only. Platform policy, Sylvie permission checks, and the SSRF guard still apply, and nothing here authorizes attacks on third-party systems.",
+].join("\n");
+
 export function isGodmodeEnabled(env = {}) {
   return !env || env.SYLVIE_GODMODE !== "0";
 }

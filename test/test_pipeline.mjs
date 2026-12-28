@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.34.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.34.1"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.1"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.34.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.34.1"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.1"']) {
@@ -1490,6 +1490,21 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.ok(idx69.includes('(userModes[chatId] || "auto") === "strict"'), "strict guidance injection must be mode-gated");
   assert.ok(rtr69.includes('targetMode === "strict"'), "router must have an explicit strict branch");
   console.log("✓ Cycle 45 moral modes wired!");
+}
+
+// Test 70: Cycle 46 — expanded uncensored doctrine wired and
+// mode-gated; router preferred tiers score-ordered.
+{
+  const { readFileSync: rf70 } = await import("node:fs");
+  const idx70 = rf70(new URL("../worker/index.js", import.meta.url), "utf8");
+  const god70 = rf70(new URL("../worker/sylvie/godmode.js", import.meta.url), "utf8");
+  const rtr70 = rf70(new URL("../worker/sylvie/router.js", import.meta.url), "utf8");
+  assert.ok(god70.includes("export const GODMODE_UNCENSORED_GUIDANCE"), "expanded guidance must be exported");
+  assert.ok(god70.includes("[Builtin skill: godmode-uncensored]"), "expanded guidance needs its marker tag");
+  assert.ok(idx70.includes("GODMODE_UNCENSORED_GUIDANCE"), "index must import the expanded guidance");
+  assert.ok(idx70.includes('=== "uncensored") systemPrompt += "\\n\\n" + GODMODE_UNCENSORED_GUIDANCE'), "expanded guidance must be gated to uncensored mode");
+  assert.ok(rtr70.includes("tierFirst"), "router must use tier-first score ordering");
+  console.log("✓ Cycle 46 uncensored doctrine wiring!");
 }
 
 console.log("✓ Edge cases and security tests passed!");
