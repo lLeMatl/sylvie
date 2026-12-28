@@ -4339,9 +4339,22 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   }
   await memoryStore.remember(chatId, "user", turnText).catch(() => {});
 
+  // History compression: long assistant turns older than the latest two
+  // are abbreviated to their first 120 chars + a note, cutting token
+  // count (and TTFT) without dropping the conversation shape. The latest
+  // turns stay full for quality; only older, already-processed replies
+  // are trimmed.
+  const historyTurns = chatMemory[chatId].map((msg, idx, arr) => {
+    const isOldAssistant = msg.role === "assistant" && idx < arr.length - 2;
+    if (isOldAssistant && msg.content && msg.content.length > 400) {
+      return { role: "assistant", content: msg.content.slice(0, 200) + " …[تکمیلِ پیشین]" };
+    }
+    return msg;
+  });
+
   const history = [
     { role: "system", content: systemPrompt },
-    ...chatMemory[chatId]
+    ...historyTurns
   ];
 
   let mode = userModes[chatId] || "auto";
@@ -4362,7 +4375,14 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // progress receipt (search/document), reuse that same message as
   // the placeholder so the chat gains no stale intermediate message.
   if (!messageId) {
-    const initialPlaceholder = await sendMessage(token, chatId, "💭 <i>در حال تفکر و پردازش...</i>");
+    // Context-aware progress indicator: shows what kind of work is starting
+    // so the user knows the bot is active. Fast mode and search intent get
+    // specific labels; the default is a neutral thinking placeholder.
+    const isSearchTurn = Boolean(detectSearchIntent(turnText));
+    const progressLabel = mode === "fast" ? "⚡ <i>در حال پردازش سریع...</i>"
+      : isSearchTurn ? "🔍 <i>در حال جستجو و پردازش...</i>"
+      : "💭 <i>در حال تفکر و پردازش...</i>";
+    const initialPlaceholder = await sendMessage(token, chatId, progressLabel);
     const initialData = await initialPlaceholder.json().catch(() => ({}));
     if (initialData?.result?.message_id) {
       messageId = initialData.result.message_id;
@@ -4455,6 +4475,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
             messages: history,
             temperature: 0.7,
             ...(mode === "uncensored" ? { max_tokens: 8192 } : {}),
+            ...(mode === "fast" ? { max_tokens: 400 } : {}),
             stream: true
           }),
           signal: controller.signal
@@ -4466,6 +4487,11 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
 
       if (!resp.ok) {
         recordStats(provider.id, Date.now() - startTime, false, resp.status);
+        if (resp.status === 429) {
+          // Rate-limited: jittered backoff before switching providers
+          const jitter = Math.floor(Math.random() * 600);
+          await new Promise((r) => setTimeout(r, 400 + jitter));
+        }
         continue;
       }
 
