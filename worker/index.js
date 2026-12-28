@@ -254,7 +254,12 @@ async function touchAgentHeartbeat(env, info = {}) {
     if (newBrowser !== (localAgentHeartbeat.browser || null)) {
       localAgentHeartbeat = { ...localAgentHeartbeat, browser: newBrowser, ts: now };
       const kv2 = env?.SYLVIE_KV || null;
-      if (kv2) { try { await kv2.put(AGENT_HEARTBEAT_KEY, JSON.stringify(localAgentHeartbeat)); } catch {} }
+      if (kv2) {
+        try {
+          const putOk = await kv2.put(AGENT_HEARTBEAT_KEY, JSON.stringify(localAgentHeartbeat));
+          if (putOk === false) await bumpDiagCounter(env, "agent_touch_failed");
+        } catch { await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); }
+      }
     }
     return;
   }
@@ -272,7 +277,10 @@ async function touchAgentHeartbeat(env, info = {}) {
   localAgentHeartbeat = record;
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
-    try { await kv.put(AGENT_HEARTBEAT_KEY, JSON.stringify(record)); } catch {}
+    try {
+      const putOk = await kv.put(AGENT_HEARTBEAT_KEY, JSON.stringify(record));
+      if (putOk === false) await bumpDiagCounter(env, "agent_touch_failed");
+    } catch { await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); }
   }
 }
 async function loadAgentResult(env, jobId) {
@@ -411,7 +419,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.24.0";
+const RELEASE_VERSION = "1.25.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -555,7 +563,10 @@ function doKvAdapter(env) {
   const stub = env.SYLVIE_DO.get(env.SYLVIE_DO.idFromName("sylvie-main"));
   adapter = {
     get: (k) => stub.kvGet(k).catch(() => null),
-    put: (k, v, opts) => stub.kvPut(k, v, (opts && opts.expirationTtl) || 0).catch(() => {}),
+    put: async (k, v, opts) => {
+      try { await stub.kvPut(k, v, (opts && opts.expirationTtl) || 0); return true; }
+      catch { return false; }
+    },
     delete: (k) => stub.kvDelete(k).catch(() => {}),
   };
   doKvByBinding.set(env.SYLVIE_DO, adapter);
@@ -566,6 +577,34 @@ function doKvAdapter(env) {
 // SYLVIE_KV when no real KV binding exists, so every existing
 // kv.get/put/delete call site (bridge, memory, knowledge, diag)
 // persists without code changes. Real KV always takes precedence.
+
+// Persisted diag counters for agent-bridge visibility (Cycle 30):
+// auth failures and heartbeat-write failures survive isolates via
+// the store (KV or DO adapter), so /vpsstatus can tell the user
+// WHY the agent looks absent instead of guessing.
+async function bumpDiagCounter(env, kind) {
+  const kv = env?.SYLVIE_KV || null;
+  recordDiagError(kind);
+  if (!kv) return;
+  try {
+    const key = `sylvie:diag:${kind}`;
+    const cur = parseInt(await kv.get(key), 10) || 0;
+    await kv.put(key, String(Math.min(cur + 1, 999999)));
+  } catch {}
+}
+async function readDiagCounter(env, kind) {
+  let stored = 0;
+  const kv = env?.SYLVIE_KV || null;
+  if (kv) {
+    try { stored = parseInt(await kv.get(`sylvie:diag:${kind}`), 10) || 0; } catch {}
+  }
+  let local = 0;
+  try {
+    for (const e of getDiagSnapshot().recentErrors) if (e && e.code === kind) local += 1;
+  } catch {}
+  return Math.max(stored, local);
+}
+
 function withStore(env) {
   if (!env || env.SYLVIE_KV || !env.SYLVIE_DO) return env;
   try {
@@ -611,11 +650,14 @@ export default {
       }
       const auth = await agentAuthorized(env, request);
       if (auth === "disabled") return jsonResponse({ error: "agent bridge disabled" }, 503);
-      if (!auth) return jsonResponse({ error: "unauthorized" }, 401);
+      if (!auth) {
+        await bumpDiagCounter(env, "agent_auth_failed").catch(() => {});
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
       if (pathname === "/agent/poll") {
         let info = {};
         try { info = (await request.json()) || {}; } catch { info = {}; }
-        await touchAgentHeartbeat(env, info).catch(() => {});
+        await touchAgentHeartbeat(env, info).catch(async () => { await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); });
         const queue = await loadAgentQueue(env);
         const job = queue.shift() || null;
         if (job) await saveAgentQueue(env, queue);
@@ -923,18 +965,24 @@ export default {
         if (text === "/vpsstatus") {
           const hb = await agentHeartbeat(env).catch(() => null);
           const qLen = (await loadAgentQueue(env).catch(() => [])).length;
+          const hbAgeMin = hb ? Math.max(0, Math.round((Date.now() - (hb.ts || 0)) / 60000)) : null;
+          const authFails = await readDiagCounter(env, "agent_auth_failed").catch(() => 0);
+          const touchFails = await readDiagCounter(env, "agent_touch_failed").catch(() => 0);
           const hbText = !agentTokenConfigured(env)
             ? "پل غیرفعال است (توکن ست نشده)"
             : !hb
               ? (env.SYLVIE_KV ? "توکن ست است ولی ایجنتی هنوز وصل نشده" : "توکن ست است؛ KV وصل نیست پس تپش ایجنت بین isolateها دیده نمی‌شود (حافظهٔ موقت)")
-              : `آخرین تپش ${Math.max(0, Math.round((Date.now() - (hb.ts || 0)) / 60000))} دقیقه پیش · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}`;
+              : `آخرین تپش ${hbAgeMin} دقیقه پیش${hbAgeMin > 5 ? " ⚠️ (احتمالاً آفلاین)" : ""} · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}`;
           ctx.waitUntil(sendMessage(token, chatId,
             `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
             `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · KV: ${env.SYLVIE_KV ? "✅" : "➖"}\n` +
             `▫️ ${escapeHtml(hbText)}\n` +
             `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcBytes ? ` (~${Math.round(hb.srcBytes / 1024)}KB)` : ""}${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
             `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +
-            `▫️ کارهای در صف: ${qLen}\n\n` +
+            `▫️ کارهای در صف: ${qLen}\n` +
+            (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
+            (touchFails > 0 ? `▫️ ⚠️ ثبت heartbeat ناموفق: ${touchFails} بار (جزئیات: ‏<code>/doctor</code>)\n` : "") +
+            "\n" +
             `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));
           return okResponse();
         }

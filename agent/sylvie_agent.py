@@ -44,7 +44,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -84,7 +84,7 @@ def make_opener():
     return urllib.request.build_opener(urllib.request.ProxyHandler())
 
 
-def http_json(method, path, payload=None, timeout=20):
+def http_json(method, path, payload=None, timeout=10):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
         WORKER_URL + path,
@@ -479,6 +479,32 @@ def execute_job(job):
         return _err("%s: %s" % (type(exc).__name__, exc))
 
 
+_poll_state = {"ok": 0, "fail_streak": 0}
+
+
+def note_poll_result(ok):
+    """Journal evidence for poll health (Cycle 30).
+
+    Returns a log line for first success, recovery after
+    failures, and every 50th success; None otherwise. The
+    deploy smoke-check greps for "poll ok" so a dispatch only
+    goes green when the VPS demonstrably reached the Worker.
+    """
+    if ok:
+        _poll_state["ok"] += 1
+        recovered = _poll_state["fail_streak"] > 0
+        _poll_state["fail_streak"] = 0
+        if _poll_state["ok"] == 1:
+            return "poll ok (first success)"
+        if recovered:
+            return "poll recovered"
+        if _poll_state["ok"] % 50 == 0:
+            return "poll ok x%d" % _poll_state["ok"]
+        return None
+    _poll_state["fail_streak"] += 1
+    return None
+
+
 def poll_once():
     _b = find_browser()
     payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED),
@@ -552,13 +578,18 @@ def main():
         try:
             ran = run_cycle()
         except urllib.error.URLError as exc:
+            note_poll_result(False)
             log("poll failed:", type(exc).__name__, str(exc)[:200])
             time.sleep(min(30.0, POLL_INTERVAL * 4))
             continue
         except Exception as exc:
+            note_poll_result(False)
             log("poll failed:", type(exc).__name__, str(exc)[:200])
             time.sleep(POLL_INTERVAL)
             continue
+        _pm = note_poll_result(True)
+        if _pm:
+            log(_pm)
         if not ran:
             time.sleep(POLL_INTERVAL)
     log("stopped")

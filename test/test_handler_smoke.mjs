@@ -779,6 +779,69 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
   console.log("✓ DO store fallback: heartbeat persists without KV!");
 }
 
+// 4w. Cycle 30: heartbeat-write failures and agent auth
+//     failures surface as diag counter lines in /vpsstatus
+//     (store-persisted, isolate-local fallback); a stale
+//     heartbeat is flagged probably-offline.
+{
+  const mkStub30 = (map, failPut = false) => ({
+    async kvGet(k) {
+      const r = map.get(k);
+      if (!r) return null;
+      if (r.exp && Date.now() > r.exp) { map.delete(k); return null; }
+      return r.v;
+    },
+    async kvPut(k, v, ttl) {
+      if (failPut) throw new Error("do down");
+      map.set(k, { v: String(v), exp: ttl ? Date.now() + ttl * 1000 : 0 });
+    },
+    async kvDelete(k) { map.delete(k); },
+  });
+  const mkEnv30 = (binding) => ({ ...env, SYLVIE_AGENT_TOKEN: "smoke-agent-token", SYLVIE_OWNER_CHAT_ID: "555", SYLVIE_DO: binding });
+  const sendWith30 = async (e2, text) => {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, text } }),
+    });
+    const before = pending.length;
+    const res = await worker.fetch(req, e2, ctx);
+    assert.strictEqual(res.status, 200, `diag handler must answer 200 for ${text}`);
+    await Promise.allSettled(pending.splice(before));
+  };
+  const statusText30 = () => calls.filter((c) => c.url.includes("/sendMessage")).map((c) => String(c.init?.body || "")).join("\n");
+
+  const failMap30 = new Map();
+  const failEnv30 = mkEnv30({ idFromName: (n) => n, get: () => mkStub30(failMap30, true) });
+  providerBodies.length = 0; calls.length = 0;
+  await agentPost(failEnv30, "/agent/poll", "smoke-agent-token", { version: "1.4.0", browser: "chromium" });
+  await sendWith30(failEnv30, "/vpsstatus");
+  assert.ok(statusText30().includes("ثبت heartbeat ناموفق"), "heartbeat write failure must surface in /vpsstatus");
+  console.log("✓ heartbeat write failure diagnosed in /vpsstatus!");
+
+  const okMap30 = new Map();
+  const okEnv30 = mkEnv30({ idFromName: (n) => n, get: () => mkStub30(okMap30) });
+  const bad30 = await agentPost(okEnv30, "/agent/poll", "wrong-token", {});
+  assert.strictEqual(bad30.status, 401, "bad agent token must 401");
+  calls.length = 0;
+  await sendWith30(okEnv30, "/vpsstatus");
+  assert.ok(statusText30().includes("احراز هویت ناموفق"), "agent auth failures must surface in /vpsstatus");
+  console.log("✓ agent auth failures diagnosed in /vpsstatus!");
+
+  await agentPost(okEnv30, "/agent/poll", "smoke-agent-token", { version: "1.4.0", browser: "firefox" });
+  assert.ok(okMap30.has("sylvie:agent:heartbeat"), "heartbeat must persist in the working store");
+  const realNow30 = Date.now;
+  Date.now = () => realNow30() + 10 * 60000;
+  try {
+    calls.length = 0;
+    await sendWith30(okEnv30, "/vpsstatus");
+  } finally { Date.now = realNow30; }
+  assert.ok(statusText30().includes("احتمالاً آفلاین"), "stale heartbeat must be flagged probably-offline");
+  assert.strictEqual(providerBodies.length, 0, "Cycle 30 diag paths must not call providers");
+  console.log("✓ stale heartbeat flagged probably-offline!");
+}
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

@@ -1002,6 +1002,22 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 29 Durable Object store wiring!");
 }
 
+// Test 54: Cycle 30 — VPS reachability probe + strict smoke-check
+// and Worker-side agent diag counters.
+{
+  const { readFileSync } = await import("node:fs");
+  const wf = readFileSync(new URL("../.github/workflows/deploy-agent.yml", import.meta.url), "utf8");
+  assert.ok(wf.includes("for p in 7890 8118 1080") && wf.includes("127.0.0.1:$p") && wf.includes("health/live"), "dispatch must probe VPS->Worker reachability (direct then local proxies)");
+  assert.ok(wf.includes("steps.probe.outputs.proxy"), "agent env must consume the probed proxy");
+  assert.ok(wf.includes("grep -qE 'poll ok|poll recovered'"), "smoke-check must require a successful-poll journal line");
+  assert.ok(wf.includes("exit 1"), "smoke-check must fail the dispatch when the agent cannot poll");
+  const idx = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(idx.includes("sylvie:diag:"), "worker must persist agent diag counters");
+  assert.ok(idx.includes("agent_auth_failed") && idx.includes("agent_touch_failed"), "auth + touch diag kinds must exist");
+  assert.ok(idx.includes("احتمالاً آفلاین"), "vpsstatus must flag stale heartbeats");
+  console.log("✓ Cycle 30 reachability probe + strict poll proof + diag counters!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

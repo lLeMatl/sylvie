@@ -259,13 +259,49 @@ jobs:
           echo "::warning::no working headless browser after install attempts (online screenshot ladder still works)"
           EOS
 
+      - name: Probe VPS to Worker reachability (direct, then local proxy ports)
+        id: probe
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+          WORKER_URL: ${{ steps.prov.outputs.worker_url }}
+          PROXY_INPUT: ${{ inputs.proxy }}
+        run: |
+          set -uo pipefail
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          HEALTH="${WORKER_URL%/}/health/live"
+          if [ -n "${PROXY_INPUT:-}" ]; then
+            echo "proxy=$PROXY_INPUT" >> "$GITHUB_OUTPUT"
+            echo "Explicit proxy input set; skipping probe."
+            exit 0
+          fi
+          OUT=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "HEALTH='$HEALTH' bash -s" <<'EOS' 2>/dev/null || true
+          set +e
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "$HEALTH" || true)
+          if [ "$code" = "200" ]; then echo direct; exit 0; fi
+          for p in 7890 8118 1080 8080 8888 20171; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -x "http://127.0.0.1:$p" "$HEALTH" || true)
+            if [ "$code" = "200" ]; then echo "http://127.0.0.1:$p"; exit 0; fi
+          done
+          echo none
+          EOS
+          )
+          OUT=$(printf '%s' "$OUT" | tail -1 | tr -d '\r')
+          case "$OUT" in
+            http://127.0.0.1:*) echo "proxy=$OUT" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker via local proxy $OUT" ;;
+            direct) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker directly." ;;
+            *) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "::warning::VPS could not reach the Worker health endpoint directly or via common local proxy ports (7890/8118/1080/8080/8888/20171); agent will start direct and the smoke-check below reports the truth." ;;
+          esac
+
       - name: Write agent env, install and start the service
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
           VPS_PORT: ${{ inputs.vps_port }}
           WORKSPACE: ${{ inputs.workspace }}
-          PROXY: ${{ inputs.proxy }}
+          PROXY: ${{ inputs.proxy || steps.probe.outputs.proxy }}
           WORKER_URL: ${{ steps.prov.outputs.worker_url }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
         run: |
@@ -294,7 +330,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
-          sleep 12
+          sleep 30
           LOG="$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "journalctl -u sylvie-agent --no-pager -n 60" || true)"
           echo "$LOG"
           # Only judge lines after the latest agent startup banner:
@@ -302,10 +338,14 @@ jobs:
           # previous token during the rotation window.
           SINCE_RESTART="$(printf '%s\n' "$LOG" | awk '/sylvie-agent [0-9.]+ workspace=/{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}')"
           if [ -z "$SINCE_RESTART" ]; then SINCE_RESTART="$LOG"; fi
-          if printf '%s' "$SINCE_RESTART" | grep -qiE 'HTTPError|poll failed'; then
-            echo "::warning::agent poll problems in the journal above. If this VPS needs a filter bypass to reach Cloudflare, re-run this workflow with the proxy input set (e.g. http://127.0.0.1:8118)."
+          if printf '%s' "$SINCE_RESTART" | grep -qE 'poll ok|poll recovered'; then
+            echo "Agent poll confirmed OK from the VPS."
+          elif printf '%s' "$SINCE_RESTART" | grep -qiE 'HTTPError|poll failed'; then
+            echo "::error::Agent could not reach the Worker from the VPS (journal above). Direct egress to *.workers.dev appears blocked: re-run with the proxy input pointing at a working local bypass client on the VPS, or check VPS egress rules."
+            exit 1
           else
-            echo "No poll failures in the first journal lines."
+            echo "::error::No successful agent poll in the journal yet (journal above). The agent needs ~30s after start when the first poll hangs; treat this dispatch as not-connected."
+            exit 1
           fi
 
       - name: Write job summary
@@ -316,7 +356,7 @@ jobs:
           VERIFY_RESULT: ${{ steps.verify.outputs.verify_result }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
-          PROXY: ${{ inputs.proxy }}
+          PROXY: ${{ inputs.proxy || steps.probe.outputs.proxy }}
         run: |
           {
             echo "## 🖥 Sylvie VPS agent — deployment summary"

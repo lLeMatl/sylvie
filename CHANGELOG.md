@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-12-28
+
+### Fixed
+- Agent heartbeat never landed (Cycle 30, user-reported):
+  store bound (DO) but "agent not connected" persisted. The
+  dispatch smoke-check only grepped the startup banner within
+  12s — shorter than one 20s poll timeout — so a VPS that
+  could not reach the Worker still went green.
+  - Agent now journals "poll ok" on first success/recovery
+    (poll timeout 20s -> 10s) and the dispatch smoke-check
+    waits 30s and FAILS unless a successful poll is proven in
+    the post-restart journal.
+  - Dispatch gained a reachability probe: it curls the Worker
+    /health/live from the VPS directly, then via common local
+    bypass proxy ports (7890/8118/1080/8080/8888/20171),
+    auto-selecting SYLVIE_AGENT_PROXY — the empty proxy input
+    previously meant direct-only from an Iranian VPS.
+  - Worker persists diag counters (agent_auth_failed,
+    agent_touch_failed) in the store and shows them plus a
+    stale-heartbeat "(probably offline)" flag in /vpsstatus,
+    so token desync vs write failure vs network absence are
+    finally distinguishable from chat.
+
 ## [1.24.0] - 2026-12-28
 
 ### Fixed
