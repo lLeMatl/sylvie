@@ -50,7 +50,7 @@ import ipaddress
 import socket
 from pathlib import Path
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -1035,7 +1035,7 @@ def _cron_execute(rec):
             return ("ok" if res.get("ok") else "err"), str(res.get("output") or res.get("error") or "")[:240]
         if ptype == "job":
             _jk = str(payload.get("kind") or "")
-            if _jk not in JOB_HANDLERS or _jk in ("cron", "plan", "skillinstall", "browser"):
+            if _jk not in JOB_HANDLERS or _jk in ("cron", "plan", "skillinstall", "skilldelete", "browser"):
                 return "err", "cron job payload kind not allowed: %s" % _jk
             _sub = {"kind": _jk}
             _args = payload.get("args")
@@ -1207,7 +1207,7 @@ def run_cron_job(job):
             return _err("prompt payload needs text")
         if ptype == "job":
             _jk = str(payload.get("kind") or "")
-            if _jk not in JOB_HANDLERS or _jk in ("cron", "plan", "skillinstall", "browser"):
+            if _jk not in JOB_HANDLERS or _jk in ("cron", "plan", "skillinstall", "skilldelete", "browser"):
                 return _err("job payload kind must be a job kind other than cron/plan/skillinstall/browser: %s" % (_jk or "?"))
         try:
             stored, next_run = _cron_normalize(job.get("schedule") or {}, now)
@@ -1453,13 +1453,38 @@ def run_skillinstall(job):
     return _ok("skill installed: %s — list with /vpsskills, read with /vpsskills %s%s\n---SYLVIE-SKILL-BODY---\n%s" % (name, name, extra_note, text[:10000]))
 
 
+def run_skilldelete(job):
+    """Cycle 53: delete an installed workspace skill directory.
+
+    Slug-validated, confined to WORKSPACE/skills/<name>, refuses
+    symlinks and the skills root itself. Owner-invoked via the
+    panel (Worker gates); never schedulable (excluded from cron /
+    plan payloads like skillinstall)."""
+    name = str((job or {}).get("name") or "").strip()
+    if not re.match(r"^[a-z0-9][a-z0-9-]*$", name) or len(name) > 64:
+        return _err("skilldelete needs a slug name")
+    try:
+        root = resolve_in_workspace("skills")
+        target = resolve_in_workspace("skills/" + name)
+    except ValueError:
+        return _err("refusing to delete outside workspace skills/")
+    if target == root or root not in target.parents:
+        return _err("refusing to delete outside workspace skills/")
+    if target.is_symlink():
+        return _err("refusing to delete a symlink")
+    if not target.is_dir():
+        return _err("skill '%s' is not installed on the VPS" % name)
+    shutil.rmtree(target)
+    return _ok("skill deleted from VPS: %s (workspace copy removed)" % name)
+
+
 # --- Durable plan runner (langgraph checkpoint adaptation, Cycle 38) ---
 # Sequential leaf-job steps with a checkpoint file rewritten after every
 # step, so a failed/interrupted plan can be resumed from its cursor
 # instead of starting over. Plans are data, never shell: each step is
 # one existing guarded job kind.
 PLAN_MAX_STEPS = 10
-_PLAN_FORBIDDEN = {"plan", "cron"}
+_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete"}
 
 
 def _plan_path(pid):
@@ -2397,6 +2422,8 @@ JOB_SPECS = {
               "parameters": {"type": "object", "properties": {}}},
     "skillinstall": {"name": "skillinstall", "description": "Fetch a SKILL.md from an https URL, validate it, and install it into the workspace skills (SSRF-guarded, no overwrite); pinned GitHub repo URLs also install the full skill folder (scripts/references/templates, capped).",
                      "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}},
+    "skilldelete": {"name": "skilldelete", "description": "Delete an installed workspace skill directory by slug (confined to skills/, symlink-refusing, owner-invoked only).",
+                     "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
     "plan": {"name": "plan", "description": "Run/resume/list/status a durable multi-step plan of leaf jobs with per-step checkpoints (plans/<id>.json).",
              "parameters": {"type": "object", "properties": {"action": {"type": "string"}, "planId": {"type": "string"}, "name": {"type": "string"}, "steps": {"type": "array", "items": {"type": "object"}}}}},
     "feedwatch": {"name": "feedwatch", "description": "Watch RSS/Atom feeds (stdlib): add/list/del/scan; scan returns only unseen entries.",
@@ -2429,6 +2456,7 @@ JOB_HANDLERS = {
     "cron": lambda j: run_cron_job(j),
     "tools": lambda j: run_tools(),
     "skillinstall": lambda j: run_skillinstall(j),
+    "skilldelete": lambda j: run_skilldelete(j),
     "plan": lambda j: run_plan(j),
     "feedwatch": lambda j: run_feedwatch(j),
     "pdf": lambda j: run_pdf(j),

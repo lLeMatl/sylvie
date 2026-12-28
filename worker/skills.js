@@ -831,16 +831,22 @@ export function buildImageGenerationUrl(prompt) {
 /**
  * Generative Text-to-Speech (TTS) Audio Synthesis URL Constructor
  */
-export function buildTtsAudioUrl(text, lang = "fa", voice = "nova") {
-  // Cycle 49: Pollinations openai-audio (the Google translate_tts
-  // endpoint silently fails from Telegram/Worker fetchers).
-  // Default voice "nova" (female) per operator request; "onyx"
-  // for the male voice. `lang` kept for signature compatibility —
-  // the openai-audio model auto-detects language from the text.
-  const cleanText = String(text || "").replace(/^(بخوان|تلفظ کن|صدا بساز|speak|say|tts)\s*[:=]?\s*/i, "").trim().slice(0, 300);
+export function buildTtsAudioUrl(text, lang = "fa", voice = "nova", apiKey = "") {
+  // Cycle 53: Pollinations retired the text.pollinations.ai
+  // ?model=openai-audio shape (live failure: both the Telegram
+  // URL-send and the Worker byte-fetch died). TTS now lives at
+  // gen.pollinations.ai/audio/{text}?voice=nova (GET). Default
+  // voice "nova" (female) per operator request; "onyx" for the
+  // male voice. `lang` kept for signature compatibility — the
+  // model auto-detects language from the text. When the operator
+  // configured POLLINATIONS_API_KEY it is appended for the
+  // Worker's own fetches only; never embed it in user-visible
+  // links (the pipeline's POST path prefers the Bearer header).
+  const cleanText = String(text || "").replace(/^(بگو|بخوانید|بگوید|بخوان|تلفظ کن|صدا بساز|speak|say|tts)\s*[:=]?\s*/i, "").trim().slice(0, 300);
   const encoded = encodeURIComponent(cleanText);
   const v = ["nova", "onyx", "alloy", "echo", "fable", "shimmer"].includes(voice) ? voice : "nova";
-  return `https://text.pollinations.ai/${encoded}?model=openai-audio&voice=${v}`;
+  const key53 = apiKey ? `&key=${encodeURIComponent(apiKey)}` : "";
+  return `https://gen.pollinations.ai/audio/${encoded}?voice=${v}${key53}`;
 }
 
 /**

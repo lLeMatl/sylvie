@@ -5,6 +5,7 @@ import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { SKILL_BODIES } from "./skill-bodies.js";
+import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
@@ -461,7 +462,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.39.0";
+const RELEASE_VERSION = "1.40.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -579,7 +580,9 @@ function buildSkillsMenuKeyboard(activeSlug) {
       };
     }));
   }
-  rows.push([{ text: `📚 همهٔ اسکیل‌ها (${REGISTRY_TOTAL})`, callback_data: "reg_page_0" }]);
+  rows.push([{ text: `📚 همهٔ اسکیل‌ها (${REGISTRY_TOTAL - disabledSkills51.size})`, callback_data: "reg_page_0" }]);
+  rows.push([{ text: "🔍 جستجوی اسکیل", callback_data: "reg_search" }]);
+  rows.push([{ text: "➕ افزودن اسکیل از لینک", callback_data: "reg_add" }]);
   rows.push([{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]);
   return { inline_keyboard: rows };
 }
@@ -595,11 +598,21 @@ const REG_PAGE_SIZE = 12;
 // entries append after them and activate via skillall_<slug>.
 export const REGISTRY_BUNDLED_ONLY = Object.keys(ALL_SKILLS)
   .filter((n) => !SKILL_REGISTRY.some((e) => e.name === n));
-export const REGISTRY_TOTAL = SKILL_REGISTRY.length + REGISTRY_BUNDLED_ONLY.length;
+export const GUARD_START53 = SKILL_REGISTRY.length + REGISTRY_BUNDLED_ONLY.length;
+export const REGISTRY_TOTAL = GUARD_START53 + GUARD_SLUGS.length;
 function registryNameAt(idx52) {
-  return idx52 < SKILL_REGISTRY.length
-    ? SKILL_REGISTRY[idx52].name
-    : REGISTRY_BUNDLED_ONLY[idx52 - SKILL_REGISTRY.length];
+  if (idx52 < SKILL_REGISTRY.length) return SKILL_REGISTRY[idx52].name;
+  if (idx52 < GUARD_START53) return REGISTRY_BUNDLED_ONLY[idx52 - SKILL_REGISTRY.length];
+  return GUARD_SLUGS[idx52 - GUARD_START53];
+}
+// Cycle 53: merged-list index for a skill name (-1 when unknown).
+function mergedIdxOfName53(name53) {
+  const ri53 = SKILL_REGISTRY.findIndex((e) => e.name === name53);
+  if (ri53 >= 0) return ri53;
+  const bo53 = REGISTRY_BUNDLED_ONLY.indexOf(name53);
+  if (bo53 >= 0) return SKILL_REGISTRY.length + bo53;
+  const gi53 = GUARD_SLUGS.indexOf(name53);
+  return gi53 >= 0 ? GUARD_START53 + gi53 : -1;
 }
 
 // Cycle 52 auto-routing: Sylvie must know where each registry
@@ -646,17 +659,21 @@ export function pickRegistrySkill52(text) {
 }
 
 function buildRegistryKeyboard(page, chatId) {
-  const total = REGISTRY_TOTAL;
+  // Cycle 53: owner-disabled indexes drop out of the list
+  // (callbacks still carry stable merged indexes).
+  const visible52 = [];
+  for (let i = 0; i < REGISTRY_TOTAL; i++) if (!disabledSkills51.has(i)) visible52.push(i);
+  const total = visible52.length;
   const pages = Math.max(1, Math.ceil(total / REG_PAGE_SIZE));
   const p = Math.min(Math.max(0, page | 0), pages - 1);
-  const slice = Array.from({ length: Math.min(REG_PAGE_SIZE, total - p * REG_PAGE_SIZE) }, (_, k) => p * REG_PAGE_SIZE + k);
+  const slice = visible52.slice(p * REG_PAGE_SIZE, p * REG_PAGE_SIZE + REG_PAGE_SIZE);
   const rows = [];
   for (let i = 0; i < slice.length; i += 2) {
-    rows.push(slice.slice(i, i + 2).map((_e, j) => {
-      const gi = p * REG_PAGE_SIZE + i + j;
+    rows.push(slice.slice(i, i + 2).map((gi) => {
       const nm52 = registryNameAt(gi);
+      const on52 = stickyRegistrySkills[chatId]?.has(gi) || Boolean(GUARD_SKILLS[nm52] && stickyGuardSkills[chatId]?.has(nm52));
       return {
-        text: `${stickyRegistrySkills[chatId]?.has(gi) ? "🔘 " : ALL_SKILLS[nm52] ? "✅ " : ""}${nm52}`,
+        text: `${on52 ? "🔘 " : ALL_SKILLS[nm52] || GUARD_SKILLS[nm52] ? "✅ " : ""}${nm52}`,
         callback_data: `reginfo_${gi}`,
       };
     }));
@@ -993,6 +1010,12 @@ export default {
           await kv.put("dynskill:" + slugM[1], dynBody.slice(0, 12000), { expirationTtl: 2592000 }).catch(() => {});
         }
       }
+      if (meta && meta.kind === "skilldelete" && record.ok && kv && typeof kv.delete === "function") {
+        // Cycle 53: the VPS copy is gone — drop the cached
+        // dynskill body so $slug stops injecting it.
+        const delM53 = String(record.output || "").match(/skill deleted from VPS: ([a-z0-9][a-z0-9-]*)/);
+        if (delM53) await kv.delete("dynskill:" + delM53[1]).catch(() => {});
+      }
       if (meta && env.TELEGRAM_BOT_TOKEN) {
         if (meta.encoding === "base64" && record.ok && record.contentB64) {
           const bin = atob(record.contentB64);
@@ -1092,6 +1115,7 @@ export default {
       }
       const token = env.TELEGRAM_BOT_TOKEN;
       if (!token) return okResponse();
+      await ensureDisabledLoaded51(env);
 
       // 3. Text & Commands
       if (message.text) {
@@ -1119,7 +1143,26 @@ export default {
             } else {
               pendingTtsByChat.delete(chatId);
               if (Date.now() - pend51.at < 10 * 60 * 1000 && text.length >= 2) {
-                ctx.waitUntil(handleTtsPipeline(token, chatId, pend51.onyx ? `با صدای مرد ${text}` : text));
+                ctx.waitUntil(handleTtsPipeline(token, chatId, pend51.onyx ? `با صدای مرد ${text}` : text, (env?.POLLINATIONS_API_KEY || "").trim()));
+                return okResponse();
+              }
+            }
+          } else if (pendingSearchByChat.has(chatId)) {
+            const pendS53 = pendingSearchByChat.get(chatId);
+            pendingSearchByChat.delete(chatId);
+            if (!text.startsWith("/") && Date.now() - pendS53.at < 10 * 60 * 1000 && text.trim().length >= 1) {
+              ctx.waitUntil(sendRegistrySearch53(token, chatId, text));
+              return okResponse();
+            }
+          } else if (pendingAddByChat.has(chatId)) {
+            const pendA53 = pendingAddByChat.get(chatId);
+            pendingAddByChat.delete(chatId);
+            if (!text.startsWith("/") && Date.now() - pendA53.at < 10 * 60 * 1000) {
+              const url53 = text.trim().split(/\s+/)[0];
+              if (/^https:\/\//i.test(url53)) {
+                text = `/vpsskills install ${url53}`; // falls through to the agent-gated handler below
+              } else {
+                ctx.waitUntil(sendMessage(token, chatId, "⚠️ لینک باید با https:// شروع شود؛ با دکمهٔ «افزودن اسکیل» دوباره تلاش کنید."));
                 return okResponse();
               }
             }
@@ -1760,7 +1803,7 @@ export default {
             return okResponse();
           }
           pendingTtsByChat.delete(chatId);
-          ctx.waitUntil(handleTtsPipeline(token, chatId, ttsText));
+          ctx.waitUntil(handleTtsPipeline(token, chatId, ttsText, (env?.POLLINATIONS_API_KEY || "").trim()));
           return okResponse();
         }
 
@@ -2764,6 +2807,34 @@ const stickyRegistrySkills = {};
 // Cycle 51: bare "ویس بده" flow — the next plain message from
 // this chat is spoken aloud (voice chosen by the prompt phrase).
 const pendingTtsByChat = new Map();
+// Cycle 53: panel skill management pendings + guard stickies.
+const pendingSearchByChat = new Map();
+const pendingAddByChat = new Map();
+const stickyGuardSkills = {}; // chatId -> Set<guard slug>; OFF by default
+// Cycle 53: owner-disabled skills (hidden from the panel list,
+// excluded from auto-route/$ref/sticky injection). Persisted
+// in KV so disables survive deploys; in-memory without KV.
+const disabledSkills51 = new Set();
+let disabledLoadPromise51 = null;
+function ensureDisabledLoaded51(env) {
+  if (disabledLoadPromise51) return disabledLoadPromise51;
+  disabledLoadPromise51 = (async () => {
+    try {
+      const raw = await env?.SYLVIE_KV?.get("sylvie:disabled-skills");
+      if (raw) {
+        for (const n53 of JSON.parse(raw)) if (Number.isInteger(n53)) disabledSkills51.add(n53);
+      }
+    } catch {}
+  })();
+  return disabledLoadPromise51;
+}
+async function persistDisabled51(env) {
+  try { await env?.SYLVIE_KV?.put("sylvie:disabled-skills", JSON.stringify([...disabledSkills51])); } catch {}
+}
+const GUARD_DESC53 = Object.fromEntries(GUARD_SLUGS.map((slug53) => {
+  const m53 = String(GUARD_SKILLS[slug53] || "").match(/^description:\s*"?(.+?)"?\s*$/m);
+  return [slug53, m53 ? m53[1] : ""];
+}));
 
 // Per-isolate maps keyed by chat id must not grow without bound for the
 // lifetime of a warm isolate. Telegram chat ids are broadly increasing,
@@ -2774,7 +2845,7 @@ const pendingTtsByChat = new Map();
 const MAX_TRACKED_CHATS = 1000;
 function pruneTrackedChats(currentChatId) {
   const current = String(currentChatId);
-  for (const store of [chatMemory, userModes, userSkills, stickyBundledSkills, stickyRegistrySkills]) {
+  for (const store of [chatMemory, userModes, userSkills, stickyBundledSkills, stickyRegistrySkills, stickyGuardSkills]) {
     const keys = Object.keys(store);
     if (keys.length <= MAX_TRACKED_CHATS) continue;
     let excess = keys.length - MAX_TRACKED_CHATS;
@@ -2789,9 +2860,41 @@ function pruneTrackedChats(currentChatId) {
 
 // Cycle 51: one render for the registry detail view — used by
 // both reginfo_* (open) and regact_* (toggle sticky activation).
-function registryInfoView(idx51, chatId) {
+// Cycle 53: owner-only management rows for the detail view
+// (disable/undelete from the list + delete the VPS copy).
+function mgmtRows53(idx53, env53, chatId53) {
+  if (!env53 || ownerGate(env53, chatId53) !== "ok") return [];
+  const nm53 = registryNameAt(idx53);
+  return [
+    [{ text: disabledSkills51.has(idx53) ? "✅ بازفعال‌سازی (برگرداندن به لیست)" : "🚫 حذف از لیست (غیرفعال)", callback_data: `regdisable_${idx53}` }],
+    [{ text: `🗑 حذف نسخهٔ نصب‌شدهٔ «${nm53}» از VPS`, callback_data: `regdel_${idx53}` }],
+  ];
+}
+
+function registryInfoView(idx51, chatId, env) {
   const entry51 = SKILL_REGISTRY[idx51];
   if (!entry51) {
+    // Cycle 53: morality-guard skills (appended last, OFF by default).
+    if (idx51 >= GUARD_START53) {
+      const slugG53 = GUARD_SLUGS[idx51 - GUARD_START53];
+      if (!slugG53 || !GUARD_SKILLS[slugG53]) return null;
+      const onG53 = Boolean(stickyGuardSkills[chatId]?.has(slugG53));
+      const textG53 = `🛡 <b>${escapeHtml(slugG53)}</b>\n` +
+        `<i>محافظ اخلاق · پیش‌فرض خاموش</i>\n\n` +
+        `${escapeHtml((GUARD_DESC53[slugG53] || "").slice(0, 300))}\n\n` +
+        (onG53
+          ? `🔘 این محافظ فعال است؛ دستورالعملش در همهٔ پیام‌ها تزریق می‌شود.`
+          : `با فعال‌سازی، دستورالعمل‌های این محافظ در همهٔ پیام‌ها اعمال می‌شود. در یک پیام تنها هم با <code>$${escapeHtml(slugG53)}</code> فعال می‌شود.`);
+      const backPageG53 = Math.floor(idx51 / REG_PAGE_SIZE);
+      return {
+        text: textG53,
+        keyboard: { inline_keyboard: [
+          [{ text: onG53 ? "🔘 فعال است (کلیک = خاموش)" : "▶️ فعال‌سازی محافظ", callback_data: `guardtoggle_${slugG53}` }],
+          ...mgmtRows53(idx51, env, chatId),
+          [{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPageG53}` }],
+        ] },
+      };
+    }
     // Cycle 52: bundled-only skills (appended after the registry).
     const nameB52 = REGISTRY_BUNDLED_ONLY[idx51 - SKILL_REGISTRY.length];
     if (!nameB52 || !ALL_SKILLS[nameB52]) return null;
@@ -2806,6 +2909,7 @@ function registryInfoView(idx51, chatId) {
       text: textB52,
       keyboard: { inline_keyboard: [
         [{ text: onB52 ? "🔘 فعال است (کلیک = خاموش)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${nameB52}` }],
+        ...mgmtRows53(idx51, env, chatId),
         [{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPageB52}` }],
       ] },
     };
@@ -2827,7 +2931,52 @@ function registryInfoView(idx51, chatId) {
   if (bundled51) kb51.push([{ text: stickyBundledSkills[chatId] === entry51.name ? "🔘 فعال است (کلیک = خاموش)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${entry51.name}` }]);
   else kb51.push([{ text: regOn51 ? "🔘 فعال است (کلیک = خاموش)" : "▶️ فعال‌سازی بدنهٔ کامل", callback_data: `regact_${idx51}` }]);
   kb51.push([{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPage51}` }]);
+  kb51.push(...mgmtRows53(idx51, env, chatId));
   return { text: info51, keyboard: { inline_keyboard: kb51 } };
+}
+
+// Cycle 53: panel skill search — name substring wins, then
+// description hits, then multi-token overlap. Disabled skills
+// stay findable (marked 🚫) so the owner can re-enable them.
+async function sendRegistrySearch53(token, chatId, query) {
+  const q53 = String(query || "").trim().toLowerCase();
+  const hits53 = [];
+  for (let i = 0; i < REGISTRY_TOTAL; i++) {
+    const nm53 = registryNameAt(i);
+    const entry53 = SKILL_REGISTRY[i];
+    const desc53 = entry53 ? entry53.description : (GUARD_DESC53[nm53] || (ALL_SKILLS[nm53] ? getSkillDescription(nm53).description : ""));
+    let score53 = 0;
+    const nmLow53 = nm53.toLowerCase();
+    if (nmLow53.includes(q53)) score53 += 10;
+    if (nmLow53.replace(/-/g, " ").includes(q53)) score53 += 6;
+    if (desc53 && desc53.toLowerCase().includes(q53)) score53 += 3;
+    if (!score53) {
+      const qt53 = q53.split(/[\s-]+/).filter((w) => w.length >= 2);
+      if (qt53.length > 1) {
+        const hay53 = `${nm53} ${desc53 || ""}`.toLowerCase();
+        const ov53 = qt53.filter((w) => hay53.includes(w)).length;
+        if (ov53 >= 2) score53 = ov53;
+      }
+    }
+    if (score53 > 0) hits53.push({ i, score: score53 });
+  }
+  hits53.sort((a, b) => b.score - a.score || a.i - b.i);
+  const top53 = hits53.slice(0, 12);
+  if (!top53.length) {
+    await sendMessage(token, chatId, `🔍 برای «${escapeHtml(String(query || "").slice(0, 120))}» اسکیلی پیدا نشد.`);
+    return;
+  }
+  const rows53 = [];
+  for (let k = 0; k < top53.length; k += 2) {
+    rows53.push(top53.slice(k, k + 2).map((h) => ({
+      text: `${disabledSkills51.has(h.i) ? "🚫 " : ""}${registryNameAt(h.i)}`,
+      callback_data: `reginfo_${h.i}`,
+    })));
+  }
+  rows53.push([{ text: "🔙 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" }]);
+  await sendMessageWithKeyboard(token, chatId,
+    `🔍 نتایج جستجو برای «${escapeHtml(String(query || "").slice(0, 120))}» (${hits53.length} مورد):`,
+    { inline_keyboard: rows53 });
 }
 
 async function handleCallbackQuery(token, callbackQuery, env) {
@@ -2836,11 +2985,14 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const messageId = callbackQuery.message?.message_id;
   const queryId = callbackQuery.id;
 
+  await ensureDisabledLoaded51(env);
   const knownSkillId = data.startsWith("skill_") ? data.slice(6) : null;
   const skillAllSlug = data.startsWith("skillall_") ? data.slice(9) : null;
   const regPage51 = data.startsWith("reg_page_") ? Number.parseInt(data.slice(9), 10) : null;
   const regInfoIdx51 = data.startsWith("reginfo_") ? Number.parseInt(data.slice(8), 10) : null;
   const regActIdx51 = data.startsWith("regact_") ? Number.parseInt(data.slice(7), 10) : null;
+  const regDisableIdx53 = data.startsWith("regdisable_") ? Number.parseInt(data.slice(11), 10) : null;
+  const regDelIdx53 = data.startsWith("regdel_") ? Number.parseInt(data.slice(7), 10) : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
@@ -2856,6 +3008,12 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     : data === "set_mode_strict" ? "حالت فعال شد: 🛡 با محدودیت اخلاقی شدید"
     : skillAllSlug ? (stickyBundledSkills[chatId] === skillAllSlug ? `غیرفعال شد: ${skillAllSlug}` : `فعال شد: ${skillAllSlug}`)
     : regActIdx51 !== null ? (stickyRegistrySkills[chatId]?.has(regActIdx51) ? `غیرفعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}` : `فعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}`)
+    : data.startsWith("guardtoggle_") ? `${stickyGuardSkills[chatId]?.has(data.slice(12)) ? "غیرفعال شد" : "فعال شد"}: ${data.slice(12)}`
+    : (data === "reg_search" || data === "reg_add" || regDisableIdx53 !== null || regDelIdx53 !== null)
+      ? (ownerGate(env, chatId) !== "ok" ? "🔒 فقط مالک ربات"
+        : regDisableIdx53 !== null ? (disabledSkills51.has(regDisableIdx53) ? `بازفعال شد: ${registryNameAt(regDisableIdx53)}` : `از لیست حذف شد: ${registryNameAt(regDisableIdx53)}`)
+        : regDelIdx53 !== null ? "در حال حذف از VPS…"
+        : null)
     : (regPage51 !== null || regInfoIdx51 !== null) ? null
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
@@ -2913,13 +3071,13 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       ,
       buildSkillsMenuKeyboard(turningOn49 ? skillAllSlug : null));
   } else if (regPage51 !== null && !Number.isNaN(regPage51)) {
-    const pages51 = Math.max(1, Math.ceil(REGISTRY_TOTAL / REG_PAGE_SIZE));
+    const pages51 = Math.max(1, Math.ceil(Math.max(REGISTRY_TOTAL - disabledSkills51.size, 1) / REG_PAGE_SIZE));
     const p51 = Math.min(Math.max(0, regPage51), pages51 - 1);
     await editMessageWithKeyboard(token, chatId, messageId,
-      `📚 <b>همهٔ اسکیل‌ها (${REGISTRY_TOTAL})</b> — صفحهٔ ${p51 + 1} از ${pages51}\n🔘 یعنی بدنهٔ کاملش با پنل چسبان شده؛ ✅ یعنی همین حالا داخلی فعال است. روی هر مورد بزنید تا جزئیات و فعال‌سازی را ببینید.`,
+      `📚 <b>همهٔ اسکیل‌ها (${REGISTRY_TOTAL - disabledSkills51.size})</b> — صفحهٔ ${p51 + 1} از ${pages51}\n🔘 یعنی بدنهٔ کاملش با پنل چسبان شده؛ ✅ یعنی همین حالا داخلی فعال است. روی هر مورد بزنید تا جزئیات و فعال‌سازی را ببینید.`,
       buildRegistryKeyboard(p51, chatId));
   } else if (regInfoIdx51 !== null && !Number.isNaN(regInfoIdx51)) {
-    const view51 = registryInfoView(regInfoIdx51, chatId);
+    const view51 = registryInfoView(regInfoIdx51, chatId, env);
     if (!view51) {
       await editMessageWithKeyboard(token, chatId, messageId, "⚠️ این ورودی رجیستری پیدا نشد.", buildRegistryKeyboard(0, chatId));
     } else {
@@ -2929,8 +3087,49 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     const set51 = stickyRegistrySkills[chatId] || (stickyRegistrySkills[chatId] = new Set());
     if (set51.has(regActIdx51)) set51.delete(regActIdx51); else set51.add(regActIdx51);
     if (!set51.size) delete stickyRegistrySkills[chatId];
-    const view51b = registryInfoView(regActIdx51, chatId);
+    const view51b = registryInfoView(regActIdx51, chatId, env);
     if (view51b) await editMessageWithKeyboard(token, chatId, messageId, view51b.text, view51b.keyboard);
+  } else if (data.startsWith("guardtoggle_") && GUARD_SKILLS[data.slice(12)]) {
+    const slug53 = data.slice(12);
+    const gset53 = stickyGuardSkills[chatId] || (stickyGuardSkills[chatId] = new Set());
+    if (gset53.has(slug53)) gset53.delete(slug53); else gset53.add(slug53);
+    if (!gset53.size) delete stickyGuardSkills[chatId];
+    const gIdx53 = GUARD_START53 + GUARD_SLUGS.indexOf(slug53);
+    const view53 = registryInfoView(gIdx53, chatId, env);
+    if (view53) await editMessageWithKeyboard(token, chatId, messageId, view53.text, view53.keyboard);
+  } else if (data === "reg_search" || data === "reg_add") {
+    if (ownerGate(env, chatId) === "ok") {
+      if (data === "reg_search") {
+        pendingSearchByChat.set(chatId, { at: Date.now() });
+        await sendMessage(token, chatId, "🔍 نام اسکیل یا بخشی از توضیحش را بفرستید تا پیدایش کنم؛ (برای انصراف یک دستور بفرستید)");
+      } else {
+        pendingAddByChat.set(chatId, { at: Date.now() });
+        await sendMessage(token, chatId, "➕ لینک خام SKILL.md اسکیل را بفرستید (https://...) تا روی VPS نصب شود؛ (برای انصراف یک دستور بفرستید)");
+      }
+    }
+  } else if (regDisableIdx53 !== null && !Number.isNaN(regDisableIdx53)) {
+    if (ownerGate(env, chatId) === "ok") {
+      if (disabledSkills51.has(regDisableIdx53)) {
+        disabledSkills51.delete(regDisableIdx53);
+      } else {
+        disabledSkills51.add(regDisableIdx53);
+        stickyRegistrySkills[chatId]?.delete(regDisableIdx53);
+        const nm53 = registryNameAt(regDisableIdx53);
+        if (stickyBundledSkills[chatId] === nm53) delete stickyBundledSkills[chatId];
+        stickyGuardSkills[chatId]?.delete(nm53);
+      }
+      await persistDisabled51(env);
+      const view53d = registryInfoView(regDisableIdx53, chatId, env);
+      if (view53d) await editMessageWithKeyboard(token, chatId, messageId, view53d.text, view53d.keyboard);
+    }
+  } else if (regDelIdx53 !== null && !Number.isNaN(regDelIdx53)) {
+    if (ownerGate(env, chatId) === "ok") {
+      const nm53 = registryNameAt(regDelIdx53);
+      const jobId53 = await enqueueAgentJob(env, { kind: "skilldelete", name: nm53, chatId }).catch(() => null);
+      await sendMessage(token, chatId, jobId53
+        ? `🗑 حذف «${escapeHtml(nm53)}» از VPS صف شد · job: <code>${escapeHtml(jobId53)}</code>\nنتیجه همین‌جا می‌آید.`
+        : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.");
+    }
   } else if (data.startsWith("skill_") && SKILL_PRESETS[data.slice(6)]) {
     const skillId = data.slice(6);
     const preset = SKILL_PRESETS[skillId];
@@ -3284,7 +3483,27 @@ async function handleExportChatPipeline(token, chatId, env) {
   }
 }
 
-async function handleTtsPipeline(token, chatId, text) {
+async function fetchTtsSegment53(segText, voice53, apiKey53) {
+  // Cycle 53: with a configured key, use the OpenAI-compatible
+  // POST speech endpoint (key stays server-side in the Bearer
+  // header). Keyless, use the gen.pollinations.ai GET shape.
+  if (apiKey53) {
+    const resp = await fetchWithTimeout("https://gen.pollinations.ai/v1/audio/speech", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey53}` },
+      body: JSON.stringify({ model: "tts-1", input: segText, voice: voice53 }),
+    }, 30000);
+    if (!resp.ok) throw new Error("tts segment POST failed");
+    return new Uint8Array(await resp.arrayBuffer());
+  }
+  const resp = await fetchWithTimeout(buildTtsAudioUrl(segText, "fa", voice53, ""), { headers: { "User-Agent": "Sylvie-Worker/1.0" } }, 30000);
+  if (!resp.ok) throw new Error("tts segment fetch failed");
+  const ct53 = resp.headers.get("content-type") || "";
+  if (ct53 && !ct53.includes("audio") && !ct53.includes("octet-stream")) throw new Error("tts segment not audio");
+  return new Uint8Array(await resp.arrayBuffer());
+}
+
+async function handleTtsPipeline(token, chatId, text, apiKey = "") {
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -3314,7 +3533,12 @@ async function handleTtsPipeline(token, chatId, text) {
     return Boolean(res && res.ok);
   };
 
-  let sent = await tryAudio(buildTtsAudioUrl(clean, "fa", voice49));
+  // Cycle 53: never hand a keyed URL to Telegram's fetchers
+  // (the key would leak); with a key we fetch segments
+  // ourselves and upload. Keyless keeps the URL-send first try.
+  const apiKey53 = String(apiKey || "").trim();
+  let sent = false;
+  if (!apiKey53) sent = await tryAudio(buildTtsAudioUrl(clean, "fa", voice49, ""));
   if (!sent) {
     // Byte fallback: fetch per-segment audio (<=180 chars) and
     // upload the merged mp3 ourselves as an audio file.
@@ -3330,9 +3554,7 @@ async function handleTtsPipeline(token, chatId, text) {
       }
       const chunks = [];
       for (const seg of segments) {
-        const resp = await fetchWithTimeout(buildTtsAudioUrl(seg, "fa", voice49), { headers: { "User-Agent": "Sylvie-Worker/1.0" } }, 30000);
-        if (!resp.ok) throw new Error("tts segment fetch failed");
-        chunks.push(new Uint8Array(await resp.arrayBuffer()));
+        chunks.push(await fetchTtsSegment53(seg, voice49, apiKey53));
       }
       if (chunks.length) {
         const total = chunks.reduce((acc, c) => acc + c.length, 0);
@@ -3502,7 +3724,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // Cycle 49: sticky bundled skill from the skills panel.
   {
     const stickySlug49 = stickyBundledSkills[chatId];
-    if (stickySlug49 && ALL_SKILLS[stickySlug49] && !findExplicitSkillRefs(turnText).includes(stickySlug49)) {
+    if (stickySlug49 && ALL_SKILLS[stickySlug49] && !findExplicitSkillRefs(turnText).includes(stickySlug49) && !disabledSkills51.has(mergedIdxOfName53(stickySlug49))) {
       const blk49 = buildSkillBodyBlock(stickySlug49);
       if (blk49) systemPrompt += "\n\n" + blk49;
     }
@@ -3517,7 +3739,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       let budget51 = 24000;
       for (const idx51 of regSet51) {
         const e51 = SKILL_REGISTRY[idx51];
-        if (!e51 || !SKILL_BODIES[idx51]) continue;
+        if (!e51 || !SKILL_BODIES[idx51] || disabledSkills51.has(idx51)) continue;
         if (stickyBundledSkills[chatId] === e51.name) continue; // bundled body already injected above
         if (refs51.has(e51.name)) continue; // $ref path below injects it this turn
         const room51 = Math.min(12000, Math.max(budget51, 0));
@@ -3546,8 +3768,16 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     }
     for (const ref51 of dollarRefs51) {
       if (injectedNames51.has(ref51)) continue;
+      if (GUARD_SKILLS[ref51]) {
+        const gIdx53 = GUARD_START53 + GUARD_SLUGS.indexOf(ref51);
+        if (!disabledSkills51.has(gIdx53)) {
+          systemPrompt += `\n\n### Skill: ${ref51}\n\n` + stripSkillFrontmatter(GUARD_SKILLS[ref51]).slice(0, 12000);
+          injectedNames51.add(ref51);
+        }
+        continue;
+      }
       const idx51 = SKILL_REGISTRY.findIndex((e) => e.name === ref51);
-      if (idx51 < 0 || !SKILL_BODIES[idx51]) continue;
+      if (idx51 < 0 || !SKILL_BODIES[idx51] || disabledSkills51.has(idx51)) continue;
       systemPrompt += `\n\n### Skill: ${ref51}\n\n` + stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, 12000);
     }
   }
@@ -3557,7 +3787,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // sticky panel activation, $ref, or the bundled sticky).
   {
     const autoIdx52 = pickRegistrySkill52(turnText);
-    if (autoIdx52 >= 0 && SKILL_BODIES[autoIdx52]) {
+    if (autoIdx52 >= 0 && SKILL_BODIES[autoIdx52] && !disabledSkills51.has(autoIdx52)) {
       const e52 = SKILL_REGISTRY[autoIdx52];
       const refs52 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
       const already52 = refs52.has(e52.name)
@@ -3566,6 +3796,19 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       if (!already52) {
         systemPrompt += `\n\n### Skill: ${e52.name}\n\n` + stripSkillFrontmatter(SKILL_BODIES[autoIdx52]).slice(0, 12000);
         logEvent("info", "registry_autoroute", { skill: e52.name, index: autoIdx52 });
+      }
+    }
+  }
+  // Cycle 53: active morality-guard skills (panel-toggled,
+  // OFF by default; bodies in worker/guard-skills.js).
+  {
+    const gset53 = stickyGuardSkills[chatId];
+    if (gset53 && gset53.size) {
+      for (const slug53 of gset53) {
+        const gBody53 = GUARD_SKILLS[slug53];
+        if (gBody53 && !disabledSkills51.has(GUARD_START53 + GUARD_SLUGS.indexOf(slug53))) {
+          systemPrompt += `\n\n### Skill: ${slug53}\n\n` + stripSkillFrontmatter(gBody53).slice(0, 12000);
+        }
       }
     }
   }
