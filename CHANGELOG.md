@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.59.0] - 2026-12-29
+
+### /proxy reply minimalism (Cycle 72)
+- Primary reply text is now a single short general line; the per-item text wall, stats line and footer prose are gone (owner directive). Only the glass inline connect buttons (with flags/pings) carry the list.
+- Detailed lines remain only in the emergency fallback text used if buttons fail to send.
+
 ## [1.58.0] - 2026-12-29
 
 ### /proxy sends instantly (Cycle 71)
