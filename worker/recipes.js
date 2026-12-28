@@ -100,7 +100,7 @@ function substitute(text, params) {
 // Parse `/recipe <id> [key=value ...] [free text]`: free text fills the
 // first unfilled required parameter (topic/task/prs), so the common
 // one-argument recipes work without key=value ceremony.
-export function parseRecipeArgs(input) {
+function parseRecipeArgs(input) {
   const tokens = String(input || "").trim().split(/\s+/).filter(Boolean);
   const id = (tokens.shift() || "").toLowerCase();
   const recipe = RECIPES.find((r) => r.id === id) || null;

@@ -99,6 +99,14 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | job نوع `shot` (از `/shot` در ورکر) | اسکرین‌شات مرورگر هدلس روی VPS (chromium/chrome/firefox اگر نصب باشد؛ URL فقط http(s) یا مسیر فایل Workspace و بدون شل) و برگشت PNG با همان رلهٔ base64 | — دیسپچ ایجنت مرورگر را خودکار (best-effort) نصب می‌کند و ایجنت وجودش را در heartbeat گزارش می‌دهد تا ورکر اول از VPS بگیرد
 | job نوع `browser` (از `/vpsbrowser` در ورکر) | نشست تعاملی مرورگر روی CDP: `open` با URL یا مسیر فایل Workspace، `snapshot` با ارجاع‌های `@eN`، `click`/`fill` با سلکتور یا رفرنس، `text` و `shot` (برگشت base64) و `close` — یک Chromium ماندگار با پروفایل داخل Workspace؛ فقط مالک و غیرقابل زمان‌بندی با کرون |
 | job نوع `pdf` (از `/vpspdf` در ورکر) | `info`/`extract`/`replace` روی PDFهای Workspace با stdlib (یا `pdftotext` اگر باشد)؛ جایگزینی فقط Classic-Xref و خروجی همیشه `<name>.edited.pdf` |
+| `/redevalpack [مسیر]` (از job نوع `write`) | ساخت بستهٔ کامل ارزیابی ردتیم برای مدل‌های خودتان و نوشتنش در Workspace (کاربرگ مدل تهدید، ماتریس تست، روبریک امتیازدهی)؛ مالکانه و ضد بازنویسی |
+| job نوع `skills` (از `/vpsskills` در ورکر) | فهرست اسکیل‌های فضای کاری با ایموجی، توضیح و هشدار باینری/محیطِ غایب |
+| job نوع `skill` (از `/vpsskills <نام>` در ورکر) | خواندن بدنهٔ یک اسکیل (با گارد traversal) |
+| job نوع `skillinstall` (از `/vpsskills install <url>` در ورکر) | نصب اسکیل از URL ‏HTTPS (SSRF-guarded، بدون بازنویسی) با اعتبارسنجی فرانت‌متر |
+| job نوع `cron` (از `/vpscron` در ورکر) | زمان‌بند ماندگار: `add` با payloadهای `term`/`read`/`prompt`/`note`/`job`، فهرست، فعال/غیرفعال، حذف و لاگ اجرا |
+| job نوع `tools` (از `/vpstools` در ورکر) | رجیستری مشخصات ابزارها (`JOB_SPECS`) برای ورکر |
+| job نوع `plan` (از `/vpsplan` در ورکر) | پلن چندمرحله‌ای ماندگار با چک‌پوینت per-step و ادامه بعد از رستارت |
+| job نوع `feedwatch` (از `/vpsfeeds` در ورکر) | پایش RSS/Atom: افزودن، فهرست، اسکن تغییرات و حذف (جایگزین باینری blogwatcher) |
 | `/vpsresult <jobId>` | دوباره‌خوانی نتیجهٔ ذخیره‌شده (نگهداری ۲۴ ساعت) |
 | `/vpsstatus` | وضعیت پل: توکن، آخرین تپش ایجنت، طول صف |
 

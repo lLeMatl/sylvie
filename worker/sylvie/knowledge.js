@@ -62,7 +62,7 @@ export function redactSecrets(text) {
 // (OWASP RAG guidance). Strip characters with no legitimate use in
 // learned text; Persian ZWNJ (U+200C) and ZWJ (U+200D) are kept.
 const INVISIBLE_CHARS = /[\u200B\uFEFF\u2060\u00AD]/g;
-export function stripInvisibleChars(text) {
+function stripInvisibleChars(text) {
   return String(text || "").replace(INVISIBLE_CHARS, "");
 }
 
@@ -89,7 +89,7 @@ export function hasInjectionMarkers(text) {
   return INJECTION_PATTERNS.some((re) => re.test(clean));
 }
 
-export async function hashText(text) {
+async function hashText(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(text || "")));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
