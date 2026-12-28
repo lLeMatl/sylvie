@@ -2764,22 +2764,59 @@ export function detectNaturalCommandIntent(raw) {
     }
   }
 
-  // Text-to-speech: "اینو با صدا بخون: ...", "read it aloud: ...".
-  // A concrete body after a separator/aloud is required — a bare
-  // "بخون" stays with the LLM (it usually means "explain this").
+  // Text-to-speech: "اینو با صدا بخون: ...", "ویس بده:", "read it
+  // aloud: ...". Cycle 51 fixes: (a) extraction runs on the raw
+  // text where \s misses نیم‌فاصله, so voice phrases tolerate ZWNJ;
+  // (b) female/male voice phrases anywhere in the message become
+  // a "با صدای ..." prefix in the /tts args (pipeline strips them
+  // and picks the voice); (c) body-before-phrase ("اینو ویس بده")
+  // via phrase stripping on the normalized text; (d) a bare voice
+  // request rewrites to bare "/tts" — the handler then asks for
+  // the text and speaks the next plain message. A bare "بخون"
+  // still stays with the LLM (it usually means "explain this").
   {
-    const ttsHit = /(?:با\s*صدا|بلند)\s*(?:بخون|بگو|تلفظ\s*کن)|(?:بخون|بگو|تلفظ\s*کن)[^:؛]{0,24}با\s*صدا|read\s+(?:it\s+)?aloud|ویس\s*(?:بده|بفرست)|به\s*صورت\s*ویس|صدا\s*بده/i.test(m);
-    if (ttsHit) {
+    const voiceTail51 = "(?:زن|مرد|دخترانه|مردانه|خانم|پسرانه)";
+    const said51 = "(?:بخون|بگو|تلفظ\\s*کن|بخوان)";
+    const ttsHit51 = new RegExp(
+      `(?:با\\s*صدا(?:ی\\s*${voiceTail51})?|بلند)\\s*${said51}`
+      + `|${said51}[^:؛]{0,24}با\\s*صدا`
+      + `|read\\s+(?:it\\s+)?aloud`
+      + `|ویس\\s*(?:بده|بفرست|بساز|بگیر|کن|بدی)`
+      + `|به\\s*صورت\\s*(?:ویس|صوتی)`
+      + `|تبدیل[^:؛]{0,16}ویس`
+      + `|صدا\\s*بده`
+      + `|صوتی[^:؛]{0,12}بفرست`, "i").test(m);
+    if (ttsHit51) {
+      const voicePrefix51 = /صدای\s*(?:مرد|پسرانه)|مردانه/.test(m)
+        ? "با صدای مرد "
+        : (/صدای\s*(?:زن|دخترانه|خانم)|دخترانه/.test(m) ? "با صدای زن " : "");
+      const voiceOnly51 = (s2) => /^(?:با\s*صدای\s*(?:زن|مرد|دخترانه|مردانه|خانم|پسرانه)\s*)?(?:ویس\s*(?:بده|بفرست|بساز|بگیر|کن|بدی)|صدا\s*بده|به\s*صورت\s*(?:ویس|صوتی)|صوتی\s*بفرست|تبدیل\s*به\s*ویس\s*کن?)\s*[:؛]?$/.test(normFa(s2));
       let body = tailAfterSep(text);
+      if (body && voiceOnly51(body)) body = "";
+      if (!body) {
+        const vm = text.match(/(?:ویس[\s\u200c]*(?:بده|بفرست|بساز|بگیر|کن|بدی)|صدا[\s\u200c]*بده|به[\s\u200c]*صورت[\s\u200c]*(?:ویس|صوتی)|تبدیل[\s\u200c]*[^:؛]{0,16}ویس|صوتی[\s\u200c]*بفرست)\s*[:؛]?\s*(.+)$/i);
+        body = vm ? vm[1].trim() : "";
+        if (body && voiceOnly51(body)) body = "";
+      }
       if (!body) {
         const mm = text.match(/read\s+(?:it\s+)?aloud\s*[:؛]?\s*(.+)$/i);
         body = mm ? mm[1].trim() : "";
       }
       if (!body) {
-        const vm = text.match(/(?:ویس\s*(?:بده|بفرست)|صدا\s*بده)\s*[:؛]?\s*(.+)$/i);
-        body = vm ? vm[1].trim() : "";
+        // Body before the phrase ("این متن رو ویس بده"): strip the
+        // voice request and polite lead-ins from normalized text.
+        let cand51 = m
+          .replace(new RegExp(`ویس\\s*(?:بده|بفرست|بساز|بگیر|کن|بدی)|صدا\\s*بده|به\\s*صورت\\s*(?:ویس|صوتی)|تبدیل[^:؛]{0,16}ویس|صوتی[^:؛]{0,12}بفرست|با\\s*صدا(?:ی\\s*${voiceTail51})?(?:\\s*${said51})?|بلند\\s*(?:بخون|بگو)|${said51}`, "gi"), " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        cand51 = cand51
+          .replace(/^(?:لطفا\s+|می\s*(?:تونی|شه)\s+|این\s*متن\s*(?:رو|را)?\s*|اینو\s*(?:رو\s*)?|این\s+|یه\s+)+/i, "")
+          .replace(/[:؛]\s*$/, "")
+          .trim();
+        if (cand51.length >= 2 && /[^\s:؛]/.test(cand51)) body = cand51;
       }
-      if (body && body.length >= 2) return hit("/tts", body.slice(0, 600));
+      if (body && body.length >= 2) return hit("/tts", (voicePrefix51 + body).slice(0, 600));
+      return hit("/tts", voicePrefix51.trim());
     }
   }
 

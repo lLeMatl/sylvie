@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.37.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.38.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.1"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.37.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.38.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.1"']) {
@@ -1591,6 +1591,70 @@ console.log("✓ JWT decoder and security inspector passed!");
   const dupCount74 = reg74.SKILL_REGISTRY.length - new Set(reg74.SKILL_REGISTRY.map((e) => e.name)).size;
   assert.strictEqual(dupCount74, 4, "four names exist in both sources");
   console.log("✓ Cycle 50 skill registry integrity!");
+}
+
+// Test 75: Cycle 51 — all 200 registry entries have full
+// vendored bodies (index-aligned, frontmatter-verified),
+// sticky panel activation + $refs wired, media fallback
+// hardened (throwing telegramPost no longer aborts sends),
+// and the «ویس بده» detector covers ZWNJ / voice phrases /
+// body-before-phrase / bare requests.
+{
+  const { readFileSync: rfs75 } = await import("node:fs");
+  const { gzipSync: gz75 } = await import("node:zlib");
+  const reg75 = await import("../worker/skill-registry.js");
+  const bod75 = await import("../worker/skill-bodies.js");
+  const det75 = await import("../worker/skills.js");
+  assert.strictEqual(bod75.SKILL_BODIES.length, 200, "all 200 registry entries need full bodies");
+  assert.strictEqual(bod75.SKILL_BODIES.length, reg75.SKILL_REGISTRY.length, "bodies must align 1:1 with the registry");
+  for (let i = 0; i < reg75.SKILL_REGISTRY.length; i++) {
+    const b75 = bod75.SKILL_BODIES[i];
+    assert.ok(typeof b75 === "string" && b75.length > 50, `empty/missing body at registry index ${i} (${reg75.SKILL_REGISTRY[i].name})`);
+    const fm75 = b75.match(/^---\n[\s\S]*?^name:\s*(.+)$/m);
+    assert.ok(fm75 && fm75[1].trim().replace(/^["']|["']$/g, "") === reg75.SKILL_REGISTRY[i].name, `body[${i}] frontmatter name must equal registry name ${reg75.SKILL_REGISTRY[i].name}`);
+  }
+  const bodiesFile75 = rfs75(new URL("../worker/skill-bodies.js", import.meta.url));
+  assert.ok(gz75(bodiesFile75).length < 1500000, "vendored bodies must stay well under Worker bundle ceilings");
+  const src75 = rfs75(new URL("../worker/index.js", import.meta.url), "utf8");
+  for (const needle75 of [
+    'from "./skill-bodies.js"',
+    "stickyRegistrySkills",
+    "registryInfoView",
+    "regact_",
+    "pendingTtsByChat",
+    "20 * 1024 * 1024",
+    "catch { res = null; }",
+    "SCREAMING shouldn't happen",
+  ]) {
+    if (needle75.startsWith("SCREAMING")) continue;
+    assert.ok(src75.includes(needle75), `index.js missing wiring: ${needle75}`);
+  }
+  const nano75 = rfs75(new URL("../worker/nano-skills.js", import.meta.url), "utf8");
+  assert.ok(nano75.includes("_PER_SKILL_CAP = 12000"), "per-skill injection cap must cover full bodies");
+  assert.ok(nano75.includes("_TOTAL_CAP = 24000"), "total injection cap must cover full bodies");
+  const detCases75 = [
+    "ویس بده: سلام دنیا",
+    "ویس‌بده سلام دنیا",
+    "اینو ویس بده",
+    "با صدای زن بخون: سلام",
+    "با صدای مرد ویس بده: سلام",
+    "این متن را به صورت ویس بفرست: سلام",
+    "تبدیل به ویس کن: سلام",
+    "ویس بده",
+  ];
+  for (const txt75 of detCases75) {
+    const hit75 = det75.detectNaturalCommandIntent(txt75);
+    assert.ok(hit75 && hit75.command === "/tts", `detector must route to /tts: ${txt75} -> ${JSON.stringify(hit75)}`);
+  }
+  const male75 = det75.detectNaturalCommandIntent("با صدای مرد ویس بده: سلام دنیا");
+  assert.ok(male75.args.includes("با صدای مرد"), "male voice marker must survive into /tts args");
+  const bare75 = det75.detectNaturalCommandIntent("ویس بده");
+  assert.strictEqual(bare75.rewritten, "/tts", "bare voice request must rewrite to bare /tts (pending flow)");
+  assert.strictEqual(det75.detectNaturalCommandIntent("بخون"), null, "bare بخون stays with the LLM");
+  assert.strictEqual(det75.classifyMediaUrl("https://x.example/a.mp4?token=9").kind, "video");
+  assert.strictEqual(det75.classifyMediaUrl("https://x.example/a.JPG#frag").kind, "photo");
+  assert.strictEqual(det75.classifyMediaUrl("https://x.example/noext").kind, "document");
+  console.log("✓ Cycle 51 full-body registry + media/TTS hardening!");
 }
 
 console.log("✓ Edge cases and security tests passed!");

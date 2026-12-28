@@ -13,6 +13,7 @@ const calls = [];
 const providerBodies = [];
 let stubReply = null;
 let floodOnce = false;
+let mediaUrlFail51 = false; // Cycle 51: URL-media sends fail, uploads succeed
 let providerFailure = false;
 
 globalThis.fetch = async (url, init = {}) => {
@@ -29,6 +30,9 @@ globalThis.fetch = async (url, init = {}) => {
     });
   }
   if (u.includes("api.telegram.org")) {
+    if (mediaUrlFail51 && (u.includes("/sendVideo") || u.includes("/sendDocument")) && !(init.body instanceof FormData)) {
+      return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: wrong file type" }), { status: 400, headers: { "Content-Type": "application/json" } });
+    }
     if (floodOnce && u.includes("/sendMessage")) {
       floodOnce = false;
       return new Response(JSON.stringify({ ok: false, error_code: 429, parameters: { retry_after: 0 } }), {
@@ -1291,6 +1295,61 @@ assert.ok(JSON.stringify(calls).includes("reginfo_199"), "last registry page mus
   assert.ok(cj50b.includes("به‌صورت داخلی در بات فعال است"), "bundled registry entry must be marked active");
 }
 console.log("✓ Cycle 50 registry panel!");
+
+// 4zo. Cycle 51: full-body registry activation end-to-end,
+// registry $refs, /send video bytes fallback, and «ویس بده»
+// (inline, male voice, ZWNJ, bare-then-text) with female default.
+{
+  const reg51m = await import("../worker/skill-registry.js");
+  const bod51m = await import("../worker/skill-bodies.js");
+  const idx51m = reg51m.SKILL_REGISTRY.findIndex((e) => e.name === "1password");
+  assert.ok(idx51m >= 0 && bod51m.SKILL_BODIES[idx51m].includes("name: 1password"), "registry body fixture must exist");
+  await sendCallback(`reginfo_${idx51m}`);
+  assert.ok(JSON.stringify(calls).includes("فعال‌سازی بدنه"), "registry detail must offer full-body activation");
+  await sendCallback(`regact_${idx51m}`);
+  await send("سلام، چه خبر؟");
+  assert.ok(providerBodies[providerBodies.length - 1].includes("### Skill: 1password"), "sticky registry body must inject into the prompt");
+  await sendCallback(`regact_${idx51m}`);
+  await send("سلام دوباره، چه خبر؟");
+  assert.ok(!providerBodies[providerBodies.length - 1].includes("### Skill: 1password"), "deactivated registry body must stop injecting");
+  await send("با $1password کار کن");
+  assert.ok(providerBodies[providerBodies.length - 1].includes("### Skill: 1password"), "$ref must inject the vendored registry body");
+}
+{
+  mediaUrlFail51 = true;
+  const before51 = calls.length;
+  await send("/send https://example.com/clip.mp4");
+  mediaUrlFail51 = false;
+  const tail51 = calls.slice(before51);
+  assert.ok(tail51.some((c) => c.url.includes("/sendVideo")), "video URL attempt expected");
+  assert.ok(
+    tail51.some((c) => c.url.includes("/sendVideo") && c.init?.body instanceof FormData),
+    "video must fall back to a bytes upload when the URL send fails",
+  );
+}
+{
+  const ttsBodies51 = () => calls.filter((c) => c.url.includes("/sendAudio")).map((c) => String(c.init?.body || ""));
+  let n51 = ttsBodies51().length;
+  await send("ویس بده: سلام دنیا");
+  assert.ok(ttsBodies51().slice(n51).some((b) => b.includes("voice=nova")), "«ویس بده» must speak with the female voice by default");
+  n51 = ttsBodies51().length;
+  await send("با صدای مرد ویس بده: سلام دنیا");
+  assert.ok(ttsBodies51().slice(n51).some((b) => b.includes("voice=onyx")), "«با صدای مرد» must switch to the male voice");
+  n51 = ttsBodies51().length;
+  await send("ویس‌بده سلام دنیا");
+  assert.ok(ttsBodies51().slice(n51).some((b) => b.includes("voice=nova")), "ZWNJ «ویس‌بده» must be detected and spoken");
+  await send("ویس بده");
+  assert.ok(JSON.stringify(calls).includes("متن را بفرستید"), "bare «ویس بده» must ask for the text");
+  n51 = ttsBodies51().length;
+  await send("/start"); // any slash command cancels the pending TTS
+  await send("این پیام نباید خوانده شود");
+  assert.strictEqual(ttsBodies51().length, n51, "cancelled pending TTS must not speak later messages");
+  await send("ویس بده");
+  n51 = ttsBodies51().length;
+  await send("سلام دنیا، این یک تست است");
+  assert.ok(ttsBodies51().slice(n51).some((b) => b.includes("voice=nova")), "after bare «ویس بده», the next plain message must be spoken (female)");
+}
+console.log("✓ Cycle 51 registry bodies + media/TTS!");
 
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;

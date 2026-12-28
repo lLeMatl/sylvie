@@ -30,6 +30,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   jailbreak machinery (templates/parseltongue/prefill/racing)
   remains intentionally excluded; see `vendor/README.md`.
 
+## [1.38.0] - 2026-12-28
+
+### Added
+- Full bodies for all 200 registry skills (Cycle 51):
+  `worker/skill-bodies.js` vendors every SKILL.md verbatim
+  from the pinned upstream commits (sha256-verified against
+  the pre-Worker catalog; index-aligned with
+  `worker/skill-registry.js`). Registry detail now offers
+  one-tap sticky activation (🔘) — the full body injects
+  into every reply (per-skill cap raised 6000 → 12000,
+  total 24000) — and `$name` in chat resolves registry
+  bodies too (KV-installed bodies still win). The 30
+  bundled skills are unchanged; VPS-side install command
+  remains for auxiliary files/scripts.
+- Bare «ویس بده» flow: the bot asks for the text and speaks
+  the next plain message (10-minute window; any slash
+  command cancels).
+
+### Fixed
+- Media sending (photo/video/voice/audio): `sendOneMediaUrl`
+  let telegramPost timeouts throw straight past every
+  fallback, so slow Telegram-side URL fetches killed sends
+  silently. Now: guarded 45s URL attempt → SSRF-guarded
+  bytes upload with the correct media type (video included,
+  20MB cap; photo/audio/animation/document 10MB) → document
+  URL last resort. Albums/multi-sends isolate per-file
+  failures. Failure message states the real caps.
+- «ویس بده» intent: ZWNJ forms («ویس‌بده») failed body
+  extraction; «با صدای زن بخون» never matched; body-before-
+  phrase ("اینو ویس بده") and more phrasings (بساز/بگیر/کن،
+  تبدیل به ویس، به‌صورت صوتی) now route to /tts. Voice
+  phrases (زن/دخترانه/خانم → female nova default; مرد/
+  مردانه/پسرانه → onyx) are preserved into the pipeline
+  and stripped from the spoken text. Bare `/tts` no longer
+  speaks the literal text "/tts" (prefix-strip bug).
+
 ## [1.37.0] - 2026-12-28
 
 ### Added
