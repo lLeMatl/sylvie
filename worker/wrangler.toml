@@ -32,3 +32,17 @@ SYLVIE_GODMODE = "1"
 # in index.js) are queryable in the Cloudflare dashboard.
 [observability]
 enabled = true
+
+# Durable Object persistent-store fallback (Cycle 29): used as the
+# SYLVIE_KV substitute when no KV binding is present (see withStore
+# in index.js). DO namespaces are created implicitly by deploy from
+# this binding — no separately provisioned id needed. NOTE: any
+# future change to this class requires a NEW [[migrations]] block
+# with a new tag; never edit/remove an existing migration.
+[[durable_objects.bindings]]
+name = "SYLVIE_DO"
+class_name = "SylvieStore"
+
+[[migrations]]
+tag = "v1-store"
+new_sqlite_classes = ["SylvieStore"]

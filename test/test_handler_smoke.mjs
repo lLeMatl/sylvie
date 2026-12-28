@@ -733,6 +733,52 @@ assert.ok(noKvBodies28.includes("KV: ➖"), "status must honestly show KV missin
 assert.strictEqual(providerBodies.length, 0, "status paths must not call providers");
 console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
 
+// 4v. Cycle 29: with NO KV binding, the Durable Object store
+//     takes over — the agent heartbeat persists into the DO
+//     (direct map evidence) and /vpsstatus reports a bound
+//     persistent store with the live heartbeat + browser.
+{
+  const doMap29 = new Map();
+  const stub29 = {
+    async kvGet(k) {
+      const r = doMap29.get(k);
+      if (!r) return null;
+      if (r.exp && Date.now() > r.exp) { doMap29.delete(k); return null; }
+      return r.v;
+    },
+    async kvPut(k, v, ttl) { doMap29.set(k, { v: String(v), exp: ttl ? Date.now() + ttl * 1000 : 0 }); },
+    async kvDelete(k) { doMap29.delete(k); },
+  };
+  const doBinding29 = { idFromName: (n) => n, get: () => stub29 };
+  const env29 = { ...env, SYLVIE_AGENT_TOKEN: "smoke-agent-token", SYLVIE_OWNER_CHAT_ID: "555", SYLVIE_DO: doBinding29 };
+  const send29 = async (text) => {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, text } }),
+    });
+    const before = pending.length;
+    const res = await worker.fetch(req, env29, ctx);
+    assert.strictEqual(res.status, 200, `DO-store handler must answer 200 for ${text}`);
+    await Promise.allSettled(pending.splice(before));
+  };
+  providerBodies.length = 0; calls.length = 0;
+  // firefox (not chromium): a capability CHANGE bypasses the 60s
+  // heartbeat throttle and forces the write into the store.
+  await agentPost(env29, "/agent/poll", "smoke-agent-token", { version: "1.3.0", browser: "firefox", srcFiles: 3, srcBytes: 1234 });
+  assert.ok(doMap29.has("sylvie:agent:heartbeat"), "heartbeat must persist into the DO store when KV is absent");
+  const hbRec29 = JSON.parse(doMap29.get("sylvie:agent:heartbeat").v);
+  assert.strictEqual(hbRec29.browser, "firefox", "DO heartbeat must carry the browser capability");
+  calls.length = 0;
+  await send29("/vpsstatus");
+  const b29 = calls.filter((c) => c.url.includes("/sendMessage")).map((c) => String(c.init?.body || "")).join("\n");
+  assert.ok(b29.includes("KV: ✅"), "status must report the persistent store bound via DO fallback");
+  assert.ok(b29.includes("نسخهٔ ایجنت") && b29.includes("firefox"), "status must show the DO-persisted heartbeat + browser");
+  assert.strictEqual(providerBodies.length, 0, "DO-store paths must not call providers");
+  console.log("✓ DO store fallback: heartbeat persists without KV!");
+}
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

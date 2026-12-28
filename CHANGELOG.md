@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-28
+
+### Fixed
+- Persistent store guaranteed via Durable Object fallback
+  (Cycle 29, user-reported: KV still unbound after Cycle 28).
+  The Cycle 28 CI provisioning evidently could not create the
+  KV namespace with the deploy token (its exact log line is
+  not fetchable from every environment), so the Worker stayed
+  KV-less and bridge state kept dying with cold isolates.
+  - New exported SylvieStore Durable Object (SQLite-backed,
+    singleton "sylvie-main") implements kv get/put/delete with
+    TTL envelopes — the exact surface the codebase already uses.
+  - withStore() normalizes env per request: a real SYLVIE_KV
+    binding still wins; absent one, the DO adapter is presented
+    as SYLVIE_KV so bridge, memory, knowledge and diag code all
+    persist unchanged. DO namespaces are created implicitly by
+    deploy from the wrangler binding — no separately
+    provisioned resource id, so a Workers-Scripts-only token
+    suffices.
+  - The Cycle 28 KV provisioning step stays: if the token ever
+    gains KV scope, the real KV namespace binds and takes over.
+
 ## [1.23.0] - 2026-12-28
 
 ### Fixed
