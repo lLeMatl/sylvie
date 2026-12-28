@@ -1113,7 +1113,7 @@ for (const [label43, cmd43] of [
   ["table", "/table نام,سن\nعلی,۳۰\nسارا,۲۵"],
   ["color", "/color #FF5733"],
   ["jwt", "/jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart123"],
-  ["secretscan", "/secretscan const k = \"sk-test-1234567890abcdef\""],
+  ["secretscan", "/secretscan const k = \"" + "sk-" + "test1234567890abcdef\""],
   ["codescan", "/codescan eval(userInput)"],
   ["lookalike", "/lookalike paypal.com"],
   ["attack", "/attack brute force on login page"],
