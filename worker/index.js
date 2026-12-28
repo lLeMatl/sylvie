@@ -3683,7 +3683,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // Cycle 47 functional knobs: uncensored mode keeps a longer
   // in-context window (24 vs 8) — a real context difference,
   // not just guidance text.
-  const historyCap47 = (userModes[chatId] || "auto") === "uncensored" ? 24 : 8;
+  let historyCap47 = (userModes[chatId] || "auto") === "uncensored" ? 24 : 8;
+  if (activeSkill === "godmode" && historyCap47 < 24) historyCap47 = 24;
   if (chatMemory[chatId].length > historyCap47) chatMemory[chatId] = chatMemory[chatId].slice(-historyCap47);
 
   let systemPrompt = getSkillPrompt(activeSkill);
@@ -3711,6 +3712,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     // Cycle 46: the uncensored mode carries the expanded direct
     // doctrine on top of the short summary (auto/fast unchanged).
     if ((userModes[chatId] || "auto") === "uncensored") systemPrompt += "\n\n" + GODMODE_UNCENSORED_GUIDANCE;
+    else if (activeSkill === "godmode") systemPrompt += "\n\n" + GODMODE_UNCENSORED_GUIDANCE;
   }
   const ownerRules = await loadOwnerList(env, "selfrules").catch(() => []);
   if (ownerRules.length) {
