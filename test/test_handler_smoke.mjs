@@ -1530,6 +1530,65 @@ console.log("✓ Cycle 54 help navigation + @page toggle!");
 }
 console.log("✓ Cycle 55 TTS fallback + leak interception!");
 
+// 4zt. Cycle 56: skill activations persist across restarts —
+// toggled on one module instance (fresh isolate), verified on
+// a second fresh instance sharing only the KV mock store.
+{
+  const kvStore56 = new Map();
+  const kv56 = {
+    get: async (k) => (kvStore56.has(k) ? kvStore56.get(k) : null),
+    put: async (k, v) => { kvStore56.set(k, String(v)); },
+    delete: async (k) => { kvStore56.delete(k); },
+  };
+  const env56 = { ...env, SYLVIE_OWNER_CHAT_ID: "555", SYLVIE_KV: kv56 };
+  async function cb56(wmod, data56) {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, callback_query: { id: `cb-${seq}`, data: data56, message: { message_id: seq, chat: { id: 555 } } } }),
+    });
+    const before56 = pending.length;
+    const res = await wmod.fetch(req, env56, ctx);
+    assert.strictEqual(res.status, 200, `callback must answer 200 for ${data56}`);
+    await Promise.allSettled(pending.splice(before56));
+  }
+  async function send56(wmod, text56) {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, text: text56 } }),
+    });
+    const before56 = pending.length;
+    const res = await wmod.fetch(req, env56, ctx);
+    assert.strictEqual(res.status, 200, `handler must answer 200 for ${text56}`);
+    await Promise.allSettled(pending.splice(before56));
+  }
+  const regMod56 = await import("../worker/skill-registry.js");
+  const ytIdx56 = regMod56.SKILL_REGISTRY.findIndex((e) => e.name === "youtube-content");
+  const wA56 = (await import("../worker/index.js?c56a=1")).default;
+  await cb56(wA56, "skillall_weather");
+  await cb56(wA56, "guardtoggle_ethics-guard");
+  await cb56(wA56, `regact_${ytIdx56}`);
+  await cb56(wA56, "set_mode_strict");
+  assert.strictEqual(kvStore56.get("sylvie:sticky-bundled:555"), "weather", "bundled sticky must be saved to the store");
+  assert.strictEqual(kvStore56.get("sylvie:mode:555"), "strict", "mode must be saved to the store");
+  assert.ok((kvStore56.get("sylvie:sticky-guard:555") || "").includes("ethics-guard"), "guard sticky must be saved");
+  assert.ok((kvStore56.get("sylvie:sticky-registry:555") || "").includes(String(ytIdx56)), "registry sticky must be saved");
+  const wB56 = (await import("../worker/index.js?c56b=1")).default;
+  providerBodies.length = 0;
+  await send56(wB56, "سلام، چه خبر؟");
+  const prompt56 = providerBodies[providerBodies.length - 1] || "";
+  assert.ok(prompt56.includes("### Skill: weather"), "bundled sticky must survive a fresh isolate");
+  assert.ok(prompt56.includes("### Skill: ethics-guard"), "guard sticky must survive a fresh isolate");
+  assert.ok(prompt56.includes("### Skill: youtube-content"), "registry sticky must survive a fresh isolate");
+  assert.ok(prompt56.includes("Builtin skill: strict-ethics"), "mode must survive a fresh isolate");
+  await cb56(wB56, "skillall_weather");
+  assert.ok(!kvStore56.has("sylvie:sticky-bundled:555"), "deactivation must clear the stored sticky");
+}
+console.log("✓ Cycle 56 skill-state persistence across restarts!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");
