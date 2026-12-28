@@ -1084,6 +1084,8 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.ok(wf58.includes("chmod 2775"), "workspace must be group-writable for the SSH snapshot sync");
   assert.ok(wf58.includes("usermod -aG sylvie"), "SSH user must join the sylvie group");
   assert.ok(wf58.includes('d.get("skillsCount") >= 9'), "readback must require the seeded skills");
+  const prov58 = wf58.slice(wf58.indexOf("Provision the fresh agent token"), wf58.indexOf("Verify the Worker accepts"));
+  assert.ok(prov58.includes("CLOUDFLARE_API_TOKEN"), "provision step must carry the Cloudflare env (wrangler needs it)");
   const putIdx58 = wf58.indexOf("wrangler secret put SYLVIE_AGENT_TOKEN");
   const envIdx58 = wf58.indexOf("Write agent env, install and start the service");
   assert.ok(putIdx58 > -1 && envIdx58 > -1 && putIdx58 < envIdx58, "token must be provisioned just before the agent restart");
