@@ -101,6 +101,28 @@ function ownerGateReply(gate) {
 }
 const OWNER_LIST_CAPS = { selfrules: { max: 20, chars: 300 }, proposals: { max: 50, chars: 500 } };
 const localOwnerLists = new Map();
+
+// Skill body cache: stripSkillFrontmatter runs on the same static bodies
+// every turn during system-prompt assembly. Memoize the stripped results
+// (bounded LRU, capped at 128 entries) so repeated injections skip the
+// repeated frontmatter scan — a small but consistent per-turn latency win.
+const SKILL_BODY_CACHE_MAX = 128;
+const skillBodyCache = new Map();
+function cachedStripSkillFrontmatter(content) {
+  const key = String(content || "");
+  if (skillBodyCache.has(key)) {
+    const hit = skillBodyCache.get(key);
+    skillBodyCache.delete(key);
+    skillBodyCache.set(key, hit); // refresh recency (LRU)
+    return hit;
+  }
+  const stripped = stripSkillFrontmatter(key);
+  skillBodyCache.set(key, stripped);
+  if (skillBodyCache.size > SKILL_BODY_CACHE_MAX) {
+    skillBodyCache.delete(skillBodyCache.keys().next().value);
+  }
+  return stripped;
+}
 async function loadOwnerList(env, kind) {
   const key = `sylvie:owner:${kind}`;
   const kv = env?.SYLVIE_KV || null;
@@ -4165,11 +4187,17 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   if (activeSkill === "godmode" && historyCap47 < 24) historyCap47 = 24;
   if (chatMemory[chatId].length > historyCap47) chatMemory[chatId] = chatMemory[chatId].slice(-historyCap47);
 
+  // Stable-prefix assembly: skill prompt + capabilities + routing note are
+  // byte-identical across turns for a given activeSkill, so they form the
+  // cacheable prefix. Dynamic context (memory recall, learned knowledge,
+  // owner rules, skill-body injections) is appended after, keeping the
+  // prefix stable for provider-side prompt caching (TTFT reduction).
   let systemPrompt = getSkillPrompt(activeSkill);
   systemPrompt += "\n\n" + buildFocusedCapabilitiesPrompt(activeSkill);
   if (resolvedSkill.source === "one-shot" || resolvedSkill.source === "auto") {
     systemPrompt += `\n\n[Skill routing: ${activeSkill} selected by ${resolvedSkill.source} for this turn.]`;
   }
+  const stablePrefixLength = systemPrompt.length;
 
   // Sylvie long-term memory: recall relevant context, then store this turn.
   const memoryStore = createMemoryStore(env);
@@ -4224,7 +4252,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
         if (refs51.has(e51.name)) continue; // $ref path below injects it this turn
         const room51 = Math.min(12000, Math.max(budget51, 0));
         if (!room51) break;
-        const body51 = stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, room51);
+        const body51 = cachedStripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, room51);
         systemPrompt += `\n\n### Skill: ${e51.name}\n\n${body51}`;
         budget51 -= body51.length;
       }
@@ -4241,7 +4269,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       for (const dynName of dollarRefs51) {
         const dynBody = await env.SYLVIE_KV.get("dynskill:" + dynName).catch(() => null);
         if (dynBody) {
-          systemPrompt += `\n\n### Skill: ${dynName} (installed via /vpsskills install)\n\n` + stripSkillFrontmatter(String(dynBody)).slice(0, 12000);
+          systemPrompt += `\n\n### Skill: ${dynName} (installed via /vpsskills install)\n\n` + cachedStripSkillFrontmatter(String(dynBody)).slice(0, 12000);
           injectedNames51.add(dynName);
         }
       }
@@ -4251,14 +4279,14 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       if (GUARD_SKILLS[ref51]) {
         const gIdx53 = GUARD_START53 + GUARD_SLUGS.indexOf(ref51);
         if (!disabledSkills51.has(gIdx53)) {
-          systemPrompt += `\n\n### Skill: ${ref51}\n\n` + stripSkillFrontmatter(GUARD_SKILLS[ref51]).slice(0, 12000);
+          systemPrompt += `\n\n### Skill: ${ref51}\n\n` + cachedStripSkillFrontmatter(GUARD_SKILLS[ref51]).slice(0, 12000);
           injectedNames51.add(ref51);
         }
         continue;
       }
       const idx51 = SKILL_REGISTRY.findIndex((e) => e.name === ref51);
       if (idx51 < 0 || !SKILL_BODIES[idx51] || disabledSkills51.has(idx51)) continue;
-      systemPrompt += `\n\n### Skill: ${ref51}\n\n` + stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, 12000);
+      systemPrompt += `\n\n### Skill: ${ref51}\n\n` + cachedStripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, 12000);
     }
   }
   // Cycle 52: auto-routed registry skill — the best-matching
@@ -4274,7 +4302,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
         || Boolean(stickyRegistrySkills[chatId]?.has(autoIdx52))
         || stickyBundledSkills[chatId] === e52.name;
       if (!already52) {
-        systemPrompt += `\n\n### Skill: ${e52.name}\n\n` + stripSkillFrontmatter(SKILL_BODIES[autoIdx52]).slice(0, 12000);
+        systemPrompt += `\n\n### Skill: ${e52.name}\n\n` + cachedStripSkillFrontmatter(SKILL_BODIES[autoIdx52]).slice(0, 12000);
         logEvent("info", "registry_autoroute", { skill: e52.name, index: autoIdx52 });
       }
     }
@@ -4304,7 +4332,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       for (const slug53 of gset53) {
         const gBody53 = GUARD_SKILLS[slug53];
         if (gBody53 && !disabledSkills51.has(GUARD_START53 + GUARD_SLUGS.indexOf(slug53))) {
-          systemPrompt += `\n\n### Skill: ${slug53}\n\n` + stripSkillFrontmatter(gBody53).slice(0, 12000);
+          systemPrompt += `\n\n### Skill: ${slug53}\n\n` + cachedStripSkillFrontmatter(gBody53).slice(0, 12000);
         }
       }
     }
@@ -4415,7 +4443,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       if (provider.key) headers["Authorization"] = `Bearer ${provider.key}`;
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 11000);
+      const timeoutId = setTimeout(() => controller.abort(), mode === "fast" ? 8000 : 11000);
 
       let resp;
       try {
@@ -4478,7 +4506,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
                 const sendRes = await sendMessage(token, chatId, (shownI55 ? shownI55.cleaned : accumulatedText) + " ✍️");
                 const sendData = await sendRes.json().catch(() => ({}));
                 if (sendData?.result?.message_id) messageId = sendData.result.message_id;
-              } else if (messageId && now - lastEditTime >= 850) {
+              } else if (messageId && now - lastEditTime >= 600) {
                 queueEdit();
               }
             }

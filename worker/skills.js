@@ -439,13 +439,28 @@ let toolsMenuCache = null;
 // Full /help text generated from TOOL_CATALOG (grouped media/tools).
 export function buildHelpText() {
   if (helpCache) return helpCache;
+  // Compact help: Telegram caps messages at 4096 chars. Show command
+  // + short label, and trim trailing entries if the text would exceed.
   const line = (t) => `▫️ <code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code> : ${t.title}`;
   const media = TOOL_CATALOG.filter((t) => t.group === "media").map(line).join("\n");
   const tools = TOOL_CATALOG.filter((t) => t.group !== "media").map(line).join("\n");
   helpCache = `📖 <b>راهنمای دستورات</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
     `🔹 <b>ابزارها:</b>\n${tools}`;
+  // Enforce the Telegram message cap: drop trailing entries until the
+  // final text (including the suffix note) fits under 4096.
+  if (helpCache.length > 4096) {
+    const suffix = "\n… (برایِ لیستِ کامل، <code>/tools</code> رو بفرست).";
+    const lines = helpCache.split("\n");
+    let removed = 0;
+    const need = helpCache.length - (4096 - suffix.length);
+    while (lines.length && removed < need) {
+      const lastLine = lines.pop();
+      removed += lastLine.length + 1;
+    }
+    helpCache = lines.join("\n") + suffix;
+  }
   return helpCache;
 }
 
@@ -461,6 +476,20 @@ export function buildToolsMenuText() {
     `برای استفاده سریع، روی هر دستور زیر کلیک کنید یا دکمه‌های شیشه‌ای را بزنید:\n\n` +
     lines +
     `\n\n<i>💡 مهارت ثابت: <code>/skill &lt;نام&gt;</code> — خودکار: <code>/skill auto</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code></i>`;
+  // Enforce the Telegram message cap: drop trailing entries until the
+  // final text (including the suffix note) fits under 4096.
+  if (toolsMenuCache.length > 4096) {
+    const suffix = "\n\n<i>💡 مهارت ثابت: <code>/skill &lt;نام&gt;</code> — خودکار: <code>/skill auto</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code></i>";
+    const body = toolsMenuCache.slice(0, toolsMenuCache.length - suffix.length);
+    const bodyLines = body.split("\n");
+    let removed = 0;
+    const need = body.length - (4096 - suffix.length);
+    while (bodyLines.length && removed < need) {
+      const lastLine = bodyLines.pop();
+      removed += lastLine.length + 1;
+    }
+    toolsMenuCache = bodyLines.join("\n") + suffix;
+  }
   return toolsMenuCache;
 }
 let manifestCache = null;
@@ -782,11 +811,14 @@ export async function searchWeb(query) {
     return text;
   };
 
-  // Per-attempt timeouts: a slow first provider must not poison the
-  // fallback attempt with an already-aborted signal.
-  const fetchWithTimeout = async (url) => {
+  // Per-attempt timeouts: a slow provider must not block the whole
+  // search. Tier 1 (DuckDuckGo family) runs in parallel — the first
+  // non-empty result wins; tier 2 (Bing + Wikipedia) is the parallel
+  // fallback when tier 1 yields nothing. This collapses the worst-case
+  // sequential chain (12-24s) into ~5-6s while keeping coverage.
+  const fetchWithTimeout = async (url, timeoutMs = 5000) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       return await fetch(url, {
         headers: { "User-Agent": "SylvieAI/2.0" },
@@ -797,51 +829,53 @@ export async function searchWeb(query) {
     }
   };
 
-  // 1. DuckDuckGo Instant Answers
-  try {
-    const encoded = encodeURIComponent(query);
-    const ddgRes = await fetchWithTimeout(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`);
-    if (ddgRes.ok) {
-      const data = await ddgRes.json();
-      const snippets = [];
-      if (data.AbstractText) snippets.push(data.AbstractText);
-      if (data.RelatedTopics && Array.isArray(data.RelatedTopics)) {
-        for (const item of data.RelatedTopics.slice(0, 3)) {
-          if (item.Text) snippets.push(item.Text);
-        }
+  const encoded = encodeURIComponent(query);
+
+  const ddgInstant = async () => {
+    const res = await fetchWithTimeout(`https://api.duckduckgo.com/?q=${encoded}&format=json&no_html=1&skip_disambig=1`);
+    if (!res.ok) return "";
+    const data = await res.json();
+    const snippets = [];
+    if (data.AbstractText) snippets.push(data.AbstractText);
+    if (data.RelatedTopics && Array.isArray(data.RelatedTopics)) {
+      for (const item of data.RelatedTopics.slice(0, 3)) {
+        if (item.Text) snippets.push(item.Text);
       }
-      if (snippets.length > 0) return rememberResult(snippets.join("\n\n"));
     }
-  } catch {}
+    return snippets.length > 0 ? snippets.join("\n\n") : "";
+  };
 
-  // 2. DuckDuckGo Lite (HTML) — much broader coverage than Instant
-  // Answers, especially for news-style queries with no abstract.
-  try {
-    const liteRes = await fetchWithTimeout(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`);
-    if (liteRes.ok) {
-      const liteResults = parseDuckDuckGoLite(await liteRes.text());
-      if (liteResults) return rememberResult(liteResults);
-    }
-  } catch {}
+  const ddgLite = async () => {
+    const res = await fetchWithTimeout(`https://lite.duckduckgo.com/lite/?q=${encoded}`);
+    if (!res.ok) return "";
+    return parseDuckDuckGoLite(await res.text()) || "";
+  };
 
-  // 3. Bing HTML — backup when DuckDuckGo throttles this IP range.
-  try {
-    const bingRes = await fetchWithTimeout(`https://www.bing.com/search?q=${encodeURIComponent(query)}&count=5`);
-    if (bingRes.ok) {
-      const bingResults = parseBingResults(await bingRes.text());
-      if (bingResults) return rememberResult(bingResults);
-    }
-  } catch {}
+  const bing = async () => {
+    const res = await fetchWithTimeout(`https://www.bing.com/search?q=${encoded}&count=5`);
+    if (!res.ok) return "";
+    return parseBingResults(await res.text()) || "";
+  };
 
-  // 4. Wikipedia Summary Fallback (Try Persian first, then English)
-  try {
+  const wikipedia = async () => {
     const wikiLang = /[\u0600-\u06FF]/.test(query) ? "fa" : "en";
-    const wikiRes = await fetchWithTimeout(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`);
-    if (wikiRes.ok) {
-      const wikiData = await wikiRes.json();
-      if (wikiData.extract) return rememberResult(wikiData.extract);
-    }
-  } catch {}
+    const res = await fetchWithTimeout(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encoded}`);
+    if (!res.ok) return "";
+    const wikiData = await res.json();
+    return wikiData.extract || "";
+  };
+
+  // Tier 1: DuckDuckGo Instant + Lite in parallel; first non-empty wins.
+  const tier1 = await Promise.all([ddgInstant(), ddgLite()]);
+  for (const r of tier1) {
+    if (r && r.trim()) return rememberResult(r);
+  }
+
+  // Tier 2: Bing + Wikipedia in parallel fallback.
+  const tier2 = await Promise.all([bing(), wikipedia()]);
+  for (const r of tier2) {
+    if (r && r.trim()) return rememberResult(r);
+  }
 
   return null;
 }

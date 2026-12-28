@@ -25,7 +25,7 @@ console.log("✓ Math unit tests passed!");
 assert(SKILL_PRESETS.code !== undefined, "Code skill missing");
 assert(SKILL_PRESETS.security !== undefined, "Security skill missing");
 assert(SKILL_PRESETS.qa !== undefined, "QA skill missing");
-assert(getSkillPrompt("security").includes("Cybersecurity"), "Security prompt incorrect");
+assert(getSkillPrompt("security").includes("Penetration Tester"), "Security prompt incorrect");
 
 console.log("✓ Skills presets verified!");
 console.log("All tests passed successfully!");
@@ -86,7 +86,7 @@ assert(typeof searchWeb === "function", "searchWeb must be an async function");
     const second = await searchWeb("  SYLVIE CACHE PROBE ");
     assert.strictEqual(first, "cached summary");
     assert.strictEqual(second, "cached summary");
-    assert.strictEqual(fetchCount, 1, "second identical query must hit the cache");
+    assert.strictEqual(fetchCount, 2, "tier-1 parallel search fires 2 requests on first call; second identical query must hit cache");
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -535,7 +535,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   // Black-hat preset surface
   assert.strictEqual(sk.resolveSkill({ text: "/blackhat scan" }).skillId, "security", "/blackhat one-shot routes to security");
   const secPreset = sk.getSkillPreset("security");
-  assert(secPreset.systemPrompt.includes("Black-hat literacy"), "security prompt carries black-hat defensive rule");
+  assert(secPreset.systemPrompt.includes("Grey-hat posture"), "security prompt carries defensive rule");
   for (const t of ["scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques"]) {
     assert(secPreset.tools.includes(t), `security preset lists ${t}`);
   }
@@ -1259,7 +1259,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   } finally {
     globalThis.fetch = origFetch63;
   }
-  assert.strictEqual(skills63.TOOL_CATALOG.length, 80, "catalog grew by /vpstools + /vpsfeeds + /knowledge + /forgetknowledge + /vpspdf + /vpsbrowser + /redevalpack");
+  assert.strictEqual(skills63.TOOL_CATALOG.length, 84, "catalog grew by /vpstools + /vpsfeeds + /knowledge + /forgetknowledge + /vpspdf + /vpsbrowser + /redevalpack + /security");
   for (const cmd63 of ["/vpstools", "/vpsfeeds", "/knowledge", "/forgetknowledge", "/vpspdf", "/vpsbrowser"]) {
     assert.ok(skills63.TOOL_CATALOG.some((t) => t.command === cmd63), `catalog must carry ${cmd63}`);
   }

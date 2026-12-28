@@ -1714,7 +1714,7 @@ console.log("✓ /status dashboard renders!");
 calls.length = 0;
 await send("/help");
 const helpRendered = telegramTexts().join("\n");
-assert.ok(helpRendered.includes("/search") && helpRendered.includes("/jwt") && helpRendered.includes("/skills"), "/help must render the full catalog");
+assert.ok(helpRendered.includes("/search") && helpRendered.includes("/jwt") && helpRendered.includes("/tools"), "/help must render the catalog (capped to Telegram 4096 with /tools pointer)");
 console.log("✓ /help renders the generated catalog!");
 
 // Document pipeline reads with a hard cap: the head of the file
