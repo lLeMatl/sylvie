@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, analyzeDnsRecords, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
@@ -508,7 +508,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.47.0";
+const RELEASE_VERSION = "1.48.0";
 
 // Cycle 59: every response carries the same hardening headers. The
 // Worker serves only JSON/text API answers (no HTML UI), so a
@@ -2443,12 +2443,88 @@ export default {
                 `▫️ <b>وضعیت:</b> <code>${recon.status}</code> · <b>نمره:</b> <code>${report.score}/100</code> · <b>درجه:</b> <code>${report.grade}</code>`,
                 `▫️ <b>نشانی نهایی:</b> <code>${escapeHtml(recon.finalUrl.slice(0, 120))}</code>`,
               ];
+              if (Array.isArray(recon.hops) && recon.hops.length > 1) {
+                lines.push("\n<b>زنجیرهٔ ریدایرکت:</b>");
+                for (const hop of recon.hops) {
+                  lines.push(`- <code>${hop.status}</code> ${escapeHtml(String(hop.url).slice(0, 110))}`);
+                }
+                const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ""; } };
+                for (let i = 1; i < recon.hops.length; i++) {
+                  if (String(recon.hops[i - 1].url).startsWith("https:") && String(recon.hops[i].url).startsWith("http:")) {
+                    lines.push("🔴 <b>تنزل رمزنگاری:</b> زنجیره از https به http رفته است");
+                    break;
+                  }
+                }
+                const hopHosts = new Set(recon.hops.map((h) => hostOf(h.url)).filter(Boolean));
+                if (hopHosts.size > 1) lines.push(`ℹ️ زنجیره ${hopHosts.size} دامنهٔ متفاوت را رد کرده است؛ مقصد نهایی را با دقت بررسی کنید`);
+              }
               if (report.good.length) lines.push("\n" + report.good.map((g) => escapeHtml(g)).join("\n"));
               if (report.issues.length) lines.push("\n<b>یافته‌ها:</b>\n" + report.issues.map((i) => `- ${escapeHtml(i)}`).join("\n"));
               lines.push("\n<i>فقط روی سایت‌های خودتان یا سایت‌هایی که اجازهٔ بررسی دارید اجرا کنید.</i>");
               await sendMessage(token, chatId, lines.join("\n"));
             } catch {
               await sendMessage(token, chatId, "⚠️ <b>خطا در بررسی هدرها:</b> نشانی قابل‌دسترسی نبود یا عمومی نیست. یک URL عمومی https بفرستید.");
+            }
+          })());
+          return okResponse();
+        }
+
+        // DNS posture audit (/dnscheck, "دی‌ان‌اس") via DoH
+        if (text.startsWith("/dnscheck ") || text.startsWith("دی‌ان‌اس ") || text === "/dnscheck") {
+          const rawDns = text.replace(/^(\/dnscheck|دی‌ان‌اس)(\s+|$)/i, "").trim().replace(/^https?:\/\//i, "").split(/[/:?#]/)[0].toLowerCase().replace(/\.$/, "");
+          if (!rawDns) {
+            ctx.waitUntil(sendMessage(token, chatId, "🌐 برای بررسی امنیت DNS یک دامنه بنویسید: <code>/dnscheck example.com</code>"));
+            return okResponse();
+          }
+          // Cycle 63 privacy: DoH leaks the queried domain to the
+          // resolver (dns.google) — refuse in privacy mode.
+          if (isPrivacyMode(env)) {
+            ctx.waitUntil(sendMessage(token, chatId, "🔒 حالت حریم خصوصی فعال است: بررسی DNS از طریق DoH نام دامنه را به ریزالور بیرونی (Google) می‌فرستد، پس خاموش است."));
+            return okResponse();
+          }
+          const dnsLabels = rawDns.split(".");
+          if (dnsLabels.length < 2 || dnsLabels.some((l) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) {
+            ctx.waitUntil(sendMessage(token, chatId, "⚠️ <b>دامنه نامعتبر است:</b> یک دامنهٔ کامل مثل <code>example.com</code> بفرستید."));
+            return okResponse();
+          }
+          ctx.waitUntil((async () => {
+            try {
+              const doh = async (name, type) => {
+                const j = JSON.parse(await fetchPublicText(`https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`, { maxChars: 20000, timeoutMs: 8000 }));
+                return j && typeof j === "object" ? j : null;
+              };
+              const queries = [
+                ["A", rawDns], ["AAAA", rawDns], ["MX", rawDns], ["TXT", rawDns],
+                ["CAA", rawDns], ["CNAME", rawDns], ["DMARC", `_dmarc.${rawDns}`],
+              ];
+              const results = await Promise.all(queries.map(async ([key, name]) => {
+                try { return [key, await doh(name, key === "DMARC" ? "TXT" : key)]; }
+                catch { return [key, null]; }
+              }));
+              const byKey = Object.fromEntries(results);
+              const answersOf = (key) => (Array.isArray(byKey[key]?.Answer) ? byKey[key].Answer.map((a) => String(a.data ?? "")) : []);
+              const ad = results.map(([, j]) => j?.AD).find((v) => v === true) ?? null;
+              const report = analyzeDnsRecords(rawDns, {
+                A: answersOf("A"), AAAA: answersOf("AAAA"), MX: answersOf("MX"),
+                TXT: answersOf("TXT"), CAA: answersOf("CAA"), DMARC: answersOf("DMARC"), CNAME: answersOf("CNAME"),
+              }, { ad });
+              const lines = [
+                `🌐 <b>ممیزی DNS دامنه</b>\n━━━━━━━━━━━━━━━━━━━━━━`,
+                `▫️ <b>دامنه:</b> <code>${escapeHtml(rawDns.slice(0, 120))}</code> · <b>نمره:</b> <code>${report.score}/100</code> · <b>درجه:</b> <code>${report.grade}</code>`,
+              ];
+              if (report.records.A.length) lines.push(`▫️ <b>A:</b> <code>${escapeHtml(report.records.A.join("، "))}</code>`);
+              if (report.records.AAAA.length) lines.push(`▫️ <b>AAAA:</b> <code>${escapeHtml(report.records.AAAA.join("، "))}</code>`);
+              if (report.records.MX.length) lines.push(`▫️ <b>MX:</b> <code>${escapeHtml(report.records.MX.join("؛ "))}</code>`);
+              if (report.records.CNAME.length) lines.push(`▫️ <b>CNAME:</b> <code>${escapeHtml(report.records.CNAME.join("، "))}</code>`);
+              const spfRaw = report.records.TXT.find((t) => /^v=spf1\b/i.test(t));
+              if (spfRaw) lines.push(`▫️ <b>SPF:</b> <code>${escapeHtml(spfRaw.slice(0, 110))}</code>`);
+              if (report.records.DMARC.length) lines.push(`▫️ <b>DMARC:</b> <code>${escapeHtml(report.records.DMARC[0].slice(0, 110))}</code>`);
+              if (report.good.length) lines.push("\n" + report.good.map((g) => escapeHtml(g)).join("\n"));
+              if (report.issues.length) lines.push("\n<b>یافته‌ها:</b>\n" + report.issues.map((i) => `- ${escapeHtml(i)}`).join("\n"));
+              lines.push("\n<i>کوئری‌ها از DNS-over-HTTPS (dns.google) گرفته شده‌اند. فقط دامنه‌هایی را بررسی کنید که حق بررسی‌شان را دارید.</i>");
+              await sendMessage(token, chatId, lines.join("\n"));
+            } catch {
+              await sendMessage(token, chatId, "⚠️ <b>خطا در بررسی DNS:</b> ریزالور در دسترس نبود. چند لحظه دیگر دوباره تلاش کنید.");
             }
           })());
           return okResponse();
@@ -3504,7 +3580,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
   } else if (data === "tool_security_help") {
-    const SEC_CMDS = ["/headers", "/cookies", "/passaudit", "/hashid", "/jwt", "/url", "/ip", "/password", "/hash", "/uuid", "/secretscan", "/codescan", "/lookalike", "/attack", "/strings", "/hexdump", "/entropy", "/magic"];
+    const SEC_CMDS = ["/headers", "/cookies", "/dnscheck", "/passaudit", "/hashid", "/jwt", "/url", "/ip", "/password", "/hash", "/uuid", "/secretscan", "/codescan", "/lookalike", "/attack", "/strings", "/hexdump", "/entropy", "/magic"];
     const lines = SEC_CMDS
       .map((cmd) => TOOL_CATALOG.find((t) => t.command === cmd))
       .filter(Boolean)

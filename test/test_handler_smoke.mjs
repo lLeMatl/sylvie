@@ -97,6 +97,22 @@ globalThis.fetch = async (url, init = {}) => {
       headers: { "Content-Type": "application/json" },
     });
   }
+  if (u.includes("dns.google")) {
+    const name40 = ((u.match(/[?&]name=([^&]*)/) || [])[1] || "").toLowerCase();
+    const type40 = ((u.match(/[?&]type=(\w+)/) || [])[1] || "").toUpperCase();
+    const mk40 = (data) => ({ Status: 0, AD: true, Answer: [{ name: name40, type: 1, TTL: 300, data }] });
+    const body40 = name40.startsWith("_dmarc.")
+      ? mk40('"v=DMARC1; p=reject;"')
+      : type40 === "A" ? mk40("93.184.216.34")
+      : type40 === "MX" ? mk40("10 mail.example.com.")
+      : type40 === "TXT" ? mk40('"v=spf1 -all"')
+      : type40 === "CAA" ? mk40('0 issue "letsencrypt.org"')
+      : { Status: 0, AD: true };
+    return new Response(JSON.stringify(body40), { headers: { "Content-Type": "application/json" } });
+  }
+  if (u.includes("moved.example.com")) {
+    return new Response("", { status: 302, headers: { location: "https://example.com/final" } });
+  }
   if (u.includes("example.com")) {
     return new Response("ok", { status: 200, headers: {
       "strict-transport-security": "max-age=63072000; includeSubDomains",
@@ -369,6 +385,25 @@ calls.length = 0;
 await send("/cookies https://example.com");
 assert.ok(telegramTexts().join("\n").includes("ممیزی کوکی"), "/cookies renders a cookie report");
 console.log("✓ Persian /headers trigger + /cookies handler render (Cycle 62)!");
+
+// Cycle 63: /dnscheck bare usage + DoH-backed report, /headers chain.
+calls.length = 0;
+providerBodies.length = 0;
+await send("/dnscheck");
+assert.strictEqual(providerBodies.length, 0, "bare /dnscheck must not call a provider");
+assert.ok(telegramTexts().join("\n").includes("/dnscheck example.com"), "bare /dnscheck shows usage");
+calls.length = 0;
+providerBodies.length = 0;
+await send("/dnscheck example.com");
+const dnsRendered63 = telegramTexts().join("\n");
+assert.strictEqual(providerBodies.length, 0, "/dnscheck must not call a provider");
+assert.ok(dnsRendered63.includes("ممیزی DNS"), "/dnscheck renders a DNS report");
+assert.ok(dnsRendered63.includes("SPF") || dnsRendered63.includes("DMARC"), "/dnscheck renders SPF/DMARC verdicts");
+console.log("✓ /dnscheck bare usage + DoH report works (Cycle 63)!");
+calls.length = 0;
+await send("/headers https://moved.example.com");
+assert.ok(telegramTexts().join("\n").includes("زنجیرهٔ ریدایرکت"), "/headers renders the redirect chain");
+console.log("✓ /headers redirect chain renders (Cycle 63)!");
 
 calls.length = 0;
 await send("/hashid $2b$12$GhvMmNVjRW29ulnudl.LbuAnUtN/LRfe1oOF6UEt8CQjW8/7Cq0S6");

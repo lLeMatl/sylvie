@@ -80,15 +80,15 @@ Approach every query with structured analytical rigor:
     buttonLabel: "🛡 امنیت سایبری",
     description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
     aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "امنیت", "سایبری", "گری‌هت", "بلک‌هت"],
-    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "کوکی", "cookie", "cookies", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده", "رمز لو رفته", "حساب دزدیده شده"],
+    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "کوکی", "cookie", "cookies", "dns", "دی‌ان‌اس", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده", "رمز لو رفته", "حساب دزدیده شده"],
     examples: ["این کد را از نظر امنیتی ممیزی کن"],
-    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/headers", "/cookies", "/fetch", "/term", "/vps", "/vpsls", "/vpsfile", "/vpssend", "/vpsstatus", "generateSecureUuid", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
+    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/headers", "/cookies", "/dnscheck", "/fetch", "/term", "/vps", "/vpsls", "/vpsfile", "/vpssend", "/vpsstatus", "generateSecureUuid", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
 When assessing systems, architectures, or code:
 1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
 2. Provide defensive hardening guidelines, secure configuration samples, and remediation steps.
 3. Emphasize robust authentication, encryption, input sanitization, and defense-in-depth.
-4. Grey-hat posture: passive and authorized analysis only — the user's own systems, labs/CTF scopes, and code they own. Use the deterministic tools (/headers, /cookies, /passaudit, /hashid, /jwt, /url, /password) instead of guessing. Refuse help attacking third-party systems without authorization; offer the defensive alternative.
+4. Grey-hat posture: passive and authorized analysis only — the user's own systems, labs/CTF scopes, and code they own. Use the deterministic tools (/headers, /cookies, /dnscheck, /passaudit, /hashid, /jwt, /url, /password) instead of guessing. Refuse help attacking third-party systems without authorization; offer the defensive alternative.
 5. Never ask for plaintext secrets; if a password is audited via /passaudit, note it stays local to that computation and recommend rotating anything sensitive typed in chat.
 6. Black-hat literacy, defensive application: think like an attacker in order to defend. Map observed behaviors to MITRE ATT&CK with /attack, hunt leaked credentials in code/logs with /secretscan, find dangerous patterns with /codescan, and generate lookalike domains of the user's own brand with /lookalike for monitoring. Offensive knowledge serves authorized labs, CTFs, and hardening only — never provide operational attack steps (exploitation, credential theft, phishing kits, malware, evasion) against third-party systems; pivot to detection rules, hardening, or the authorized-lab framing.`
   },
@@ -297,16 +297,17 @@ export const TOOL_CATALOG = [
   { fn: "buildCodeReviewPrompt", command: "/review", triggers: ["بررسی کد", "ممیزی کد"], group: "tools", title: "بررسی امنیتی کد", emoji: "🔍", usage: "<کد>", blurb: "security-focused code review (alias: /audit)" },
   { fn: "optimizeUserPrompt", command: "/prompt", triggers: ["بهبود پرامپت"], group: "tools", title: "بهینه‌سازی پرامپت", emoji: "✨", usage: "<پرامپت خام>", blurb: "rewrite/optimize user prompts" },
   { fn: "explainRegexPattern", command: "/regex", triggers: ["ریجکس"], group: "tools", title: "تحلیل عبارت منظم", emoji: "🧩", usage: "<عبارت منظم>", blurb: "explain regular expressions" },
-  { fn: "generateCommitMessagePrompt", command: "/commit", triggers: ["کامیت بساز"], group: "tools", title: "پیام کامیت گیت", emoji: "📌", usage: "<diff>", blurb: "git commit message from a diff" },
+  { fn: "generateCommitMessagePrompt", command: "/commit", triggers: ["کامیت بساز"], group: "tools", title: "کامیت گیت", emoji: "📌", usage: "<diff>", blurb: "git commit message from a diff" },
   { fn: "buildSqlOptimizerPrompt", command: "/sql", triggers: ["بهبود کوئری"], group: "tools", title: "بهینه‌سازی کوئری", emoji: "🗄️", usage: "<کوئری>", blurb: "SQL query analysis and optimization" },
   { fn: "explainCronExpression", command: "/cron", triggers: ["کران", "زمان‌بندی"], group: "tools", title: "توضیح Cron", emoji: "🕒", usage: "<عبارت cron>", blurb: "explain cron schedules in plain words" },
   { fn: "processEncodingDecoding", command: "/base64", triggers: ["انکود", "دیکود"], group: "tools", title: "انکود و دیکود Base64", emoji: "🔐", usage: "<متن>", blurb: "Base64 codec, Unicode-safe (alias: /b64)" },
-  { fn: "formatOrMinifyCode", command: "/minify", triggers: ["فشرده کن"], group: "tools", title: "فشرده‌سازی کد", emoji: "🗜️", usage: "<کد>", blurb: "code formatter/minifier" },
+  { fn: "formatOrMinifyCode", command: "/minify", triggers: ["فشرده کن"], group: "tools", title: "فشرده‌سازی", emoji: "🗜️", usage: "<کد>", blurb: "code formatter/minifier" },
   { fn: "generateMarkdownTable", command: "/table", triggers: ["جدول بساز"], group: "tools", title: "ساخت جدول", emoji: "📊", usage: "<داده>", blurb: "build Markdown tables from data" },
   { fn: "convertColorCode", command: "/color", triggers: ["کد رنگ"], group: "tools", title: "تبدیل رنگ", emoji: "🌈", usage: "<#RRGGBB>", blurb: "hex/rgb/hsl conversion + contrast check (aliases: /hex, /rgb)" },
   { fn: "decodeJwtToken", command: "/jwt", triggers: ["توکن"], group: "tools", title: "کالبدشکافی توکن JWT", emoji: "🔎", usage: "<token>", blurb: "JWT dissection (signature NOT verified)" },
   { fn: null, command: "/headers", triggers: ["بررسی هدر"], group: "tools", title: "ممیزی هدرها", emoji: "🛡", usage: "<url>", blurb: "HTTP security-header audit behind the SSRF guard (own/authorized sites)" },
   { fn: null, command: "/cookies", triggers: ["کوکی"], group: "tools", title: "ممیزی کوکی", emoji: "🍪", usage: "<url>", blurb: "Set-Cookie flags audit (Secure/HttpOnly/SameSite/__Host-) for your own sites" },
+  { fn: null, command: "/dnscheck", triggers: ["دی‌ان‌اس", "dns"], group: "tools", title: "بررسی DNS دامنه", emoji: "🌐", usage: "<domain>", blurb: "DNS posture audit (SPF/DMARC/CAA/DNSSEC, dangling CNAME) via DoH" },
   { fn: "auditPassword", command: "/passaudit", triggers: ["قدرت رمز"], group: "tools", title: "ممیزی قدرت گذرواژه", emoji: "🔑", usage: "<گذرواژه>", blurb: "local password-strength audit (entropy + crack-time estimates; never stored or echoed)" },
   { fn: "identifyHash", command: "/hashid", triggers: ["شناسایی هش"], group: "tools", title: "شناسایی فرمت هش", emoji: "🧭", usage: "<هش>", blurb: "hash-format identification by shape (MD5/SHA/bcrypt/Argon2… with hashcat modes)" },
   { fn: "scanSecrets", command: "/secretscan", triggers: ["اسکن راز", "نشت راز"], group: "tools", title: "اسکن نشت راز", emoji: "🧭", usage: "<متن>", blurb: "gitleaks-style secret-pattern scan with masked findings (rotate-first advice)" },
@@ -428,12 +429,12 @@ let toolsMenuCache = null;
 // Full /help text generated from TOOL_CATALOG (grouped media/tools).
 export function buildHelpText() {
   if (helpCache) return helpCache;
-  const line = (t) => `▫️ <code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code> : ${t.title}`;
+  const line = (t) => `▫️ <code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code>: ${t.title}`;
   const media = TOOL_CATALOG.filter((t) => t.group === "media").map(line).join("\n");
   const tools = TOOL_CATALOG.filter((t) => t.group !== "media").map(line).join("\n");
   helpCache = `📖 <b>راهنمای دستورات</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-    `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
+    `━━━━━━━━━━\n\n` +
+    `🔹 <b>چندرسانه‌ای:</b>\n${media}\n\n` +
     `🔹 <b>ابزارها:</b>\n${tools}`;
   return helpCache;
 }
@@ -1335,6 +1336,25 @@ export function parseAndAnalyzeUrl(urlString) {
     if (clean.length > 200) {
       riskWarnings.push("ℹ️ URL بسیار طولانی است");
     }
+    // Cycle 63: brand names hiding in subdomains, phishing-prone TLDs,
+    // and raw non-Latin host characters (homoglyphs typed directly).
+    const labels = hostname.split(".");
+    const BRAND_LABELS = ["paypal", "apple", "google", "microsoft", "netflix", "instagram", "facebook", "amazon", "binance", "coinbase", "telegram", "whatsapp", "linkedin", "yahoo", "icloud", "steam", "roblox"];
+    const suffixLen = (labels.length >= 3 && ["com", "net", "org", "co"].includes(labels[labels.length - 2]) && labels[labels.length - 1].length === 2) ? 3 : 2;
+    const subLabels = labels.length > suffixLen ? labels.slice(0, -suffixLen) : [];
+    const brandHit = subLabels.find((l) => BRAND_LABELS.includes(l));
+    if (brandHit) {
+      riskWarnings.push(`🔴 نام برند «${brandHit}» در ساب‌دامنه است؛ دامنهٔ ثبت‌شده («${labels.slice(-suffixLen).join(".")}») چیز دیگری است — الگوی کلاسیک فیشینگ`);
+    }
+    const RISKY_TLDS = ["zip", "mov", "xyz", "top", "club", "site", "online", "icu", "cfd", "quest", "bond", "rest"];
+    const tld = labels[labels.length - 1] || "";
+    if (RISKY_TLDS.includes(tld)) {
+      riskWarnings.push(`ℹ️ پسوند «.${tld}» در ایمیل‌ها و لینک‌های فیشینگ پرتکرار است؛ با احتیاط بازش کنید`);
+    }
+    const authority = (clean.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i) || [])[1] || "";
+    if (/[^\x00-\x7F]/.test(authority)) {
+      riskWarnings.push("⚠️ در میزبان نویسهٔ غیرلاتین هست؛ احتمال هوموگراف (نویسهٔ مشابه لاتین) را بررسی کنید");
+    }
 
     return {
       success: true,
@@ -1827,6 +1847,15 @@ export function decodeJwtToken(tokenStr) {
     if (typeof header.kid === "string" && /(\.\.|[/\\'"])/.test(header.kid)) {
       warnings.push("⚠️ kid مشکوک است (نشانهٔ احتمالی حملهٔ تزریق به انتخاب کلید)");
     }
+    // Embedded-key injection: the token carries its own verification
+    // key (or a URL to fetch it from) — a classic alg-confusion vector.
+    const embeddedKeyHeaders = ["jwk", "jku", "x5u", "x5c"].filter((h) => header[h] !== undefined);
+    if (embeddedKeyHeaders.length) {
+      warnings.push(`🔴 هدر ${embeddedKeyHeaders.join(", ")}: توکن کلید تأیید را داخل خودش آورده یا نشانی‌اش را داده است؛ اعتبارسنج باید کلید را فقط از منبع مطمئن بگیرد (حملهٔ تزریق کلید)`);
+    }
+    if (typeof header.kid === "string" && /^https?:\/\//i.test(header.kid)) {
+      warnings.push("🔴 ‏kid یک URL است؛ کتابخانه نباید کلید را از نشانی توکن دانلود کند");
+    }
     const SENSITIVE_CLAIMS = ["password", "passwd", "secret", "client_secret", "api_key", "apikey", "private_key", "access_token", "refresh_token"];
     const sensitiveFound = Object.keys(payload).filter((k) => SENSITIVE_CLAIMS.includes(k.toLowerCase()));
     if (sensitiveFound.length) {
@@ -2055,13 +2084,151 @@ export function analyzeCookies(cookies = [], finalUrl = "") {
   return { success: true, isHttps, total: list.length, cookies: list, good, issues, score, grade };
 }
 
+/**
+ * DNS security posture analysis (SPF/DMARC/CAA/DNSSEC + dangling-CNAME
+ * takeover hints) over DoH answers. Pure: input is record strings
+ * grouped by type plus resolver metadata; no network here.
+ */
+const DNS_TAKEOVER_SUFFIXES = ["github.io", "herokuapp.com", "s3.amazonaws.com", "azurewebsites.net", "tumblr.com", "ghost.io", "surge.sh", "netlify.app", "gitlab.io", "wpengine.com"];
+
+export function analyzeDnsRecords(domain, records = {}, meta = {}) {
+  const d = String(domain || "").trim().toLowerCase().replace(/\.$/, "");
+  const get = (t) => (Array.isArray(records?.[t]) ? records[t].map((v) => String(v)) : []);
+  const issues = [];
+  const good = [];
+  let score = 100;
+  const cap = (arr, n) => arr.slice(0, n).map((v) => v.slice(0, 80));
+
+  const aRecs = get("A");
+  const aaaaRecs = get("AAAA");
+  const mxRecs = get("MX");
+  // DoH returns TXT/DMARC character-strings quoted; strip outer quotes.
+  const unquote = (arr) => arr.map((t) => String(t).trim().replace(/^"+|"+$/g, ""));
+  const txtRecs = unquote(get("TXT"));
+  const caaRecs = get("CAA");
+  const dmarcRecs = unquote(get("DMARC"));
+  const cnameRecs = get("CNAME");
+  const cnameTarget = cnameRecs[0] ? cnameRecs[0].trim().replace(/\.$/, "").toLowerCase() : null;
+
+  if (!aRecs.length && !aaaaRecs.length && !cnameTarget) {
+    issues.push("🔴 رکورد A یا AAAA ندارد؛ دامنه به سرویسی اشاره نمی‌کند");
+    score -= 12;
+  } else if (cnameTarget) {
+    const dangling = DNS_TAKEOVER_SUFFIXES.find((s) => cnameTarget === s || cnameTarget.endsWith("." + s));
+    if (dangling) {
+      issues.push(`🔴 CNAME به «${cnameTarget}» است (سرویس ‎${dangling}‎)؛ اگر مقصد claim نشده باشد، تصاحب ساب‌دامین (dangling CNAME takeover) ممکن است — وضعیت مقصد را بررسی کنید`);
+      score -= 10;
+    } else {
+      good.push(`✅ دامنه با CNAME به «${cnameTarget}» اشاره می‌کند`);
+    }
+  } else {
+    good.push(`✅ رکورد آدرس دارد (${aRecs.length} تا A، ${aaaaRecs.length} تا AAAA)`);
+  }
+
+  if (!mxRecs.length) {
+    issues.push("ℹ️ رکورد MX ندارد؛ این دامنه ایمیل ورودی نمی‌گیرد (اگر نباید بگیرد، طبیعی است)");
+  } else {
+    good.push(`✅ رکورد MX دارد (${mxRecs.length} رکورد)`);
+  }
+
+  const spfRecs = txtRecs.filter((t) => /^v=spf1\b/i.test(t.trim()));
+  let spfStrength = "missing";
+  if (!spfRecs.length) {
+    issues.push("⚠️ رکورد SPF ندارد؛ هر سرویسی می‌تواند از نام دامنهٔ شما ایمیل جعل کند");
+    score -= 6;
+  } else if (spfRecs.length > 1) {
+    spfStrength = "multiple";
+    issues.push("🔴 چند رکورد SPF دارد؛ طبق RFC 7208 نامعتبر است و گیرنده‌ها آن را نمی‌پذیرند");
+    score -= 8;
+  } else {
+    const spf = spfRecs[0];
+    if (/-all\b/.test(spf)) { spfStrength = "strict"; good.push("✅ ‏SPF سخت‌گیرانه (-all) دارد"); }
+    else if (/~\s*all\b/.test(spf)) { spfStrength = "soft"; issues.push("⚠️ ‏SPF با ‎~all‎ (softfail) است؛ بهتر است به ‎-all‎ مهاجرت کنید"); score -= 4; }
+    else if (/\?\s*all\b/.test(spf)) { spfStrength = "neutral"; issues.push("⚠️ ‏SPF با ‎?all‎ (neutral) عملاً کنترل نمی‌کند"); score -= 5; }
+    else if (/\+all\b/.test(spf) || /(^|\s)all\b/.test(spf)) { spfStrength = "pass"; issues.push("🔴 ‏SPF با ‎+all‎/‎all‎ یعنی هر فرستنده‌ای مجاز است؛ عملاً بدون حفاظت"); score -= 8; }
+    else { spfStrength = "partial"; issues.push("ℹ️ ‏SPF دارد ولی ‎all‎ پایانی مشخص نیست؛ گیرنده پیش‌فرض را neutral می‌بیند"); score -= 3; }
+  }
+
+  let dmarcPolicy = "missing";
+  if (!dmarcRecs.length) {
+    if (mxRecs.length || spfRecs.length) {
+      issues.push("⚠️ رکورد DMARC ندارد؛ بدون آن، جعل ایمیل از دامنهٔ شما قابل گزارش/رد نیست");
+      score -= 5;
+    } else {
+      issues.push("ℹ️ رکورد DMARC ندارد (دامنه ایمیل ندارد؛ برای برند فعال بهتر است p=reject بگذارید)");
+    }
+  } else {
+    const dmarc = dmarcRecs.find((t) => /^v=DMARC1\b/i.test(t.trim())) || dmarcRecs[0];
+    const pMatch = /p\s*=\s*(none|quarantine|reject)/i.exec(dmarc);
+    dmarcPolicy = pMatch ? pMatch[1].toLowerCase() : "missing";
+    if (dmarcPolicy === "reject") good.push("✅ ‏DMARC با سیاست reject دارد (ایمیل جعلی رد می‌شود)");
+    else if (dmarcPolicy === "quarantine") { issues.push("⚠️ ‏DMARC روی quarantine است؛ برای دامنهٔ بالغ reject سخت‌گیرانه‌تر است"); score -= 3; }
+    else if (dmarcPolicy === "none") { issues.push("🔴 ‏DMARC روی none (فقط مانیتورینگ) است؛ چیزی را رد نمی‌کند"); score -= 6; }
+    else issues.push("⚠️ رکورد DMARC قابل‌خواندن نیست (بدون p= معتبر)");
+  }
+
+  const hasCaa = caaRecs.length > 0;
+  if (hasCaa) good.push(`✅ رکورد CAA دارد (${caaRecs.length} رکورد؛ صدور گواهی محدود است)`);
+  else issues.push("ℹ️ رکورد CAA ندارد؛ هر CA معتبری می‌تواند برای دامنه گواهی صادر کند");
+
+  const dnssecAd = meta && meta.ad === true ? true : meta && meta.ad === false ? false : null;
+  if (dnssecAd === true) good.push("✅ پاسخ DNSSEC معتبر است (پرچم AD)");
+  else issues.push("ℹ️ پرچم AD (اعتبارسنجی DNSSEC) در پاسخ ریزالور دیده نشد");
+
+  score = Math.max(0, score);
+  const grade = score >= 90 ? "A" : score >= 75 ? "B" : score >= 55 ? "C" : score >= 35 ? "D" : "F";
+  return {
+    success: true,
+    domain: d,
+    score,
+    grade,
+    good,
+    issues,
+    summary: {
+      aCount: aRecs.length,
+      aaaaCount: aaaaRecs.length,
+      mxCount: mxRecs.length,
+      hasSpf: spfRecs.length > 0,
+      spfStrength,
+      dmarcPolicy,
+      hasCaa,
+      dnssecAd,
+      cnameTarget,
+    },
+    records: {
+      A: cap(aRecs, 4),
+      AAAA: cap(aaaaRecs, 4),
+      MX: cap(mxRecs, 5),
+      CNAME: cap(cnameRecs, 2),
+      TXT: cap(txtRecs, 6),
+      CAA: cap(caaRecs, 4),
+      DMARC: cap(dmarcRecs, 2),
+    },
+  };
+}
+
 const COMMON_PASSWORDS = new Set([
   "123456", "123456789", "12345", "12345678", "1234567", "1234567890", "qwerty", "abc123",
   "password", "password1", "111111", "123123", "admin", "iloveyou", "000000", "654321",
   "football", "monkey", "dragon", "master", "sunshine", "princess", "welcome", "shadow",
   "superman", "michael", "ninja", "mustang", "qwerty123", "1q2w3e4r", "123qwe", "test",
   "guest", "user", "root", "aaaaaa", "abc1234", "letmein", "login", "secret", "iran",
-  "tehran", "persia", "salam", "mihan", "alireza", "mohammad", "fatemeh", "zahra", "0912", "1234"
+  "tehran", "persia", "salam", "mihan", "alireza", "mohammad", "fatemeh", "zahra", "0912", "1234",
+  // Tier-2 (Cycle 63): rockyou-classic head + frequent names/brands.
+  "qwertyuiop", "asdfghjkl", "zxcvbnm", "11111111", "123123123", "112233", "121212",
+  "123321", "888888", "666666", "7777777", "999999", "00000000", "123000",
+  "qazwsx", "zxcvbn", "asdfasdf", "qweasd", "1qaz2wsx", "123qweasd", "qwe123456",
+  "abcdef", "abcdefgh", "iloveyou1", "password123", "admin123", "welcome1",
+  "login123", "passw0rd", "changeme", "default", "root123", "pass123",
+  "hello123", "secret1", "soccer", "hockey", "killer", "george", "charlie",
+  "thomas", "jordan", "hunter", "ranger", "buster", "cookie", "pepper",
+  "ginger", "marlboro", "diamond", "golden", "silver", "copper", "ferrari",
+  "harley", "dakota", "dallas", "austin", "summer", "winter", "computer",
+  "internet", "samsung", "michelle", "jessica", "andrew", "joshua",
+  "matthew", "robert", "daniel", "holly", "samantha", "ashley", "bailey",
+  "peanut", "jennifer", "elizabeth", "richard", "charles", "maryam",
+  "hossein", "mehdi", "reza", "sara", "parsa", "arman", "saman", "hassan",
+  "abbas", "akbar", "gholam", "maryam123"
 ]);
 
 function formatCrackTime(seconds) {
@@ -2122,7 +2289,7 @@ export function auditPassword(rawPassword) {
 
   if (/(.{3,})\1/.test(lower)) { penalty += 6; feedback.push("⚠️ یک قطعهٔ چندنویسه‌ای تکرار شده است (abcabc… الگوی قابل حدس)"); }
 
-  const walkBases = ["qwerty", "asdfgh", "zxcvbn", "qazwsx", "1qaz2wsx", "qwe123", "123qwe", "asdf123", "12345", "abcde"];
+  const walkBases = ["qwerty", "asdfgh", "zxcvbn", "qazwsx", "1qaz2wsx", "qwe123", "123qwe", "asdf123", "12345", "abcde", "qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890"];
   const walks = [...walkBases, ...walkBases.map((w) => [...w].reverse().join(""))];
   const foundWalks = walks.filter((w) => w.length >= 5 && (lower.includes(w) || leet.includes(w)));
   if (foundWalks.length) { penalty += 8; feedback.push("⚠️ روی صفحه‌کلید راه رفته است (qwerty/asdf…)"); }
@@ -2189,6 +2356,24 @@ export function identifyHash(raw) {
     return { success: true, inputLength: input.length, peeled: false, candidates };
   }
 
+  if (/^[^:]+::[^:]*:[0-9a-fA-F]{32}:[0-9a-fA-F]{32}:[0-9a-fA-F]{16}$/i.test(input) || /^\$NetNTLM\$/i.test(input)) {
+    push("NetNTLMv1 (دامپ اعتبارنامه قدیمی ویندوز)", "قالب user::domain:LM:NT:challenge یا ‎$NetNTLM$‎؛ hashcat -m 5500؛ نسخهٔ ۱ در برابر Kerberos/NTLMv2 ضعیف‌تر است", 5500);
+    return { success: true, inputLength: input.length, peeled: false, candidates };
+  }
+  if (/^\$?WPA[*\$]01[*\$][0-9a-fA-F]{32}[*\$][0-9a-fA-F]{12}[*\$][0-9a-fA-F]{12}[*\$]/i.test(input)) {
+    push("WPA PMKID (hc22000)", "از هندشیک بدون کلاینت؛ hashcat -m 22000 و ‎--potfile‎ جدا نگه دارید", 22000);
+    return { success: true, inputLength: input.length, peeled: false, candidates };
+  }
+  if (/^\$?WPA[*\$]02[*\$][0-9a-fA-F]{32}[*\$][0-9a-fA-F]+[*\$][0-9a-fA-F]{12}[*\$][0-9a-fA-F]{12}[*\$]/i.test(input)) {
+    push("WPA EAPOL (hc22000)", "هندشیک EAPOL؛ hashcat -m 22000", 22000);
+    return { success: true, inputLength: input.length, peeled: false, candidates };
+  }
+  const ldapVar = /^\{(SSHA256|SSHA512|SMD5)\}/i.exec(input);
+  if (ldapVar) {
+    push(`LDAP {${ldapVar[1].toUpperCase()}}`, "قالب OpenLDAP با نمک؛ از روی رشته به‌تنهایی حالت hashcat را قطعی نکنید", null);
+    return { success: true, inputLength: input.length, peeled: false, candidates };
+  }
+
   // Convenience: peel a "user:" prefix from dump-style lines.
   let peeled = false;
   if (!input.startsWith("$") && input.includes(":")) {
@@ -2223,8 +2408,11 @@ export function identifyHash(raw) {
     push("LDAP SSHA", "SHA-1 نمک‌دار LDAP", null);
   } else if (/^\{SHA\}/i.test(input)) {
     push("LDAP SHA", "SHA-1 بی‌نمک LDAP", 101);
+  } else if (/^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$/.test(input)) {
+    push("ULID (احتمالی)", "شناسهٔ زمانی ۲۶ نویسه‌ای Crockford base32؛ هش نیست (با ULID واقعی اشتباه نشود)", null);
   } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input)) {
-    push("UUID", "شناسه است، هش نیست", null);
+    const uuidVersion = input[14] || "";
+    push("UUID", ["1", "2", "3", "4", "5"].includes(uuidVersion) ? `شناسه است، هش نیست (نسخهٔ ${uuidVersion} از رقم نسخه خوانده می‌شود)` : "شناسه است، هش نیست", null);
   } else if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/.test(input)) {
     push("JWT (احتمالی)", "سه‌قسمتی و بیس۶۴‌وب است؛ با دستور /jwt بازش کنید", null);
   } else if (/^[0-9a-fA-F]+$/.test(input)) {
@@ -2277,9 +2465,18 @@ const SECRET_RULES = [
   { id: "npm-token", label: "توکن npm", severity: "high", regex: /\bnpm_[A-Za-z0-9]{36}\b/g },
   { id: "url-credentials", label: "نام‌کاربری/گذرواژه داخل URL", severity: "high", regex: /[a-z][a-z0-9+.-]*:\/\/[^\s\/:@]+:[^\s\/@]+@/gi },
   { id: "jwt", label: "توکن JWT", severity: "medium", regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g },
+  { id: "anthropic-key", label: "کلید Anthropic", severity: "critical", regex: /\bsk-ant-[A-Za-z0-9_-]{40,}\b/g },
   { id: "openai-key", label: "کلید OpenAI", severity: "critical", regex: /\bsk-(?:proj-)?[A-Za-z0-9_-]{40,}\b/g },
   { id: "pypi-token", label: "توکن PyPI", severity: "high", regex: /\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{20,}\b/g },
   { id: "bearer-token", label: "توکن Bearer در هدر احراز هویت", severity: "medium", regex: /\bBearer\s+[A-Za-z0-9._~+\/-]{20,}={0,2}/g },
+  { id: "discord-webhook", label: "Webhook دیسکورد", severity: "high", regex: /\bdiscord(?:app)?\.com\/api\/webhooks\/\d{17,20}\/[A-Za-z0-9_-]{60,}/g },
+  { id: "discord-bot-token", label: "توکن بات دیسکورد", severity: "high", regex: /\b[MN][A-Za-z0-9]{23,}\.[\w-]{6}\.[\w-]{27,}\b/g },
+  { id: "azure-connection-string", label: "رشتهٔ اتصال Azure Storage", severity: "critical", regex: /DefaultEndpointsProtocol=https;AccountName=[^;\s'"]+;AccountKey=[^;\s'"]{40,}={0,2}/g },
+  { id: "gitlab-token", label: "توکن GitLab", severity: "high", regex: /\bglpat-[\w-]{20,}\b/g },
+  { id: "huggingface-token", label: "توکن Hugging Face", severity: "high", regex: /\bhf_[A-Za-z0-9]{30,}\b/g },
+  { id: "vault-token", label: "توکن HashiCorp Vault", severity: "high", regex: /\bhvs\.[A-Za-z0-9_-]{24,}\b/g },
+  { id: "age-secret-key", label: "کلید خصوصی Age", severity: "critical", regex: /\bAGE-SECRET-KEY-1[0-9A-Z]{58}\b/g },
+  { id: "pulumi-token", label: "توکن Pulumi", severity: "high", regex: /\bpul-[0-9a-f]{40}\b/g },
   { id: "generic-assignment", label: "راز در انتساب متغیر", severity: "high", regex: /\b(api[_-]?key|apikey|secret|client[_-]?secret|password|passwd|pwd|token|access[_-]?token)\s*[:=]\s*["']([^"'\s]{8,})["']/gi },
 ];
 const SECRET_PLACEHOLDERS = ["example", "test", "demo", "changeme", "placeholder", "your-", "xxxx", "todo", "null", "undefined", "true", "false"];
@@ -2353,8 +2550,8 @@ const CODE_RULES = [
   { id: "yaml-unsafe", label: "yaml.load ناامن", severity: "medium", regex: /yaml\.load\s*\((?![^)\n]*SafeLoader)/, hint: "از yaml.safe_load استفاده کنید" },
   { id: "os-system", label: "اجرای دستور سیستمی", severity: "high", regex: /\bos\.system\s*\(|subprocess[^\n]*shell\s*=\s*True|child_process\.exec\s*\(/, hint: "آرگومان‌ها را لیست بدهید و shell=True را حذف کنید؛ ورودی را اعتبارسنجی کنید" },
   { id: "tls-verify-off", label: "غیرفعال‌کردن بررسی TLS", severity: "high", regex: /\bverify\s*=\s*False\b|rejectUnauthorized\s*:\s*false/, hint: "بررسی گواهی را خاموش نکنید؛ MITM را ممکن می‌کند" },
-  { id: "weak-hash-password", label: "هش ضعیف روی گذرواژه", severity: "medium", regex: /\b(md5|sha1)\s*\([^)\n]*(pass(word)?|passwd|pwd)/i, hint: "برای گذرواژه از bcrypt/argon2 استفاده کنید، نه MD5/SHA-1" },
-  { id: "weak-hash", label: "هش ضعیف (MD5/SHA-1)", severity: "low", regex: /\b(md5|sha1)\s*\(/i, hint: "برای یکپارچگی از SHA-256+ استفاده کنید" },
+  { id: "weak-hash-password", label: "هش ضعیف روی گذرواژه", severity: "medium", regex: /(\b(?:md5|sha1)\s*\(|createHash\s*\(\s*['"](?:md5|sha1)['"])[^\n]{0,40}(pass(word)?|passwd|pwd)/i, hint: "برای گذرواژه از bcrypt/argon2 استفاده کنید، نه MD5/SHA-1" },
+  { id: "weak-hash", label: "هش ضعیف (MD5/SHA-1)", severity: "low", regex: /\b(?:md5|sha1)\s*\(|createHash\s*\(\s*['"](?:md5|sha1)['"]/i, hint: "برای یکپارچگی از SHA-256+ استفاده کنید" },
   { id: "math-random-secret", label: "Math.random در زمینهٔ توکن/رمز", severity: "medium", regex: /Math\.random\s*\([^)\n]*(token|secret|password|passwd|code|otp)/i, hint: "برای توکن از CSPRNG استفاده کنید (crypto.getRandomValues)" },
   { id: "cors-wildcard", label: "CORS با *‎", severity: "low", regex: /Access-Control-Allow-Origin["']?\s*[:=,]\s*["']\*["']/i, hint: "مبدأهای مجاز مشخص کنید، مخصوصاً با credentials" },
   { id: "sql-fstring", label: "f-string در SQL", severity: "high", regex: /f["'][^"'\n]*(SELECT|INSERT|UPDATE|DELETE|FROM)\b/i, hint: "پارامترایز کنید؛ f-string در SQL تزریق است" },
@@ -2364,6 +2561,9 @@ const CODE_RULES = [
   { id: "child-process-shell-true", label: "اجرای پوسته با shell:true", severity: "high", regex: /\b(exec|execFile|spawn|spawnSync|execSync)\s*\([^)\n]*\bshell\s*:\s*true/, hint: "shell:true تزریق دستور را ممکن می‌کند؛ آرگومان‌ها را آرایه بدهید و shell را حذف کنید" },
   { id: "jwt-alg-none-accept", label: "پذیرش الگوریتم none در بررسی JWT", severity: "high", regex: /algorithms?\s*[:=][^\n]{0,60}["']none["']/i, hint: "الگوریتم را روی سرور ثابت کنید؛ none یعنی توکن بدون امضا قبول می‌شود" },
   { id: "python-weak-random-secret", label: "random پایتون برای ساخت راز/توکن", severity: "medium", regex: /(token|secret|password|passwd|api[_-]?key|session[_-]?id|otp|pin)\w*\s*=[^\n]{0,80}\brandom\.(random|randint|choice|choices|sample|randrange)\s*\(/i, hint: "از ماژول secrets استفاده کنید (secrets.token_urlsafe/choice)" },
+  { id: "localstorage-secret", label: "راز در localStorage", severity: "medium", regex: /localStorage\.setItem\s*\(\s*["'`]([^"'`]*(token|password|secret|auth|session|credential)[^"'`]*)["'`]/i, hint: "توکن/راز را در localStorage نگه ندارید (با XSS دزدیده می‌شود)؛ کوکی HttpOnly یا حافظهٔ موقت" },
+  { id: "pipe-to-shell", label: "پایپ دانلود به پوسته — اجرای کد ناشناس", severity: "high", regex: /\b(curl|wget)\b[^|\n]{0,120}\|\s*(sudo\s+)?(bash|sh|zsh|powershell|pwsh)\b/, hint: "اسکریپت را دانلود و بازبینی کنید، هش آن را چک کنید؛ مستقیم پایپ به shell نکنید" },
+  { id: "php-unserialize", label: "unserialize در PHP — شیء‌سازی ناامن", severity: "high", regex: /\bunserialize\s*\(/, hint: "دادهٔ کاربر را unserialize نکنید (object injection)؛ JSON بگیرید و اعتبارسنجی کنید" },
 ];
 
 export function scanDangerousCode(raw) {
@@ -2557,6 +2757,22 @@ const ATTACK_KB = [
   { id: "T1098", name: "Account Manipulation", fa: "دستکاری حساب کاربری", tactic: "Persistence", keywords: ["account manipulation", "دستکاری حساب کاربری", "تغییر رمز ادمین", "password reset by attacker", "تصاحب حساب ادمین"], defense: "MFA روی حساب‌های حساس، لاگ تغییرات حساب، تأیید خارج از کانال برای ریست رمز ادمین" },
   { id: "T1082", name: "System Information Discovery", fa: "شناسایی اطلاعات سیستم", tactic: "Discovery", keywords: ["system info discovery", "شناسایی سیستم‌عامل", "os fingerprint", "فینگرپرینت سیستم", "information gathering", "جمع‌آوری اطلاعات سیستم"], defense: "محدودکردن دسترسی به ابزارهای سیستمی، پایش اجرای فرمان‌های شناسایی" },
   { id: "T1557", name: "Adversary-in-the-Middle", fa: "مرد میانی (AiTM/MitM)", tactic: "Credential Access", keywords: ["man in the middle", "mitm", "مرد میانی", "adversary in the middle", "arp spoofing", "شنود ترافیک", "aitm"], defense: "HTTPS/HSTS اجباری، احراز هویت مقاوم در برابر فیشینگ (WebAuthn)، تشخیص ARP spoofing در شبکه" },
+  { id: "T1199", name: "Trusted Relationship", fa: "حمله از رابطهٔ اعتماد (زنجیرهٔ تأمین)", tactic: "Initial Access", keywords: ["supply chain attack", "trusted relationship", "حمله زنجیره تأمین", "نفوذ از پیمانکار", "vendor compromise"], defense: "بازبینی دسترسی پیمانکاران، تفکیک شبکهٔ اشخاص ثالث، MFA روی درگاه‌های اعتماد" },
+  { id: "T1550.001", name: "Use Alternate Authentication Material: Application Access Token", fa: "استفاده از توکن اپلیکیشن", tactic: "Defense Evasion / Lateral Movement", keywords: ["application access token", "stolen api token", "سرقت توکن اپ", "توکن دزدیده‌شده api"], defense: "چرخش توکن‌ها، بایند توکن به IP/دستگاه، اسکوپ حداقلی" },
+  { id: "T1528", name: "Steal Application Access Token", fa: "سرقت توکن دسترسی اپلیکیشن", tactic: "Credential Access", keywords: ["steal application access token", "سرقت توکن دسترسی", "token theft", "دزدیدن توکن"], defense: "ذخیرهٔ امن توکن (HttpOnly/مدیر راز)، تشخیص استفادهٔ ناهمزمان از توکن" },
+  { id: "T1539", name: "Steal Web Session Cookie", fa: "سرقت کوکی سشن وب", tactic: "Credential Access", keywords: ["steal web session cookie", "session cookie theft", "سرقت کوکی سشن", "hijack session", "ربودن سشن"], defense: "HttpOnly + Secure روی کوکی سشن، چرخش شناسهٔ سشن پس از لاگین، بایند سشن به نشست" },
+  { id: "T1555.003", name: "Credentials from Password Stores: Credentials from Web Browsers", fa: "سرقت اعتبارنامه از مرورگر", tactic: "Credential Access", keywords: ["credentials from web browsers", "browser password theft", "browser credentials", "browser password", "chrome credentials", "infostealer", "سرقت رمز از مرورگر", "password stealer", "استخراج رمز کروم"], defense: "رمز اصلی روی Password Manager، MFA، تشخیص infostealer با EDR" },
+  { id: "T1039", name: "Data from Network Shared Drive", fa: "سرقت داده از درایو شبکه", tactic: "Collection", keywords: ["network shared drive", "data from share", "سرقت از فایل‌شیر", "shared drive exfiltration"], defense: "ACL محدود روی اشتراک‌ها، پایش خواندن انبوه فایل، DLP" },
+  { id: "T1074.001", name: "Data Staged: Local Data Staging", fa: "آماده‌سازی داده برای نشت", tactic: "Collection", keywords: ["local data staging", "data staging", "جمع‌آوری داده برای نشت", "stage data"], defense: "پایش فشرده‌سازی/آرشیو انبوه، هشدار حجم غیرعادی فایل موقت" },
+  { id: "T1560.001", name: "Archive Collected Data: Archive via Utility", fa: "آرشیو داده با ابزار فشرده‌ساز", tactic: "Collection", keywords: ["archive via utility", "zip collected data", "فشرده‌سازی داده سرقتی", "rar کردن اطلاعات"], defense: "محدودیت ابزارهای آرشیو روی سرور، پایش ساخت فایل فشردهٔ حجیم" },
+  { id: "T1490", name: "Inhibit System Recovery", fa: "جلوگیری از بازیابی سیستم", tactic: "Impact", keywords: ["inhibit system recovery", "delete backups", "deleting backups", "shadow copies", "delete shadow", "حذف بکاپ", "vssadmin delete", "shadow copy deletion", "پاک کردن شدو کپی", "حذف شدو کپی"], defense: "بکاپ آفلاین/تغییرناپذیر جدا از شبکه، هشدار حذف Volume Shadow Copy" },
+  { id: "T1070.001", name: "Indicator Removal: Clear Windows Event Logs", fa: "پاک‌کردن لاگ رویداد ویندوز", tactic: "Defense Evasion", keywords: ["clear windows event logs", "clear event log", "پاک کردن ایونت لاگ", "wevtutil cl"], defense: "ارسال لاگ به سرور مرکزی (SIEM) در لحظه، هشدار رویداد پاک‌سازی لاگ (4104/1102)" },
+  { id: "T1070.006", name: "Indicator Removal: Timestomp", fa: "دستکاری مهر زمانی فایل (Timestomp)", tactic: "Defense Evasion", keywords: ["timestomp", "timestamp manipulation", "تغییر زمان فایل", "modify file timestamps"], defense: "پایش ناهنجاری زمانی فایل‌ها در EDR، همگام‌سازی و قفل ساعت سیستم" },
+  { id: "T1562.002", name: "Impair Defenses: Disable Windows Event Logging", fa: "غیرفعال‌کردن لاگ‌گیری ویندوز", tactic: "Defense Evasion", keywords: ["disable windows event logging", "disable event logging", "خاموش کردن رویدادنگاری"], defense: "قفل سیاست لاگ با GPO، هشدار تغییر تنظیمات Audit Policy" },
+  { id: "T1057", name: "Process Discovery", fa: "کشف فرایندهای در حال اجرا", tactic: "Discovery", keywords: ["process discovery", "list processes", "شمردن فرایندها", "tasklist", "ps aux"], defense: "پایش اجرای ابزارهای شمارش فرایند توسط فرایندهای غیرعادی، محدودیت دسترسی" },
+  { id: "T1518.001", name: "Software Discovery: Security Software Discovery", fa: "شناسایی آنتی‌ویروس/EDR", tactic: "Discovery", keywords: ["security software discovery", "detect antivirus", "شناسایی آنتی‌ویروس", "edr discovery", "چک کردن آنتی‌ویروس"], defense: "پایش فراخوانی APIهای ضدبدافزار توسط فرایند ناشناس، پنهان‌سازی فهرست امنیتی" },
+  { id: "T1033", name: "System Owner/User Discovery", fa: "کشف مالک/کاربر سیستم", tactic: "Discovery", keywords: ["system owner discovery", "user discovery", "whoami", "qwinsta", "شناسایی کاربر سیستم"], defense: "پایش فرمان‌های شناسایی کاربر از فرایندهای غیرعادی" },
+  { id: "T1040", name: "Network Sniffing", fa: "شنود شبکه", tactic: "Credential Access", keywords: ["network sniffing", "packet sniffer", "شنود ترافیک شبکه", "sniffing", "wireshark روی سیستم قربانی"], defense: "رمزنگاری سرتاسری ترافیک، سگمنتیشن، تشخیص promiscuous mode روی NIC" },
 ];
 
 export function mapAttackTechniques(raw) {
@@ -2962,6 +3178,9 @@ export function detectNaturalCommandIntent(raw) {
 
   if (siteArg && has("مشابه", "lookalike", "تایپ‌اسکوات", "تایپ اسکوات", "typosquat", "دامنه جعلی", "جعل دامنه", "دامنه فیک")) {
     return hit("/lookalike", siteArg.replace(/^https?:\/\//i, "").split("/")[0]);
+  }
+  if (siteArg && has("dns", "دی‌ان‌اس", "دی ان اس", "رکورد دامنه")) {
+    return hit("/dnscheck", siteArg.replace(/^https?:\/\//i, "").split("/")[0]);
   }
   if (siteArg && has("کوکی", "cookie", "cookies")) {
     return hit("/cookies", siteArg);

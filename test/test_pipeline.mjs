@@ -636,6 +636,107 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Professional security suite (Cycle 62): cookies, headers v2, JWT v2, password v2, hash dumps, scan v2, MITRE v2!");
 }
 
+// Test 40: Security toolkit v3 (Cycle 63) — DNS posture (/dnscheck),
+// JWT embedded-key injection, hashid dump formats (WPA/NetNTLMv1/
+// LDAP/ULID), secret-scan v3 rules, code-scan v3 rules, password
+// tier-2 + full-row walks, URL v2 brand/TLD/homoglyph, MITRE v3.
+{
+  const sk = await import("../worker/skills.js");
+
+  // DNS posture analyzer (pure; DoH-quoted TXT strings unquoted).
+  const goodDns = sk.analyzeDnsRecords("example.com", {
+    A: ["93.184.216.34"], MX: ["10 mail.example.com."],
+    TXT: ['"v=spf1 -all"'], CAA: ['0 issue "letsencrypt.org"'],
+    DMARC: ['"v=DMARC1; p=reject;"'],
+  }, { ad: true });
+  assert.ok(goodDns.score >= 90, `hardened DNS grades high, got ${goodDns.score}: ${goodDns.issues.join(" | ")}`);
+  assert.strictEqual(goodDns.summary.spfStrength, "strict", "strict SPF recognized through DoH quoting");
+  assert.strictEqual(goodDns.summary.dmarcPolicy, "reject", "DMARC reject recognized");
+  const bareDns = sk.analyzeDnsRecords("bare.example", { A: ["1.2.3.4"] }, { ad: null });
+  assert.ok(bareDns.issues.some((i) => i.includes("SPF")), "missing SPF flagged");
+  assert.ok(bareDns.issues.some((i) => i.includes("DMARC")), "missing DMARC flagged for mail-capable domain");
+  const softDns = sk.analyzeDnsRecords("x.example", { A: ["1.2.3.4"], MX: ["10 m.x.example."], TXT: ['"v=spf1 ~all"'], DMARC: ['"v=DMARC1; p=none;"'] }, { ad: false });
+  assert.strictEqual(softDns.summary.spfStrength, "soft", "softfail SPF tier");
+  assert.strictEqual(softDns.summary.dmarcPolicy, "none", "DMARC monitor-only tier");
+  const dupSpf = sk.analyzeDnsRecords("x.example", { A: ["1.2.3.4"], TXT: ['"v=spf1 -all"', '"v=spf1 ~all"'] }, {});
+  assert.strictEqual(dupSpf.summary.spfStrength, "multiple", "duplicate SPF is invalid per RFC 7208");
+  const dangling = sk.analyzeDnsRecords("gone.example.com", { CNAME: ["other.github.io."], TXT: ['"v=spf1 -all"'] }, {});
+  assert.ok(dangling.issues.some((i) => i.includes("CNAME")), "dangling CNAME takeover hint fires");
+  assert.strictEqual(dangling.summary.cnameTarget, "other.github.io", "CNAME target normalized");
+  assert.ok(sk.TOOL_CATALOG.some((t) => t.command === "/dnscheck"), "/dnscheck catalogued");
+  assert.strictEqual(sk.detectNaturalCommandIntent("دی‌ان‌اس example.com رو چک کن")?.command, "/dnscheck", "Persian DNS intent routes");
+
+  // JWT v3: embedded-key injection headers.
+  const b64u40 = (o) => btoa(typeof o === "string" ? o : JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const now40 = Math.floor(Date.now() / 1000);
+  const injJwt = sk.decodeJwtToken(`${b64u40({ alg: "RS256", jku: "https://evil.example/jwks.json" })}.${b64u40({ sub: "1", exp: now40 + 600 })}.sig`);
+  assert.ok(injJwt.warnings.some((w) => w.includes("jku")), "jku embedded-key injection flagged");
+  const kidUrl = sk.decodeJwtToken(`${b64u40({ alg: "RS256", kid: "https://evil.example/key" })}.${b64u40({ sub: "1", exp: now40 + 600 })}.sig`);
+  assert.ok(kidUrl.warnings.some((w) => w.includes("kid")), "kid-as-URL flagged");
+
+  // Hashid v3 dump formats.
+  const pmkid = sk.identifyHash("$WPA$01$4d4fe7aac3a2cecab195321ceb99a7d0$0013182e50a0$90f6526006b5$6578616d706c65$");
+  assert.ok(pmkid.candidates[0].name.includes("PMKID") && pmkid.candidates[0].hashcatMode === 22000, "WPA PMKID identified as hc22000");
+  assert.ok(sk.identifyHash("WPA*01*4d4fe7aac3a2cecab195321ceb99a7d0*0013182e50a0*90f6526006b5*6578616d706c65***").candidates[0].name.includes("PMKID"), "asterisk WPA*01 form also identified");
+  const ntlmv1 = sk.identifyHash("user::CORP:" + "a".repeat(32) + ":" + "b".repeat(32) + ":" + "c".repeat(16));
+  assert.ok(ntlmv1.candidates[0].name.includes("NetNTLMv1") && ntlmv1.candidates[0].hashcatMode === 5500, "NetNTLMv1 identified");
+  const ldapVar = sk.identifyHash("{SSHA256}" + "Ab3dEf7hJk1mNoP4qRsT6vWxYz==");
+  assert.ok(ldapVar.candidates[0].name.includes("SSHA256"), "LDAP SSHA256 variant identified");
+  assert.ok(sk.identifyHash("01ARZ3NDEKTSV4RRFFQ69G5FAV").candidates[0].name.includes("ULID"), "ULID shape identified");
+  const uuid4 = sk.identifyHash("550e8400-e29b-41d4-a716-446655440000");
+  assert.strictEqual(uuid4.candidates[0].name, "UUID", "UUID still identified");
+  assert.ok(uuid4.candidates[0].note.includes("نسخهٔ 4"), "UUID version surfaced");
+
+  // Secret scan v3: vendor tokens, all masked, anthropic not double-flagged.
+  const discHook = sk.scanSecrets('const w = "https://discord.com/api/webhooks/' + "123456789012345678" + "/" + "A".repeat(68) + '";');
+  assert.ok(discHook.findings.some((f) => f.rule === "discord-webhook"), "Discord webhook rule fires");
+  assert.ok(!JSON.stringify(discHook).includes("A".repeat(68)), "webhook secret masked");
+  const glTok = sk.scanSecrets('const t = "' + "glpat-" + "aB3dEf7hJk1mNoP4qRsT6vWx" + '";');
+  assert.ok(glTok.findings.some((f) => f.rule === "gitlab-token"), "GitLab token rule fires");
+  const antKey = sk.scanSecrets('const k = "' + "sk-ant-" + "Ab3dEf7hJk1mNoP4qRsT6vWxYz0123456789AbCdEfGhij" + '";');
+  assert.ok(antKey.findings.some((f) => f.rule === "anthropic-key"), "Anthropic key rule fires");
+  assert.ok(!antKey.findings.some((f) => f.rule === "openai-key"), "Anthropic key not also flagged OpenAI (dedupe)");
+  const azConn = sk.scanSecrets('const c = "DefaultEndpointsProtocol=https;AccountName=store;AccountKey=' + "Ab3dEf7hJk1mNoP4qRsT6vWxYz0123456789AbCdEf7hJk1mNoP4qRs==" + '";');
+  assert.ok(azConn.findings.some((f) => f.rule === "azure-connection-string"), "Azure connection string rule fires");
+  const hfTok = sk.scanSecrets('const h = "' + "hf_" + "Ab3dEf7hJk1mNoP4qRsT6vWxYz012345" + '";');
+  assert.ok(hfTok.findings.some((f) => f.rule === "huggingface-token"), "Hugging Face token rule fires");
+  const ageKey = sk.scanSecrets('const a = "AGE-SECRET-KEY-1' + "Q".repeat(58) + '";');
+  assert.ok(ageKey.findings.some((f) => f.rule === "age-secret-key"), "Age secret key rule fires");
+
+  // Code scan v3: localStorage secrets, pipe-to-shell, PHP unserialize, createHash.
+  const bad40 = sk.scanDangerousCode([
+    "localStorage.setItem('authToken', jwt)",
+    "curl -fsSL https://get.example.com | sudo bash",
+    "$data = unserialize($_COOKIE['prefs']);",
+    "const h = crypto.createHash('md5').update(password).digest('hex');",
+  ].join("\n"));
+  const ids40 = bad40.findings.map((f) => f.rule);
+  for (const r of ["localstorage-secret", "pipe-to-shell", "php-unserialize", "weak-hash-password"]) {
+    assert.ok(ids40.includes(r), `codescan v3 fires ${r}: ${ids40.join(",")}`);
+  }
+  assert.ok(!ids40.includes("weak-hash"), "plain weak-hash suppressed when password variant fires");
+  const good40 = sk.scanDangerousCode("localStorage.setItem('theme', 'dark');\nconst h = crypto.createHash('sha256').update(x);");
+  assert.strictEqual(good40.findings.length, 0, "theme storage + sha256 stay clean");
+
+  // Password v3: tier-2 commons + full keyboard rows.
+  assert.strictEqual(sk.auditPassword("qwertyuiop").isCommon, true, "tier-2 row password detected as common");
+  assert.ok(sk.auditPassword("Zx9!qwertyuiop2024").feedback.some((f) => f.includes("صفحه‌کلید")), "full-row keyboard walk flagged");
+
+  // URL v2: brand-in-subdomain, risky TLD, legit brand domains untouched.
+  const benign40 = sk.parseAndAnalyzeUrl("https://example.com/about");
+  assert.strictEqual(benign40.riskWarnings.length, 0, "benign URL still warning-free");
+  const brandPhish = sk.parseAndAnalyzeUrl("https://paypal.com.evil-example.net/login");
+  assert.ok(brandPhish.riskWarnings.some((w) => w.includes("paypal")), "brand-in-subdomain phishing pattern flagged");
+  assert.ok(sk.parseAndAnalyzeUrl("https://files.example.zip/dl").riskWarnings.some((w) => w.includes("zip")), "phishing-prone TLD noted");
+  assert.ok(!sk.parseAndAnalyzeUrl("https://www.apple.com.cn/store").riskWarnings.some((w) => w.includes("ساب‌دامنه")), "legit brand ccTLD domain not brand-flagged");
+
+  // MITRE v3 spot mappings.
+  assert.ok(sk.mapAttackTechniques("attacker dumped the SAM database with secretsdump").matches.some((m) => m.id === "T1003.002"), "SAM theft maps to T1003.002");
+  assert.ok(sk.mapAttackTechniques("they deleted the shadow copies and backups before encrypting").matches.some((m) => m.id === "T1490"), "shadow-copy deletion maps to T1490");
+  assert.ok(sk.mapAttackTechniques("infostealer extracted passwords from chrome browser credentials").matches.some((m) => m.id === "T1555.003"), "browser credential theft maps to T1555.003");
+  console.log("✓ Security toolkit v3 (Cycle 63): DNS posture, JWT v3, hash dumps v3, scan v3 rules, password tier-2, URL v2, MITRE v3!");
+}
+
 // Test 39: Self-diagnostics, self-repair, sandboxed terminal (Cycle 14)
 {
   const tsk = await import("../worker/skills.js");
@@ -1356,7 +1457,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   } finally {
     globalThis.fetch = origFetch63;
   }
-  assert.strictEqual(skills63.TOOL_CATALOG.length, 81, "catalog grew by /cookies (Cycle 62)");
+  assert.strictEqual(skills63.TOOL_CATALOG.length, 82, "catalog grew by /dnscheck (Cycle 63)");
   for (const cmd63 of ["/vpstools", "/vpsfeeds", "/knowledge", "/forgetknowledge", "/vpspdf", "/vpsbrowser"]) {
     assert.ok(skills63.TOOL_CATALOG.some((t) => t.command === cmd63), `catalog must carry ${cmd63}`);
   }
@@ -1425,7 +1526,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.47.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.48.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.16.0"']) {
@@ -1441,7 +1542,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.47.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.48.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.16.0"']) {
@@ -1901,7 +2002,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "parseBingResults", "buildBotCommands", "analyzeSecurityHeaders", "analyzeCookies", "isMp3AudioBytes", "extractLeakedTtsCommand"]);
+  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "parseBingResults", "buildBotCommands", "analyzeSecurityHeaders", "analyzeCookies", "analyzeDnsRecords", "isMp3AudioBytes", "extractLeakedTtsCommand"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {
