@@ -37,8 +37,13 @@ memory-layout seeding, tool-spec registry (`JOB_SPECS`).
 ## sipeed/picoclaw @ bbf6893 (MIT) — Cycle 38
 
 Vendored: `workspace/skills/agent-browser/**`, LICENSE.
-Wired: `agent-browser` skill (worker `EXTRA_SKILLS` + agent seeds,
-footer maps the CLI to Sylvie's `/shot`+`/browse` jobs).
+Wired: `agent-browser` skill (worker `EXTRA_SKILLS` + agent seeds;
+Cycle 42: the CLI is replaced by Sylvie's own CDP driver —
+agent `browser` job + `/vpsbrowser open|snapshot|click|fill|
+text|shot|close` against the VPS Chromium (stdlib WebSocket
+client, one persistent session) — and the mirror drops the
+upstream `requires` bin like the other replaced CLIs,
+see the skill footer for the command mapping).
 Also adapted (own code): picoclaw's skill installer/validation
 (`pkg/skills/installer.go`, `validation.go`) → agent `skillinstall`
 job (HTTPS-only, SSRF-guarded, no overwrite) + worker
@@ -106,6 +111,12 @@ frontend-engineer verification loops actually run on local
 artifacts; skills installed via `/vpsskills install` have
 their bodies cached in Worker KV by the result relay and are
 injectable via `$slug` in chat (dynskill loop).
+Cycle 42: the agent-browser skill's interactive workflow
+(open -> snapshot refs -> click/fill -> text/shot) runs on a
+real CDP session (`/vpsbrowser`, agent `browser` job); the
+mirror drops its `requires` bin too. Remaining honest ⚠️ bins
+are only tmux (optional) — every other skill either runs
+natively or maps to a Sylvie command that exists.
 Overlap skills (clawhub/github/weather/tmux/summarize/
 skill-creator) already wired via the nanobot set.
 Not taken: platform skills (apple-*, bear-notes, things-mac,
