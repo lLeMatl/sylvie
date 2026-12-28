@@ -204,6 +204,43 @@ def run_read(user_path):
     return _ok(out, truncated or len(data) >= 24000)
 
 
+WRITE_CAP = 12000
+
+
+def run_write(user_path, content):
+    content = "" if content is None else str(content)
+    if len(content) > WRITE_CAP:
+        return _err("content too large (%d > %d chars)" % (len(content), WRITE_CAP))
+    if "\x00" in content:
+        return _err("content contains NUL bytes (binary refused)")
+    target = resolve_in_workspace(user_path or "")
+    if target == WORKSPACE or target.is_dir():
+        return _err("refusing to write to a directory: %s" % user_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(".%s.tmp-%d" % (target.name, os.getpid()))
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, target)
+    return _ok("wrote %s (%d bytes)" % (user_path, len(content.encode("utf-8"))))
+
+
+def snapshot_stats():
+    """Own-code snapshot presence for the Worker's /vpsstatus line."""
+    src = WORKSPACE / "sylvie-src"
+    if not src.is_dir():
+        return {}
+    try:
+        files = [p for p in src.rglob("*") if p.is_file()]
+        newest = 0
+        for p in files:
+            try:
+                newest = max(newest, int(p.stat().st_mtime * 1000))
+            except OSError:
+                pass
+        return {"srcFiles": len(files), "srcSyncedAt": newest}
+    except OSError:
+        return {}
+
+
 def execute_job(job):
     kind = (job or {}).get("kind")
     try:
@@ -213,6 +250,8 @@ def execute_job(job):
             return run_ls(job.get("path") or ".")
         if kind == "read":
             return run_read(job.get("path") or "")
+        if kind == "write":
+            return run_write(job.get("path") or "", job.get("content"))
         return _err("unknown job kind: %s" % kind)
     except ValueError as exc:
         return _err(str(exc))
@@ -221,11 +260,9 @@ def execute_job(job):
 
 
 def poll_once():
-    resp = http_json(
-        "POST",
-        "/agent/poll",
-        {"version": VERSION, "uptimeSec": int(time.time() - STARTED)},
-    )
+    payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED)}
+    payload.update(snapshot_stats())
+    resp = http_json("POST", "/agent/poll", payload)
     return resp.get("job")
 
 

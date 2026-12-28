@@ -189,6 +189,31 @@ jobs:
             agent/sylvie_agent.py agent/sylvie-agent.service agent/README.md \
             "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/"
 
+      - name: Sync own-code snapshot into the agent workspace (best-effort)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          WORKSPACE: ${{ inputs.workspace }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+        run: |
+          set -euo pipefail
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          tar -czf /tmp/sylvie-src.tgz \
+            --exclude='worker/node_modules' --exclude='worker/.wrangler' \
+            --exclude='agent/__pycache__' \
+            -C "${{ github.workspace }}" worker agent README.md CHANGELOG.md
+          if ! scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 \
+            /tmp/sylvie-src.tgz "$VPS_USER@$VPS_HOST:$WORKSPACE/.sylvie-src.tgz"; then
+            echo "::warning::own-code snapshot upload failed (agent core unaffected; re-dispatch to retry)"
+            exit 0
+          fi
+          SUDO=""
+          if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
+            "$SUDO rm -rf '$WORKSPACE/sylvie-src' && $SUDO mkdir -p '$WORKSPACE/sylvie-src' && $SUDO tar -xzf '$WORKSPACE/.sylvie-src.tgz' -C '$WORKSPACE/sylvie-src' && $SUDO rm -f '$WORKSPACE/.sylvie-src.tgz' && $SUDO chown -R $VPS_USER:$VPS_USER '$WORKSPACE/sylvie-src'" \
+            || echo "::warning::own-code snapshot extract failed (agent core unaffected; re-dispatch to retry)"
+
       - name: Write agent env, install and start the service
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -264,6 +289,7 @@ jobs:
             echo "| VPS user | \`$VPS_USER\` |"
             echo "| SSH host key | $HOST_KEY_MODE |"
             if [ -n "$PROXY" ]; then echo "| Filter-bypass proxy | \`$PROXY\` |"; else echo "| Filter-bypass proxy | none (direct) |"; fi
+            echo "| Own-code snapshot | synced to workspace/sylvie-src (read via /vpsfile sylvie-src/...) |"
             echo ""
             echo "### Next steps in Telegram"
             echo "1. \`/vpsstatus\` — heartbeat should show a fresh agent"

@@ -92,5 +92,26 @@ check("unknown kind errors cleanly", not res["ok"] and "unknown job kind" in (re
 res = agent.execute_job({"kind": "term", "cmd": "env"})
 check("token not in child env", "test-token-not-real" not in res["output"], res["output"][:200])
 
+# write (guarded, atomic)
+res = agent.execute_job({"kind": "write", "path": "notes/todo.txt", "content": "buy bread\nsalam"})
+check("write ok + ack", res["ok"] and "wrote notes/todo.txt" in res["output"], str(res))
+check("write landed on disk", (TMP / "notes" / "todo.txt").read_text(encoding="utf-8") == "buy bread\nsalam")
+res = agent.execute_job({"kind": "write", "path": "../escape.txt", "content": "x"})
+check("write traversal refused", not res["ok"] and "escapes workspace" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "write", "path": "big-write.txt", "content": "x" * 12001})
+check("write oversize refused", not res["ok"] and "too large" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "write", "path": "nul.txt", "content": "a\x00b"})
+check("write NUL refused", not res["ok"] and "NUL" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "write", "path": "sub", "content": "x"})
+check("write onto directory refused", not res["ok"], str(res))
+res = agent.execute_job({"kind": "write", "path": "hello.txt", "content": "overwritten"})
+check("write overwrites atomically", res["ok"] and (TMP / "hello.txt").read_text(encoding="utf-8") == "overwritten", str(res))
+check("no tmp litter left", not list(TMP.rglob(".*.tmp-*")))
+
+# snapshot stats
+res = agent.execute_job({"kind": "write", "path": "sylvie-src/worker/index.js", "content": "// fake snapshot"})
+stats = agent.snapshot_stats()
+check("snapshot stats shape", stats.get("srcFiles", 0) >= 1 and stats.get("srcSyncedAt", 0) > 0, str(stats))
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

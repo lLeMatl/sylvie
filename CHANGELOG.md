@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-27
+
+### Added
+- Own-code access completion (Cycle 18): the Deploy VPS agent
+  workflow now syncs a snapshot of Sylvie's own code
+  (`worker/`, `agent/`, README, CHANGELOG — node_modules excluded)
+  into the agent workspace at `sylvie-src/`, so she can read her
+  own source from Telegram (`/vpsfile sylvie-src/worker/index.js`).
+  Snapshot sync is best-effort: agent core deploys never fail
+  because of it. The agent reports snapshot file count and last
+  sync time in its heartbeat; `/vpsstatus` shows both, and
+  `/doctor` warns when the agent heartbeat is older than 15 minutes.
+- `/vpswrite <path>` + file body on following lines (owner-only):
+  guarded agent-side write (workspace containment re-checked,
+  directory/NUL/oversize refused, 12k char cap, atomic tmp+rename).
+  The snapshot stays a draft; real code changes go through git
+  (deploy-key path documented in agent/README.md).
+
 ## [1.12.4] - 2026-12-27
 
 ### Fixed
