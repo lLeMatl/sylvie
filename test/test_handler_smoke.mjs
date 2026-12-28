@@ -1777,7 +1777,7 @@ assert.ok(newsBody.includes("یافته") && newsBody.includes("زنده وب"),
 assert.ok(newsBody.includes("آخرین خبر تست"), "live finding text must reach the model");
 assert.ok(newsBody.includes("UNTRUSTED_DATA_SEARCH_RESULTS_") && newsBody.includes("END_UNTRUSTED_DATA_SEARCH_RESULTS_"), "web findings must be framed as untrusted data");
 assert.ok(newsBody.includes("live web search"), "system prompt must state the bot has web search");
-assert.ok(!calls.some((c) => c.url.includes("/sendMessage") && String(c.init.body || "").includes("در حال تفکر")), "search progress must be reused as the placeholder, not duplicated");
+assert.ok(!calls.some((c) => c.url.includes("/sendMessage") && String(c.init.body || "").includes("دارم روش کار می‌کنم")), "search progress must be reused as the placeholder, not duplicated");
 console.log("✓ news intent (چخبر) routes to live search with findings!");
 
 // Bare "سرچ کن" without a topic searches default headlines (served
@@ -2195,7 +2195,7 @@ console.log("✓ /start displays preset skill names!");
   try {
     calls.length = 0;
     await sendRawUpdate({ text: "سلام، این پیام برای تست خطای همه مدل‌هاست" });
-    assert.ok(sentBodyTexts().some((t) => t.includes("در حال تفکر")), "failure path must start from the thinking placeholder");
+    assert.ok(sentBodyTexts().some((t) => t.includes("دارم روش کار می‌کنم")), "failure path must start from the thinking placeholder");
     assert.ok(!sentBodyTexts().some((t) => t.includes("خطا در پردازش")), "failure must not append a second error message");
     assert.ok(editedBodyTexts().some((t) => t.includes("خطا در پردازش")), "failure must edit the placeholder into the error");
   } finally {
@@ -2468,7 +2468,7 @@ console.log("✓ /start displays preset skill names!");
   const body70 = providerBodies[providerBodies.length - 1] || "";
   assert.ok(body70.includes("Answer quality doctrine"), "quality doctrine must ride the system prompt");
   const urlSeq = calls.map((c) => String(c.url || ""));
-  const phIdx = urlSeq.findIndex((u) => u.includes("sendMessage") && String(calls[urlSeq.indexOf(u)]?.init?.body || "").includes("در حال تفکر"));
+  const phIdx = urlSeq.findIndex((u) => u.includes("sendMessage") && String(calls[urlSeq.indexOf(u)]?.init?.body || "").includes("دارم روش کار می‌کنم"));
   const provIdx = urlSeq.findIndex((u) => u.includes("chat/completions") || u.includes("generateContent") || u.includes("streamGenerateContent"));
   assert.ok(phIdx >= 0, "thinking placeholder must be sent");
   assert.ok(provIdx === -1 || phIdx < provIdx, "placeholder lands before the provider call");
@@ -2491,6 +2491,50 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(raw71.includes("reply_markup"), "edited reply carries the inline keyboard");
   mtproxyChannelFixture67 = null;
   console.log("✓ Cycle 71 smoke: instant placeholder + in-place edit!");
+}
+
+// Cycle 73 access model: PV owner-only; groups open for chat,
+// sensitive commands owner-only (by user, works in groups too).
+{
+  const env73 = { ...env, SYLVIE_OWNER_CHAT_ID: "555" };
+  async function send73(chatId, chatType, fromId, text73, firstName = "U") {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq,
+        message: { message_id: seq, chat: { id: chatId, type: chatType }, from: { id: fromId, first_name: firstName }, text: text73 },
+      }),
+    });
+    const before73 = pending.length;
+    const res = await worker.fetch(req, env73, ctx);
+    assert.strictEqual(res.status, 200, `access-model send must answer 200: ${text73}`);
+    await Promise.allSettled(pending.splice(before73));
+  }
+  const rawSince73 = () => JSON.stringify(calls.map((c) => String(c.init?.body || "")));
+  // 1) PV stranger: silently ignored — no reply, no provider call.
+  calls.length = 0; providerBodies.length = 0;
+  await send73(999, "private", 999, "سلام، چه خبر؟");
+  assert.strictEqual(providerBodies.length, 0, "PV stranger must not reach any provider");
+  assert.ok(!rawSince73().includes('"chat_id":999'), "PV stranger gets no reply at all");
+  // 2) PV owner: normal service.
+  await send73(555, "private", 555, "پایتخت فرانسه کجاست؟");
+  assert.ok(providerBodies.length > 0, "PV owner reaches the AI pipeline");
+  // 3) Group member: may chat freely.
+  calls.length = 0; providerBodies.length = 0;
+  await send73(-700, "supergroup", 777, "پایتخت آلمان کجاست؟", "Ali");
+  assert.ok(providerBodies.length > 0, "group member reaches the AI pipeline");
+  assert.ok(rawSince73().includes("Ali"), "group task card carries the requester label");
+  // 4) Group non-owner sensitive command: refused by user gate.
+  calls.length = 0; providerBodies.length = 0;
+  await send73(-700, "supergroup", 777, "/term echo salam", "Ali");
+  assert.ok(rawSince73().includes("فقط برای مالک"), "sensitive group command refused for non-owner");
+  // 5) Group owner sensitive command: user gate passes in groups too.
+  calls.length = 0;
+  await send73(-700, "supergroup", 555, "/term echo salam", "Owner");
+  assert.ok(!rawSince73().includes("فقط برای مالک"), "owner sensitive command allowed in group");
+  console.log("✓ Cycle 73 smoke: PV owner-only + group open + user gates!");
 }
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

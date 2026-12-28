@@ -77,10 +77,25 @@ const processedUpdateIds = new Map();
 // Owner identity (Cycle 14): SYLVIE_OWNER_CHAT_ID gates the
 // self-modification surface (/selfrule, /term, /propose). Fail-closed
 // by design: unset means disabled with setup guidance, never open.
-function ownerGate(env, chatId) {
+function ownerIdOf(env) {
   const raw = env?.SYLVIE_OWNER_CHAT_ID;
-  if (raw == null || String(raw).trim() === "") return "not-configured";
-  return String(chatId) === String(raw).trim() ? "ok" : "not-owner";
+  if (raw == null || String(raw).trim() === "") return null;
+  return String(raw).trim();
+}
+function isOwnerUser(env, userId) {
+  const owner = ownerIdOf(env);
+  return Boolean(owner && userId != null && String(userId) === owner);
+}
+// Cycle 73 access model: sensitive commands gate on the USER
+// (message.from.id), not the chat — so the owner can run them from
+// a group too, and group members can chat freely while sensitive
+// commands stay owner-only everywhere.
+function ownerGateUser(env, userId) {
+  if (!ownerIdOf(env)) return "not-configured";
+  return isOwnerUser(env, userId) ? "ok" : "not-owner";
+}
+function ownerGate(env, chatId) {
+  return ownerGateUser(env, chatId);
 }
 function ownerGateReply(gate) {
   if (gate === "not-configured") {
@@ -546,8 +561,8 @@ function renderAgentResult(jobId, kind, record) {
     : "";
   return `${head}\n<pre><code>${escapeHtml(delivered)}</code></pre>${note}`;
 }
-function agentGateReply(env, chatId) {
-  const ownerMsg = ownerGateReply(ownerGate(env, chatId));
+function agentGateReply(env, userId) {
+  const ownerMsg = ownerGateReply(ownerGateUser(env, userId));
   if (ownerMsg) return ownerMsg;
   if (!env?.SYLVIE_KV) return "🔒 پل VPS به KV نیاز دارد: بایندینگ <code>SYLVIE_KV</code> در این Worker فعال نیست، پس صف کارها بین isolateها نمی‌ماند. آن را در پیکربندی Worker اضافه کنید.";
   if (!agentTokenConfigured(env)) return "🔒 پل VPS در سمت Worker فعال نیست: سکرت <code>SYLVIE_AGENT_TOKEN</code> تنظیم نشده است. ورک‌فلو «Deploy VPS agent» در گیت‌هاب این توکن را خودکار تولید و در هر دو طرف ست می‌کند (راهنما: agent/README.md). برای وضعیت کلی: ‏<code>/vpsstatus</code>";
@@ -735,7 +750,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.59.0";
+const RELEASE_VERSION = "1.60.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1457,7 +1472,7 @@ function mtProxyChannelBefore(html) {
   return ids.length ? Math.min(...ids) : null;
 }
 
-export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji, mtProxyFrontDomain, mtProxyGroupKey, mtProxyDiversify, renderMtProxyReply , loadMtProxiesFast };
+export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji, mtProxyFrontDomain, mtProxyGroupKey, mtProxyDiversify, renderMtProxyReply, loadMtProxiesFast, taskCardHtml73, taskProgressBar73, faDuration73, faDigits73, isOwnerUser, ownerGateUser, ownerIdOf, activeAiTasks73 };
 
 async function getMtProxySockets() {
   if (!mtproxySocketsMod) {
@@ -2268,6 +2283,21 @@ export default {
 
       // 2. Interactive Callback Queries
       if (update.callback_query) {
+        // Cycle 73: PV callbacks from non-owners are dropped too
+        // (only clears the button spinner; reveals nothing).
+        const cbChat73 = update.callback_query.message?.chat;
+        if (cbChat73?.type === "private" && ownerIdOf(env) && !isOwnerUser(env, update.callback_query.from?.id)) {
+          logEvent("warn", "pv_callback_non_owner_ignored", {});
+          const tok73 = env.TELEGRAM_BOT_TOKEN;
+          if (tok73 && update.callback_query.id) {
+            fetch(`https://api.telegram.org/bot${tok73}/answerCallbackQuery`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ callback_query_id: update.callback_query.id }),
+            }).catch(() => {});
+          }
+          return okResponse();
+        }
         ctx.waitUntil(handleCallbackQuery(env.TELEGRAM_BOT_TOKEN, update.callback_query, env).catch((err) => {
           logEvent("error", "callback_handler_failed", { error: String(err?.message || err).slice(0, 200) });
         }));
@@ -2285,6 +2315,19 @@ export default {
         logEvent("warn", "chat_not_allowed", { kind: "message" });
         return okResponse();
       }
+      // Cycle 73 access model (owner directive): in PRIVATE chats
+      // only the owner may talk to the bot; in groups everyone may
+      // chat, and sensitive commands gate on the sender below.
+      // Telegram always sends chat.type + from.id for user messages;
+      // when either is absent (channel-linked posters) fromId stays
+      // undefined and every user-gate fails closed.
+      const chatType73 = message.chat.type || null;
+      const fromId = message.from?.id ?? (chatType73 === "private" || chatType73 == null ? chatId : undefined);
+      if (chatType73 === "private" && ownerIdOf(env) && !isOwnerUser(env, fromId)) {
+        logEvent("warn", "pv_non_owner_ignored", { fromId: String(fromId ?? "") });
+        return okResponse();
+      }
+      const senderGateMsg = ownerGateReply(ownerGateUser(env, fromId));
       const token = env.TELEGRAM_BOT_TOKEN;
       if (!token) return okResponse();
       await ensureDisabledLoaded51(env);
@@ -2368,13 +2411,13 @@ export default {
 
         // Owner sandbox terminal (/term, "ترمینال")
         if (text === "/term" || text === "ترمینال") {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           ctx.waitUntil(sendMessage(token, chatId, "⌨️ <b>ترمینال سندباکسی</b> — مثال‌ها:\n<code>/term echo salam</code> · <code>/term hash abc</code> · <code>/term b64e متن</code> · <code>/term json {\"a\":1}</code> · <code>/term help</code>"));
           return okResponse();
         }
         if (text.startsWith("/term ") || text.startsWith("ترمینال ")) {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) {
             ctx.waitUntil(sendMessage(token, chatId, gateMsg));
             return okResponse();
@@ -2391,7 +2434,7 @@ export default {
 
         // Owner standing behavior rules (/selfrule, /selfrules, /clearselfrules)
         if (text === "/selfrules" || text === "قوانین مالک") {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const rules = await loadOwnerList(env, "selfrules").catch(() => []);
           const body = rules.length
@@ -2402,7 +2445,7 @@ export default {
           return okResponse();
         }
         if (text === "/clearselfrules") {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const rules = await loadOwnerList(env, "selfrules").catch(() => []);
           if (!rules.length) {
@@ -2418,13 +2461,13 @@ export default {
           return okResponse();
         }
         if (text === "/selfrule" || text === "قانون مالک") {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           ctx.waitUntil(sendMessage(token, chatId, "🧠 قانون دائمی بنویسید بعد از دستور؛ مثال: ‏<code>/selfrule همیشه پاسخ را کوتاه و مستقیم بده</code>\nفهرست: ‏<code>/selfrules</code>"));
           return okResponse();
         }
         if (text.startsWith("/selfrule ") || text.startsWith("قانون مالک ")) {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const rule = text.replace(/^(\/selfrule|قانون مالک)\s+/i, "").trim().slice(0, OWNER_LIST_CAPS.selfrules.chars);
           if (!rule) {
@@ -2452,7 +2495,7 @@ export default {
 
         // Owner self-improvement proposal queue (/propose, /proposals, /delpropose)
         if (text === "/proposals" || text === "پیشنهادها") {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const props = await loadOwnerList(env, "proposals").catch(() => []);
           const body = props.length
@@ -2464,7 +2507,7 @@ export default {
           return okResponse();
         }
         if (text.startsWith("/delpropose ")) {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const n = parseInt(text.slice("/delpropose ".length), 10);
           const props = await loadOwnerList(env, "proposals").catch(() => []);
@@ -2478,13 +2521,13 @@ export default {
           return okResponse();
         }
         if (text === "/propose" || text === "پیشنهاد بهبود") {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           ctx.waitUntil(sendMessage(token, chatId, "💡 متن پیشنهاد بهبود را بعد از دستور بنویسید؛ مثال: ‏<code>/propose پشتیبانی از پیام صوتی طولانی‌تر</code>\nصف: ‏<code>/proposals</code>"));
           return okResponse();
         }
         if (text.startsWith("/propose ") || text.startsWith("پیشنهاد بهبود ")) {
-          const gateMsg = ownerGateReply(ownerGate(env, chatId));
+          const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const textProp = text.replace(/^(\/propose|پیشنهاد بهبود)\s+/i, "").trim().slice(0, OWNER_LIST_CAPS.proposals.chars);
           if (!textProp) {
@@ -2541,7 +2584,7 @@ export default {
         // Telegram-class egress only on smart triggers; this command
         // reports that state and can force one rotation on demand.
         if (text === "/egress" || text.startsWith("/egress ")) {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const arg = text.slice("/egress".length).trim().toLowerCase();
           const job = { kind: "egress", action: "status", chatId };
@@ -2562,7 +2605,7 @@ export default {
 
         // VPS job result re-read (/vpsresult) — owner only
         if (text.startsWith("/vpsresult ")) {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const jobId = text.slice("/vpsresult ".length).trim().slice(0, 64);
           const record = await loadAgentResult(env, jobId).catch(() => null);
@@ -2577,7 +2620,7 @@ export default {
 
         // VPS guarded file write (/vpswrite) — owner only, queued to the agent
         if (text.startsWith("/vpswrite") && (text === "/vpswrite" || text.startsWith("/vpswrite "))) {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const nl = text.indexOf("\n");
           const headLine = (nl === -1 ? text : text.slice(0, nl)).trim();
@@ -2605,7 +2648,7 @@ export default {
         // the operator owns into the VPS workspace via the agent
         // write job (path-guarded, no-overwrite).
         if (text === "/redevalpack" || text.startsWith("/redevalpack ")) {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const argPath = text.slice("/redevalpack".length).trim().slice(0, 200).replace(/\s+/g, "-");
           const packPath = argPath || `redteam/eval-pack-${new Date().toISOString().slice(0, 10)}.md`;
@@ -2622,7 +2665,7 @@ export default {
         // Workspace skills (nanobot-format SKILL.md) — owner-only.
         // Bare lists bundled + user skills; a name reads that skill.
         if (text.startsWith("/vpsskills") || text === "/vpsskills") {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const skillTokens = text.slice("/vpsskills".length).trim().split(/\s+/).filter(Boolean);
           let job;
@@ -2645,7 +2688,7 @@ export default {
 
         // Agent tool-spec registry (/vpstools) — owner-only.
         if (text === "/vpstools" || text.startsWith("/vpstools ")) {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const jobId = await enqueueAgentJob(env, { kind: "tools", chatId }).catch(() => null);
           const ack = jobId
@@ -2660,7 +2703,7 @@ export default {
         // add daily HH:MM <action> | add at YYYY-MM-DDTHH:MM <action> |
         // add cron "expr" <action>; action = note <text> | read <path> | <shell cmd>
         if (text.startsWith("/vpscron") || text === "/vpscron") {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const enDigits = (s) => String(s).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
           let rest = enDigits(text.slice("/vpscron".length).trim());
@@ -2729,7 +2772,7 @@ export default {
         // Durable multi-step VPS plans (langgraph-checkpoint adaptation) — owner-only.
         // /vpsplan list | status <id> | resume <id> | run <json{steps:[{kind,...}]}>
         if (text.startsWith("/vpsplan") || text === "/vpsplan") {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const planUsage = "🪜 <b>پلن چندمرحله‌ای VPS</b> — اجرای پشت‌سرهم jobها با ذخیرهٔ وضعیت بعد از هر گام (قابل resume):\n<code>/vpsplan list</code> · <code>/vpsplan status &lt;id&gt;</code> · <code>/vpsplan resume &lt;id&gt;</code>\nفرم ساده: ‏<code>/vpsplan run ls:. ; grep:TODO ; term:uptime</code>\nفرم JSON: ‏<code>/vpsplan run {\"steps\":[{\"kind\":\"ls\"}]}</code>\nگام‌های ساده: ls:مسیر · read:مسیر · grep:عبارت · term:دستور · browse/shot:لینک";
           const rest = text.slice("/vpsplan".length).trim();
@@ -2781,7 +2824,7 @@ export default {
         // RSS/Atom feeds on the VPS agent (blogwatcher activation) — owner-only.
         // /vpsfeeds [list] | scan | add <url> | del <url|index>
         if (text === "/vpsfeeds" || text.startsWith("/vpsfeeds ")) {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const feedsUsage = "📰 <b>فیدهای RSS در VPS</b> — مثال‌ها:\n<code>/vpsfeeds</code> فهرست · <code>/vpsfeeds scan</code> بررسی تازگی‌ها · <code>/vpsfeeds add https://example.com/feed.xml</code> · <code>/vpsfeeds del 1</code>\nاسکن زمان‌بندی‌شده: ‏<code>/vpscron add every 6h job feedwatch</code>";
           const tokens = text.slice("/vpsfeeds".length).trim().split(/\s+/).filter(Boolean);
@@ -2802,7 +2845,7 @@ export default {
         // Workspace PDFs on the VPS agent (nano-pdf activation) — owner-only.
         // /vpspdf info|extract <path> | replace <path> <old> => <new>
         if (text === "/vpspdf" || text.startsWith("/vpspdf ")) {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const pdfUsage = "📄 <b>PDF در VPS</b> — مثال‌ها:\n<code>/vpspdf info docs/a.pdf</code> مشخصات · <code>/vpspdf extract docs/a.pdf</code> متن · <code>/vpspdf replace docs/a.pdf قدیمی =&gt; جدید</code> جایگزینی (خروجی: a.edited.pdf، اصل دست‌نخورده)";
           const rest = text.slice("/vpspdf".length).trim();
@@ -2836,7 +2879,7 @@ export default {
         // Interactive browser session on the VPS (agent-browser activation) — owner-only.
         // /vpsbrowser open <url> | snapshot | click <sel|@ref> | fill <sel|@ref> => <text> | text | shot | close
         if (text === "/vpsbrowser" || text.startsWith("/vpsbrowser ")) {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const browserUsage = "🌐 <b>مرورگر تعاملی VPS</b> — مثال‌ها:\n<code>/vpsbrowser open https://example.com</code> · <code>/vpsbrowser snapshot</code> · <code>/vpsbrowser click @e1</code> · <code>/vpsbrowser fill @e2 =&gt; سلام</code> · <code>/vpsbrowser text</code> · <code>/vpsbrowser shot</code> · <code>/vpsbrowser close</code>";
           const rest = text.slice("/vpsbrowser".length).trim();
@@ -2873,7 +2916,7 @@ export default {
 
         // Workspace literal grep (/vpsgrep <pattern> [path]) — owner-only
         if (text.startsWith("/vpsgrep ") || text === "/vpsgrep") {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const rest = text.slice("/vpsgrep".length).trim();
           if (!rest) {
@@ -2897,7 +2940,7 @@ export default {
         }
 
         if (text.startsWith("/vpsfile ") || text === "/vpsfile" || text === "/vpsls" || text.startsWith("/vpsls ") || text.startsWith("/vpssend ") || text === "/vpssend" || text.startsWith("/vps ") || text === "/vps") {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           let job = null;
           if (text === "/vps" || text === "/vpsfile" || text === "/vpssend") {
@@ -2996,7 +3039,7 @@ export default {
           } else if (parsed.action === "error") {
             ctx.waitUntil(sendMessage(token, chatId, parsed.message));
           } else if (parsed.action === "download") {
-            const gateMsg = agentGateReply(env, chatId);
+            const gateMsg = agentGateReply(env, fromId);
             if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
             const target = parsed.target || "all";
             const dlJob = (target === "tts" || target === "stt" || target === "all")
@@ -4002,7 +4045,7 @@ export default {
               return;
             }
             const isLocalTarget = !/^https?:\/\//i.test(target);
-            if (isLocalTarget && agentGateReply(env, chatId)) {
+            if (isLocalTarget && agentGateReply(env, fromId)) {
               await sendMessage(token, chatId, "📂 اسکرین‌شات از فایل‌های Workspace فقط برای مالک بات است (مرورگر VPS).");
               return;
             }
@@ -4019,12 +4062,12 @@ export default {
               const sentCached = await sendTelegramFileBytes(token, chatId, cached.bytes, "screenshot.jpg", `📸 اسکرین‌شات: ${escapeHtml(target)} (کش)`);
               if (sentCached) return;
             }
-            const progressId = await sendProgressMessage(token, chatId, `📸 <i>در حال گرفتن اسکرین‌شات از ${escapeHtml(target)}${waitSec > 0 ? ` (با صبر ${waitSec} ثانیه‌ای تا لود کامل)` : ""}…</i>`);
+            const progressId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "📸", title: `در حال گرفتن اسکرین‌شات از ${target}`, request: waitSec > 0 ? `صبر ${waitSec} ثانیه‌ای تا لود کامل صفحه` : null }));
             // VPS browser first when the agent reports one ready:
             // unlimited quota, real full-load waits, zero third-party caps.
             const hbNow = await agentHeartbeat(env).catch(() => null);
             const vpsBrowserReady = Boolean(hbNow && hbNow.browser && Date.now() - (hbNow.ts || 0) < 180000);
-            if (isLocalTarget || (vpsBrowserReady && !agentGateReply(env, chatId))) {
+            if (isLocalTarget || (vpsBrowserReady && !agentGateReply(env, fromId))) {
               const jobId = await enqueueAgentJob(env, { kind: "shot", url: target, waitSec, encoding: "base64", chatId }).catch(() => null);
               if (jobId) {
                 await replaceProgressMessage(token, chatId, progressId, `🖥 اسکرین‌شات از مرورگر VPS شما گرفته می‌شود${waitSec > 0 ? ` (با صبر ${waitSec} ثانیه‌ای تا لود کامل)` : ""}…`);
@@ -4064,7 +4107,7 @@ export default {
               await deleteTelegramMessage(token, chatId, progressId);
               return;
             }
-            const gateMsg = agentGateReply(env, chatId);
+            const gateMsg = agentGateReply(env, fromId);
             if (!gateMsg) {
               const jobId = await enqueueAgentJob(env, { kind: "shot", url: target, waitSec, encoding: "base64", chatId }).catch(() => null);
               if (jobId) {
@@ -4084,7 +4127,7 @@ export default {
         // dumps the DOM; the result relay turns it into readable
         // text here. Owner-only (VPS browser is a shared resource).
         if (text === "/browse" || text.startsWith("/browse ")) {
-          const gateMsg = agentGateReply(env, chatId);
+          const gateMsg = agentGateReply(env, fromId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           const tokens = text.slice("/browse".length).trim().split(/\s+/).filter(Boolean);
           let waitSec = 0;
@@ -4100,7 +4143,7 @@ export default {
             return okResponse();
           }
           ctx.waitUntil((async () => {
-            const progressId = await sendProgressMessage(token, chatId, `🌐 <i>در حال بازکردن ${escapeHtml(target)} در مرورگر VPS${waitSec > 0 ? ` (با صبر ${waitSec} ثانیه‌ای)` : ""}…</i>`);
+            const progressId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🌐", title: `در حال بازکردن ${target} در مرورگر VPS`, request: waitSec > 0 ? `صبر ${waitSec} ثانیه‌ای` : null }));
             const jobId = await enqueueAgentJob(env, { kind: "browse", url: target, waitSec, chatId }).catch(() => null);
             if (!jobId) {
               await replaceProgressMessage(token, chatId, progressId, "⚠️ صف VPS پر است یا ایجنت آنلاین نیست؛ کمی بعد دوباره تلاش کنید. وضعیت: ‏<code>/vpsstatus</code>");
@@ -4180,7 +4223,11 @@ export default {
           return okResponse();
         }
 
-        ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, text, env));
+        ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, text, env, null, {
+          requesterId: fromId,
+          rateKey: chatType73 && chatType73 !== "private" ? `${chatId}:${fromId}` : chatId,
+          requesterLabel: chatType73 && chatType73 !== "private" ? (message.from?.first_name || message.from?.username || null) : null,
+        }));
         return okResponse();
       }
 
@@ -4452,6 +4499,24 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const chatId = callbackQuery.message?.chat?.id;
   const messageId = callbackQuery.message?.message_id;
   const queryId = callbackQuery.id;
+  // Cycle 73: gates are user-based; callback_query.from is always
+  // present for real buttons (chat-id fallback only for legacy
+  // payloads without a private/group type).
+  const cbUserId = callbackQuery.from?.id ?? chatId;
+  // Cycle 73 task card: stop button for a running AI task.
+  if (data.startsWith("taskstop:")) {
+    const task73 = activeAiTasks73.get(data.slice("taskstop:".length));
+    const canStop73 = task73 && (String(cbUserId) === String(task73.requesterId ?? "") || isOwnerUser(env, cbUserId));
+    if (canStop73) task73.cancelled = true;
+    if (queryId) {
+      await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callback_query_id: queryId, text: canStop73 ? "⏹ در حال توقف…" : "این تسک دیگر فعال نیست." }),
+      }).catch(() => {});
+    }
+    return;
+  }
 
   await ensureDisabledLoaded51(env);
   await ensureSkillStateLoaded56(env, chatId);
@@ -4486,7 +4551,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     : regActIdx51 !== null ? (stickyRegistrySkills[chatId]?.has(regActIdx51) ? `غیرفعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}` : `فعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}`)
     : data.startsWith("guardtoggle_") ? `${stickyGuardSkills[chatId]?.has(data.slice(12)) ? "غیرفعال شد" : "فعال شد"}: ${data.slice(12)}`
     : (data === "reg_search" || data === "reg_add" || regDisableIdx53 !== null || regDelIdx53 !== null)
-      ? (ownerGate(env, chatId) !== "ok" ? "🔒 فقط مالک ربات"
+      ? (ownerGateUser(env, cbUserId) !== "ok" ? "🔒 فقط مالک ربات"
         : regDisableIdx53 !== null ? (disabledSkills51.has(regDisableIdx53) ? `بازفعال شد: ${registryNameAt(regDisableIdx53)}` : `از لیست حذف شد: ${registryNameAt(regDisableIdx53)}`)
         : regDelIdx53 !== null ? "در حال حذف از VPS…"
         : null)
@@ -4608,7 +4673,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     const view53 = registryInfoView(gIdx53, chatId, env);
     if (view53) await editMessageWithKeyboard(token, chatId, messageId, view53.text, view53.keyboard);
   } else if (data === "reg_search" || data === "reg_add") {
-    if (ownerGate(env, chatId) === "ok") {
+    if (ownerGateUser(env, cbUserId) === "ok") {
       if (data === "reg_search") {
         pendingSearchByChat.set(chatId, { at: Date.now() });
         await sendMessage(token, chatId, "🔍 نام اسکیل یا بخشی از توضیحش را بفرستید تا پیدایش کنم؛ (برای انصراف یک دستور بفرستید)");
@@ -4618,7 +4683,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       }
     }
   } else if (regDisableIdx53 !== null && !Number.isNaN(regDisableIdx53)) {
-    if (ownerGate(env, chatId) === "ok") {
+    if (ownerGateUser(env, cbUserId) === "ok") {
       if (disabledSkills51.has(regDisableIdx53)) {
         disabledSkills51.delete(regDisableIdx53);
       } else {
@@ -4634,7 +4699,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       if (view53d) await editMessageWithKeyboard(token, chatId, messageId, view53d.text, view53d.keyboard);
     }
   } else if (regDelIdx53 !== null && !Number.isNaN(regDelIdx53)) {
-    if (ownerGate(env, chatId) === "ok") {
+    if (ownerGateUser(env, cbUserId) === "ok") {
       const nm53 = registryNameAt(regDelIdx53);
       const jobId53 = await enqueueAgentJob(env, { kind: "skilldelete", name: nm53, chatId }).catch(() => null);
       await sendMessage(token, chatId, jobId53
@@ -4695,7 +4760,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     });
   } else if (data === "selfrules_clear_yes" || data === "selfrules_clear_no") {
     let cleared = false;
-    if (data === "selfrules_clear_yes" && ownerGate(env, chatId) === "ok") {
+    if (data === "selfrules_clear_yes" && ownerGateUser(env, cbUserId) === "ok") {
       await saveOwnerList(env, "selfrules", []).catch(() => {});
       cleared = true;
     }
@@ -5233,7 +5298,7 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "", env = {}, opt
   const quiet = Boolean(opts.quiet);
   const progressMessageId = quiet
     ? null
-    : await sendProgressMessage(token, chatId, `🗣 <i>در حال تبدیل متن به گفتار صوتی...</i>`);
+    : await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🗣", title: "در حال تبدیل متن به گفتار صوتی…" }));
 
   const pref = opts.voicePref || await loadVoicePref(env, chatId).catch(() => DEFAULT_VOICE_PREF);
   const choice = resolveVoiceChoice(text, pref);
@@ -5282,7 +5347,7 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}) {
     body: JSON.stringify({ chat_id: chatId, action: "upload_photo" })
   }).catch(() => {});
 
-  const progressMessageId = await sendProgressMessage(token, chatId, `🎨 <i>در حال خلق تصویر هوش مصنوعی برای: "${escapeHtml(prompt)}"...</i>`);
+  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🎨", title: "در حال خلق تصویر هوش مصنوعی…", request: prompt }));
   const caption = `✨ <b>تصویر ساخته‌شده با هوش مصنوعی:</b>\n<i>"${escapeHtml(prompt)}"</i>`;
   const extractFileId = async (res) => {
     try {
@@ -5350,7 +5415,7 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}) {
 
 
 async function handleWebSearchPipeline(token, chatId, query, env) {
-  const progressMessageId = await sendProgressMessage(token, chatId, `🌐 <i>در حال جستجوی وب درباره: "${escapeHtml(query)}"...</i>`);
+  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🔍", title: "در حال جستجوی وب…", request: query }));
 
   const webResults = isPrivacyMode(env) ? null : await searchWeb(query);
   const searchPrompt = isPrivacyMode(env)
@@ -5364,8 +5429,64 @@ async function handleWebSearchPipeline(token, chatId, query, env) {
 
 // Capability prompt is generated from the skills.js catalog (buildCapabilitiesPrompt).
 
+// Cycle 73 task-card UI: one professional progress card design for
+// every long-running operation (AI thinking, screenshots, search,
+// media pipelines), in PV and groups alike. Telegram-native:
+// bold title, blockquote of the request, segmented progress bar
+// with Persian digits/duration, checklist steps, and an expandable
+// technical-details blockquote. The final completion edit swaps the
+// card for the clean result.
+const activeAiTasks73 = new Map();
+const FA_DIGITS73 = "۰۱۲۳۴۵۶۷۸۹";
+function faDigits73(v) {
+  return String(v).replace(/\d/g, (d) => FA_DIGITS73[Number(d)]);
+}
+function faDuration73(totalSec) {
+  const sec = Math.max(0, Math.round(Number(totalSec) || 0));
+  const m = Math.floor(sec / 60);
+  const r = sec % 60;
+  if (m > 0 && r > 0) return `${faDigits73(m)} دقیقه و ${faDigits73(r)} ثانیه`;
+  if (m > 0) return `${faDigits73(m)} دقیقه`;
+  return `${faDigits73(r)} ثانیه`;
+}
+function taskProgressBar73(done, total, width = 12) {
+  const t = Math.max(1, Number(total) || 1);
+  const filled = Math.min(width, Math.max(0, Math.round((Number(done) || 0) / t * width)));
+  return "▰".repeat(filled) + "▱".repeat(width - filled);
+}
+function taskCardHtml73({ icon = "✨", title, request = null, steps = null, detail = null, elapsedSec = null, requesterLabel = null } = {}) {
+  const lines = [`${icon} <b>${escapeHtml(title || "در حال انجام…")}</b>`];
+  if (requesterLabel) lines.push(`👤 <i>${escapeHtml(requesterLabel)}</i>`);
+  if (request) lines.push(`<blockquote>${escapeHtml(String(request).trim().slice(0, 140))}</blockquote>`);
+  if (Array.isArray(steps) && steps.length) {
+    const doneCount = steps.filter((st) => st.state === "done").length;
+    const head = [taskProgressBar73(doneCount, steps.length)];
+    head.push(`${faDigits73(doneCount)} از ${faDigits73(steps.length)}`);
+    if (elapsedSec != null) head.push(faDuration73(elapsedSec));
+    lines.push(head.join(" · "));
+    for (const st of steps) {
+      const mark = st.state === "done" ? "✅" : st.state === "active" ? "⏳" : "▫️";
+      lines.push(`${mark} ${escapeHtml(st.label || "")}`);
+    }
+  } else if (elapsedSec != null) {
+    lines.push(`⏱ ${faDuration73(elapsedSec)}`);
+  }
+  if (detail) lines.push(`<blockquote expandable><b>جزئیات فنی</b>\n${escapeHtml(detail)}</blockquote>`);
+  return lines.join("\n");
+}
+function aiThinkingCard73(userText, requesterLabel = null) {
+  return taskCardHtml73({
+    icon: "✨",
+    title: "دارم روش کار می‌کنم…",
+    request: userText,
+    requesterLabel,
+  });
+}
+
 async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMessageId = null, aiOpts = {}) {
-  if (!tryAcquireAiSlot(chatId)) {
+  // Cycle 73: in groups the AI budget keys per user so one member
+  // cannot starve the chat; PV keeps the chat key.
+  if (!tryAcquireAiSlot(aiOpts.rateKey || chatId)) {
     await sendMessage(token, chatId, "⏳ <b>محدودیت موقت نرخ درخواست:</b> کمی صبر کنید و دوباره تلاش کنید.");
     return;
   }
@@ -5375,13 +5496,36 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     body: JSON.stringify({ chat_id: chatId, action: "typing" })
   }).catch(() => {});
 
+  // Cycle 73 task registry: the placeholder's stop button cancels
+  // this pipeline run (requester or owner only, enforced in the
+  // callback handler).
+  const aiTask73 = {
+    id: `${chatId}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`,
+    chatId,
+    requesterId: aiOpts.requesterId ?? null,
+    messageId: null,
+    cancelled: false,
+  };
+  activeAiTasks73.set(aiTask73.id, aiTask73);
+  const unregisterAiTask73 = () => { activeAiTasks73.delete(aiTask73.id); };
+  const stopMarkup73 = { inline_keyboard: [[{ text: "⏹ توقف", callback_data: `taskstop:${aiTask73.id}` }]] };
+  const finalizeStopped73 = async () => {
+    unregisterAiTask73();
+    const stoppedText = "⏹ <b>متوقف شد</b>\n<blockquote>این تسک توسط کاربر متوقف شد.</blockquote>";
+    if (messageId) {
+      const e = await editMessage(token, chatId, messageId, stoppedText).catch(() => null);
+      if (e && e.ok) return;
+    }
+    await sendMessage(token, chatId, stoppedText).catch(() => {});
+  };
+
   // Cycle 70 speed: start the visual placeholder immediately and
   // let it land while preflight loads run in parallel below; the
   // message id is awaited just before the provider loop.
   let earlyMessageId = reusableMessageId || null;
   let earlyPlaceholderDataP = null;
   if (!earlyMessageId) {
-    earlyPlaceholderDataP = sendMessage(token, chatId, "💭 <i>در حال تفکر و پردازش...</i>")
+    earlyPlaceholderDataP = sendMessageWithKeyboard(token, chatId, aiThinkingCard73(userText, aiOpts.requesterLabel), stopMarkup73)
       .then((res) => res.json().catch(() => ({})))
       .catch(() => ({}));
   }
@@ -5595,13 +5739,28 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       isInitialSent = true;
     }
   }
+  if (messageId) aiTask73.messageId = messageId;
+
+  // Streaming edits keep the stop button attached (plain edits
+  // would strip the keyboard); failures stay silent mid-stream.
+  const editWithStop73 = async (text) => {
+    if (!messageId) return null;
+    let res = await telegramPost(token, "editMessageText", {
+      chat_id: chatId, message_id: messageId, text: markdownToTelegramHtml(text), parse_mode: "HTML", reply_markup: stopMarkup73,
+    }).catch(() => null);
+    if (res && res.ok) return res;
+    res = await telegramPost(token, "editMessageText", {
+      chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text), reply_markup: stopMarkup73,
+    }).catch(() => null);
+    return res;
+  };
 
   const queueEdit = async () => {
     if (isEditing || !messageId) return;
     isEditing = true;
     lastEditTime = Date.now();
     const shownQ55 = extractLeakedTtsCommand(accumulatedText);
-    await editMessage(token, chatId, messageId, (shownQ55 ? shownQ55.cleaned : accumulatedText) + " ✍️").catch(() => {});
+    await editWithStop73((shownQ55 ? shownQ55.cleaned : accumulatedText) + " ✍️").catch(() => {});
     isEditing = false;
   };
 
@@ -5631,8 +5790,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     const watchdog = setTimeout(() => { try { controller.abort(); } catch {} }, profile.firstTokenMs);
     try {
       while (true) {
+        if (aiTask73.cancelled) { try { controller.abort(); } catch {} break; }
         const { done, value } = await reader.read();
         if (done) break;
+        if (aiTask73.cancelled) { try { controller.abort(); } catch {} break; }
         if (Date.now() > streamDeadline) {
           try { await reader.cancel(); } catch {}
           break;
@@ -5659,9 +5820,9 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
             isInitialSent = true;
             lastEditTime = now;
             const shownI55 = extractLeakedTtsCommand(accumulatedText);
-            const sendRes = await sendMessage(token, chatId, (shownI55 ? shownI55.cleaned : accumulatedText) + " ✍️");
+            const sendRes = await sendMessageWithKeyboard(token, chatId, (shownI55 ? shownI55.cleaned : accumulatedText) + " ✍️", stopMarkup73);
             const sendData = await sendRes.json().catch(() => ({}));
-            if (sendData?.result?.message_id) messageId = sendData.result.message_id;
+            if (sendData?.result?.message_id) { messageId = sendData.result.message_id; aiTask73.messageId = messageId; }
           } else if (messageId && now - lastEditTime >= 850) {
             queueEdit();
           }
@@ -5674,6 +5835,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   };
 
   const finishWithReply70 = async (provider, startTime, ttftMs) => {
+    unregisterAiTask73();
     recordStats(provider.id, Date.now() - startTime, true, null, { ttftMs: ttftMs ?? undefined });
     // Cycle 55: execute a leaked "/tts ..." line as real TTS instead
     // of showing the raw command to the user.
@@ -5703,6 +5865,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   };
 
   for (const provider of providers) {
+    if (aiTask73.cancelled) break;
     if (Date.now() - pipelineStartedAt > PIPELINE_BUDGET_MS) break;
     const startTime = Date.now();
     const profile = providerTimeoutProfile(provider.id);
@@ -5765,18 +5928,21 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
 
       accumulatedText = "";
       const ttftMs = await consumeStream70(resp, extractDelta, controller, profile, startTime);
+      if (aiTask73.cancelled) { await finalizeStopped73(); return; }
       if (accumulatedText.trim()) {
         await finishWithReply70(provider, startTime, ttftMs);
         return;
       }
       recordStats(provider.id, Date.now() - startTime, false, { kind: "empty" });
     } catch (err) {
-      recordStats(provider.id, Date.now() - startTime, false, err);
+      if (!aiTask73.cancelled) recordStats(provider.id, Date.now() - startTime, false, err);
     } finally {
       clearTimeout(connectTimer);
     }
   }
 
+  if (aiTask73.cancelled) { await finalizeStopped73(); return; }
+  unregisterAiTask73();
   const failureText = "⚠️ خطا در پردازش پیام از طریق همهٔ ارائه‌دهنده‌ها. لطفاً مجدداً امتحان کنید.";
   if (messageId) {
     const editRes = await editMessage(token, chatId, messageId, failureText).catch(() => null);
@@ -5815,7 +5981,7 @@ async function deliverFinalResponse(token, chatId, fullText) {
 }
 
 async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, env) {
-  const progressMessageId = await sendProgressMessage(token, chatId, `📄 <i>فایل "${escapeHtml(fileName)}" دریافت شد؛ در حال بررسی...</i>`);
+  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "📄", title: "فایل دریافت شد؛ در حال بررسی…", request: fileName }));
 
   try {
     const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
@@ -5864,7 +6030,7 @@ async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, 
 }
 
 async function handleVisionPipeline(token, chatId, fileId, caption, env) {
-  const progressMessageId = await sendProgressMessage(token, chatId, "👁 <i>تصویر دریافت شد؛ در حال پردازش بینایی ماشین...</i>");
+  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "👁", title: "تصویر دریافت شد؛ در حال پردازش بینایی ماشین…" }));
 
   try {
     const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
@@ -6001,7 +6167,7 @@ async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessa
 }
 
 async function handleVoicePipeline(token, chatId, fileId, env, opts = {}) {
-  const progressMessageId = await sendProgressMessage(token, chatId, "🎙 <i>صوت دریافت شد؛ در حال پیاده‌سازی متن...</i>");
+  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🎙", title: "صوت دریافت شد؛ در حال پیاده‌سازی متن…" }));
 
   try {
     const voicePref = await loadVoicePref(env, chatId).catch(() => DEFAULT_VOICE_PREF);
