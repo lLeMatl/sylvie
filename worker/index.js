@@ -458,7 +458,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.27.3";
+const RELEASE_VERSION = "1.28.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -1162,10 +1162,12 @@ export default {
           const enDigits = (s) => String(s).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
           let rest = enDigits(text.slice("/vpscron".length).trim());
           let job = null;
-          const usage = "⏰ <b>زمان‌بند VPS</b> — مثال‌ها:\n<code>/vpscron</code> فهرست · <code>/vpscron log</code> اجراهای اخیر · <code>/vpscron del cron-1</code>\n<code>/vpscron add every 30m note یادآوری</code>\n<code>/vpscron add daily 08:00 read notes/status.txt</code>\n<code>/vpscron add cron \"0 9 * * 1\" uptime</code>\nعملیات: note متن · read مسیر · یا دستور شل (allowlist ایجنت).";
+          const usage = "⏰ <b>زمان‌بند VPS</b> — مثال‌ها:\n<code>/vpscron</code> فهرست · <code>/vpscron log</code> اجراهای اخیر · <code>/vpscron del cron-1</code> · <code>enable/disable cron-1</code>\n<code>/vpscron add every 30m note یادآوری</code>\n<code>/vpscron add daily 08:00 read notes/status.txt</code>\n<code>/vpscron add cron \"0 9 * * 1\" uptime</code>\nعملیات: note متن · read مسیر · یا دستور شل (allowlist ایجنت).";
           if (!rest) job = { kind: "cron", action: "list", chatId };
           else if (rest === "log") job = { kind: "cron", action: "log", chatId };
-          else if (rest.startsWith("del ")) job = { kind: "cron", action: "del", id: rest.slice(4).trim().split(/\s+/)[0], chatId };
+          else if (rest.startsWith("del ")) job = { kind: "cron", action: "del", cronId: rest.slice(4).trim().split(/\s+/)[0], chatId };
+          else if (rest.startsWith("enable ")) job = { kind: "cron", action: "enable", cronId: rest.slice(7).trim().split(/\s+/)[0], chatId };
+          else if (rest.startsWith("disable ")) job = { kind: "cron", action: "disable", cronId: rest.slice(8).trim().split(/\s+/)[0], chatId };
           else {
             if (rest.startsWith("add ")) rest = rest.slice(4).trim();
             let schedule = null;

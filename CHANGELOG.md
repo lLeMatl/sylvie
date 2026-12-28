@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.28.0] - 2026-12-28
+
+### Added
+- Completeness pass on the nanobot integration (Cycle 36, user
+  asked "did you apply it completely?" — honestly: not yet).
+  Now also vendored/adapted:
+  - Cron job parity with nanobot's CronJob: `name`, `enabled`
+    flag, `updatedAt`, `lastError`, per-run `durationMs` in the
+    run log; new `/vpscron enable|disable <id>` actions (disabled
+    jobs never fire; enable recomputes the next run).
+  - Skill availability from nanobot's SkillsLoader semantics:
+    `/vpsskills` shows each skill's emoji and warns about missing
+    required bins/env on the VPS; `SYLVIE_DISABLED_SKILLS` hides
+    skills from the list and the count.
+  - The nanobot memory layout seeded into the workspace
+    (memory/MEMORY.md, memory/wiki/index.md, memory/history.jsonl,
+    SOUL.md, USER.md) so the vendored `memory` skill's references
+    resolve; nanobot-document references seeded as a URL index.
+  - Agent tool-spec registry (`tools` job kind) mirroring
+    nanobot's Tool contract: name/description/JSON-schema
+    parameters per job kind.
+  Agent VERSION 1.6.2 -> 1.7.0.
+
+### Tests
+- Pipeline Test 60 (wiring), smoke 4zc (enable/disable parse),
+  agent tests (availability marking, disabled filtering, memory
+  skeleton, doc index, tool specs, cron name/enable/disable
+  lifecycle).
+
 ## [1.27.3] - 2026-12-28
 
 ### Fixed

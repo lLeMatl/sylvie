@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.6.2"
+VERSION = "1.7.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -559,9 +559,62 @@ NANO_SEED_FILES = {
     },
 }
 _SEED_SKILLS.update(NANO_SEED_SKILLS)
+NANO_DOC_INDEX = {
+    'references/README.md': '# nanobot documentation index\n\nTopic table (from the skill): setup, WebUI, provider setup,\nprovider/model behavior, exact fields and defaults, chat apps,\nerrors. Upstream files:\nhttps://github.com/HKUDS/nanobot/blob/main/docs/README.md\n',
+    'references/configuration.md': '# Configuration (exact fields and defaults)\n\nUpstream: https://github.com/HKUDS/nanobot/blob/main/docs/configuration.md\n',
+    'references/guides/README.md': '# Chat apps and integrations\n\nUpstream: https://github.com/HKUDS/nanobot/blob/main/docs/guides/README.md\n',
+    'references/provider-cookbook.md': '# Provider setup\n\nUpstream: https://github.com/HKUDS/nanobot/blob/main/docs/provider-cookbook.md\n',
+    'references/providers.md': '# Provider/model behavior\n\nUpstream: https://github.com/HKUDS/nanobot/blob/main/docs/providers.md\n',
+    'references/quick-start.md': '# Setup\n\nUpstream: https://github.com/HKUDS/nanobot/blob/main/docs/quick-start.md\n',
+    'references/troubleshooting.md': '# Errors\n\nUpstream: https://github.com/HKUDS/nanobot/blob/main/docs/troubleshooting.md\n',
+    'references/webui.md': '# WebUI\n\nUpstream: https://github.com/HKUDS/nanobot/blob/main/docs/webui.md\n',
+}
+NANO_SEED_FILES.setdefault("nanobot-document", {}).update(NANO_DOC_INDEX)
+
 
 
 _seed_error = None
+
+
+_MEMORY_SEED_FILES = {
+    "memory/MEMORY.md": "# Memory\n\nStable facts learned across sessions (the vendored\n`memory` skill describes this layout). Edit via /vpswrite.\n",
+    "memory/wiki/index.md": "# Wiki Index\n\nTopic pages live beside this index; link them from here.\n",
+    "memory/history.jsonl": "",
+    "SOUL.md": "# Soul\n\nStanding rules for the agent's behavior across tasks.\n",
+    "USER.md": "# User\n\nEstablished facts about the user and lasting preferences.\n",
+}
+
+
+def _disabled_skills():
+    raw = _env("SYLVIE_DISABLED_SKILLS")
+    return {p.strip().lower() for p in raw.split(",") if p.strip()}
+
+
+def _skill_requirements(head):
+    """(missing_bins, missing_env) from frontmatter metadata.requires,
+    mirroring nanobot's get_skill_requirements on the VPS binaries."""
+    bins = []
+    envs = []
+    m = re.search(r'"bins"\s*:\s*\[([^\]]*)\]', head or "")
+    if m:
+        bins = re.findall(r'"([^"]+)"', m.group(1))
+    m = re.search(r'"env"\s*:\s*\[([^\]]*)\]', head or "")
+    if m:
+        envs = re.findall(r'"([^"]+)"', m.group(1))
+    missing_bins = [b for b in bins if not shutil.which(b)]
+    missing_env = [e for e in envs if not os.environ.get(e)]
+    return missing_bins, missing_env
+
+
+def _seed_one(target, body):
+    global _seed_error
+    try:
+        if not target.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
+    except OSError as exc:
+        if _seed_error is None:
+            _seed_error = "%s: %s" % (type(exc).__name__, str(exc)[:120])
 
 
 def ensure_seed_skills():
@@ -572,27 +625,14 @@ def ensure_seed_skills():
     the rest, and the first failure is remembered for the heartbeat
     (`seedError`) instead of being silently swallowed (Cycle 34).
     """
-    global _seed_error
     base = WORKSPACE / "skills"
     for name, body in _SEED_SKILLS.items():
-        path = base / name / "SKILL.md"
-        try:
-            if not path.is_file():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(body, encoding="utf-8")
-        except OSError as exc:
-            if _seed_error is None:
-                _seed_error = "%s: %s" % (type(exc).__name__, str(exc)[:120])
+        _seed_one(base / name / "SKILL.md", body)
     for name, files in NANO_SEED_FILES.items():
         for rel, body in files.items():
-            target = base / name / rel
-            try:
-                if not target.is_file():
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(body, encoding="utf-8")
-            except OSError as exc:
-                if _seed_error is None:
-                    _seed_error = "%s: %s" % (type(exc).__name__, str(exc)[:120])
+            _seed_one(base / name / rel, body)
+    for rel, body in _MEMORY_SEED_FILES.items():
+        _seed_one(WORKSPACE / rel, body)
 
 
 def _skills_count():
@@ -600,8 +640,10 @@ def _skills_count():
         base = WORKSPACE / "skills"
         if not base.is_dir():
             return 0
+        disabled = _disabled_skills()
         return sum(1 for d in base.iterdir()
-                   if d.is_dir() and (d / "SKILL.md").is_file())
+                   if d.is_dir() and d.name.lower() not in disabled
+                   and (d / "SKILL.md").is_file())
     except OSError:
         return 0
 
@@ -625,9 +667,12 @@ def _parse_skill_frontmatter(text):
 def run_skills_list():
     ensure_seed_skills()
     base = WORKSPACE / "skills"
+    disabled = _disabled_skills()
     lines = []
     if base.is_dir():
         for folder in sorted(p for p in base.iterdir() if p.is_dir()):
+            if folder.name.lower() in disabled:
+                continue
             doc = folder / "SKILL.md"
             if not doc.is_file():
                 continue
@@ -638,7 +683,17 @@ def run_skills_list():
             meta = _parse_skill_frontmatter(head)
             name = meta.get("name") or folder.name
             desc = meta.get("description") or ""
-            lines.append("%s — %s" % (name, desc[:160]) if desc else name)
+            em = re.search(r'"emoji"\s*:\s*"([^"]+)"', head)
+            missing_bins, missing_env = _skill_requirements(head)
+            label = name
+            if em:
+                label = "%s %s" % (em.group(1), name)
+            suffix = ""
+            if missing_bins:
+                suffix += " ⚠️ missing bins: " + ",".join(missing_bins)
+            if missing_env:
+                suffix += " ⚠️ missing env: " + ",".join(missing_env)
+            lines.append("%s — %s%s" % (label, desc[:160], suffix) if desc else label + suffix)
     body = ("workspace skills (%d):\n%s" % (len(lines), "\n".join(lines))) if lines else "no skills in workspace/skills"
     out, trunc = cap_output(body)
     return _ok(out, trunc)
@@ -820,14 +875,21 @@ def run_cron_due(now_ts=None):
     notes = []
     changed = False
     for rec in list(state["jobs"]):
+        if rec.get("enabled") is False:
+            continue
         if int(rec.get("nextRun") or 0) > now:
             continue
         changed = True
+        _t0 = time.time()
         status, summary = _cron_execute(rec)
         rec["lastRun"] = now
         rec["lastStatus"] = status
+        rec["lastError"] = summary if status == "err" else ""
+        rec["updatedAt"] = now
         state["log"] = ([{"id": rec.get("id"), "at": now, "status": status,
-                           "summary": summary}] + state["log"])[:30]
+                           "summary": summary,
+                           "durationMs": int((time.time() - _t0) * 1000),
+                           "error": rec["lastError"]}] + state["log"])[:30]
         notes.append("%s (%s): %s" % (rec.get("id"), status, summary[:240]))
         if (rec.get("schedule") or {}).get("kind") == "at":
             state["jobs"].remove(rec)
@@ -888,22 +950,45 @@ def run_cron_job(job):
                 desc = "cron %s" % sch.get("expr")
             elif desc == "at":
                 desc = "at %s" % _fmt_ts(sch.get("atTs") or 0)
-            lines.append("%s · %s · %s · next %s" % (
-                rec.get("id"), desc, (rec.get("payload") or {}).get("type"),
-                _fmt_ts(rec.get("nextRun") or 0)))
+            state_txt = "" if rec.get("enabled") is not False else " · DISABLED"
+            name_txt = (" · " + str(rec.get("name"))) if rec.get("name") else ""
+            lines.append("%s%s · %s · %s · next %s%s" % (
+                rec.get("id"), name_txt, desc, (rec.get("payload") or {}).get("type"),
+                _fmt_ts(rec.get("nextRun") or 0), state_txt))
         out, trunc = cap_output("cron jobs (%d):\n%s" % (len(jobs), "\n".join(lines)))
         return _ok(out, trunc)
     if action == "log":
         log_recs = state.get("log") or []
         if not log_recs:
             return _ok("no cron runs yet")
-        lines = ["%s · %s · %s · %s" % (r.get("id"), _fmt_ts(r.get("at") or 0),
-                                        r.get("status"), str(r.get("summary") or "")[:160])
+        lines = ["%s · %s · %s · %sms · %s" % (r.get("id"), _fmt_ts(r.get("at") or 0),
+                                        r.get("status"), r.get("durationMs") or 0,
+                                        str(r.get("summary") or "")[:140])
                  for r in log_recs[:15]]
         out, trunc = cap_output("recent cron runs:\n" + "\n".join(lines))
         return _ok(out, trunc)
+    if action in ("enable", "disable"):
+        target = str(job.get("cronId") or job.get("id") or "")
+        rec = next((r for r in state["jobs"] if r.get("id") == target), None)
+        if rec is None:
+            return _err("no cron job with id %s" % target)
+        rec["enabled"] = action == "enable"
+        rec["updatedAt"] = now
+        if rec["enabled"]:
+            sch = rec.get("schedule") or {}
+            try:
+                if sch.get("kind") == "at":
+                    if int(sch.get("atTs") or 0) <= now:
+                        return _err("one-shot time already passed; cannot enable")
+                    rec["nextRun"] = int(sch["atTs"])
+                else:
+                    rec["nextRun"] = _cron_next_after(sch, now)
+            except Exception as exc:
+                return _err(str(exc))
+        _cron_save(state)
+        return _ok("cron job %s %sd" % (target, action))
     if action == "del":
-        target = str(job.get("id") or "")
+        target = str(job.get("cronId") or job.get("id") or "")
         before = len(state.get("jobs") or [])
         state["jobs"] = [r for r in state["jobs"] if r.get("id") != target]
         if len(state["jobs"]) == before:
@@ -928,17 +1013,54 @@ def run_cron_job(job):
         state["counter"] = int(state.get("counter") or 0) + 1
         rec = {
             "id": "cron-%d" % state["counter"],
+            "name": str(job.get("name") or "")[:60],
+            "enabled": True,
             "schedule": stored,
             "payload": payload,
             "nextRun": next_run,
             "createdAt": now,
+            "updatedAt": now,
             "lastRun": 0,
             "lastStatus": "",
+            "lastError": "",
         }
         state["jobs"].append(rec)
         _cron_save(state)
         return _ok("cron job added: %s next %s" % (rec["id"], _fmt_ts(next_run)))
     return _err("unknown cron action: %s" % action)
+
+
+# Tool specifications mirroring nanobot's Tool contract
+# (name / description / JSON-schema parameters per job kind).
+JOB_SPECS = {
+    "term": {"name": "term", "description": "Run a shell command in the workspace (allowlist-gated).",
+             "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}, "required": ["cmd"]}},
+    "ls": {"name": "ls", "description": "List workspace directory contents.",
+           "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}},
+    "read": {"name": "read", "description": "Read a workspace file (optional line window / base64).",
+             "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "encoding": {"type": "string"}, "startLine": {"type": "integer"}, "lineCount": {"type": "integer"}}, "required": ["path"]}},
+    "grep": {"name": "grep", "description": "Literal text search in the workspace.",
+             "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}}, "required": ["pattern"]}},
+    "browse": {"name": "browse", "description": "Open a URL in the VPS headless browser and return rendered text.",
+               "parameters": {"type": "object", "properties": {"url": {"type": "string"}, "waitSec": {"type": "integer"}}, "required": ["url"]}},
+    "write": {"name": "write", "description": "Write a capped text file inside the workspace (guarded).",
+              "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}},
+    "shot": {"name": "shot", "description": "Screenshot a URL with the VPS headless browser; returns base64 PNG.",
+             "parameters": {"type": "object", "properties": {"url": {"type": "string"}, "waitSec": {"type": "integer"}}, "required": ["url"]}},
+    "skills": {"name": "skills", "description": "List workspace SKILL.md skills with availability.",
+               "parameters": {"type": "object", "properties": {}}},
+    "skill": {"name": "skill", "description": "Read one workspace SKILL.md by name.",
+              "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
+    "cron": {"name": "cron", "description": "Manage scheduled jobs (add/list/log/del/enable/disable).",
+             "parameters": {"type": "object", "properties": {"action": {"type": "string"}, "id": {"type": "string"}, "name": {"type": "string"}, "schedule": {"type": "object"}, "payload": {"type": "object"}}}},
+    "tools": {"name": "tools", "description": "Return this tool specification registry as JSON.",
+              "parameters": {"type": "object", "properties": {}}},
+}
+
+
+def run_tools():
+    out, trunc = cap_output(json.dumps(JOB_SPECS, indent=1, ensure_ascii=False))
+    return _ok(out, trunc)
 
 
 # Job registry (nanobot-style tool dispatch): kind -> handler(job).
@@ -955,6 +1077,7 @@ JOB_HANDLERS = {
     "skills": lambda j: run_skills_list(),
     "skill": lambda j: run_skill_read(j.get("name") or ""),
     "cron": lambda j: run_cron_job(j),
+    "tools": lambda j: run_tools(),
 }
 
 

@@ -1110,6 +1110,19 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 35 dual-token grace + diag reset wiring!");
 }
 
+// Test 60: Cycle 36 — cron enable/disable + skills availability wiring.
+{
+  const { readFileSync: rf60 } = await import("node:fs");
+  const idx60 = rf60(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(idx60.includes('startsWith("enable ")') && idx60.includes('startsWith("disable ")'), "worker must parse enable/disable");
+  assert.ok(idx60.includes('action: "enable"') && idx60.includes('action: "disable"'), "worker must emit enable/disable actions");
+  const ag60 = rf60(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  for (const needle60 of ["JOB_SPECS", '"enabled"', "_skill_requirements", "_MEMORY_SEED_FILES", "NANO_DOC_INDEX", "SYLVIE_DISABLED_SKILLS"]) {
+    assert.ok(ag60.includes(needle60), `agent must include ${needle60}`);
+  }
+  console.log("✓ Cycle 36 cron enable/disable + availability + specs wiring!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
