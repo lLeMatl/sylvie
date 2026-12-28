@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.57.0] - 2026-12-29
+
+### /proxy reply: no source credit
+- Removed the channel/source credit line from the proxy reply entirely (owner directive). It also removes the giant Telegram channel preview card that the t.me URL used to attach to every /proxy message.
+
 ## [1.56.0] - 2026-12-28
 
 ### Added (Self-hosted Voice Stack: Piper TTS + whisper.cpp STT, Worker 1.56.0; agent 1.19.0)
