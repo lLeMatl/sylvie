@@ -145,3 +145,164 @@ export async function decryptText(env, stored) {
     return null;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Cycle 60: sealed bridge payloads (Worker <-> VPS agent)
+//
+// Application-layer sealing of the agent bridge channel, on top of
+// TLS: poll info (incl. cron prompt notes), jobs, and results —
+// output, errors, file content — travel as ChaCha20 ciphertext with
+// an HMAC-SHA256 tag, keyed by SYLVIE_E2E_KEY (distinct from the
+// at-rest SYLVIE_DATA_KEY). Intermediaries that terminate TLS,
+// shipping/log pipelines, and anyone reading stored copies see
+// ciphertext plus metadata only; the two endpoints unseal.
+//
+// The composition is standard primitives only (RFC 8439 ChaCha20
+// stream + HMAC-SHA256 encrypt-then-MAC, random 96-bit nonce per
+// message, domain-separated subkeys). It is implemented identically
+// in pure JS here and pure Python in agent/sylvie_agent.py (the
+// agent is stdlib-only by design), and both sides are locked to the
+// same RFC/OpenSSL-derived test vectors in the test suites. This is
+// defense in depth for everything between the endpoints — it does
+// not hide live execution from the platform operator that runs the
+// Worker isolate; see SECURITY_HARDENING.md (Cycle 60).
+// ---------------------------------------------------------------------------
+
+const SEALED_PREFIX = "sealed:v1:";
+
+function rotl32(v, c) {
+  return ((v << c) | (v >>> (32 - c))) | 0;
+}
+
+function quarterRound(x, a, b, c, d) {
+  x[a] = (x[a] + x[b]) | 0; x[d] ^= x[a]; x[d] = rotl32(x[d], 16);
+  x[c] = (x[c] + x[d]) | 0; x[b] ^= x[c]; x[b] = rotl32(x[b], 12);
+  x[a] = (x[a] + x[b]) | 0; x[d] ^= x[a]; x[d] = rotl32(x[d], 8);
+  x[c] = (x[c] + x[d]) | 0; x[b] ^= x[c]; x[b] = rotl32(x[b], 7);
+}
+
+function readU32LE(bytes, off) {
+  return (bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24)) | 0;
+}
+
+// One ChaCha20 block (RFC 8439 section 2.3) as a Uint8Array(64).
+export function chacha20Block(keyBytes, nonceBytes, counter) {
+  const state = new Array(16);
+  state[0] = 0x61707865; state[1] = 0x3320646e; state[2] = 0x79622d32; state[3] = 0x6b206574;
+  for (let i = 0; i < 8; i++) state[4 + i] = readU32LE(keyBytes, i * 4);
+  state[12] = counter | 0;
+  for (let i = 0; i < 3; i++) state[13 + i] = readU32LE(nonceBytes, i * 4);
+  const w = [...state];
+  for (let i = 0; i < 10; i++) {
+    quarterRound(w, 0, 4, 8, 12); quarterRound(w, 1, 5, 9, 13);
+    quarterRound(w, 2, 6, 10, 14); quarterRound(w, 3, 7, 11, 15);
+    quarterRound(w, 0, 5, 10, 15); quarterRound(w, 1, 6, 11, 12);
+    quarterRound(w, 2, 7, 8, 13); quarterRound(w, 3, 4, 9, 14);
+  }
+  const out = new Uint8Array(64);
+  for (let i = 0; i < 16; i++) {
+    const v = (w[i] + state[i]) | 0;
+    out[i * 4] = v & 0xff; out[i * 4 + 1] = (v >>> 8) & 0xff;
+    out[i * 4 + 2] = (v >>> 16) & 0xff; out[i * 4 + 3] = (v >>> 24) & 0xff;
+  }
+  return out;
+}
+
+// ChaCha20 stream XOR (encryption and decryption are the same op).
+// Counter starts at 0, matching the OpenSSL/RFC test vectors.
+export function chacha20Crypt(keyBytes, nonceBytes, dataBytes) {
+  const out = new Uint8Array(dataBytes.length);
+  let counter = 0;
+  for (let off = 0; off < dataBytes.length; off += 64) {
+    const ks = chacha20Block(keyBytes, nonceBytes, counter);
+    counter = (counter + 1) | 0;
+    const end = Math.min(off + 64, dataBytes.length);
+    for (let i = off; i < end; i++) out[i] = dataBytes[i] ^ ks[i - off];
+  }
+  return out;
+}
+
+const sealKeyCache = new Map();
+
+async function deriveSealKeys(secret, domain) {
+  const enc = new TextEncoder();
+  const master = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(secret)));
+  const cacheId = [...master.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("") + ":" + domain;
+  let hit = sealKeyCache.get(cacheId);
+  if (hit) return hit;
+  const hmac = async (keyBytes, label) => {
+    const k = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(label)));
+  };
+  const encKey = await hmac(master, `${domain}-enc-v1`);
+  const macKeyBytes = await hmac(master, `${domain}-mac-v1`);
+  const macKey = await crypto.subtle.importKey("raw", macKeyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  hit = { encKey, macKey };
+  sealKeyCache.set(cacheId, hit);
+  return hit;
+}
+
+function concatBytes(a, b) {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a, 0); out.set(b, a.length);
+  return out;
+}
+
+function bytesEqualTimed(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+// Seal a UTF-8 string under an explicit secret value. Returns null
+// when no secret is configured (callers then use the legacy path).
+export async function sealWithSecret(secret, plaintext, domain = "sylvie-e2e") {
+  const s = String(secret ?? "").trim();
+  if (!s) return null;
+  const { encKey, macKey } = await deriveSealKeys(s, domain);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const data = new TextEncoder().encode(String(plaintext ?? ""));
+  const ct = chacha20Crypt(encKey, nonce, data);
+  const tag = new Uint8Array(await crypto.subtle.sign("HMAC", macKey, concatBytes(nonce, ct)));
+  return `${SEALED_PREFIX}${bytesToB64(nonce)}:${bytesToB64(tag)}:${bytesToB64(ct)}`;
+}
+
+// Open a sealed string. Any failure (wrong secret, tampering,
+// malformed envelope) returns null — never partial plaintext.
+export async function unsealWithSecret(secret, sealed, domain = "sylvie-e2e") {
+  const s = String(secret ?? "").trim();
+  if (!s) return null;
+  const text = String(sealed ?? "");
+  if (!text.startsWith(SEALED_PREFIX)) return null;
+  try {
+    const parts = text.slice(SEALED_PREFIX.length).split(":");
+    if (parts.length !== 3) return null;
+    const [nonce, tag, ct] = [b64ToBytes(parts[0]), b64ToBytes(parts[1]), b64ToBytes(parts[2])];
+    if (nonce.length !== 12 || tag.length !== 32) return null;
+    const { encKey, macKey } = await deriveSealKeys(s, domain);
+    const expect = new Uint8Array(await crypto.subtle.sign("HMAC", macKey, concatBytes(nonce, ct)));
+    if (!bytesEqualTimed(expect, tag)) return null;
+    return new TextDecoder().decode(chacha20Crypt(encKey, nonce, ct));
+  } catch {
+    return null;
+  }
+}
+
+export function e2eEnabled(env) {
+  return Boolean(String(env?.SYLVIE_E2E_KEY ?? "").trim());
+}
+
+// Seal a JSON value for the agent bridge; null when E2E is off.
+export async function sealE2E(env, value) {
+  if (!e2eEnabled(env)) return null;
+  return sealWithSecret(env.SYLVIE_E2E_KEY, JSON.stringify(value));
+}
+
+// Unseal a bridge payload back to its JSON value; null on any failure.
+export async function unsealE2E(env, sealed) {
+  if (!e2eEnabled(env)) return null;
+  const text = await unsealWithSecret(env.SYLVIE_E2E_KEY, sealed);
+  if (text == null) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}

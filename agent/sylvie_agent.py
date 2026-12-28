@@ -32,6 +32,8 @@ Stdlib only — no pip installs anywhere. Python >= 3.8.
 """
 
 import base64
+import hashlib
+import hmac
 import datetime
 import json
 import re
@@ -50,7 +52,7 @@ import ipaddress
 import socket
 from pathlib import Path
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -61,6 +63,10 @@ def _env(name, default=""):
 
 WORKER_URL = _env("SYLVIE_WORKER_URL").rstrip("/")
 TOKEN = _env("SYLVIE_AGENT_TOKEN")
+E2E_KEY = _env("SYLVIE_E2E_KEY")
+# Agent-state encryption secret: its own env wins, else the bridge
+# E2E key (one provisioned secret seals both directions + state).
+STATE_SECRET = _env("SYLVIE_AGENT_STATE_KEY") or E2E_KEY
 WORKSPACE = Path(
     _env("SYLVIE_AGENT_WORKSPACE", str(Path.home() / "sylvie-workspace"))
 ).expanduser().resolve()
@@ -91,6 +97,135 @@ def scrub_secrets(text):
 
 def log(*parts):
     print(time.strftime("[%Y-%m-%d %H:%M:%S]"), *[scrub_secrets(x) for x in parts], flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Cycle 60: sealed bridge payloads + encrypted agent state.
+# ChaCha20 stream (RFC 8439) + HMAC-SHA256 encrypt-then-MAC, implemented
+# in pure stdlib Python to interoperate byte-for-byte with
+# worker/sylvie/security.js (domain-separated subkeys, random 96-bit
+# nonce per message). Locked to the same OpenSSL-derived test vectors
+# in agent/test_agent.py. Wire format: sealed:v1:<nonce>:<tag>:<ct> (b64).
+# ---------------------------------------------------------------------------
+_SEALED_PREFIX = "sealed:v1:"
+
+
+def _rotl32(v, c):
+    return ((v << c) | (v >> (32 - c))) & 0xFFFFFFFF
+
+
+def _chacha20_block(key, nonce, counter):
+    state = list(struct.unpack("<4I", b"expand 32-byte k")
+                 + struct.unpack("<8I", key) + (counter & 0xFFFFFFFF,)
+                 + struct.unpack("<3I", nonce))
+    w = state[:]
+
+    def qr(a, b, c, d):
+        w[a] = (w[a] + w[b]) & 0xFFFFFFFF; w[d] ^= w[a]; w[d] = _rotl32(w[d], 16)
+        w[c] = (w[c] + w[d]) & 0xFFFFFFFF; w[b] ^= w[c]; w[b] = _rotl32(w[b], 12)
+        w[a] = (w[a] + w[b]) & 0xFFFFFFFF; w[d] ^= w[a]; w[d] = _rotl32(w[d], 8)
+        w[c] = (w[c] + w[d]) & 0xFFFFFFFF; w[b] ^= w[c]; w[b] = _rotl32(w[b], 7)
+
+    for _ in range(10):
+        qr(0, 4, 8, 12); qr(1, 5, 9, 13); qr(2, 6, 10, 14); qr(3, 7, 11, 15)
+        qr(0, 5, 10, 15); qr(1, 6, 11, 12); qr(2, 7, 8, 13); qr(3, 4, 9, 14)
+    return struct.pack("<16I", *[((w[i] + state[i]) & 0xFFFFFFFF) for i in range(16)])
+
+
+def _chacha20_crypt(key, nonce, data):
+    out = bytearray()
+    counter = 0
+    for off in range(0, len(data), 64):
+        chunk = data[off:off + 64]
+        ks = _chacha20_block(key, nonce, counter)[:len(chunk)]
+        counter = (counter + 1) & 0xFFFFFFFF
+        xored = int.from_bytes(chunk, "little") ^ int.from_bytes(ks, "little")
+        out += xored.to_bytes(len(chunk), "little")
+    return bytes(out)
+
+
+def _seal_derive(secret, domain):
+    master = hashlib.sha256(str(secret).encode("utf-8")).digest()
+    enc_key = hmac.new(master, (domain + "-enc-v1").encode("utf-8"), hashlib.sha256).digest()
+    mac_key = hmac.new(master, (domain + "-mac-v1").encode("utf-8"), hashlib.sha256).digest()
+    return enc_key, mac_key
+
+
+def seal_text(secret, plaintext, domain="sylvie-e2e"):
+    secret = str(secret or "").strip()
+    if not secret:
+        return None
+    enc_key, mac_key = _seal_derive(secret, domain)
+    nonce = os.urandom(12)
+    ct = _chacha20_crypt(enc_key, nonce, str(plaintext).encode("utf-8"))
+    tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+    b64 = lambda b: base64.b64encode(b).decode("ascii")
+    return _SEALED_PREFIX + b64(nonce) + ":" + b64(tag) + ":" + b64(ct)
+
+
+def unseal_text(secret, sealed, domain="sylvie-e2e"):
+    secret = str(secret or "").strip()
+    if not secret or not isinstance(sealed, str) or not sealed.startswith(_SEALED_PREFIX):
+        return None
+    try:
+        parts = sealed[len(_SEALED_PREFIX):].split(":")
+        if len(parts) != 3:
+            return None
+        nonce = base64.b64decode(parts[0]); tag = base64.b64decode(parts[1]); ct = base64.b64decode(parts[2])
+        if len(nonce) != 12 or len(tag) != 32:
+            return None
+        enc_key, mac_key = _seal_derive(secret, domain)
+        expect = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+        if not hmac.compare_digest(expect, tag):
+            return None
+        return _chacha20_crypt(enc_key, nonce, ct).decode("utf-8")
+    except Exception:
+        return None
+
+
+def seal_json(secret, obj, domain="sylvie-e2e"):
+    return seal_text(secret, json.dumps(obj), domain)
+
+
+def unseal_json(secret, sealed, domain="sylvie-e2e"):
+    text = unseal_text(secret, sealed, domain)
+    if text is None:
+        return None
+    try:
+        return json.loads(text)
+    except Exception:
+        return None
+
+
+def _state_secret():
+    return STATE_SECRET
+
+
+def _read_state_json(path):
+    """Load a state file: sealed (Cycle 60) or legacy plaintext JSON."""
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except Exception:
+        return None
+    if raw.startswith(_SEALED_PREFIX):
+        raw = unseal_text(_state_secret(), raw, domain="sylvie-state")
+        if raw is None:
+            return None
+    try:
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
+def _write_state_json(path, tmp_path, obj):
+    text = json.dumps(obj)
+    secret = _state_secret()
+    if secret:
+        sealed = seal_text(secret, text, domain="sylvie-state")
+        if sealed:
+            text = sealed
+    Path(tmp_path).write_text(text, encoding="utf-8")
+    os.replace(str(tmp_path), str(path))
 
 
 def make_opener():
@@ -1009,25 +1144,19 @@ def _cron_path():
 
 
 def _cron_load():
-    path = _cron_path()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            data.setdefault("jobs", [])
-            data.setdefault("log", [])
-            data.setdefault("pendingNotes", [])
-            data.setdefault("counter", 0)
-            return data
-    except Exception:
-        pass
+    data = _read_state_json(_cron_path())
+    if isinstance(data, dict):
+        data.setdefault("jobs", [])
+        data.setdefault("log", [])
+        data.setdefault("pendingNotes", [])
+        data.setdefault("counter", 0)
+        return data
     return {"jobs": [], "log": [], "pendingNotes": [], "counter": 0}
 
 
 def _cron_save(state):
     path = _cron_path()
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(state), encoding="utf-8")
-    os.replace(str(tmp), str(path))
+    _write_state_json(path, path.with_suffix(".json.tmp"), state)
 
 
 def _cron_execute(rec):
@@ -1507,21 +1636,14 @@ def _plan_id_ok(pid):
 
 
 def _plan_load(pid):
-    path = _plan_path(pid)
-    if not path.is_file():
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return None
+    return _read_state_json(_plan_path(pid))
 
 
 def _plan_save(state):
     plans_dir = WORKSPACE / "plans"
     plans_dir.mkdir(parents=True, exist_ok=True)
     tmp = plans_dir / (".%s.json.tmp-%d" % (state["id"], os.getpid()))
-    tmp.write_text(json.dumps(state), encoding="utf-8")
-    os.replace(tmp, _plan_path(state["id"]))
+    _write_state_json(_plan_path(state["id"]), tmp, state)
 
 
 def _plan_execute(state):
@@ -1720,21 +1842,15 @@ def _parse_feed(text):
 
 
 def _feeds_load():
-    path = WORKSPACE / "feeds.json"
-    try:
-        if path.is_file():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("feeds"), list):
-                return data
-    except Exception:
-        pass
+    data = _read_state_json(WORKSPACE / "feeds.json")
+    if isinstance(data, dict) and isinstance(data.get("feeds"), list):
+        return data
     return {"feeds": []}
 
 
 def _feeds_save(state):
     tmp = WORKSPACE / (".feeds.json.tmp-%d" % os.getpid())
-    tmp.write_text(json.dumps(state), encoding="utf-8")
-    os.replace(tmp, WORKSPACE / "feeds.json")
+    _write_state_json(WORKSPACE / "feeds.json", tmp, state)
 
 
 def run_feedwatch(job):
@@ -2538,24 +2654,37 @@ def poll_once():
         payload["cronJobs"] = 0
         payload["skillsCount"] = None
         payload["seedError"] = None
+    if E2E_KEY:
+        resp = http_json("POST", "/agent/poll",
+                         {"sealed": seal_json(E2E_KEY, payload)}, timeout=30)
+        sealed_job = resp.get("sealedJob")
+        if sealed_job:
+            job = unseal_json(E2E_KEY, sealed_job)
+            if not isinstance(job, dict):
+                log("sealed job failed to unseal - dropping it")
+                return None
+            return job
+        return resp.get("job")
     resp = http_json("POST", "/agent/poll", payload)
     return resp.get("job")
 
 
 def post_result(job_id, result):
-    http_json(
-        "POST",
-        "/agent/result",
-        {
-            "jobId": job_id,
-            "ok": bool(result.get("ok")),
-            "output": result.get("output") or "",
-            "error": result.get("error"),
-            "truncated": bool(result.get("truncated")),
-            "contentB64": result.get("content_b64") or "",
-            "fileName": result.get("file_name") or "",
-        },
-    )
+    inner = {
+        "jobId": job_id,
+        "ok": bool(result.get("ok")),
+        "output": result.get("output") or "",
+        "error": result.get("error"),
+        "truncated": bool(result.get("truncated")),
+        "contentB64": result.get("content_b64") or "",
+        "fileName": result.get("file_name") or "",
+    }
+    if E2E_KEY:
+        http_json("POST", "/agent/result",
+                  {"jobId": job_id, "sealed": seal_json(E2E_KEY, inner)},
+                  timeout=60)
+    else:
+        http_json("POST", "/agent/result", inner)
 
 
 def setup():
@@ -2566,6 +2695,7 @@ def setup():
     WORKSPACE.mkdir(parents=True, exist_ok=True)
     ensure_seed_skills()
     log("seeded skills:", _skills_count(), "seedError=", _seed_error)
+    log("bridge e2e sealed:", bool(E2E_KEY), "state encryption:", bool(_state_secret()))
     _OPENER = make_opener()
     return True
 

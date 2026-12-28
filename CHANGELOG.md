@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.45.0] - 2026-12-28
+
+### Added
+- Cycle 60: mutually sealed Worker<->VPS bridge. New shared
+  `worker/sylvie/security.js` + pure-Python agent implementation of
+  ChaCha20 (RFC 8439) + HMAC-SHA256 encrypt-then-MAC sealing
+  (`sealed:v1:` envelopes, domain-separated subkeys, random 96-bit
+  nonce), keyed by `SYLVIE_E2E_KEY`: agent poll info (incl. cron
+  prompt notes), Worker->agent jobs, and agent results (output,
+  errors, file bytes) now travel as application-layer ciphertext
+  beyond TLS termination. Deploy-agent workflow auto-generates and
+  provisions the key to both sides with the late token put; the
+  Worker accepts legacy plaintext in a counted grace window
+  (`agent_unsealed` diag, shown in /vpsstatus) and rejects tampered
+  or wrong-key envelopes with 400. Agent state files (cron, feeds,
+  plans) are sealed at rest on the VPS (`sylvie-state` domain, key
+  from `SYLVIE_AGENT_STATE_KEY` or the E2E key). Worker 1.45.0 /
+  agent 1.15.0. Both implementations locked to the same
+  OpenSSL-derived ChaCha20 vector plus live JS<->Python interop
+  checks; see SECURITY_HARDENING.md (Cycle 60) for the honest
+  boundary (seals the path and stored copies, not live execution
+  on the operator's infrastructure).
+
 ## [1.44.0] - 2026-12-28
 
 ### Added

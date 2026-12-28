@@ -21,6 +21,10 @@ compatibility_date = "2025-01-01"
 #   SYLVIE_PRIVACY_MODE  (optional, "1") refuses features that would
 #                        send user content in a URL to a third party
 #                        (QR render, keyless/Google TTS, free image gen).
+#   SYLVIE_E2E_KEY       (optional) seals Worker<->VPS-agent bridge
+#                        payloads at the application layer (Cycle 60,
+#                        sylvie/security.js): poll info, jobs and
+#                        results travel as ciphertext beyond TLS.
 #   OPENAI_API_KEY (+ optional OPENAI_BASE_URL / OPENAI_MODEL) for any
 #   OpenAI-compatible endpoint (OpenAI, DeepSeek, OpenRouter, ...)
 [vars]

@@ -169,4 +169,136 @@ console.log("✓ privacy mode blocks third-party URL leaks (QR) with a clear ref
 }
 console.log("✓ response hardening headers (CSP, Permissions-Policy, HSTS) on API answers!");
 
-console.log("🎉 ALL SECURITY HARDENING (CYCLE 59) TESTS COMPLETED AND FULLY VERIFIED!");
+
+// --- Cycle 60: sealed Worker<->agent bridge (ChaCha20 + HMAC) ---------
+{
+  const sec60 = await import("../worker/sylvie/security.js");
+  const {
+    chacha20Crypt, sealWithSecret, unsealWithSecret, sealE2E, unsealE2E, e2eEnabled,
+  } = sec60;
+
+  // Interop anchor: RFC 8439 sunscreen plaintext under key 00..1f and
+  // nonce 000000000000004a00000000 (counter 0), cross-checked against
+  // OpenSSL chacha20. The Python agent must produce identical bytes.
+  const key60 = Uint8Array.from({ length: 32 }, (_, i) => i);
+  const nonce60 = Uint8Array.from(Buffer.from("000000000000004a00000000", "hex"));
+  const pt60 = new TextEncoder().encode("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.");
+  const ct60 = [...chacha20Crypt(key60, nonce60, pt60)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  assert.strictEqual(ct60, "e3647a29ded31528ef56bac70f7a7ac3b735c7444da42d99823ef9938c8ebfdcf05bb71a822c62981aa1ea608f47933f2ed755b62d9312ae72037674f3e93e244c2328d32f75bcc15bb7574fde0c6fcdf87b7aa25b5972970c2ae6cced86a10be9496fc61c407dfdc01510ed8f4eb35d0d62", "JS ChaCha20 must match the OpenSSL vector (Python interop anchor)");
+
+  const sealed60 = await sealWithSecret("e2e-unit-secret-60", "خروجی محرمانهٔ شصت");
+  assert.ok(sealed60.startsWith("sealed:v1:"), "sealed envelope prefix present");
+  assert.ok(!sealed60.includes("محرمانه"), "sealed envelope hides plaintext");
+  assert.strictEqual(await unsealWithSecret("e2e-unit-secret-60", sealed60), "خروجی محرمانهٔ شصت", "seal roundtrip restores text");
+  assert.strictEqual(await unsealWithSecret("wrong-secret-60", sealed60), null, "wrong secret fails closed");
+  const tampered60 = sealed60.slice(0, -2) + (sealed60.endsWith("AA") ? "BB" : "AA");
+  assert.strictEqual(await unsealWithSecret("e2e-unit-secret-60", tampered60), null, "tampered ciphertext fails closed");
+  assert.strictEqual(e2eEnabled({ SYLVIE_E2E_KEY: "x".repeat(64) }), true);
+  assert.strictEqual(e2eEnabled({}), false);
+  console.log("✓ Cycle 60 crypto: ChaCha20 matches OpenSSL vector; seal roundtrip + tamper/wrong-key fail-closed!");
+
+  // Integration: sealed poll -> sealed job -> sealed result -> delivered.
+  const backing60 = new Map();
+  const fakeKv60 = {
+    async get(k) { return backing60.has(k) ? backing60.get(k) : null; },
+    async put(k, v) { backing60.set(k, String(v)); },
+    async delete(k) { backing60.delete(k); },
+  };
+  const envE2E = {
+    TELEGRAM_BOT_TOKEN: "test-token",
+    SYLVIE_KV: fakeKv60,
+    SYLVIE_DATA_KEY: "e2e-integration-data-key-0123456789",
+    SYLVIE_AGENT_TOKEN: "agent-token-e2e60-0123456789abcd",
+    SYLVIE_ALLOWED_CHAT_IDS: "555",
+    SYLVIE_OWNER_CHAT_ID: "555",
+    SYLVIE_E2E_KEY: "e2e-integration-secret-0123456789ab",
+  };
+  const auth60 = { Authorization: `Bearer ${envE2E.SYLVIE_AGENT_TOKEN}`, "Content-Type": "application/json" };
+
+  // 1) Sealed poll info is accepted and lands as heartbeat.
+  {
+    const sealedInfo = await sealE2E(envE2E, { version: "e2e-agent-60", skillsCount: 4 });
+    assert.ok(sealedInfo.startsWith("sealed:v1:"), "poll info sealed by the encrypting side");
+    const res = await worker.fetch(new Request("http://worker.local/agent/poll", {
+      method: "POST", headers: auth60, body: JSON.stringify({ sealed: sealedInfo }),
+    }), envE2E, ctx);
+    assert.strictEqual(res.status, 200, "sealed poll accepted");
+    assert.strictEqual((await res.json()).job, null, "empty queue returns no job");
+  }
+
+  // 2) Owner enqueues a terminal job via Telegram.
+  let seq60 = 60000;
+  async function send60(text) {
+    seq60 += 1;
+    const before = pending.length;
+    const res = await worker.fetch(new Request("http://worker.local/", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq60,
+        message: { message_id: seq60, chat: { id: 555 }, text },
+      }),
+    }), envE2E, ctx);
+    assert.strictEqual(res.status, 200, `handler must answer 200 for ${text}`);
+    await Promise.allSettled(pending.splice(before));
+  }
+  await send60("/vps uptime");
+
+  // 3) Next poll hands the job over sealed — the wire body has no cmd.
+  let job60 = null;
+  {
+    const res = await worker.fetch(new Request("http://worker.local/agent/poll", {
+      method: "POST", headers: auth60,
+      body: JSON.stringify({ sealed: await sealE2E(envE2E, { version: "e2e-agent-60" }) }),
+    }), envE2E, ctx);
+    assert.strictEqual(res.status, 200);
+    const raw = await res.text();
+    assert.ok(raw.includes("sealedJob"), "job travels sealed when E2E is on");
+    assert.ok(!raw.includes("uptime"), "job command is not readable on the wire");
+    job60 = await unsealE2E(envE2E, JSON.parse(raw).sealedJob);
+    assert.ok(job60 && job60.kind === "term" && String(job60.cmd).includes("uptime"), "agent side can unseal the job");
+  }
+
+  // 4) Sealed result: accepted, delivered to Telegram, sealed at rest too.
+  {
+    telegramCalls.length = 0;
+    const sealedRes = await sealE2E(envE2E, {
+      jobId: job60.id, ok: true, output: "E2E60-SECRET-OUTPUT", error: null,
+      truncated: false, contentB64: "", fileName: "",
+    });
+    const res = await worker.fetch(new Request("http://worker.local/agent/result", {
+      method: "POST", headers: auth60,
+      body: JSON.stringify({ jobId: job60.id, sealed: sealedRes }),
+    }), envE2E, ctx);
+    assert.strictEqual(res.status, 200, "sealed result accepted");
+    await Promise.allSettled(pending.splice(0));
+    const mine = telegramCalls.filter((c) => c.url.includes("api.telegram.org")).map((c) => c.body).join("\n");
+    assert.ok(mine.includes("E2E60-SECRET-OUTPUT"), "Worker unseals the result and delivers it to the owner chat");
+    for (const [k, v] of backing60) {
+      assert.ok(!String(v).includes("E2E60-SECRET-OUTPUT"), `result plaintext leaked at rest under ${k}`);
+    }
+    // Tampered envelope is rejected, not partially delivered.
+    const bad = sealedRes.slice(0, -2) + (sealedRes.endsWith("AA") ? "BB" : "AA");
+    const resBad = await worker.fetch(new Request("http://worker.local/agent/result", {
+      method: "POST", headers: auth60,
+      body: JSON.stringify({ jobId: job60.id, sealed: bad }),
+    }), envE2E, ctx);
+    assert.strictEqual(resBad.status, 400, "tampered sealed result rejected");
+  }
+
+  // 5) Legacy plaintext poll still works in grace — and is counted.
+  {
+    const res = await worker.fetch(new Request("http://worker.local/agent/poll", {
+      method: "POST", headers: auth60,
+      body: JSON.stringify({ version: "legacy-agent-60" }),
+    }), envE2E, ctx);
+    assert.strictEqual(res.status, 200, "legacy poll accepted during rollout grace");
+    telegramCalls.length = 0;
+    await send60("/vpsstatus");
+    const mine = telegramCalls.filter((c) => c.url.includes("/sendMessage")).map((c) => c.body).join("\n");
+    assert.ok(mine.includes("پل VPS رمز‌شده"), "/vpsstatus shows the E2E bridge posture");
+    assert.ok(mine.includes("بدون مهر"), "/vpsstatus counts unsealed grace messages");
+  }
+  console.log("✓ Cycle 60 integration: sealed poll/job/result end-to-end, tamper rejected, legacy grace counted!");
+}
+
+console.log("🎉 ALL SECURITY HARDENING (CYCLES 59+60) TESTS COMPLETED AND FULLY VERIFIED!");
