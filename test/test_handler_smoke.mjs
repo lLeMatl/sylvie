@@ -16,6 +16,7 @@ let floodOnce = false;
 let mediaUrlFail51 = false; // Cycle 51: URL-media sends fail, uploads succeed
 let ttsUrlFail55 = false; // Cycle 55: sendAudio-by-URL fails, forcing the byte fallback
 let providerFailure = false;
+let mtproxyFixture66 = null;
 
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
@@ -96,6 +97,9 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ AbstractText: "آخرین خبر تست: بازار امروز رشد کرد.", RelatedTopics: [] }), {
       headers: { "Content-Type": "application/json" },
     });
+  }
+  if (u.includes("raw.githubusercontent.com") && mtproxyFixture66) {
+    return new Response(mtproxyFixture66, { status: 200, headers: { "Content-Type": "text/plain" } });
   }
   if (u.includes("dns.google")) {
     const name40 = ((u.match(/[?&]name=([^&]*)/) || [])[1] || "").toLowerCase();
@@ -2207,6 +2211,42 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(editedBodyTexts().some((t) => t.includes("پاسخ تستی")), "voice answer must stream into its own placeholder");
   console.log("✓ UI surfaces (auto button, reachable helps, unified welcome)!");
   console.log("✓ journey cleanup (placeholder reuse, failure edit, media receipts)!");
+}
+
+// 5z. Cycle 66: /proxy + the «پروکسی بده» natural intent answer
+//     with edge-tested MTProto links (sockets are unavailable in
+//     Node, so pings degrade to "—" but ordering/links survive);
+//     junk lines are dropped and the cache makes repeats instant.
+{
+  mtproxyFixture66 = [
+    "# MTProxy list - fixture",
+    "https://t.me/proxy?server=proxy1.example.com&port=8443&secret=ee1234567890abcdef1234567890abcdef1234567890abcdef1234abcd",
+    "tg://proxy?server=198.51.100.9&port=443&secret=abc123abc123abc123abc123abc123ab",
+    "https://t.me/proxy?server=bad host&port=99999&secret=short",
+    "not a proxy line at all",
+    "https://t.me/proxy?server=proxy2.example.com&port=8880&secret=EERighJJvXrFGRMCIMJdCQ",
+    "https://t.me/proxy?server=proxy1.example.com&port=8443&secret=ee1234567890abcdef1234567890abcdef1234567890abcdef1234abcd",
+  ].join("\n");
+  const listFetches66 = () => calls.filter((c) => c.url.includes("raw.githubusercontent.com")).length;
+  providerBodies.length = 0; calls.length = 0;
+  await send("/proxy");
+  let body66 = telegramTexts().join("\n");
+  assert.ok(body66.includes("پروکسی‌های سریع تلگرام"), "/proxy must introduce the tested list");
+  assert.ok(body66.includes("tg://proxy?server=proxy1.example.com"), "first fixture proxy must be linked");
+  assert.ok(body66.includes("tg://proxy?server=198.51.100.9"), "tg:// fixture form must parse");
+  assert.ok(body66.includes("tg://proxy?server=proxy2.example.com"), "base64-secret fixture must parse");
+  assert.ok(!body66.includes("bad host"), "malformed lines must be dropped");
+  assert.strictEqual((body66.match(/tg:\/\/proxy\?server=/g) || []).length, 3, "duplicates must collapse to 3 unique proxies");
+  assert.strictEqual(listFetches66(), 2, "both sources fetched once");
+  assert.strictEqual(providerBodies.length, 0, "/proxy must not call providers");
+  calls.length = 0;
+  await send("پروکسی بده");
+  body66 = telegramTexts().join("\n");
+  assert.ok(body66.includes("tg://proxy?server=proxy1.example.com"), "natural intent must route to /proxy");
+  assert.strictEqual(listFetches66(), 0, "cached list must serve repeats without refetching");
+  assert.strictEqual(providerBodies.length, 0, "natural proxy intent must not call providers");
+  mtproxyFixture66 = null;
+  console.log("✓ Cycle 66 /proxy: tested MTProto links + «پروکسی بده» intent + cache!");
 }
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

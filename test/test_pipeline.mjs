@@ -1526,7 +1526,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.50.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.51.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.18.0"']) {
@@ -1542,7 +1542,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.50.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.51.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.18.0"']) {
@@ -2181,6 +2181,30 @@ console.log("✓ Edge cases and security tests passed!");
   }
   assert.ok(m.buildSkillsText().length <= 1400, "/skills must stay scannable (one line per skill)");
   console.log("✓ help carries usage + catalog texts fit limits!");
+}
+
+// Test 66: Cycle 66 — Telegram proxy natural intent ("پروکسی بده").
+{
+  const sk66 = await import("../worker/skills.js");
+  const cmd66 = (t) => sk66.detectNaturalCommandIntent(t)?.command ?? null;
+  for (const phrase of [
+    "پروکسی بده",
+    "یه پروکسی تلگرام خفن بده",
+    "پروکسی سریع میخوام",
+    "پروکسی تلگرام لازم دارم",
+    "پراکسی بده",
+    "پروکسی ضد تحریم میخوام",
+    "پروكسى بده",
+    "telegram proxy please",
+    "give me a fast proxy",
+    "پروکسی",
+  ]) {
+    assert.strictEqual(cmd66(phrase), "/proxy", `proxy intent must route: ${phrase}`);
+  }
+  assert.strictEqual(cmd66("پروکسی چیه؟"), null, "what-is-a-proxy stays conversational");
+  assert.strictEqual(cmd66("اینترنت چیه"), null, "no proxy word stays conversational");
+  assert.strictEqual(cmd66("پروکسی یعنی چی"), null, "meaning questions stay conversational");
+  console.log("✓ Cycle 66 proxy intent (پروکسی بده)!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");

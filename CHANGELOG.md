@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.51.0] - 2026-12-29
+
+### Added
+- Cycle 66: one-tap Telegram MTProto proxies (Worker 1.51.0;
+  agent unchanged). Saying «پروکسی بده» (and similar Persian/
+  Arabic/English phrasings: پراکسی بده، پروکسی تلگرام خفن بده،
+  «پروکسی سریع میخوام», "telegram proxy", "give me a fast
+  proxy"…) now routes through the natural-intent layer to the
+  new `/proxy` command, which harvests the community-maintained
+  tgmtproxy + kort0881-verified MTProto lists, strictly parses
+  and dedupes tg:// links (hostnames/IPs, valid ports, hex or
+  base64url secrets; junk lines dropped), TCP-pings up to 48
+  candidates from the edge via cloudflare:sockets (2s timeout,
+  graceful degradation where sockets are unavailable), and
+  replies with the fastest alive proxies as one-tap
+  `tg://proxy` links ranked by measured ping. Results cache in
+  KV + isolate memo for 10 minutes so repeat asks are instant.
+  Honesty notes in the reply: ping is measured edge->proxy (not
+  the user's last mile) and free proxies expire quickly — ask
+  again any time. List fetches carry no user data, so privacy
+  mode does not refuse them. Bot menu 88/100. Covered by
+  intent-routing tests (10 phrasings + conversational
+  exclusions) and a handler-smoke block (fixture lists with
+  junk/dupes, cache no-refetch assertion, zero provider calls).
+
 ## [1.50.0] - 2026-12-28
 
 ### Added
