@@ -23,6 +23,12 @@ let mtproxyChannelFixture67 = null;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   calls.push({ url: u, init });
+  if (u.includes("/getChatMember") || u.includes("/getChatAdministrators")) {
+    // Cycle 67/73: presence probe — the father is a member in these smoke tests.
+    return new Response(JSON.stringify({ ok: true, result: { status: "member", is_member: true } }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   if (u.includes("/getFile")) {
     return new Response(JSON.stringify({ ok: true, result: { file_path: "docs/test.txt" } }), {
       headers: { "Content-Type": "application/json" },
@@ -152,7 +158,7 @@ async function send(text) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      message: { message_id: seq, chat: { id: 555 }, text },
+      message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text },
     }),
   });
   const before = pending.length;
@@ -168,7 +174,7 @@ async function sendCallback(data) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      callback_query: { id: `cb-${seq}`, data, message: { message_id: seq, chat: { id: 555 } } },
+      callback_query: { id: `cb-${seq}`, from: { id: 555 }, data, message: { message_id: seq, chat: { id: 555, type: "private" } } },
     }),
   });
   const before = pending.length;
@@ -468,7 +474,7 @@ async function sendOwner(text) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      message: { message_id: seq, chat: { id: 555 }, text },
+      message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text },
     }),
   });
   const before = pending.length;
@@ -521,7 +527,7 @@ async function sendAgent(text) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      message: { message_id: seq, chat: { id: 555 }, text },
+      message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text },
     }),
   });
   const before = pending.length;
@@ -844,7 +850,7 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
     const req = new Request("http://worker.local/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, text } }),
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text } }),
     });
     const before = pending.length;
     const res = await worker.fetch(req, env29, ctx);
@@ -891,7 +897,7 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
     const req = new Request("http://worker.local/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, text } }),
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text } }),
     });
     const before = pending.length;
     const res = await worker.fetch(req, e2, ctx);
@@ -1294,7 +1300,7 @@ async function sendCallbackOwner43(data) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: seq,
-      callback_query: { id: `cb-${seq}`, data, message: { message_id: seq, chat: { id: 555 } } },
+      callback_query: { id: `cb-${seq}`, from: { id: 555 }, data, message: { message_id: seq, chat: { id: 555, type: "private" } } },
     }),
   });
   const before = pending.length;
@@ -1534,7 +1540,7 @@ console.log("✓ Cycle 52 unified list + auto-routing!");
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         update_id: seq,
-        callback_query: { id: `cb-${seq}`, data, message: { message_id: seq, chat: { id: 555 } } },
+        callback_query: { id: `cb-${seq}`, from: { id: 555 }, data, message: { message_id: seq, chat: { id: 555, type: "private" } } },
       }),
     });
     const before = pending.length;
@@ -1667,7 +1673,7 @@ console.log("✓ Cycle 55 TTS fallback + leak interception!");
     const req = new Request("http://worker.local/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ update_id: seq, callback_query: { id: `cb-${seq}`, data: data56, message: { message_id: seq, chat: { id: 555 } } } }),
+      body: JSON.stringify({ update_id: seq, callback_query: { id: `cb-${seq}`, from: { id: 555 }, data: data56, message: { message_id: seq, chat: { id: 555, type: "private" } } } }),
     });
     const before56 = pending.length;
     const res = await wmod.fetch(req, env56, ctx);
@@ -1679,7 +1685,7 @@ console.log("✓ Cycle 55 TTS fallback + leak interception!");
     const req = new Request("http://worker.local/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, text: text56 } }),
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text: text56 } }),
     });
     const before56 = pending.length;
     const res = await wmod.fetch(req, env56, ctx);
@@ -2081,7 +2087,7 @@ console.log("✓ /start displays preset skill names!");
   // Buttons still work and now cover every preset (qa included).
   calls.length = 0;
   await sendChat(880003, "/skill qa", 930008);
-  assert.ok(telegramTexts().some((t) => t.includes("پاسخ سریع") || t.includes("موتور استدلال")), "/skill qa must activate the qa preset");
+  assert.ok(telegramTexts().some((t) => t.includes("پاسخ فوری") || t.includes("پاسخ سریع") || t.includes("موتور استدلال")), "/skill qa must activate the qa preset");
   console.log("✓ skill engine (/skill, sticky, auto, one-shot)!");
 }
 
@@ -2530,8 +2536,10 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ Cycle 71 smoke: instant placeholder + in-place edit!");
 }
 
-// Cycle 73 access model: PV owner-only; groups open for chat,
-// sensitive commands owner-only (by user, works in groups too).
+// Access model (Cycle 67 directive + Cycle 73 gates): private chats
+// answer the family only (owner + mother); groups answer ONLY when
+// Sylvie is addressed by name («سیلوی …» or a slash command) — and
+// sensitive commands gate on the USER, owner-only everywhere.
 {
   const env73 = { ...env, SYLVIE_OWNER_CHAT_ID: "555" };
   async function send73(chatId, chatType, fromId, text73, firstName = "U") {
@@ -2550,32 +2558,42 @@ console.log("✓ /start displays preset skill names!");
     await Promise.allSettled(pending.splice(before73));
   }
   const rawSince73 = () => JSON.stringify(calls.map((c) => String(c.init?.body || "")));
-  // 1) PV stranger: silently ignored — no reply, no provider call.
+  // 1) PV stranger: polite, rate-limited family refusal — the AI is
+  //    never called and no state changes.
   calls.length = 0; providerBodies.length = 0;
   await send73(999, "private", 999, "سلام، چه خبر؟");
   assert.strictEqual(providerBodies.length, 0, "PV stranger must not reach any provider");
-  assert.ok(!rawSince73().includes('"chat_id":999'), "PV stranger gets no reply at all");
+  assert.ok(rawSince73().includes("فقط در اختیار خانوادهٔ پدرم"), "PV stranger gets the polite family refusal");
+  calls.length = 0; providerBodies.length = 0;
+  await send73(999, "private", 999, "دوباره سلام");
+  assert.strictEqual(providerBodies.length, 0);
+  assert.strictEqual(calls.filter((c) => c.url.includes("sendMessage")).length, 0, "repeat PV refusal is rate-limited to one notice");
   // 2) PV owner: normal service.
   await send73(555, "private", 555, "پایتخت فرانسه کجاست؟");
   assert.ok(providerBodies.length > 0, "PV owner reaches the AI pipeline");
-  // 3) Group member: may chat freely.
+  // 3) Group member WITHOUT the name: complete silence.
   calls.length = 0; providerBodies.length = 0;
   await send73(-700, "supergroup", 777, "پایتخت آلمان کجاست؟", "Ali");
-  assert.ok(providerBodies.length > 0, "group member reaches the AI pipeline");
+  assert.strictEqual(providerBodies.length, 0, "unaddressed group chatter must not reach any provider");
+  assert.strictEqual(calls.filter((c) => c.url.includes("sendMessage")).length, 0, "unaddressed group chatter gets silence");
+  // 3b) Group member WITH the name: served, task card carries the requester label.
+  await send73(-700, "supergroup", 777, "سیلوی پایتخت آلمان کجاست؟", "Ali");
+  assert.ok(providerBodies.length > 0, "name-addressed group member reaches the AI pipeline");
   assert.ok(rawSince73().includes("Ali"), "group task card carries the requester label");
-  // 4) Group non-owner sensitive command: refused by user gate.
+  // 4) Group non-owner sensitive command: refused (owner-only gate).
   calls.length = 0; providerBodies.length = 0;
   await send73(-700, "supergroup", 777, "/term echo salam", "Ali");
-  assert.ok(rawSince73().includes("فقط برای مالک"), "sensitive group command refused for non-owner");
+  assert.ok(rawSince73().includes("فقط با اجازهٔ پدرم"), "sensitive group command refused for non-owner");
   // 5) Group owner sensitive command: user gate passes in groups too.
   calls.length = 0;
   await send73(-700, "supergroup", 555, "/term echo salam", "Owner");
-  assert.ok(!rawSince73().includes("فقط برای مالک"), "owner sensitive command allowed in group");
-  console.log("✓ Cycle 73 smoke: PV owner-only + group open + user gates!");
+  assert.ok(!rawSince73().includes("فقط با اجازهٔ پدرم"), "owner sensitive command allowed in group");
+  console.log("✓ Access-model smoke: family PV + name-call groups + user gates!");
 }
 
 // Cycle 75 per-user accounts in groups: memory, conversation and
 // mode are scoped to the person — never pooled under group/owner.
+// (Group turns below address Sylvie by name, per the name-call rule.)
 {
   const env75 = { ...env, SYLVIE_OWNER_CHAT_ID: "555" };
   async function send75(chatId, chatType, fromId, text75, firstName = "U") {
@@ -2619,20 +2637,20 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(texts75().includes("سیب سبز"), "owner of the memory sees it in /memory");
   // 2) Conversation isolation: B's provider payload never carries A's turn.
   providerBodies.length = 0;
-  await send75(-700, "supergroup", 777, "کلمه رمز من انارستان است");
+  await send75(-700, "supergroup", 777, "سیلوی کلمه رمز من انارستان است");
   providerBodies.length = 0;
-  await send75(-700, "supergroup", 888, "پایتخت فرانسه کجاست؟");
+  await send75(-700, "supergroup", 888, "سیلوی پایتخت فرانسه کجاست؟");
   const bodyB75 = providerBodies[providerBodies.length - 1] || "";
   assert.ok(bodyB75.length > 0, "B's turn must reach a provider");
   assert.ok(!bodyB75.includes("انارستان"), "B's context must not contain A's conversation");
   // 3) Mode isolation: 777 switches to fast; 888 stays auto (temp 0.7).
   await cb75(777, "set_mode_fast");
   providerBodies.length = 0;
-  await send75(-700, "supergroup", 888, "یک سؤال ساده دیگر بپرس");
+  await send75(-700, "supergroup", 888, "سیلوی یک سؤال ساده دیگر بپرس");
   const body888_75 = providerBodies[providerBodies.length - 1] || "";
   assert.ok(body888_75.includes('"temperature":0.7'), "888 keeps auto mode despite 777's fast switch");
   providerBodies.length = 0;
-  await send75(-700, "supergroup", 777, "یک سؤال ساده دیگر بپرس");
+  await send75(-700, "supergroup", 777, "سیلوی یک سؤال ساده دیگر بپرس");
   const body777_75 = providerBodies[providerBodies.length - 1] || "";
   assert.ok(body777_75.includes('"temperature":0.5'), "777 runs in fast mode (temp 0.5)");
   console.log("✓ Cycle 75 smoke: per-user accounts in groups!");

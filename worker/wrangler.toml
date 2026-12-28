@@ -27,6 +27,14 @@ compatibility_date = "2025-01-01"
 #                        results travel as ciphertext beyond TLS.
 #   OPENAI_API_KEY (+ optional OPENAI_BASE_URL / OPENAI_MODEL) for any
 #   OpenAI-compatible endpoint (OpenAI, DeepSeek, OpenRouter, ...)
+#   SYLVIE_OWNER_CHAT_ID (optional) enables the «پدر» access policy:
+#        private chat answers only the owner (his numeric chat id),
+#        groups answer only while he is a member and only when Sylvie
+#        is addressed by name («سیلوی …» or a slash command), and
+#        sensitive matters stay owner-only.
+#   SYLVIE_MOTHER_CHAT_ID (optional) marks the wife's numeric chat id:
+#        she gets the same private-chat access as the owner and is
+#        addressed as «مادر»; sensitive matters remain owner-only.
 [vars]
 SYLVIE_GODMODE = "1"
 

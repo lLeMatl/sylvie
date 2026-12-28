@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.63.0] - 2026-12-29
+## [1.64.0] - 2026-12-29
 
 ### Media speed + quality overhaul (Cycle 76)
 - **Voice notes in (STT):** the cloud Whisper lane (Groq LPU, ~1–2s for a short clip) now runs first outside privacy mode, with the local VPS whisper.cpp as automatic fallback — previously every voice note waited for the agent poll plus CPU inference. The cloud form also locks `language=fa` with a Persian context prompt, ending the mis-transcriptions from auto-detection.
@@ -16,6 +16,141 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Voice out (TTS):** cloud fallback segments are fetched in parallel instead of sequentially, and auto voice-replies skip answers longer than 1500 chars (minutes of speech nobody asked to hear at full length).
 - **Generated images:** the slow tail is hedged — parallel downloads race the base URL, its no-enhance variant, and a fresh seed; the first valid image uploads exactly once. Worst case drops from ~3 minutes of serial timeouts to one 60s race.
 - Agent 1.20.0: default job poll interval 3s → 1.2s, so VPS TTS/STT jobs start sooner.
+
+## [1.63.0] - 2026-12-29
+
+### Merge of Cycle 75 (per-user account scopes) into the Cycle 67-refinement merge
+- Merged the parallel main-line Cycle 75 (in groups, memory,
+  knowledge, skills, mode, voice prefs and pending state are
+  scoped per user — user-id account keys, PV unchanged). The
+  merge keeps every Cycle 67 guarantee: the account key and the
+  role tag ride together (`accountKey` for state scoping,
+  `speakerId` for the «پدر»/«مادر» role tags), voice/STT jobs
+  carry both, and per-user group budgets still apply.
+- Version collision resolved again: main had shipped the
+  per-user-scopes work as 1.62.0, which this branch had already
+  claimed for itself; this merged tag is 1.63.0 (the 1.62.0
+  entries in this file are the two parallel 1.62.0 releases).
+
+## [1.62.0] - 2026-12-29
+
+### Merge of Cycle 74 into the Cycle 67-refinement merge
+- Merged the parallel main-line Cycle 74 (waiting psychology:
+  staged thinking card with a live elapsed ticker, concrete
+  retry waits, Hick-trimmed main keyboard with the primary
+  skills foregrounded) into the «سیاست پدر» refinement branch.
+  The merge kept the family/name-call policy intact: guest
+  read-only keyboards unchanged, primary-skill foregrounding
+  applies to family members, and sensitive surfaces stay
+  owner-only on the user id everywhere.
+- Version collision resolved again: both lines claimed 1.61.0
+  (Cycle 74 on main; the Cycle-67 refinement merge here); this
+  merged tag is 1.62.0. The 1.61.0 entries in this file are the
+  two parallel (separate) 1.61.0 releases.
+
+## [1.61.0] - 2026-12-29
+
+### Merged (Cycle 67 refinements × Cycles 68–73)
+- This release merges the «سیاست پدر» refinement branch (name-call
+  groups, «مادر» role, privileged natural-intent interception,
+  polite-notice bugfix) with the parallel main-line work
+  (Cycles 68–73: /proxy harvest v2/v3 + staging/deep handshake
+  verification, answer-quality doctrine and TTFT budgets, the
+  self-hosted Piper/whisper voice stack, professional task cards
+  with a stop button, and the Cycle 73 user-gated sensitive
+  commands). Where the two lines diverged on policy, this tag
+  documents the resolved behavior:
+  - **Private chats: family only** — owner
+    (SYLVIE_OWNER_CHAT_ID) and the wife (SYLVIE_MOTHER_CHAT_ID,
+    «مادر») get the private chat; everyone else gets the
+    polite rate-limited refusal. (Cycle 73's silent drop for
+    non-owners would have also dropped the mother; the family
+    model is kept per the owner's 2026-12-29 directive.)
+  - **Groups: Sylvie answers ONLY when addressed by name** —
+    text/caption containing «سیلوی» (Persian/Arabic ی/ي and
+    ک/ك normalized, Latin Sylvie/Sylvi/Sylvia) or an explicit
+    slash command — AND the father is present (presence ledger +
+    probe, unchanged from Cycle 67). Unaddressed chatter,
+    including the father's, gets complete silence; the rule runs
+    before presence probing. Replies to the bot are deliberately
+    NOT addresses (name-call only, per the directive). (Cycle 73
+    briefly made groups fully open; superseded by the directive.)
+  - **Sensitive matters: owner-only on the USER id** — typed and
+    natural-intent commands (/clear, /export, /skill godmode),
+    the godmode persona, owner-only callbacks, and the
+    deterministic text/voice gate all defer everyone except the
+    owner — including the mother (family ≠ owner) — with the
+    father-only notice; the owner may run them from his groups too
+    (Cycle 73 user-gate, kept).
+  - **Voice (STT) transcripts pass the same sensitive gate** before
+    the provider — a spoken sensitive request from a non-owner is
+    deferred just like a typed one, on both the VPS Whisper and the
+    cloud fallback paths.
+  - **Task cards (Cycle 73) are kept**: unified progress cards for
+    long-running operations with a live stop button (requester or
+    owner), per-user AI rate keys in groups; media pipelines,
+    STT/TTS and the voice control panel (Cycle 71–73) are unchanged.
+  - Version collision resolved: the Cycle 67 refinement branch had
+    claimed 1.53.0, which the main line already used for the
+    Cycle 68 /proxy work; this merged tag is 1.61.0.
+- Version bumped to 1.61.0.
+
+### Contents of the merged Cycle 67 refinement branch (originally drafted as 1.53.0)
+
+#### Changed
+- Cycle 67 refinements requested by the owner after review:
+  - **Groups: Sylvie now answers ONLY when she is addressed by
+    name.** A group message is answered iff the text/caption
+    contains «سیلوی» (Persian, Arabic ی/ي normalized, or the
+    Latin forms «Sylvie», «Sylvi», «Sylvia») or is an explicit
+    slash command (an unambiguous summons); look-alikes such as
+    «سیلور» never trigger her, and voice/media without an
+    addressing caption get complete silence (STT is not called).
+    Unaddressed chatter — including the father's own — gets
+    absolute silence; the rule applies before presence probing
+    or any work, so groups stay quiet by default. Note: the
+    documented behavior is name-call only; replies to the bot's
+    own messages are intentionally NOT treated as addresses.
+  - **The mother role («مادر»).** When SYLVIE_MOTHER_CHAT_ID is
+    set (the owner's wife), she gets the same private-chat access
+    as the owner, is greeted as «مادر» (own /start greeting,
+    family control keyboard) and is tagged as the mother in the
+    system prompt. Sensitive matters remain owner-only — the
+    mother is family, not the owner (her sensitive taps/requests
+    are deferred to the father). The private refusal notice now
+    speaks for the whole family («پدر و مادر»).
+  - **Group members' forwarded/bot buttons can no longer flip
+    owner-only state** — the callback gate blocks uncensored /
+    strict mode keys, the godmode skill button, /clear, /export,
+    the memory/knowledge wipe callbacks and guard toggles for
+    non-owners. The message gate additionally refuses the typed
+    equivalents (/clear, /export, /skill godmode), and the
+    natural-intent layer's privileged rewrites («خروجی چت» →
+    /export …) from non-owners are intercepted before dispatch —
+    previously a guest typing «سیلوی خروجی چت» could dump the
+    group's chat history to the group. Found and fixed in review.
+  - **Owner-only typed commands in father-present groups now
+    need naming too** — addressed naturally: the gate identifies
+    privileged natural-intent rewrites and blocks them for
+    non-owners with the father-only notice.
+- **Bugfix (user-visible):** the Cycle 67 polite notices
+  (father-absent / private-refusal / sensitive) shipped with
+  literal «\n» two-character sequences in the message text
+  instead of line breaks — the notices now render as real
+  multi-line messages.
+
+#### Added
+- `SYLVIE_MOTHER_CHAT_ID` wiring end-to-end: worker gate
+  (family private access + «مادر» addressing everywhere),
+  deploy workflow passes it (and SYLVIE_OWNER_CHAT_ID, which was
+  previously MASTER_ENV-only) to the Worker as a secret, the
+  deploy + test gates now run the access-policy suite, and
+  wrangler.toml documents both. The IDs themselves are NOT
+  committed — set them as GitHub secrets (Settings → Secrets →
+  Actions) or inside MASTER_ENV.
+- /doctor shows the mother-addressing state and the name-call
+  group rule.
+- README/CHANGELOG updated; version bumped to 1.53.0.
 
 ## [1.62.0] - 2026-12-29
 
@@ -159,6 +294,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   intent-routing tests (10 phrasings + conversational
   exclusions) and a handler-smoke block (fixture lists with
   junk/dupes, cache no-refetch assertion, zero provider calls).
+
+## [1.52.0] - 2026-12-28
+
+### Added
+- Cycle 67: owner-presence-aware access policy «سیاست پدر»
+  (Worker 1.52.0, agent unchanged). Sylvie now addresses the
+  operator as «پدر» everywhere (system prompt with a per-turn
+  speaker tag, the `/start` greeting, and the fallback خطاب
+  rule when no owner id is configured). The access model is
+  enforced deterministically before any heavy work:
+  private chats answer ONLY the owner (strangers get one
+  polite, rate-limited refusal; the AI is never called);
+  groups answer everyone ONLY WHILE the owner is present —
+  presence is detected by (1) the owner's own messages
+  (authoritative, pins the ledger), (2) a durable KV/DO
+  presence ledger with isolate caching, (3) a Telegram probe
+  (getChatMember, with getChatAdministrators as the tiebreaker;
+  an explicit "member not found" is treated as absent, while
+  PARTICIPANT_ID_INVALID is treated as ambiguous per the
+  December 2026 alta-bankruptcy incident; failures fail closed),
+  and (4) real-time chat_member webhook updates (now in
+  allowed_updates) that flip the ledger without any probe;
+  when the owner is absent the bot stays silent and says, once
+  per 15 minutes per chat, that it does not operate in groups
+  where its father is absent; channels are silent for
+  non-owners (nothing is ever broadcast). Sensitive matters —
+  bot behavior/rules/modes, secrets and keys, the VPS/agent
+  bridge, memory/knowledge wipes, the proposal queue, skill
+  administration, self-deploy — are answered ONLY for the
+  owner, even inside an owner-present group (deterministic
+  classifier gates text and captions, before the provider,
+  plus an in-context guest tag for the model); everyone else
+  is politely deferred to the father. Owner-only surfaces
+  (/term, /selfrule, /propose, /vps*, admin callbacks, inline
+  queries) remain owner-gated as before, now also behind the
+  presence/identity layers. Operator UX: /doctor shows the
+  policy state and presence-store kind, /start greets the
+  owner as «پدر», and guests get a compact read-only
+  keyboard instead of the owner's control surface. Speed: refused traffic does
+  zero provider/store work, owner activity skips the probe,
+  probe results are cached (5 min present / 45 s absent /
+  30 s failure), and memory/knowledge/owner-rule store reads
+  now run concurrently (one store round-trip instead of three).
+  Design adapted from grammY's chat-members plugin and aiogram's
+  getChatMember guidance (both MIT) and Bot API docs; no
+  third-party code vendored — reimplemented with plain Bot API
+  calls in worker/sylvie/access.js. Requires SYLVIE_OWNER_CHAT_ID
+  to enable (unset = previous zero-config behavior); for
+  presence detection via plain messages leave BotFather
+  Group Privacy OFF, or make the bot a group admin (then
+  chat_member events track joins/leaves in real time). Covered
+  by 31 new unit + mocked end-to-end access-policy tests
+  (test/test_access_policy.mjs) and a wiring bump of the
+  pinned RELEASE_VERSION audit to 1.52.0. Guest-facing UX was
+  tightened end-to-end as well: guests get a compact read-only
+  keyboard (no mode/godmode/skill-pin buttons) on /start and
+  in the «🔙 منوی اصلی» callback, and the uncensored/strict
+  mode keys and the godmode skill button are hard-blocked at
+  the callback site for non-owners (even from a forwarded
+  message's keyboard in another chat) — every guest surface
+  matches the «امور حساس فقط با اجازهٔ پدر» rule. Follow-up
+  hardening in the same cycle: /help and the «جعبه‌ابزار»
+  menu are pinned under Telegram's 4096-char hard limit
+  (a new CI guard fails loudly instead of the menu dying
+  silently in production); the disabled-skills/skill-state
+  KV reads run concurrently on both the message and
+  callback paths, and a transient KV failure no longer
+  poisons the per-isolate load memo (next update retries);
+  the getChatMember "ok but unknown result shape" case now
+  falls through to the administrators tiebreaker instead of
+  being trusted blindly; service messages (joins/leaves/
+  pins) are fully silent even in father-absent groups;
+  and /start + the «🔙 منوی اصلی» callback greet guests
+  contextually («در گروهی که پدرم حضور دارد می‌توانم
+  کمکتان کنم») instead of leaking the owner-only «پدر»
+  address. The voice path is hardened too: a guest's voice
+  transcript passes the same deterministic sensitive gate
+  before the provider is called (test 13c), so speech
+  cannot smuggle an owner-authority request past it. Guest
+  surfaces are fully role-aware end-to-end: guest keyboards
+  are compact and read-only; the uncensored/strict mode keys,
+  the godmode skill button and the memory/data/preference
+  actions (/clear, /export, the memory/knowledge wipe callbacks
+  and the guard toggles) are hard-blocked at the callback site
+  (test 13d/13e/13f) and the matching typed commands
+  (including «/skill godmode») are refused for guests before
+  any state change, so a forwarded old keyboard cannot be
+  weaponized to wipe the shared group memory or dump chat
+  history publicly. The godmode persona is owner-exclusive
+  end-to-end: guests can never receive it via the sticky pin,
+  a one-shot («/godmode …») or keyword auto-route — their
+  turns degrade to «general» and their content question is
+  still answered normally (test 13g).
 
 ## [1.50.0] - 2026-12-28
 

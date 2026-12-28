@@ -1527,7 +1527,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.63.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.64.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.20.0"']) {
@@ -1543,7 +1543,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.63.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.64.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.20.0"']) {
@@ -1639,6 +1639,20 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 43 natural-intent table + README pin!");
 }
 
+// Test 79: Cycle 67 — Telegram rejects messages over 4096 UTF-8
+// chars, and /help + the tools menu are one editMessageText away from
+// that ceiling. Pin both under 4000 chars so a growing catalog fails
+// CI loudly here instead of the menu dying silently in production.
+{
+  const sk79 = await import("../worker/skills.js");
+  const toolsMenu79 = sk79.buildToolsMenuText();
+  const help79 = sk79.buildHelpText();
+  const len79 = (s) => [...String(s)].length;
+  assert.ok(len79(toolsMenu79) < 4000, `tools menu must stay under 4000 chars (got ${len79(toolsMenu79)})`);
+  assert.ok(len79(help79) < 4000, `help text must stay under 4000 chars (got ${len79(help79)})`);
+  console.log(`✓ Telegram 4096-char guards: tools menu ${len79(toolsMenu79)} / help ${len79(help79)} chars both fit!`);
+}
+
 // Test 68: Cycle 44 — every named import in every worker module
 // must resolve to a real export in its target file (the sendPhoto
 // class of bug: references that look wired but are not).
@@ -1649,7 +1663,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const root68 = rs68(dn68(fu68(import.meta.url)), "..");
   const mods68 = ["worker/index.js", "worker/skills.js", "worker/nano-skills.js", "worker/recipes.js",
     "worker/sylvie/router.js", "worker/sylvie/memory.js", "worker/sylvie/knowledge.js",
-    "worker/sylvie/godmode.js", "worker/sylvie/netguard.js", "worker/sylvie/fastpath.js"];
+    "worker/sylvie/godmode.js", "worker/sylvie/netguard.js", "worker/sylvie/fastpath.js", "worker/sylvie/access.js"];
   const exportOk68 = (src68, name68) =>
     new RegExp(`export\\s+(?:async\\s+)?(?:function|const|let|var|class)\\s+${name68}\\b`).test(src68) ||
     new RegExp(`export\\s*\\{[^}]*\\b${name68}\\b`).test(src68);
