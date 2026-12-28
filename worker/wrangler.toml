@@ -18,10 +18,12 @@ compatibility_date = "2025-01-01"
 [vars]
 SYLVIE_GODMODE = "1"
 
-# Optional: persistent long-term memory across isolates/deploys.
-# Create a KV namespace (`wrangler kv namespace create SYLVIE_KV`),
-# paste its id below and uncomment. Without it, memory lives in the
-# isolate's heap and resets on cold starts (still fully functional).
+# Persistent memory + VPS-bridge state across isolates/deploys.
+# CI (.github/workflows/deploy.yml) auto-provisions the "sylvie-kv"
+# namespace and injects its id below at deploy time. For local dev,
+# create one (`wrangler kv namespace create SYLVIE_KV`), paste the
+# id and uncomment. Without it, state lives in isolate heap maps
+# and vanishes on cold starts (the agent bridge then looks offline).
 # [[kv_namespaces]]
 # binding = "SYLVIE_KV"
 # id = "<namespace-id>"

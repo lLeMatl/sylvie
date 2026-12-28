@@ -971,6 +971,21 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 27 browser-open + code-grep routing!");
 }
 
+// Test 52: Cycle 28 — deploy.yml must auto-provision the SYLVIE_KV
+// namespace and inject its id (the Worker ran KV-less its whole
+// history; bridge state lived in isolate heap maps). The repo
+// wrangler.toml keeps the commented placeholder the injector targets.
+{
+  const { readFileSync } = await import("node:fs");
+  const deployYml = readFileSync(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8");
+  assert.ok(deployYml.includes("storage/kv/namespaces"), "deploy must ensure the KV namespace via the CF API");
+  assert.ok(deployYml.includes('binding = "SYLVIE_KV"') && deployYml.includes("wrangler.toml"), "deploy must inject the SYLVIE_KV binding id");
+  assert.ok(deployYml.indexOf("storage/kv/namespaces") < deployYml.indexOf("wrangler deploy"), "KV ensure must run before wrangler deploy");
+  const toml = readFileSync(new URL("../worker/wrangler.toml", import.meta.url), "utf8");
+  assert.ok(toml.includes('# [[kv_namespaces]]\n# binding = "SYLVIE_KV"\n# id = "<namespace-id>"'), "wrangler.toml placeholder lines must stay byte-identical for the CI injector");
+  console.log("✓ Cycle 28 KV auto-provisioning guard (deploy injects the binding)!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
