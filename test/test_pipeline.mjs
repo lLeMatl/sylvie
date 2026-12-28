@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.41.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.42.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.14.0"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.41.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.42.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.14.0"']) {
@@ -1742,6 +1742,29 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 54 callback audit + keyboard limits!");
 }
 
+// Test 79: Cycle 55 — TTS hardening: MP3 magic validation,
+// leaked-/tts extraction, Google fallback provider wiring.
+{
+  const sk79 = await import("../worker/skills.js");
+  assert.ok(sk79.isMp3AudioBytes(new Uint8Array([0x49, 0x44, 0x33, 0x04])), "ID3 header must pass");
+  assert.ok(sk79.isMp3AudioBytes(new Uint8Array([0xff, 0xfb, 0x90, 0x00])), "MPEG frame sync must pass");
+  assert.ok(!sk79.isMp3AudioBytes(new TextEncoder().encode("{\"error\":1}")), "JSON error body must not pass as audio");
+  assert.ok(!sk79.isMp3AudioBytes(new Uint8Array([1, 2])), "tiny junk must not pass");
+  const leak79 = sk79.extractLeakedTtsCommand("متن پاسخ\n---\n/tts سلام به همه");
+  assert.strictEqual(leak79?.spoken, "سلام به همه");
+  assert.strictEqual(leak79?.cleaned, "متن پاسخ");
+  assert.strictEqual(sk79.extractLeakedTtsCommand("پاسخی بدون دستور"), null);
+  assert.strictEqual(sk79.extractLeakedTtsCommand("درباره /tts و نحوه استفاده‌اش"), null, "mid-sentence /tts mention must not trigger");
+  const md79 = sk79.buildFocusedCapabilitiesPrompt("general");
+  assert.ok(md79.includes("never Arabic"), "prompt must pin Persian replies for Persian users");
+  const { readFileSync: rfs79 } = await import("node:fs");
+  const idx79 = rfs79(new URL("../worker/index.js", import.meta.url), "utf8");
+  for (const n79 of ["translate.google.com/translate_tts", "isMp3AudioBytes", "extractLeakedTtsCommand", "fetchGoogleTtsBytes55"]) {
+    assert.ok(idx79.includes(n79), `index.js missing Cycle 55 wiring: ${n79}`);
+  }
+  console.log("✓ Cycle 55 TTS hardening!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
@@ -1749,7 +1772,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "parseBingResults", "buildBotCommands", "analyzeSecurityHeaders"]);
+  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "parseBingResults", "buildBotCommands", "analyzeSecurityHeaders", "isMp3AudioBytes", "extractLeakedTtsCommand"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {

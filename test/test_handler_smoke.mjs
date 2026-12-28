@@ -14,6 +14,7 @@ const providerBodies = [];
 let stubReply = null;
 let floodOnce = false;
 let mediaUrlFail51 = false; // Cycle 51: URL-media sends fail, uploads succeed
+let ttsUrlFail55 = false; // Cycle 55: sendAudio-by-URL fails, forcing the byte fallback
 let providerFailure = false;
 
 globalThis.fetch = async (url, init = {}) => {
@@ -32,6 +33,9 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.includes("api.telegram.org")) {
     if (mediaUrlFail51 && (u.includes("/sendVideo") || u.includes("/sendDocument")) && !(init.body instanceof FormData)) {
       return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: wrong file type" }), { status: 400, headers: { "Content-Type": "application/json" } });
+    }
+    if (ttsUrlFail55 && u.includes("/sendAudio") && !(init.body instanceof FormData)) {
+      return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: AUDIO_FETCH_FAILED" }), { status: 400, headers: { "Content-Type": "application/json" } });
     }
     if (floodOnce && u.includes("/sendMessage")) {
       floodOnce = false;
@@ -53,6 +57,15 @@ globalThis.fetch = async (url, init = {}) => {
     const png = new Uint8Array(8192).fill(7);
     png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     return new Response(png, { headers: { "Content-Type": "image/png" } });
+  }
+  if (u.includes("gen.pollinations.ai")) {
+    // Cycle 55 fixture: keyless fresh TTS generation is rejected.
+    return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "Content-Type": "application/json" } });
+  }
+  if (u.includes("translate.google.com/translate_tts")) {
+    const mp3 = new Uint8Array(512).fill(0);
+    mp3.set([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    return new Response(mp3, { headers: { "Content-Type": "audio/mpeg" } });
   }
   if (u.includes("/chat/completions")) {
     if (providerFailure) {
@@ -1484,6 +1497,38 @@ console.log("✓ Cycle 53 skill management + guards + TTS!");
   assert.ok(JSON.stringify(calls.slice(markHdr54)).includes("صفحهٔ 1 از 3"), "bundled menu header must show its page");
 }
 console.log("✓ Cycle 54 help navigation + @page toggle!");
+
+// 4zs. Cycle 55: TTS live-bug regression — keyless Pollinations
+// rejection falls back to Google TTS bytes; leading «بگو» is
+// stripped; a leaked "/tts" line in the model reply executes
+// as real audio instead of showing raw command text.
+{
+  ttsUrlFail55 = true;
+  const markT55 = calls.length;
+  await send("یه ویس بده بگو حالت چطوره");
+  const segT55 = JSON.stringify(calls.slice(markT55));
+  assert.ok(segT55.includes("translate.google.com/translate_tts"), "byte fallback must reach the Google TTS provider after Pollinations rejection");
+  assert.ok(segT55.includes("/sendAudio") && !segT55.includes("خطا در ارسال فایل صوتی"), "audio must upload via fallback (no error fallback message)");
+  assert.ok(calls.slice(markT55).some((c) => c.url.includes("/sendAudio") && c.init?.body instanceof FormData), "successful send must be a byte upload, not the URL attempt");
+  ttsUrlFail55 = false;
+  stubReply = "در ادامه یک پیام صوتی برای شما ارسال می‌کنم.\n---\n/tts سلام به همه";
+  try {
+    const markL55 = calls.length;
+    await send("چرا ویس نمیدی");
+    const segL55 = JSON.stringify(calls.slice(markL55));
+    assert.ok(!segL55.includes("/tts سلام به همه"), "leaked /tts command must never reach the chat as raw text");
+    assert.ok(segL55.includes("در ادامه یک پیام صوتی"), "cleaned reply text must still be delivered");
+    assert.ok(segL55.includes("gen.pollinations.ai/audio/") && segL55.includes("voice=nova"), "leaked /tts must execute as real TTS audio");
+  } finally {
+    stubReply = null;
+  }
+  const markB55 = calls.length;
+  await send("ویس بده بگو سلام");
+  const bodyB55 = calls.slice(markB55).filter((c) => c.url.includes("/sendAudio")).map((c) => String(c.init?.body || "")).join("\n");
+  assert.ok(bodyB55.includes("gen.pollinations.ai/audio/"), "TTS must target the gen endpoint");
+  assert.ok(!decodeURIComponent(bodyB55).includes("/audio/بگو"), "leading «بگو» must be stripped from spoken text");
+}
+console.log("✓ Cycle 55 TTS fallback + leak interception!");
 
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;

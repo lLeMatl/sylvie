@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
@@ -462,7 +462,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.41.0";
+const RELEASE_VERSION = "1.42.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -3582,24 +3582,61 @@ async function handleExportChatPipeline(token, chatId, env) {
   }
 }
 
-async function fetchTtsSegment53(segText, voice53, apiKey53) {
-  // Cycle 53: with a configured key, use the OpenAI-compatible
-  // POST speech endpoint (key stays server-side in the Bearer
-  // header). Keyless, use the gen.pollinations.ai GET shape.
+async function fetchPollinationsAudio53(segText, voice53, apiKey53) {
+  // Cycle 53/55: Pollinations generation needs a valid secret
+  // key for fresh text (cache hits are served keyless); with a
+  // configured key we POST the OpenAI-compatible speech
+  // endpoint (key stays server-side), keyless we try the GET
+  // shape. Either way the bytes must sniff as real MP3.
   if (apiKey53) {
     const resp = await fetchWithTimeout("https://gen.pollinations.ai/v1/audio/speech", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey53}` },
       body: JSON.stringify({ model: "tts-1", input: segText, voice: voice53 }),
-    }, 30000);
-    if (!resp.ok) throw new Error("tts segment POST failed");
-    return new Uint8Array(await resp.arrayBuffer());
+    }, 45000);
+    if (!resp.ok) { const err53 = new Error("tts segment POST failed"); err53.status = resp.status; throw err53; }
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    if (!isMp3AudioBytes(buf)) throw new Error("tts segment not audio");
+    return buf;
   }
-  const resp = await fetchWithTimeout(buildTtsAudioUrl(segText, "fa", voice53, ""), { headers: { "User-Agent": "Sylvie-Worker/1.0" } }, 30000);
-  if (!resp.ok) throw new Error("tts segment fetch failed");
-  const ct53 = resp.headers.get("content-type") || "";
-  if (ct53 && !ct53.includes("audio") && !ct53.includes("octet-stream")) throw new Error("tts segment not audio");
-  return new Uint8Array(await resp.arrayBuffer());
+  const resp = await fetchWithTimeout(buildTtsAudioUrl(segText, "fa", voice53, ""), { headers: { "User-Agent": "Sylvie-Worker/1.0" } }, 45000);
+  if (!resp.ok) { const err53 = new Error("tts segment fetch failed"); err53.status = resp.status; throw err53; }
+  const buf = new Uint8Array(await resp.arrayBuffer());
+  if (!isMp3AudioBytes(buf)) throw new Error("tts segment not audio");
+  return buf;
+}
+
+async function fetchGoogleTtsBytes55(segText) {
+  // Cycle 55 fallback provider: Google Translate TTS fetched
+  // Worker-side and uploaded as bytes (Telegram's own fetcher
+  // cannot use this endpoint). Keyless — this is what keeps
+  // /tts working when Pollinations has no key configured.
+  const lang55 = /[\u0600-\u06FF]/.test(segText) ? "fa" : "en";
+  const url55 = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${lang55}&q=${encodeURIComponent(segText.slice(0, 180))}`;
+  const resp = await fetchWithTimeout(url55, { headers: { "User-Agent": "Mozilla/5.0 Sylvie-Worker/1.0" } }, 30000);
+  if (!resp.ok) throw new Error("google tts fetch failed");
+  const buf = new Uint8Array(await resp.arrayBuffer());
+  if (!isMp3AudioBytes(buf)) throw new Error("google tts not audio");
+  return buf;
+}
+
+async function fetchTtsSegment53(segText, voice53, apiKey53) {
+  // Cycle 55: Pollinations first with one retry (their
+  // generator is intermittently slow/429/401-keyless), then
+  // the Google fallback. Throws only when every provider fails.
+  let lastErr55 = null;
+  for (let attempt55 = 0; attempt55 < 2; attempt55++) {
+    try { return await fetchPollinationsAudio53(segText, voice53, apiKey53); }
+    catch (e55) {
+      lastErr55 = e55;
+      // Auth failures are deterministic — retrying only delays
+      // the Google fallback the user is waiting on.
+      if (e55?.status === 401 || e55?.status === 403) break;
+    }
+  }
+  try { return await fetchGoogleTtsBytes55(segText); }
+  catch (e55) { lastErr55 = e55; }
+  throw lastErr55 || new Error("tts segment failed");
 }
 
 async function handleTtsPipeline(token, chatId, text, apiKey = "") {
@@ -3621,6 +3658,7 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "") {
     .replace(/^با\s*صدای\s*(?:زن|مرد|دخترانه|مردانه|خانم|پسرانه)\s*(?:بگو|بخون|بخوان)?\s*[:؛]?\s*/i, "")
     .replace(/صدای\s*(?:زن|مرد|دخترانه|مردانه|خانم|پسرانه)\s*[:؛]?\s*/gi, "")
     .replace(/(^|[:؛]\s*)(?:دخترانه|مردانه|خانم|پسرانه)\s*[:؛]?\s*/g, "$1")
+    .replace(/^(?:لطفاً|لطفا)?\s*(?:بگو|بگید|بخوانید|بگوید|بخون|بخوان)\s+/i, "")
     .trim();
   if (!clean) clean = String(text || "").trim();
   const caption = `🗣 <i>"${escapeHtml(clean.slice(0, 300))}"</i>`;
@@ -3666,7 +3704,7 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "") {
   }
 
   if (!sent) {
-    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ خطا در ارسال فایل صوتی. می‌توانید صوت را از اینجا گوش دهید:\n${buildTtsAudioUrl(clean, "fa", voice49)}`);
+    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ خطا در ارسال فایل صوتی. می‌توانید صوت را از اینجا گوش دهید:\n${buildTtsAudioUrl(clean, "fa", voice49)}\n<i>یا دوباره تلاش کنید:</i> <code>/tts ${escapeHtml(clean.slice(0, 100))}</code>`);
   } else {
     await deleteTelegramMessage(token, chatId, progressMessageId);
   }
@@ -3950,7 +3988,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     if (isEditing || !messageId) return;
     isEditing = true;
     lastEditTime = Date.now();
-    await editMessage(token, chatId, messageId, accumulatedText + " ✍️").catch(() => {});
+    const shownQ55 = extractLeakedTtsCommand(accumulatedText);
+    await editMessage(token, chatId, messageId, (shownQ55 ? shownQ55.cleaned : accumulatedText) + " ✍️").catch(() => {});
     isEditing = false;
   };
 
@@ -3989,15 +4028,24 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
           const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
           if (reply && reply.trim()) {
             recordStats(provider.id, Date.now() - startTime, true);
-            chatMemory[chatId].push({ role: "assistant", content: reply.trim() });
-            await memoryStore.remember(chatId, "assistant", reply.trim()).catch(() => {});
-            if (messageId) {
-              await editMessage(token, chatId, messageId, reply.trim()).catch(async () => {
-                await deliverFinalResponse(token, chatId, reply.trim());
-              });
-            } else {
-              await deliverFinalResponse(token, chatId, reply.trim());
+            // Cycle 55: execute a leaked "/tts ..." line as real
+            // TTS instead of showing the raw command to the user.
+            const leak55 = extractLeakedTtsCommand(reply.trim());
+            const finalReply55 = leak55 ? leak55.cleaned : reply.trim();
+            if (finalReply55) {
+              chatMemory[chatId].push({ role: "assistant", content: finalReply55 });
+              await memoryStore.remember(chatId, "assistant", finalReply55).catch(() => {});
+              if (messageId) {
+                await editMessage(token, chatId, messageId, finalReply55).catch(async () => {
+                  await deliverFinalResponse(token, chatId, finalReply55);
+                });
+              } else {
+                await deliverFinalResponse(token, chatId, finalReply55);
+              }
+            } else if (messageId) {
+              await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
             }
+            if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim());
             return;
           }
         }
@@ -4068,7 +4116,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
               if (!isInitialSent && accumulatedText.length >= 15) {
                 isInitialSent = true;
                 lastEditTime = now;
-                const sendRes = await sendMessage(token, chatId, accumulatedText + " ✍️");
+                const shownI55 = extractLeakedTtsCommand(accumulatedText);
+                const sendRes = await sendMessage(token, chatId, (shownI55 ? shownI55.cleaned : accumulatedText) + " ✍️");
                 const sendData = await sendRes.json().catch(() => ({}));
                 if (sendData?.result?.message_id) messageId = sendData.result.message_id;
               } else if (messageId && now - lastEditTime >= 850) {
@@ -4081,16 +4130,24 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
 
       if (accumulatedText.trim()) {
         recordStats(provider.id, Date.now() - startTime, true);
-        chatMemory[chatId].push({ role: "assistant", content: accumulatedText.trim() });
-        await memoryStore.remember(chatId, "assistant", accumulatedText.trim()).catch(() => {});
-        if (messageId) {
-          const editRes = await editMessage(token, chatId, messageId, accumulatedText.trim());
-          if (!editRes.ok) {
-            await deliverFinalResponse(token, chatId, accumulatedText.trim());
+        // Cycle 55: execute a leaked "/tts ..." line as real TTS.
+        const leak55 = extractLeakedTtsCommand(accumulatedText.trim());
+        const finalReply55 = leak55 ? leak55.cleaned : accumulatedText.trim();
+        if (finalReply55) {
+          chatMemory[chatId].push({ role: "assistant", content: finalReply55 });
+          await memoryStore.remember(chatId, "assistant", finalReply55).catch(() => {});
+          if (messageId) {
+            const editRes = await editMessage(token, chatId, messageId, finalReply55);
+            if (!editRes.ok) {
+              await deliverFinalResponse(token, chatId, finalReply55);
+            }
+          } else {
+            await deliverFinalResponse(token, chatId, finalReply55);
           }
-        } else {
-          await deliverFinalResponse(token, chatId, accumulatedText.trim());
+        } else if (messageId) {
+          await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
         }
+        if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim());
         return;
       } else {
         recordStats(provider.id, Date.now() - startTime, false, { kind: "empty" });

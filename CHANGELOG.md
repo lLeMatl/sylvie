@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.42.0] - 2026-12-28
+
+### Fixed
+- Cycle 55 live TTS bug («ویس بده بگو حالت چطوره» failed):
+  Pollinations now requires a valid secret key for fresh
+  generation (keyless requests only hit cache), which broke
+  both the URL-send and the byte-fetch paths intermittently.
+  The segment fetcher now validates real MP3 bytes (ID3/frame
+  sync sniff), retries Pollinations once (skipping retry on
+  deterministic 401/403), and falls back to Google Translate
+  TTS fetched Worker-side (keyless) — so /tts works with no
+  key configured; POLLINATIONS_API_KEY still upgrades to
+  keyed Pollinations POST. Leading «بگو» is now stripped in
+  the pipeline clean-up too (caption included), and the
+  failure message carries a one-tap retry hint. A "/tts ..."
+  line leaked into a model reply (the bot promising voice,
+  then printing the raw command) is intercepted in both chat
+  paths — including interim streaming edits — executed as
+  real TTS, and never shown raw; the system prompt also pins
+  Persian answers for Persian users. Locked by pipeline
+  Test 79 + smoke 4zs (401 → Google bytes → upload E2E).
+  Worker-only cycle; agent stays 1.14.0.
+
 ## [1.41.0] - 2026-12-28
 
 ### Added

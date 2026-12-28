@@ -247,7 +247,7 @@ export function buildFocusedCapabilitiesPrompt(skillId) {
     .join("\n");
   focusedCapabilitiesCache[cacheKey] =
 `[Active Sylvie skill for this turn: ${preset.id} — ${preset.description}
-Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. You DO have access to your own code (synced snapshot sylvie-src/ on the VPS agent — owner reads via /vpsfile, writes via /vpswrite, live proof via /vpsstatus); NEVER claim you lack access to your own code or cannot improve it. If the user corrects a result you sent ('هنوز لود نشده', 'عکس‌ها نیامدند', 'دوباره بگیر'), the target is in context — re-run the same tool with the fix (e.g. /shot with a longer wait) instead of asking which item they mean. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language. Never emit pipe tables in Telegram; use bold-titled lines.
+Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. You DO have access to your own code (synced snapshot sylvie-src/ on the VPS agent — owner reads via /vpsfile, writes via /vpswrite, live proof via /vpsstatus); NEVER claim you lack access to your own code or cannot improve it. If the user corrects a result you sent ('هنوز لود نشده', 'عکس‌ها نیامدند', 'دوباره بگیر'), the target is in context — re-run the same tool with the fix (e.g. /shot with a longer wait) instead of asking which item they mean. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language (if the user writes Persian, always answer in fluent Persian — never Arabic, even for greetings). Never emit pipe tables in Telegram; use bold-titled lines.
 Most relevant tools for this skill (invoke-by-user-text, run for real in this bot):
 ${toolLines}
 Full catalog: ${TOOL_CATALOG.length} tools and ${Object.keys(SKILL_PRESETS).length} skills — the user can browse them with /help and /skills.]`;
@@ -863,6 +863,32 @@ export function buildTtsAudioUrl(text, lang = "fa", voice = "nova", apiKey = "")
   const v = ["nova", "onyx", "alloy", "echo", "fable", "shimmer"].includes(voice) ? voice : "nova";
   const key53 = apiKey ? `&key=${encodeURIComponent(apiKey)}` : "";
   return `https://gen.pollinations.ai/audio/${encoded}?voice=${v}${key53}`;
+}
+
+// Cycle 55: MP3 sniffing for TTS segment validation — provider
+// error bodies (JSON/HTML with a 200 or a wrong content-type)
+// must never be uploaded as "audio".
+export function isMp3AudioBytes(bytes) {
+  const b = bytes || [];
+  if (b.length < 4) return false;
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) return true; // ID3 tag
+  return b[0] === 0xff && (b[1] & 0xe0) === 0xe0; // MPEG audio frame sync
+}
+
+// Cycle 55: models sometimes "execute" TTS by printing a raw
+// "/tts ..." line in their reply instead of the runtime doing
+// it. Detect that leaked command (line-initial only, so plain
+// mentions mid-sentence stay untouched), strip it from the
+// visible text, and let the caller run real TTS on `spoken`.
+export function extractLeakedTtsCommand(text) {
+  const raw = String(text || "");
+  const m = raw.match(/(?:^|\n)\s*\/tts\s+(.+)$/s);
+  if (!m) return null;
+  const spoken = m[1].trim().replace(/\s+/g, " ").slice(0, 1200);
+  if (!spoken) return null;
+  let cleaned = raw.slice(0, m.index).trim();
+  cleaned = cleaned.replace(/(?:^|\n)\s*---\s*$/, "").trim();
+  return { spoken, cleaned };
 }
 
 /**
