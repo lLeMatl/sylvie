@@ -19,6 +19,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.30.0] - 2026-12-28
+
+### Added
+- Activation + reference-completion pass (Cycle 39, v1.30.0 /
+  agent 1.9.0; owner: "everything brought in must be active,
+  references complete, nothing left incomplete"):
+  - 6 more vendored skills wired live (workspace skills 24 -> 30):
+    hermes test-driven-development, dogfood (+references/template),
+    document-to-action-items, competitor-news-monitor, obsidian;
+    openhands pr-design-doc (+html-craft reference).
+  - blogwatcher activated without its Go binary: agent
+    `feedwatch` job (stdlib RSS/Atom, SSRF-guarded fetch, seen-id
+    state in feeds.json) + worker `/vpsfeeds add|list|scan|del`,
+    schedulable via new cron `job` payloads
+    (`/vpscron add every 6h job feedwatch`).
+  - release-risk-check activated end-to-end: `/recipe
+    release-risk-check` without `prs=` auto-fetches open PRs and
+    touched files from the GitHub REST API and runs the goose
+    step-1 heuristic (`classifyPrRisk`) before the LLM pass.
+  - Recipe/persona sources seeded into the agent workspace
+    `recipes/` tree (goose recipe + subrecipes, crewAI templates,
+    agent-zero personas, metagpt generate_skill) so every
+    vendored reference file is reachable at runtime.
+  - `/vpstools` command: the agent tool-spec registry kind was
+    previously unreachable from chat.
+  - Test 63 reference integrity: every injectable $skill has an
+    agent seed, every footer command reference resolves, catalog
+    shape pinned (75 tools, /help 3993 chars).
+- Fixes from the UI/UX persona review: /vpsplan shorthand kept;
+  help trims rebalanced to preserve asserted usages (/draw).
+
 ## [1.29.0] - 2026-12-28
 
 ### Added

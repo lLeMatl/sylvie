@@ -465,5 +465,72 @@ res = agent.execute_job({"kind": "tools"})
 check("tools registry lists new kinds",
       res["ok"] and '"skillinstall"' in res["output"] and '"plan"' in res["output"], str(res)[:160])
 
+# Cycle 39: six more vendored skills, recipe seeds in the workspace,
+# feedwatch job, cron job payloads.
+check("cycle39 skills seeded",
+      all((Path(agent.WORKSPACE) / "skills" / _n39 / "SKILL.md").is_file()
+          for _n39 in ["test-driven-development", "dogfood", "document-to-action-items",
+                       "competitor-news-monitor", "obsidian", "pr-design-doc"]),
+      "6 more SKILL.md files on disk")
+check("dogfood + pr-design-doc bundled files seeded",
+      (Path(agent.WORKSPACE) / "skills" / "dogfood" / "references" / "issue-taxonomy.md").is_file()
+      and (Path(agent.WORKSPACE) / "skills" / "dogfood" / "templates" / "dogfood-report-template.md").is_file()
+      and (Path(agent.WORKSPACE) / "skills" / "pr-design-doc" / "references" / "html-craft.md").is_file(),
+      "bundled references/templates on disk")
+check("recipe sources seeded into workspace recipes/",
+      all((Path(agent.WORKSPACE) / _r39).is_file() for _r39 in [
+          "recipes/release-risk-check/recipe.yaml",
+          "recipes/release-risk-check/release_risk_report.py",
+          "recipes/subrecipes-examples/subrecipes/file_stats.yaml",
+          "recipes/crew-research/agents.yaml",
+          "recipes/personas/researcher.md",
+          "recipes/generate_skill.md"]),
+      "goose/crewai/agent-zero/metagpt files reachable at runtime")
+check("skills count reached 30", agent._skills_count() >= 30, str(agent._skills_count()))
+check("feedwatch guard blocks loopback", bool(agent._feed_url_problem("http://127.0.0.1/feed.xml")))
+check("feedwatch guard blocks non-http", bool(agent._feed_url_problem("ftp://example.com/feed.xml")))
+_feedxml39 = ('<?xml version="1.0"?><rss version="2.0"><channel>'
+              '<item><title>Post One</title><link>https://example.com/1</link><guid>g1</guid></item>'
+              '<item><title>Post Two</title><link>https://example.com/2</link><guid>g2</guid></item>'
+              '</channel></rss>')
+check("feed parser extracts entries",
+      [e[1] for e in agent._parse_feed(_feedxml39)] == ["Post One", "Post Two"],
+      str(agent._parse_feed(_feedxml39))[:160])
+_orig_feed_fetch39 = agent._fetch_feed_text
+_orig_feed_problem39 = agent._feed_url_problem
+agent._fetch_feed_text = lambda url: _feedxml39
+agent._feed_url_problem = lambda url: ""
+try:
+    res = agent.execute_job({"kind": "feedwatch", "action": "add", "url": "https://example.com/feed.xml"})
+    check("feedwatch add indexes existing entries",
+          res["ok"] and "2 existing" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "feedwatch", "action": "scan"})
+    check("feedwatch scan finds nothing new right after add",
+          res["ok"] and "0 new" in res["output"], str(res)[:160])
+    _feedxml39b = _feedxml39.replace("</channel>", '<item><title>Post Three</title><link>https://example.com/3</link><guid>g3</guid></item></channel>')
+    agent._fetch_feed_text = lambda url: _feedxml39b
+    res = agent.execute_job({"kind": "feedwatch", "action": "scan"})
+    check("feedwatch scan surfaces the new entry",
+          res["ok"] and "Post Three" in res["output"], str(res)[:200])
+    res = agent.execute_job({"kind": "feedwatch", "action": "list"})
+    check("feedwatch list shows the feed",
+          res["ok"] and "example.com/feed.xml" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "cron", "action": "add", "name": "feed39",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "feedwatch"}})
+    check("cron job payload adds", res["ok"], str(res)[:120])
+    _jid39 = agent._cron_load()["jobs"][-1]["id"]
+    agent._fetch_feed_text = lambda url: _feedxml39b.replace("g3", "g4").replace("Post Three", "Post Four")
+    agent.run_cron_due(now_ts=int(_time38.time()) + 9000)
+    _dr39 = agent._cron_drain_notes()
+    check("cron job payload runs feedwatch when due",
+          any("Post Four" in str(_n) for _n in _dr39), str(_dr39)[:240])
+    agent.execute_job({"kind": "cron", "action": "del", "cronId": _jid39})
+    res = agent.execute_job({"kind": "feedwatch", "action": "del", "url": "https://example.com/feed.xml"})
+    check("feedwatch del", res["ok"], str(res)[:120])
+finally:
+    agent._fetch_feed_text = _orig_feed_fetch39
+    agent._feed_url_problem = _orig_feed_problem39
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)
