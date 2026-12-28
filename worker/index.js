@@ -248,7 +248,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     }
     const newSeedError = info.seedError ? String(info.seedError).slice(0, 160) : null;
     if (newSeedError !== (localAgentHeartbeat.seedError || null)) patch.seedError = newSeedError;
-    const newEgress = info.egress ? String(info.egress).slice(0, 160) : null;
+    const newEgress = info.egress ? String(info.egress).slice(0, 240) : null;
     if (newEgress !== (localAgentHeartbeat.egress || null)) patch.egress = newEgress;
     if (Object.keys(patch).length) {
       localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
@@ -273,7 +273,7 @@ async function touchAgentHeartbeat(env, info = {}) {
       (Number.isFinite(info.skillsCount) && numOrNull(info.skillsCount) !== current.skillsCount) ||
       (Boolean(info.version) && String(info.version).slice(0, 32) !== current.version) ||
       ((info.seedError ? String(info.seedError).slice(0, 160) : null) !== (current.seedError || null)) ||
-      ((info.egress ? String(info.egress).slice(0, 160) : null) !== (current.egress || null));
+      ((info.egress ? String(info.egress).slice(0, 240) : null) !== (current.egress || null));
     if (!changed) return;
   }
   const record = {
@@ -287,7 +287,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     skillsCount: Number.isFinite(info.skillsCount) ? Math.max(0, Math.floor(info.skillsCount)) : null,
     seedError: info.seedError ? String(info.seedError).slice(0, 160) : null,
     browser: info.browser ? String(info.browser).slice(0, 32) : null,
-    egress: info.egress ? String(info.egress).slice(0, 160) : null,
+    egress: info.egress ? String(info.egress).slice(0, 240) : null,
   };
   localAgentHeartbeat = record;
   const kv = env?.SYLVIE_KV || null;
@@ -512,7 +512,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.49.0";
+const RELEASE_VERSION = "1.50.0";
 
 // Cycle 59: every response carries the same hardening headers. The
 // Worker serves only JSON/text API answers (no HTML UI), so a
@@ -1620,8 +1620,9 @@ export default {
           if (arg === "rotate") job.action = "rotate";
           else if (arg === "rotate telegram") { job.action = "rotate"; job.cls = "telegram"; }
           else if (arg === "probe") job.action = "probe";
+          else if (arg === "harvest") job.action = "harvest";
           else if (arg && arg !== "status") {
-            ctx.waitUntil(sendMessage(token, chatId, "ℹ️ کاربرد: ‏<code>/egress</code> وضعیت · ‏<code>/egress rotate</code> چرخش فوری خروجی تست‌نفوذ · ‏<code>/egress rotate telegram</code> چرخش دستی هویت تلگرام · ‏<code>/egress probe</code> تست سلامت خروجی فعلی"));
+            ctx.waitUntil(sendMessage(token, chatId, "ℹ️ کاربرد: ‏<code>/egress</code> وضعیت · ‏<code>/egress rotate</code> چرخش فوری خروجی تست‌نفوذ · ‏<code>/egress rotate telegram</code> چرخش دستی هویت تلگرام · ‏<code>/egress probe</code> تست سلامت خروجی فعلی · ‏<code>/egress harvest</code> به‌روزرسانی استخر خودکار"));
             return okResponse();
           }
           const jobId = await enqueueAgentJob(env, job).catch(() => null);

@@ -51,9 +51,11 @@ import urllib.parse
 import urllib.request
 import ipaddress
 import socket
+import http.client
+import ssl
 from pathlib import Path
 
-VERSION = "1.16.0"
+VERSION = "1.18.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -678,13 +680,35 @@ _EGRESS = {
     "pentestIndex": 0,
     "telegramIndex": 0,
     "lastRotate": 0.0,
+    "nextRotateAt": 0.0,
     "ip": None,
     "telegramIp": None,
+    "directIp": None,
     "tgFail": 0,
     "tgBlockedAt": 0.0,
+    "pentestFail": 0,
+    "forceRotate": None,
+    "rotations": 0,
+    "lastReason": "init",
+    "pins": {},
+    "autoPool": [],
+    "lastHarvest": 0.0,
     "quarantine": set(),
     "probes": {},
 }
+# Cycle 65 defaults (opt-in via SYLVIE_EGRESS_AUTOPOOL_URLS=default):
+# actively maintained public proxy lists, re-validated locally
+# before any candidate is used — list content is untrusted input.
+_EGRESS_AUTOPOOL_DEFAULT_URLS = (
+    "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
+    "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt",
+)
+_EGRESS_PIN_TTL_MULT = 2
+_EGRESS_PINS_MAX = 512
+_EGRESS_HARVEST_MIN_GAP = 600
+_EGRESS_HARVEST_MAX_PROBES = 24
+_EGRESS_ROTATE_MAX_PROBES = 12
+_EGRESS_ROTATE_HEALTHY_BUDGET = 5
 _EGRESS_ACTIVE_PROXY = None  # proxy URL for the currently running job
 
 
@@ -702,7 +726,16 @@ def _egress_candidates():
         p = p.strip()
         if p and p not in out:
             out.append(p)
+    for p in _EGRESS["autoPool"]:
+        if p not in out:
+            out.append(p)
     return out
+
+
+def _egress_drop_pins_for(proxy):
+    dead = [h for h, pin in _EGRESS["pins"].items() if pin.get("proxy") == proxy]
+    for h in dead:
+        del _EGRESS["pins"][h]
 
 
 def _egress_block_networks():
@@ -771,14 +804,118 @@ def _egress_parse_ip(text):
     return None
 
 
+def _socks5_recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise OSError("socks5 EOF")
+        buf += chunk
+    return buf
+
+
+def _socks5_handshake(sock, cfg):
+    """SOCKS5 greeting + optional user/pass auth + CONNECT (RFC 1928)."""
+    user = cfg.get("user") or ""
+    pw = cfg.get("pass") or ""
+    methods = [0x00, 0x02] if user else [0x00]
+    sock.sendall(bytes([0x05, len(methods)] + methods))
+    resp = _socks5_recv_exact(sock, 2)
+    if resp[0] != 0x05:
+        raise OSError("socks5 bad version")
+    if resp[1] == 0x02:
+        if not user:
+            raise OSError("socks5 auth required, no credentials configured")
+        u = user.encode("utf-8")[:255]
+        pw_b = pw.encode("utf-8")[:255]
+        sock.sendall(bytes([0x01, len(u)]) + u + bytes([len(pw_b)]) + pw_b)
+        resp = _socks5_recv_exact(sock, 2)
+        if resp[1] != 0x00:
+            raise OSError("socks5 auth failed")
+    elif resp[1] != 0x00:
+        raise OSError("socks5 no acceptable method: %d" % resp[1])
+    host = cfg["host"]
+    port = cfg["port"]
+    try:
+        addr = bytes([0x01]) + socket.inet_aton(host)
+    except OSError:
+        h = host.encode("idna")[:255]
+        addr = bytes([0x03, len(h)]) + h
+    sock.sendall(bytes([0x05, 0x01, 0x00]) + addr + struct.pack("!H", port))
+    resp = _socks5_recv_exact(sock, 4)
+    if resp[0] != 0x05 or resp[1] != 0x00:
+        raise OSError("socks5 connect refused: %d" % resp[1])
+    atyp = resp[3]
+    if atyp == 0x01:
+        _socks5_recv_exact(sock, 4)
+    elif atyp == 0x03:
+        ln = _socks5_recv_exact(sock, 1)[0]
+        _socks5_recv_exact(sock, ln)
+    elif atyp == 0x04:
+        _socks5_recv_exact(sock, 16)
+    _socks5_recv_exact(sock, 2)
+    return sock
+
+
+def _egress_parse_socks(proxy):
+    """Parse socks5://[user:pass@]host:port into a cfg dict, else None."""
+    if not proxy or not proxy.lower().startswith(("socks5://", "socks5h://")):
+        return None
+    try:
+        u = urllib.parse.urlparse(proxy)
+        if not u.hostname or not u.port:
+            return None
+    except ValueError:
+        return None
+    return {"host": u.hostname, "port": u.port,
+            "user": urllib.parse.unquote(u.username or ""),
+            "pass": urllib.parse.unquote(u.password or "")}
+
+
+def _egress_socks_opener(cfg):
+    class _SocksHTTPConnection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.create_connection(
+                (cfg["host"], cfg["port"]), self.timeout)
+            _socks5_handshake(self.sock, cfg)
+
+    class _SocksHTTPSConnection(http.client.HTTPSConnection):
+        def connect(self):
+            self.sock = socket.create_connection(
+                (cfg["host"], cfg["port"]), self.timeout)
+            _socks5_handshake(self.sock, cfg)
+            self.sock = self._context.wrap_socket(
+                self.sock, server_hostname=self.host)
+
+    class _SocksHTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(_SocksHTTPConnection, req)
+
+    class _SocksHTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(_SocksHTTPSConnection, req,
+                                context=self._context,
+                                check_hostname=self._check_hostname)
+
+    return urllib.request.build_opener(
+        _SocksHTTPHandler(), _SocksHTTPSHandler())
+
+
 def _egress_opener(proxy):
     if proxy:
+        cfg = _egress_parse_socks(proxy)
+        if cfg is not None:
+            return _egress_socks_opener(cfg)
+        if proxy.lower().startswith("socks4"):
+            # No stdlib path: fail the probe loudly so the health
+            # gate quarantines it instead of leaking a direct fetch.
+            raise ValueError("socks4 egress unsupported (use socks5/http)")
         return urllib.request.build_opener(
             urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     return urllib.request.build_opener(urllib.request.ProxyHandler())
 
 
-def _egress_probe(proxy):
+def _egress_probe(proxy, timeout=6):
     """Probe one exit candidate; returns (ip_or_None, latency_ms)."""
     url = _env("SYLVIE_EGRESS_PROBE_URL", "https://api.ipify.org?format=json")
     try:
@@ -786,32 +923,39 @@ def _egress_probe(proxy):
         req = urllib.request.Request(
             url, headers={"User-Agent": "sylvie-agent/" + VERSION})
         t0 = time.time()
-        with opener.open(req, timeout=6) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             body = resp.read(512).decode("utf-8", "replace")
         return _egress_parse_ip(body), int((time.time() - t0) * 1000)
     except Exception:
         return None, -1
 
 
-def _egress_probe_health(proxy):
+def _egress_probe_health(proxy, timeout=6):
     """Probe a candidate; the exit IP if healthy, else None.
 
     Updates per-candidate scores and quarantines a proxy after two
     consecutive failures (dead or suspicious exits are never used).
     """
-    ip, lat = _egress_probe(proxy)
+    ip, lat = _egress_probe(proxy, timeout)
     key = proxy or "<direct>"
     rec = _EGRESS["probes"].setdefault(
-        key, {"ok": 0, "fail": 0, "ip": None, "lat": -1})
-    if ip and not _egress_ip_suspicious(ip):
+        key, {"ok": 0, "fail": 0, "ip": None, "lat": -1, "ewma": -1})
+    healthy = bool(ip) and not _egress_ip_suspicious(ip)
+    if healthy and proxy and _EGRESS["directIp"] and ip == _EGRESS["directIp"]:
+        # Transparent/broken proxy: the exit IP did not move, so
+        # this candidate provides zero rotation value.
+        healthy = False
+    if healthy:
         rec["ok"] += 1
         rec["fail"] = 0
         rec["ip"] = ip
         rec["lat"] = lat
+        rec["ewma"] = lat if rec["ewma"] < 0 else int(rec["ewma"] * 0.65 + lat * 0.35)
         return ip
     rec["fail"] += 1
-    if rec["fail"] >= 2 and proxy:
+    if rec["fail"] >= 2 and proxy and proxy not in _EGRESS["quarantine"]:
         _EGRESS["quarantine"].add(proxy)
+        _egress_drop_pins_for(proxy)
     return None
 
 
@@ -908,25 +1052,50 @@ def _egress_close_browser_for_rotation(cls):
         pass
 
 
-def _egress_rotate_now(cls):
+def _egress_next_rotate_delay():
+    # Jittered cadence (-20%/+25%): a metronome-precise 300s
+    # rotation is itself a fingerprint and trivially scheduled
+    # around by the target.
+    return int(_egress_rotate_sec() * random.uniform(0.8, 1.25))
+
+
+def _egress_rotate_now(cls, reason="manual"):
     """Advance the exit identity for cls now. Returns the new IP or None."""
     mech = _egress_mechanism()
+    if mech == "direct" and _egress_autopool_urls():
+        _egress_harvest()
+        mech = _egress_mechanism()
     ip = None
     if mech == "proxy-pool":
         pool = _egress_candidates()
         key = "telegramIndex" if cls == "telegram" else "pentestIndex"
         n = len(pool)
+        start_idx = _EGRESS[key]
+        probed = []
+        probes_done = 0
         for step in range(1, n + 1):
-            idx = (_EGRESS[key] + step) % n
+            idx = (start_idx + step) % n
             cand = pool[idx]
             if cand in _EGRESS["quarantine"]:
                 continue
+            probes_done += 1
             got = _egress_probe_health(cand)
             if got:
-                _EGRESS[key] = idx
-                ip = got
+                rec = _EGRESS["probes"].get(cand) or {}
+                lat = rec.get("ewma", -1)
+                score = (lat if lat >= 0 else 99999) + rec.get("fail", 0) * 1000
+                probed.append((score, idx, got))
+            if probes_done >= _EGRESS_ROTATE_MAX_PROBES:
                 break
-        if ip is None:
+        if probed:
+            probed.sort(key=lambda t: t[0])
+            _EGRESS[key] = probed[0][1]
+            ip = probed[0][2]
+        else:
+            # Walk the window: next rotation continues after the
+            # slice probed here instead of restarting at the top.
+            if probes_done:
+                _EGRESS[key] = (start_idx + probes_done) % n
             log("egress rotate (%s): no healthy candidate; keeping current exit" % cls)
             if len(_EGRESS["quarantine"]) >= n:
                 # A full outage quarantined everything: clear the
@@ -934,6 +1103,8 @@ def _egress_rotate_now(cls):
                 # pinning the agent to dead exits forever.
                 _EGRESS["quarantine"].clear()
                 log("egress rotate (%s): quarantine cleared for a fresh probe cycle" % cls)
+            if _egress_autopool_urls():
+                _egress_harvest()
     elif mech == "tor":
         if _egress_tor_newnym():
             time.sleep(1)  # NEWNYM takes effect asynchronously in tor
@@ -944,15 +1115,21 @@ def _egress_rotate_now(cls):
     else:
         ip = _egress_probe_health(_egress_active_proxy(cls))
     _EGRESS["lastRotate"] = time.time()
+    _EGRESS["nextRotateAt"] = time.time() + _egress_next_rotate_delay()
+    _EGRESS["rotations"] += 1
+    _EGRESS["lastReason"] = reason
     if cls == "telegram":
         _EGRESS["tgFail"] = 0
         _EGRESS["tgBlockedAt"] = 0.0
         if ip:
             _EGRESS["telegramIp"] = ip
-    elif ip:
-        _EGRESS["ip"] = ip
+    else:
+        _EGRESS["pentestFail"] = 0
+        _EGRESS["forceRotate"] = None
+        if ip:
+            _EGRESS["ip"] = ip
     _egress_close_browser_for_rotation(cls)
-    log("egress rotate (%s/%s): ip=%s" % (cls, mech, ip or "unchanged"))
+    log("egress rotate (%s/%s/%s): ip=%s" % (cls, mech, reason, ip or "unchanged"))
     return ip
 
 
@@ -963,42 +1140,102 @@ def _egress_tg_triggered():
     return _EGRESS["tgBlockedAt"] > 0 and _EGRESS["tgFail"] >= 1
 
 
-def _egress_ensure(cls):
+def _egress_touch_pin(host, proxy):
+    if len(_EGRESS["pins"]) >= _EGRESS_PINS_MAX:
+        now = time.time()
+        for h in [h for h, pin in _EGRESS["pins"].items() if pin.get("exp", 0) <= now]:
+            del _EGRESS["pins"][h]
+        if len(_EGRESS["pins"]) >= _EGRESS_PINS_MAX:
+            _EGRESS["pins"].clear()
+    ttl = _egress_rotate_sec() * _EGRESS_PIN_TTL_MULT
+    _EGRESS["pins"][host] = {"proxy": proxy, "exp": time.time() + ttl}
+
+
+def _egress_pinned_proxy(host):
+    pin = _EGRESS["pins"].get(host)
+    if not pin:
+        return _egress_active_proxy("pentest")
+    if time.time() > pin.get("exp", 0) or pin.get("proxy") in _EGRESS["quarantine"]:
+        del _EGRESS["pins"][host]
+        return _egress_active_proxy("pentest")
+    return pin["proxy"]
+
+
+def _egress_ensure(cls, host=None):
     """Set the active egress proxy for a job of this class.
 
-    Pentest: rotates when the 5-minute (configurable) window passed.
-    Telegram: rotates only when a smart trigger fired. Local jobs:
-    no egress change. Returns the active proxy URL or None.
+    Pentest: rotates on the jittered timer, immediately on a block
+    signal, or after repeated job failures; the exit is pinned per
+    target host for a bounded session window so one target never
+    sees its IP flip mid-flow. Telegram: rotates only when a smart
+    trigger fired. Local jobs: no egress change. Returns the
+    active proxy URL or None.
     """
     global _EGRESS_ACTIVE_PROXY
     _EGRESS_ACTIVE_PROXY = None  # never leak a previous job's proxy
     if cls == "pentest":
-        if time.time() - _EGRESS["lastRotate"] >= _egress_rotate_sec():
-            _egress_rotate_now("pentest")
-        _EGRESS_ACTIVE_PROXY = _egress_active_proxy("pentest")
+        now = time.time()
+        reason = None
+        if _EGRESS["forceRotate"]:
+            reason = _EGRESS["forceRotate"]
+        elif _EGRESS["pentestFail"] >= 2:
+            reason = "fail"
+        elif _EGRESS["nextRotateAt"] and now >= _EGRESS["nextRotateAt"]:
+            reason = "timer"
+        if reason:
+            _egress_rotate_now("pentest", reason)
+            # A rotation invalidates the *class* exit but pins are
+            # session state: keep them (they expire by TTL or when
+            # their candidate is quarantined) — that is the point
+            # of pinning.
+        if host:
+            _EGRESS_ACTIVE_PROXY = _egress_pinned_proxy(host)
+            if _EGRESS_ACTIVE_PROXY and host not in _EGRESS["pins"]:
+                _egress_touch_pin(host, _EGRESS_ACTIVE_PROXY)
+        else:
+            _EGRESS_ACTIVE_PROXY = _egress_active_proxy("pentest")
     elif cls == "telegram":
         if _egress_tg_triggered():
-            _egress_rotate_now("telegram")
+            _egress_rotate_now("telegram", "smart")
         _EGRESS_ACTIVE_PROXY = _egress_active_proxy("telegram")
     else:
         _EGRESS_ACTIVE_PROXY = None
     return _EGRESS_ACTIVE_PROXY
 
 
-def _egress_note_result(cls, result):
+def _egress_block_signal(text):
+    low = (text or "").lower()
+    return bool(
+        re.search(r"\b(403|429|407)\b", text or "")
+        or "rate limit" in low or "too many requests" in low
+        or "forbidden" in low or "captcha" in low
+        or "access denied" in low or "temporarily blocked" in low)
+
+
+def _egress_note_result(cls, result, host=None):
     """Feed a finished job's outcome into the smart triggers."""
-    if cls != "telegram":
+    if cls == "telegram":
+        if result.get("ok"):
+            _EGRESS["tgFail"] = 0
+            return
+        text = "%s %s" % (result.get("error") or "",
+                          (result.get("output") or "")[:2000])
+        if _egress_block_signal(text):
+            _EGRESS["tgBlockedAt"] = time.time()
+        _EGRESS["tgFail"] += 1
+        return
+    if cls != "pentest":
         return
     if result.get("ok"):
-        _EGRESS["tgFail"] = 0
+        _EGRESS["pentestFail"] = 0
         return
+    _EGRESS["pentestFail"] += 1
     text = "%s %s" % (result.get("error") or "",
                       (result.get("output") or "")[:2000])
-    low = text.lower()
-    if (re.search(r"\b(403|429|407)\b", text) or "rate limit" in low
-            or "forbidden" in low or "too many requests" in low):
-        _EGRESS["tgBlockedAt"] = time.time()
-    _EGRESS["tgFail"] += 1
+    if _egress_block_signal(text):
+        # Immediate rotation on the next pentest job instead of
+        # serving the blocked exit until the timer fires.
+        _EGRESS["forceRotate"] = "block"
 
 
 def _is_telegram_host(host):
@@ -1028,29 +1265,144 @@ def _egress_classify(job):
     return "local"
 
 
+def _egress_host_of(job):
+    job = job or {}
+    for key in ("url", "target", "href"):
+        v = job.get(key)
+        if isinstance(v, str) and v:
+            try:
+                h = urllib.parse.urlparse(v).hostname
+            except Exception:
+                h = None
+            if h:
+                return h.lower()
+    return None
+
+
 def _egress_status():
     mech = _egress_mechanism()
     if mech == "proxy-pool":
-        return ("mech=proxy-pool pool=%d ip=%s rot=%ds tgIp=%s tgFail=%d q=%d" % (
-            len(_egress_candidates()), _EGRESS["ip"] or "?",
-            _egress_rotate_sec(), _EGRESS["telegramIp"] or "?",
-            _EGRESS["tgFail"], len(_EGRESS["quarantine"])))
+        cur = _egress_active_proxy("pentest")
+        rec = _EGRESS["probes"].get(cur or "") or {}
+        lat = rec.get("ewma", -1)
+        nxt = int(max(0, _EGRESS["nextRotateAt"] - time.time())) if _EGRESS["nextRotateAt"] else -1
+        return ("mech=pool n=%d ip=%s lat=%dms rotN=%d last=%s next=%ds tgIp=%s tgFail=%d pins=%d auto=%d q=%d" % (
+            len(_egress_candidates()), _EGRESS["ip"] or "?", lat,
+            _EGRESS["rotations"], _EGRESS["lastReason"], nxt,
+            _EGRESS["telegramIp"] or "?", _EGRESS["tgFail"],
+            len(_EGRESS["pins"]), len(_EGRESS["autoPool"]),
+            len(_EGRESS["quarantine"])))
     if mech in ("tor", "hook"):
-        return ("mech=%s ip=%s pentestRot=%ds tgIp=%s tgFail=%d" % (
-            mech, _EGRESS["ip"] or "?", _egress_rotate_sec(),
-            _EGRESS["telegramIp"] or "?", _EGRESS["tgFail"]))
+        return ("mech=%s ip=%s rotN=%d last=%s tgIp=%s tgFail=%d" % (
+            mech, _EGRESS["ip"] or "?", _EGRESS["rotations"],
+            _EGRESS["lastReason"], _EGRESS["telegramIp"] or "?",
+            _EGRESS["tgFail"]))
     return "mech=direct ip=%s (no rotation configured)" % (_EGRESS["ip"] or "?")
 
 
 def _egress_init():
-    """Probe the starting exit so status/heartbeat carry a real IP."""
+    """Probe baselines so status/heartbeat carry a real exit IP."""
     _EGRESS["lastRotate"] = time.time()
+    _EGRESS["nextRotateAt"] = time.time() + _egress_next_rotate_delay()
+    # Direct baseline first: the health gate compares pool probes
+    # against it to reject transparent proxies that move nothing.
+    dip, _dlat = _egress_probe(None)
+    if dip and not _egress_ip_suspicious(dip):
+        _EGRESS["directIp"] = dip
     ip = _egress_probe_health(_egress_active_proxy("pentest"))
     if ip:
         _EGRESS["ip"] = ip
         _EGRESS["telegramIp"] = ip
-    log("egress ready: mech=%s ip=%s rotate=%ds" % (
-        _egress_mechanism(), _EGRESS["ip"] or "?", _egress_rotate_sec()))
+    log("egress ready: mech=%s ip=%s direct=%s rotate=%ds" % (
+        _egress_mechanism(), _EGRESS["ip"] or "?",
+        _EGRESS["directIp"] or "?", _egress_rotate_sec()))
+
+
+def _egress_autopool_urls():
+    raw = _env("SYLVIE_EGRESS_AUTOPOOL_URLS")
+    if not raw:
+        return []
+    if raw.lower() == "default":
+        return list(_EGRESS_AUTOPOOL_DEFAULT_URLS)
+    return [u.strip() for u in raw.split(",") if u.strip()]
+
+
+_PROXY_LINE_RE = re.compile(
+    r"^(?:(https?|socks5h?|socks4)://)?"
+    r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$")
+
+
+def _egress_parse_proxy_lines(text):
+    """Strictly parse scheme://ip:port or ip:port lines (untrusted).
+
+    Anything else — hostnames, credentials, paths, junk — is
+    dropped. Returns normalized proxy URLs, capped and deduped.
+    """
+    out = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = _PROXY_LINE_RE.match(line)
+        if not m:
+            continue
+        scheme = (m.group(1) or "http").lower()
+        octets = [int(m.group(i)) for i in range(2, 6)]
+        port = int(m.group(6))
+        if any(o > 255 for o in octets) or not (1 <= port <= 65535):
+            continue
+        cand = "%s://%s:%d" % (scheme, ".".join(str(o) for o in octets), port)
+        if cand not in out:
+            out.append(cand)
+        if len(out) >= 500:
+            break
+    return out
+
+
+def _egress_harvest():
+    """Fetch configured lists (throttled); keep only healthy exits.
+
+    Every candidate must pass the same live probe + suspicion gate
+    as operator-configured proxies before joining the pool, and
+    probing is capped so a huge list cannot stall a rotation.
+    Returns the number of newly added healthy candidates.
+    """
+    urls = _egress_autopool_urls()
+    if not urls:
+        return 0
+    now = time.time()
+    if now - _EGRESS["lastHarvest"] < _EGRESS_HARVEST_MIN_GAP:
+        return 0
+    _EGRESS["lastHarvest"] = now
+    found = []
+    for url in urls:
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "sylvie-agent/" + VERSION})
+            with _egress_opener(None).open(req, timeout=8) as resp:
+                body = resp.read(262144).decode("utf-8", "replace")
+            for cand in _egress_parse_proxy_lines(body):
+                if cand not in found:
+                    found.append(cand)
+        except Exception:
+            continue
+    known = set(_egress_candidates())
+    added = 0
+    probes = 0
+    for cand in found:
+        if probes >= _EGRESS_HARVEST_MAX_PROBES:
+            break
+        if cand in known or cand in _EGRESS["quarantine"]:
+            continue
+        probes += 1
+        if _egress_probe_health(cand, timeout=3):
+            _EGRESS["autoPool"].append(cand)
+            known.add(cand)
+            added += 1
+    if added:
+        log("egress harvest: +%d healthy from %d candidates probed=%d" % (
+            added, len(found), probes))
+    return added
 
 
 def run_egress(job):
@@ -1062,6 +1414,12 @@ def run_egress(job):
         after = _EGRESS["telegramIp"] if cls == "telegram" else _EGRESS["ip"]
         return _ok("egress rotate %s: %s -> %s\n%s" % (
             cls, before or "?", after or "?", _egress_status()))
+    if action == "harvest":
+        if not _egress_autopool_urls():
+            return _ok("autopool not configured (set SYLVIE_EGRESS_AUTOPOOL_URLS=default or a URL list)\n%s" % _egress_status())
+        _EGRESS["lastHarvest"] = 0.0  # manual harvest bypasses the throttle
+        added = _egress_harvest()
+        return _ok("harvest: +%d healthy\n%s" % (added, _egress_status()))
     if action == "probe":
         got = _egress_probe_health(_egress_active_proxy("pentest"))
         return _ok("probe: %s\n%s" % (got or "failed", _egress_status()))
@@ -1106,6 +1464,9 @@ def _scrubbed_env():
         env["HTTPS_PROXY"] = _EGRESS_ACTIVE_PROXY
         env["no_proxy"] = "127.0.0.1,localhost"
         env["NO_PROXY"] = "127.0.0.1,localhost"
+        if _egress_parse_socks(_EGRESS_ACTIVE_PROXY):
+            env["all_proxy"] = _EGRESS_ACTIVE_PROXY
+            env["ALL_PROXY"] = _EGRESS_ACTIVE_PROXY
     return env
 
 
@@ -3432,8 +3793,9 @@ def execute_job(job):
     # before it runs (pentest: 5-minute rotation; telegram: stable
     # until a smart trigger; the bridge itself never rotates).
     cls = _egress_classify(job)
+    ehost = _egress_host_of(job)
     try:
-        _egress_ensure(cls)
+        _egress_ensure(cls, ehost)
     except Exception as exc:
         log("egress ensure failed:", type(exc).__name__, str(exc)[:160])
     try:
@@ -3443,7 +3805,7 @@ def execute_job(job):
     except Exception as exc:  # never crash the poll loop on one job
         result = _err("%s: %s" % (type(exc).__name__, exc))
     try:
-        _egress_note_result(cls, result)
+        _egress_note_result(cls, result, ehost)
     except Exception:
         pass
     return result

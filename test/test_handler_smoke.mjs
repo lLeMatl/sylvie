@@ -946,6 +946,24 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
   console.log("✓ Cycle 64 egress: /egress jobs + heartbeat egress in /vpsstatus!");
 }
 
+// 4z. Cycle 65: /egress harvest enqueues a harvest job; a long
+//     egress heartbeat line (up to 240 chars) persists intact.
+{
+  calls.length = 0; providerBodies.length = 0;
+  await sendAgent("/egress harvest");
+  const longEg65 = "mech=pool n=12 ip=198.51.100.7 lat=142ms rotN=48 last=block next=177s tgIp=198.51.100.9 tgFail=0 pins=9 auto=6 q=2 " + "pad".repeat(40);
+  const poll65 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.18.0", browser: "chromium", egress: longEg65 });
+  const j65 = (await poll65.json()).job;
+  assert.ok(j65 && j65.kind === "egress" && j65.action === "harvest", "/egress harvest must enqueue a harvest egress job");
+  calls.length = 0;
+  await sendAgent("/vpsstatus");
+  const st65 = telegramTexts().join("\n");
+  const egLine65 = (st65.split("خروجی VPS: ")[1] || "").split("\n")[0];
+  assert.ok(egLine65.length > 200, `/vpsstatus must carry the full 240-char egress line, not a 160-char slice (got ${egLine65.length})`);
+  assert.strictEqual(providerBodies.length, 0, "Cycle 65 egress paths must not call providers");
+  console.log("✓ Cycle 65 egress: harvest job + 240-char heartbeat egress!");
+}
+
 // 4x. Cycle 31: /vpsskills enqueues a skills job and relays the
 //     list; /vpscron add parses schedule+payload into a cron job;
 //     cronNotes arriving in a poll payload push to the owner.
