@@ -1,4 +1,5 @@
 import assert from "assert";
+import { readFile } from "node:fs/promises";
 import { trySolveCalculation, SKILL_PRESETS, getSkillPrompt } from "../worker/skills.js";
 
 console.log("--- Running Step 3 Tests ---");
@@ -1399,7 +1400,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.19.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.20.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1465,7 +1466,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.19.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.20.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1526,9 +1527,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.63.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.64.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
-  }  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.19.0"']) {
+  }
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.20.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1541,9 +1543,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.63.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.64.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
-  }  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.19.0"']) {
+  }
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.20.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -2492,6 +2495,40 @@ console.log("✓ Edge cases and security tests passed!");
   assert.strictEqual(idx75.accountKeyFor75(-700, undefined), "-700", "anonymous poster falls back to chat bucket");
   assert.strictEqual(idx75.accountKeyFor75(-700, null), "-700");
   console.log("✓ Cycle 75 account keys!");
+}
+
+// Test 76: Cycle 76 — media speed + quality (voice in/out, videos, photos).
+{
+  const idx76 = await import("../worker/index.js");
+  const pick76 = idx76.pickVisionPhoto76;
+  assert.strictEqual(typeof pick76, "function", "pickVisionPhoto76 exported");
+  const ph = (id, w, h) => ({ file_id: id, width: w, height: h });
+  assert.strictEqual(pick76([ph("a", 320, 240), ph("b", 1280, 960), ph("c", 2560, 1920)])?.file_id, "b",
+    "vision picks smallest variant with a >=1280px side");
+  assert.strictEqual(pick76([ph("a", 2560, 1920), ph("b", 1280, 960)])?.file_id, "b",
+    "vision picks the 1280 variant even when listed after the original");
+  assert.strictEqual(pick76([ph("a", 640, 480), ph("b", 800, 600)])?.file_id, "b",
+    "vision falls back to the largest variant when none reaches 1280");
+  assert.strictEqual(pick76([]), null, "empty photo list -> null");
+  assert.strictEqual(pick76(null), null, "null photo list -> null");
+
+  const src76 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  for (const needle76 of [
+    'formData.append("language", "fa")',
+    "cloudFirst76",
+    "tryVps76",
+    "finalReply55.length <= 1500",
+    "if (message.video)",
+    "docMime76",
+    "hedgeCandidates76",
+    "settled76",
+    "visionMime76",
+    "GEMINI_VISION_MODEL",
+    "fetchTtsSegment53(seg, voice49, apiKey53, env).catch(() => null)",
+  ]) {
+    assert.ok(src76.includes(needle76), `Cycle 76 wiring missing: ${needle76}`);
+  }
+  console.log("✓ Cycle 76 media speed + quality!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");

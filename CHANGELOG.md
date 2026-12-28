@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.64.0] - 2026-12-29
+
+### Media speed + quality overhaul (Cycle 76)
+- **Voice notes in (STT):** the cloud Whisper lane (Groq LPU, ~1–2s for a short clip) now runs first outside privacy mode, with the local VPS whisper.cpp as automatic fallback — previously every voice note waited for the agent poll plus CPU inference. The cloud form also locks `language=fa` with a Persian context prompt, ending the mis-transcriptions from auto-detection.
+- **Videos finally work:** regular videos (and audio files sent as documents) are routed to the speech pipeline and transcribed — before, videos were silently dropped and audio documents fed binary bytes to the text extractor.
+- **Photos in (vision):** Telegram's right-sized variant (smallest with a ≥1280px side) is sent instead of the multi-MB original — same analysis detail, ~10× faster upload; the model now honors `GEMINI_VISION_MODEL`/`GEMINI_MODEL` with a lite-lane retry, sends the real mime type (png/webp/gif), and answers in the caption's language.
+- **Voice out (TTS):** cloud fallback segments are fetched in parallel instead of sequentially, and auto voice-replies skip answers longer than 1500 chars (minutes of speech nobody asked to hear at full length).
+- **Generated images:** the slow tail is hedged — parallel downloads race the base URL, its no-enhance variant, and a fresh seed; the first valid image uploads exactly once. Worst case drops from ~3 minutes of serial timeouts to one 60s race.
+- Agent 1.20.0: default job poll interval 3s → 1.2s, so VPS TTS/STT jobs start sooner.
+
 ## [1.63.0] - 2026-12-29
 
 ### Merge of Cycle 75 (per-user account scopes) into the Cycle 67-refinement merge

@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.19.0"
+VERSION = "1.20.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -75,9 +75,11 @@ WORKSPACE = Path(
 ).expanduser().resolve()
 PROXY = _env("SYLVIE_AGENT_PROXY")
 try:
-    POLL_INTERVAL = max(0.5, float(_env("SYLVIE_AGENT_POLL_INTERVAL", "3") or 3))
+    # Cycle 76: default poll 3s -> 1.2s — every VPS TTS/STT job
+    # waited up to a full poll cycle before pickup.
+    POLL_INTERVAL = max(0.5, float(_env("SYLVIE_AGENT_POLL_INTERVAL", "1.2") or 1.2))
 except ValueError:
-    POLL_INTERVAL = 3.0
+    POLL_INTERVAL = 1.2
 TERM_ALLOWLIST = [p.strip() for p in _env("SYLVIE_AGENT_TERM_ALLOWLIST").split(",") if p.strip()]
 try:
     TERM_TIMEOUT = max(1, int(_env("SYLVIE_AGENT_TERM_TIMEOUT", "15") or 15))
