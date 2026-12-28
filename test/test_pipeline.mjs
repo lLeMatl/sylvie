@@ -1201,7 +1201,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.12.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.12.1"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1267,7 +1267,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.12.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.12.1"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1328,10 +1328,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.33.1"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.33.2"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.0"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.1"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1344,10 +1344,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.33.1"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.33.2"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.0"']) {
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.1"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -1438,6 +1438,39 @@ console.log("✓ JWT decoder and security inspector passed!");
   const faDigits67 = String(sk67.TOOL_CATALOG.length).replace(/[0-9]/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
   assert.ok(readme67.includes(`${faDigits67} ابزار`), "README must state the live catalog size");
   console.log("✓ Cycle 43 natural-intent table + README pin!");
+}
+
+// Test 68: Cycle 44 — every named import in every worker module
+// must resolve to a real export in its target file (the sendPhoto
+// class of bug: references that look wired but are not).
+{
+  const { readFileSync: rf68, existsSync: ex68 } = await import("node:fs");
+  const { dirname: dn68, join: jn68, resolve: rs68 } = await import("node:path");
+  const { fileURLToPath: fu68 } = await import("node:url");
+  const root68 = rs68(dn68(fu68(import.meta.url)), "..");
+  const mods68 = ["worker/index.js", "worker/skills.js", "worker/nano-skills.js", "worker/recipes.js",
+    "worker/sylvie/router.js", "worker/sylvie/memory.js", "worker/sylvie/knowledge.js",
+    "worker/sylvie/godmode.js", "worker/sylvie/netguard.js", "worker/sylvie/fastpath.js"];
+  const exportOk68 = (src68, name68) =>
+    new RegExp(`export\\s+(?:async\\s+)?(?:function|const|let|var|class)\\s+${name68}\\b`).test(src68) ||
+    new RegExp(`export\\s*\\{[^}]*\\b${name68}\\b`).test(src68);
+  let checked68 = 0;
+  for (const rel68 of mods68) {
+    const src68 = rf68(jn68(root68, rel68), "utf8");
+    for (const m68 of src68.matchAll(/import\s*\{([^}]+)\}\s*from\s*"(\.[^"]+)"/g)) {
+      const target68 = jn68(root68, dn68(rel68), m68[2]);
+      assert.ok(ex68(target68), `${rel68}: import target missing on disk: ${m68[2]}`);
+      const tsrc68 = rf68(target68, "utf8");
+      for (const part68 of m68[1].split(",")) {
+        const orig68 = part68.trim().split(/\s+as\s+/)[0].trim();
+        if (!orig68) continue;
+        checked68 += 1;
+        assert.ok(exportOk68(tsrc68, orig68), `${rel68}: '${orig68}' is not exported by ${m68[2]}`);
+      }
+    }
+  }
+  assert.ok(checked68 >= 90, `expected 90+ import bindings checked, got ${checked68}`);
+  console.log("✓ Cycle 44 import/export integrity!");
 }
 
 console.log("✓ Edge cases and security tests passed!");
