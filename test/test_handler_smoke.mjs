@@ -106,6 +106,11 @@ globalThis.fetch = async (url, init = {}) => {
     const body67 = u.includes("before=") ? mtproxyChannelFixture67.page2 : mtproxyChannelFixture67.page1;
     return new Response(body67, { status: 200, headers: { "Content-Type": "text/html" } });
   }
+  if (u.includes("ip-api.com")) {
+    let reqHosts68 = [];
+    try { reqHosts68 = JSON.parse(String(init.body || "[]")); } catch {}
+    return new Response(JSON.stringify(reqHosts68.map((h) => ({ query: h.query, countryCode: "NL" }))), { headers: { "Content-Type": "application/json" } });
+  }
   if (u.includes("dns.google")) {
     const name40 = ((u.match(/[?&]name=([^&]*)/) || [])[1] || "").toLowerCase();
     const type40 = ((u.match(/[?&]type=(\w+)/) || [])[1] || "").toUpperCase();
@@ -2244,6 +2249,8 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(body67.includes("tg://proxy?server=oldchan.example.org"), "paginated page-2 proxy must be included");
   assert.ok(body67.includes("tg://proxy?server=list1.example.com"), "fallback list proxy fills the set");
   assert.ok(body67.includes("ProxyMTProto"), "reply must credit the channel source");
+  assert.ok(body67.includes("\u{1F1F3}\u{1F1F1}"), "country flag enriched from the batch lookup");
+  assert.ok(body67.includes("به‌روزرسانی لیست"), "cache age shown in the footer");
   assert.ok(!body67.includes("bad host"), "malformed channel links dropped");
   assert.ok(fetches67("t.me/s/ProxyMTProto") >= 2, "channel paginated (page1 + before-cursor page2)");
   assert.strictEqual(fetches67("raw.githubusercontent.com"), 2, "both fallback lists fetched once");
@@ -2255,6 +2262,11 @@ console.log("✓ /start displays preset skill names!");
   assert.strictEqual(fetches67("t.me/s/ProxyMTProto"), 0, "cache serves repeats without refetching the channel");
   assert.strictEqual(fetches67("raw.githubusercontent.com"), 0, "cache serves repeats without refetching lists");
   assert.strictEqual(providerBodies.length, 0, "intent path must not call providers");
+  calls.length = 0;
+  await send("/proxy fresh");
+  body67 = telegramTexts().join("\n");
+  assert.ok(fetches67("t.me/s/ProxyMTProto") >= 2, "fresh flag must bypass the cache and re-harvest");
+  assert.ok(body67.includes("tg://proxy?server=chanone.example.com"), "fresh harvest still answers with channel proxies");
   mtproxyChannelFixture67 = null;
   mtproxyFixture66 = null;
   console.log("✓ Cycle 67 /proxy: ProxyMTProto channel-first harvest + fallback + cache!");

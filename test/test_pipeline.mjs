@@ -1526,7 +1526,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.52.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.53.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.18.0"']) {
@@ -1542,7 +1542,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.52.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.53.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.18.0"']) {
@@ -2225,6 +2225,56 @@ console.log("✓ Edge cases and security tests passed!");
   assert.strictEqual(idx67.parseMtProxyHtml("<p>no links</p>").length, 0, "linkless HTML yields nothing");
   assert.strictEqual(idx67.parseMtProxyHtml('<a href="https://t.me/proxy?server=ok.example&amp;port=443&amp;secret=abc123abc123abc123abc123abc123ab">x</a>')[0].server, "ok.example", "entity-escaped href parses via the HTML path");
   console.log("✓ Cycle 67 channel HTML parsing (t.me/s)!");
+}
+
+// Test 68: Cycle 68 — deep MTProto validation primitives.
+{
+  const idx68 = await import("../worker/index.js");
+  assert.strictEqual(idx68.mtProxySecretBytes("ee" + "ab".repeat(27)), null, "fakeTLS ee-hex is not plain-testable");
+  assert.strictEqual(idx68.mtProxySecretBytes("dd" + "cd".repeat(15)), null, "fakeTLS dd-hex is not plain-testable");
+  const hexBytes68 = idx68.mtProxySecretBytes("00112233445566778899aabbccddeeff");
+  assert.ok(hexBytes68 && hexBytes68.length === 16 && hexBytes68[0] === 0x00 && hexBytes68[15] === 0xff, "plain hex secret decodes");
+  const b64Bytes68 = idx68.mtProxySecretBytes("EERighJJvXrFGRMCIMJdCQ");
+  assert.ok(b64Bytes68 && b64Bytes68.length >= 16 && b64Bytes68[0] === 0x10, "base64url secret decodes byte-exact");
+  assert.strictEqual(idx68.mtProxySecretBytes("short"), null, "too-short secret rejected");
+  assert.strictEqual(idx68.mtProxySecretBytes("!!!notb64!!!"), null, "garbage secret rejected");
+
+  const secret68 = idx68.mtProxySecretBytes("EERighJJvXrFGRMCIMJdCQ");
+  const hello68 = await idx68.mtprotoClientHello(secret68);
+  const sha68 = async (buf) => new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
+  const ctr68 = async (data, key, iv) => {
+    const k = await crypto.subtle.importKey("raw", key, { name: "AES-CTR" }, false, ["encrypt", "decrypt"]);
+    return new Uint8Array(await crypto.subtle.encrypt({ name: "AES-CTR", counter: iv, length: 64 }, k, data));
+  };
+  const concat68 = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a, 0); o.set(b, a.length); return o; };
+  const srvKey68 = await sha68(concat68(hello68.hello.subarray(8, 40), secret68));
+  const dec68 = await ctr68(hello68.hello, srvKey68, hello68.hello.subarray(40, 56));
+  assert.ok(dec68[56] === 0xdd && dec68[57] === 0xdd && dec68[58] === 0xdd && dec68[59] === 0xdd, "server derivation decrypts our hello marker");
+  assert.strictEqual(dec68[60] + (dec68[61] << 8), 2, "server reads DC=2");
+  const replyPlain68 = crypto.getRandomValues(new Uint8Array(64));
+  replyPlain68.fill(0xdd, 56, 60); replyPlain68[60] = 2; replyPlain68[61] = 0;
+  const rev68 = Uint8Array.from(hello68.hello.subarray(8, 56)).reverse();
+  const srvSendKey68 = await sha68(concat68(rev68.subarray(0, 32), secret68));
+  const replyCipher68 = await ctr68(replyPlain68, srvSendKey68, rev68.subarray(32, 48));
+  const replyDec68 = await ctr68(replyCipher68, hello68.recvKey, hello68.recvIv);
+  assert.ok(replyDec68[56] === 0xdd && replyDec68[59] === 0xdd, "client derivation decrypts the server reply marker");
+  const badKey68 = await sha68(concat68(hello68.hello.subarray(8, 40), new Uint8Array(16)));
+  const badDec68 = await ctr68(hello68.hello, badKey68, hello68.hello.subarray(40, 56));
+  assert.ok(!(badDec68[56] === 0xdd && badDec68[57] === 0xdd && badDec68[58] === 0xdd && badDec68[59] === 0xdd), "wrong secret is rejected");
+
+  const sA68 = { ping: 100, ord: 0, verified: false };
+  const sB68 = { ping: 90, ord: 5, verified: false };
+  const sC68 = { ping: 140, ord: 0, verified: true };
+  const ordered68 = [sA68, sB68, sC68].sort((x, y) => idx68.mtProxyScore(x) - idx68.mtProxyScore(y));
+  assert.ok(ordered68[0] === sC68 && ordered68[1] === sA68 && ordered68[2] === sB68, "verified+fresh outranks raw ping");
+  assert.ok(idx68.mtProxySpeedLabel(50).includes("عالی"), "sub-80ms is عالی");
+  assert.strictEqual(idx68.mtProxySpeedLabel(150), "خوب");
+  assert.strictEqual(idx68.mtProxySpeedLabel(300), "متوسط");
+  assert.strictEqual(idx68.mtProxySpeedLabel(900), "کند");
+  assert.strictEqual(idx68.mtProxySpeedLabel(null), "", "unknown ping unlabeled");
+  assert.strictEqual(idx68.mtProxyFlagEmoji("NL"), "\u{1F1F3}\u{1F1F1}");
+  assert.strictEqual(idx68.mtProxyFlagEmoji("NLD"), "", "3-letter code rejected");
+  console.log("✓ Cycle 68 deep MTProto validation primitives!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
