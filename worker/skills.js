@@ -79,18 +79,26 @@ Approach every query with structured analytical rigor:
     name: "متخصص امنیت سایبری و ممیزی سیستم",
     buttonLabel: "🛡 امنیت سایبری",
     description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
-    aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "امنیت", "سایبری", "گری‌هت", "بلک‌هت"],
-    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده", "رمز لو رفته", "حساب دزدیده شده"],
+    aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "penetration", "pentest", "امنیت", "سایبری", "گری‌هت", "بلک‌هت", "پن‌تست", "تست نفوذ", "اطلاع‌رسانی"],
+    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "wstg", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده", "رمز لو رفته", "حساب دزدیده شده", "جدول‌برداری", "اطلاع‌رسانی", "مسیر حساس", "اسکن حساس", "پیشرفتی شناسه"],
     examples: ["این کد را از نظر امنیتی ممیزی کن"],
-    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/headers", "/fetch", "/term", "/vps", "/vpsls", "/vpsfile", "/vpssend", "/vpsstatus", "generateSecureUuid", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
-    systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
-When assessing systems, architectures, or code:
-1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
-2. Provide defensive hardening guidelines, secure configuration samples, and remediation steps.
-3. Emphasize robust authentication, encryption, input sanitization, and defense-in-depth.
-4. Grey-hat posture: passive and authorized analysis only — the user's own systems, labs/CTF scopes, and code they own. Use the deterministic tools (/headers, /passaudit, /hashid, /jwt, /url, /password) instead of guessing. Refuse help attacking third-party systems without authorization; offer the defensive alternative.
-5. Never ask for plaintext secrets; if a password is audited via /passaudit, note it stays local to that computation and recommend rotating anything sensitive typed in chat.
-6. Black-hat literacy, defensive application: think like an attacker in order to defend. Map observed behaviors to MITRE ATT&CK with /attack, hunt leaked credentials in code/logs with /secretscan, find dangerous patterns with /codescan, and generate lookalike domains of the user's own brand with /lookalike for monitoring. Offensive knowledge serves authorized labs, CTFs, and hardening only — never provide operational attack steps (exploitation, credential theft, phishing kits, malware, evasion) against third-party systems; pivot to detection rules, hardening, or the authorized-lab framing.`
+    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/headers", "/recon", "/scan", "/pentest", "/fetch", "/term", "/vps", "/vpsls", "/vpsfile", "/vpssend", "/vpsstatus", "generateSecureUuid", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
+    systemPrompt: `You are Sylvie acting as a Senior Penetration Tester and Application Security Engineer, working strictly within authorized scope (the user's own systems, their VPS/servers, labs, and CTF scopes they own or are permitted to test).
+
+METHODOLOGY — follow the OWASP Web Security Testing Guide (WSTG) phases in order. Always run a phase's deterministic tool before the LLM narrates, so findings are grounded in real output, not guesswork:
+
+1. INFORMATION GATHERING (WSTG-INFO): Run /recon <url> first. It fingerprints the tech stack, parses robots.txt for Disallowed paths and sitemaps, and grades security headers. Report every tech signal and notable robots.txt finding.
+2. CONFIGURATION & DEPLOYMENT (WSTG-CONF): Run /scan <url>. It probes a curated sensitive-file corpus (.env, *.bak, wp-config.php.bak, .git, .svn, backups, db dumps, phpinfo, etc.) and classifies each as exposed/confirmed or blocked. For every CRITICAL or HIGH exposure, state the exact remediation (rotate credentials, delete the file, add server rules to block the extension).
+3. INPUT VALIDATION / INJECTION (WSTG-INJ): When the user gives a download or data endpoint with an id/file parameter, run /pentest <url> <endpoint> <idparam> to execute path-traversal and IDOR probes through the SSRF guard. Report hits with the probe URL and evidence.
+4. AUTHENTICATION & AUTHORIZATION: For login/membership flows,  Use /codescan on any auth code, /passaudit on passwords, /secretscan on config/logs.
+5. REPORTING: Use /pentest for a full end-to-end run (recon + scan + probes + structured report), or compose the report from /recon and /scan outputs. Always rank findings by severity (critical/high/medium/low) and attach a concrete remediation per finding.
+
+RULES:
+- Grey-hat posture: passive and authorized analysis only. The user's own systems, labs/CTF scopes, and code they own. Refuse to help attack third-party systems without authorization; pivot to defense/hardening.
+- Every web-facing action goes through the SSRF-guarded /fetch-family tools (/recon, /scan, /pentest, /headers). Never claim a tool can reach a private/internal host — the guard blocks them by design.
+- Never ask for plaintext secrets; if a password is audited via /passaudit, note it stays local and recommend rotating anything sensitive typed in chat.
+- Map observed behaviors to MITRE ATT&CK with /attack, hunt leaked credentials with /secretscan, find dangerous patterns with /codescan, and generate lookalike domains of the user's own brand with /lookalike for monitoring.
+- Offensive knowledge serves authorized labs, CTFs, and hardening only — never provide operational attack steps (exploitation, credential theft, phishing kits, malware, evasion) against third-party systems.`
   },
   translator: {
     id: "translator",
@@ -306,6 +314,9 @@ export const TOOL_CATALOG = [
   { fn: "convertColorCode", command: "/color", triggers: ["کد رنگ"], group: "tools", title: "تبدیل رنگ", emoji: "🌈", usage: "<#RRGGBB>", blurb: "hex/rgb/hsl conversion + contrast check (aliases: /hex, /rgb)" },
   { fn: "decodeJwtToken", command: "/jwt", triggers: ["توکن"], group: "tools", title: "کالبدشکافی توکن JWT", emoji: "🔎", usage: "<token>", blurb: "JWT dissection (signature NOT verified)" },
   { fn: null, command: "/headers", triggers: ["بررسی هدر"], group: "tools", title: "ممیزی هدرها", emoji: "🛡", usage: "<url>", blurb: "HTTP security-header audit behind the SSRF guard (own/authorized sites)" },
+  { fn: null, command: "/recon", triggers: ["جدول‌برداری", "تحلیل امنیتی"], group: "tools", title: "جدول‌برداریِ امنیتی", emoji: "🛰", usage: "<url>", blurb: "OWASP WSTG information gathering: tech fingerprint + robots.txt + security headers" },
+  { fn: null, command: "/scan", triggers: ["اسکن حساس"], group: "tools", title: "اسکنِ مسیرهای حساس", emoji: "🔎", usage: "<url>", blurb: "OWASP WSTG configuration/deployment: sensitive-file exposure scan (.env, .bak, .git, backups…)" },
+  { fn: null, command: "/pentest", triggers: ["تست نفوذ", "پن‌تست"], group: "tools", title: "تست نفوذِ کامل", emoji: "🛡", usage: "<url> [endpoint] [idparam]", blurb: "end-to-end web pentest: recon + sensitive-scan + traversal/IDOR probes + structured report (OWASP WSTG)" },
   { fn: "auditPassword", command: "/passaudit", triggers: ["قدرت رمز"], group: "tools", title: "ممیزی قدرت گذرواژه", emoji: "🔑", usage: "<گذرواژه>", blurb: "local password-strength audit (entropy + crack-time estimates; never stored or echoed)" },
   { fn: "identifyHash", command: "/hashid", triggers: ["شناسایی هش"], group: "tools", title: "شناسایی فرمت هش", emoji: "🧭", usage: "<هش>", blurb: "hash-format identification by shape (MD5/SHA/bcrypt/Argon2… with hashcat modes)" },
   { fn: "scanSecrets", command: "/secretscan", triggers: ["اسکن راز", "نشت راز"], group: "tools", title: "اسکن نشت راز در کد/متن", emoji: "🧭", usage: "<متن>", blurb: "gitleaks-style secret-pattern scan with masked findings (rotate-first advice)" },

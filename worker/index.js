@@ -7,6 +7,7 @@ import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { SKILL_BODIES } from "./skill-bodies.js";
 import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
+import { runRecon, runSensitiveScan, runProbeScan, runFullPentest, SENSITIVE_PATHS } from "./sylvie/pentest.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 
@@ -2407,6 +2408,121 @@ export default {
               await sendMessage(token, chatId, lines.join("\n"));
             } catch {
               await sendMessage(token, chatId, "⚠️ <b>خطا در بررسی هدرها:</b> نشانی قابل‌دسترسی نبود یا عمومی نیست. یک URL عمومی https بفرستید.");
+            }
+          })());
+          return okResponse();
+        }
+
+        // ── Professional web pentest capability (OWASP WSTG-aligned) ──
+        // /recon: information gathering (fingerprint + robots + headers)
+        if (text.startsWith("/recon ") || text.startsWith("تحلیل امنیتی ") || text.startsWith("جدول‌برداری ")) {
+          const rawReconUrl = text.replace(/^(\/recon|تحلیل امنیتی|جدول‌برداری)\s+/i, "").trim();
+          ctx.waitUntil((async () => {
+            try {
+              // UX: acknowledge receipt so the user knows it's running.
+              await sendMessage(token, chatId, `🛰️ <b>دریافت‌شد.</b> جدول‌برداریِ امنیتی روی <code>${escapeHtml(rawReconUrl)}</code> در حال انجام است…`);
+              const recon = await runRecon(rawReconUrl);
+              if (recon.error) {
+                await sendMessage(token, chatId, `⚠️ <b>خطا در جدول‌برداری:</b> ${escapeHtml(recon.error)}. یک URL عمومی https بفرستید.`);
+                return;
+              }
+              const lines = [];
+              lines.push(`🛰️ <b>جدول‌برداریِ امنیتی (OWASP WSTG — Information Gathering)</b>`);
+              lines.push(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
+              lines.push(`▫️ <b>هدف:</b> <code>${escapeHtml(recon.target)}</code>`);
+              if (recon.tech && recon.tech.length) {
+                lines.push(`▫️ <b>فن‌آوری‌های تشخیص‌یافته:</b> ${recon.tech.map((t) => `<code>${escapeHtml(t)}</code>`).join(" · ")}`);
+              } else {
+                lines.push(`▫️ <b>فن‌آوری:</b> مشخص نشد`);
+              }
+              if (recon.headersScore != null) {
+                lines.push(`▫️ <b>نمرهِ هدرها:</b> <code>${recon.headersScore}/100</code> (<code>${escapeHtml(recon.headersGrade)}</code>)`);
+              }
+              if (recon.robots && recon.robots.hasContent) {
+                const disCount = recon.robots.disallows.length;
+                const siteCount = recon.robots.sitemaps.length;
+                lines.push(`▫️ <b>robots.txt:</b> ${disCount} مسیرِ مسدود · ${siteCount} نقشهٔ وب‌سایت`);
+                if (recon.robots.disallows.length) {
+                  lines.push(` <b>مسیرهایِ مسدود (Disallow):</b>`);
+                  const shown = recon.robots.disallows.slice(0, 12);
+                  for (const d of shown) lines.push(` • <code>${escapeHtml(d)}</code>`);
+                  if (disCount > shown.length) {
+                    lines.push(` <i>… و ${disCount - shown.length} مسیرِ دیگر (برایِ لیستِ کامل، robots.txt را مستقیم بخون).</i>`);
+                  }
+                }
+                if (recon.robots.sitemaps.length) {
+                  lines.push(` <b>نقش‌هایِ وب‌سایت (Sitemap):</b> ${recon.robots.sitemaps.map((s) => `<code>${escapeHtml(s)}</code>`).join(" · ")}`);
+                }
+              } else {
+                lines.push(`▫️ <b>robots.txt:</b> وجود ندارد یا пуст است`);
+              }
+              lines.push(`\n<i>برایِ تستِ کاملِ نفوذ، /pentest <url> رو بفرست.</i>`);
+              await sendMessage(token, chatId, lines.join("\n"));
+            } catch (e) {
+              await sendMessage(token, chatId, `⚠️ <b>خطا در جدول‌برداری:</b> ${escapeHtml(e && e.message ? e.message : e)}`);
+            }
+          })());
+          return okResponse();
+        }
+
+        // /scan: sensitive-file enumeration (configuration/deployment tests)
+        if (text.startsWith("/scan ") || text.startsWith("اسکن حساس ")) {
+          const rawScanUrl = text.replace(/^(\/scan|اسکن حساس)\s+/i, "").trim();
+          ctx.waitUntil((async () => {
+            try {
+              // UX: acknowledge receipt + progress so the user knows it's working.
+              await sendMessage(token, chatId, `🔎 <b>دریافت‌شد.</b> اسکنِ ${SENSITIVE_PATHS.length} مسیرِ حساس روی <code>${escapeHtml(rawScanUrl)}</code> در حال انجام است…`);
+              const { findings } = await runSensitiveScan(rawScanUrl);
+              const exposed = findings.filter((f) => f.exposed);
+              const lines = [];
+              lines.push(`🔎 <b>اسکنِ مسیرهای حساس (OWASP WSTG — بررسیِ تنظیمات و deployment)</b>`);
+              lines.push(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
+              lines.push(`▫️ <b>هدف:</b> <code>${escapeHtml(rawScanUrl)}</code>`);
+              lines.push(`▫️ <b>تعدادِ مسیرهای بررسی‌شده:</b> ${SENSITIVE_PATHS.length}`);
+              lines.push(`▫️ <b>یافته‌های آشکار:</b> ${exposed.length}`);
+              if (exposed.length === 0) {
+                lines.push(`\n✅ <b>هیچ مسیرِ حساسی آشکار نشد.</b> تمامِ مسیرهای بررسی‌شده مسدود یا ناموجود بودند. خطرِ فوری وجود ندارد.`);
+                lines.push(`\n<i>برایِ بررسیِ عمیق‌تر، /recon <url> (جدول‌برداری) یا /pentest <url> (تست‌هایِ traversal/IDOR) رو بفرست.</i>`);
+              } else {
+                lines.push(`\n<b>📋 یافته‌هایِ تأییدشده (به‌ترتیبِ خطور):</b>`);
+                for (const f of exposed) {
+                  const tag = f.severity === "critical" ? "🔴" : f.severity === "high" ? "🟠" : f.severity === "medium" ? "🟡" : "🔵";
+                  lines.push(`\n${tag} <b>${escapeHtml(f.path)}</b> — ${escapeHtml(f.label)}`);
+                  lines.push(` <i>نشانه:</i> ${escapeHtml(f.evidence)}`);
+                  lines.push(` <i>رفع:</i> ${escapeHtml(f.remediation)}`);
+                }
+                lines.push(`\n<i>برایِ گزارشِ کاملِ نفوذ (recon + scan + probes)، /pentest <url> رو بفرست.</i>`);
+              }
+              await sendMessage(token, chatId, lines.join("\n"));
+            } catch (e) {
+              await sendMessage(token, chatId, `⚠️ <b>خطا در اسکن:</b> ${escapeHtml(e && e.message ? e.message : e)}\n<i>یک URL عمومی معتبر (https://…) بفرستید وتأكد کنید که هدف مالکِ شماست یا مجوزِ تست دارد.</i>`);
+            }
+          })());
+          return okResponse();
+        }
+
+        // /pentest: full end-to-end pentest (recon + scan + probes + report)
+        if (text.startsWith("/pentest ") || text.startsWith("تست نفوذ ") || text.startsWith("پن‌تست ")) {
+          const rawPentest = text.replace(/^(\/pentest|تست نفوذ|پن‌تست)\s+/i, "").trim();
+          // Allow an optional endpoint for traversal/IDOR probes: "url endpoint idparam"
+          const parts = rawPentest.split(/\s+/);
+          const targetUrl = parts[0];
+          const endpoint = parts[1] || "";
+          const idParam = parts[2] || "";
+          ctx.waitUntil((async () => {
+            try {
+              // UX: acknowledge receipt + indicate the multi-stage flow is running.
+              await sendMessage(token, chatId, `🛡️ <b>دریافت‌شد.</b> تستِ نفوذِ کامل (recon + اسکن + probes) روی <code>${escapeHtml(targetUrl)}</code> در حال انجام است…`);
+              const result = await runFullPentest(targetUrl, { endpoint: endpoint || undefined, idParam: idParam || undefined });
+              let reportText = result.report.text;
+              if (endpoint || idParam) {
+                reportText += `\n\n<i>💡Tandaan: برایِ تست‌هایِ نفوذِ مسیر/IDOR، فرمول‌ش: <code>/pentest &lt;url&gt; &lt;endpoint&gt; &lt;idParam&gt;</code> — مثال: <code>/pentest https://site.com /download?file={file}</code>.</i>`;
+              } else {
+                reportText += `\n\n<i>💡برایِ تست‌هایِ نفوذِ مسیر/IDOR، endpoint و نام پارامتر id را هم بفرست: <code>/pentest &lt;url&gt; &lt;endpoint&gt; &lt;idParam&gt;</code>.</i>`;
+              }
+              await sendMessage(token, chatId, reportText);
+            } catch (e) {
+              await sendMessage(token, chatId, `⚠️ <b>خطا در تستِ نفوذ:</b> ${escapeHtml(e && e.message ? e.message : e)}\n<i>یک URL عمومی معتبر (https://…) بفرستید. اگر endpoint می‌خواهید، به‌صورتِ <code>/pentest &lt;url&gt; &lt;endpoint&gt; &lt;idParam&gt;</code> بیاورید.</i>`);
             }
           })());
           return okResponse();
