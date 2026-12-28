@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
@@ -393,7 +393,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.16.0";
+const RELEASE_VERSION = "1.17.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -1671,6 +1671,57 @@ export default {
           return okResponse();
         }
 
+        // Website screenshot (/shot <url>) — mShots/thum.io ladder
+        // with placeholder retries; owner fallback to the VPS
+        // headless browser job. Never falls through to an LLM refusal.
+        if (text === "/shot" || text.startsWith("/shot ")) {
+          const rawTarget = text.slice("/shot".length).trim().split(/\s+/)[0] || "";
+          ctx.waitUntil((async () => {
+            const target = normalizeShotTarget(rawTarget);
+            if (!target) {
+              await sendMessage(token, chatId, "📸 <b>اسکرین‌شات از سایت</b> — لینک بدهید؛ مثال: <code>/shot https://www.digikala.com</code>");
+              return;
+            }
+            const progressId = await sendProgressMessage(token, chatId, `📸 <i>در حال گرفتن اسکرین‌شات از ${escapeHtml(target)}…</i>`);
+            const shotUrls = buildScreenshotUrls(target);
+            let delivered = false;
+            const attemptsPerUrl = [3, 2];
+            for (let u = 0; u < shotUrls.length && !delivered; u++) {
+              for (let attempt = 0; attempt < (attemptsPerUrl[u] || 1) && !delivered; attempt++) {
+                try {
+                  const resp = await fetchWithTimeout(shotUrls[u], {}, 30000);
+                  if (!resp.ok) break;
+                  if ((resp.url || "").includes("/mshots/v1/default")) {
+                    await new Promise((r) => setTimeout(r, 2500));
+                    continue;
+                  }
+                  const ctype = resp.headers.get("content-type") || "";
+                  const buf = await resp.arrayBuffer();
+                  if (!ctype.startsWith("image/") || buf.byteLength < 4096) {
+                    await new Promise((r) => setTimeout(r, 2500));
+                    continue;
+                  }
+                  delivered = await sendTelegramFileBytes(token, chatId, new Uint8Array(buf), "screenshot.jpg", `📸 اسکرین‌شات: ${escapeHtml(target)}`);
+                } catch {}
+              }
+            }
+            if (delivered) {
+              await deleteTelegramMessage(token, chatId, progressId);
+              return;
+            }
+            const gateMsg = agentGateReply(env, chatId);
+            if (!gateMsg) {
+              const jobId = await enqueueAgentJob(env, { kind: "shot", url: target, encoding: "base64", chatId }).catch(() => null);
+              if (jobId) {
+                await replaceProgressMessage(token, chatId, progressId, "🖥 سرویس آنلاین اسکرین‌شات پاسخ نداد؛ از مرورگر VPS گرفتم… نتیجه همین‌جا می‌آید.");
+                return;
+              }
+            }
+            await replaceProgressMessage(token, chatId, progressId, `⚠️ اسکرین‌شات ساخته نشد (سایت/سرویس در دسترس نبود). تلاش مستقیم: ${shotUrls[0] || target}`);
+          })());
+          return okResponse();
+        }
+
         // Animated dice (/dice [emoji])
         if (text === "/dice" || text.startsWith("/dice ")) {
           const arg = text.slice("/dice".length).trim();
@@ -2256,20 +2307,38 @@ async function handleImageGenerationPipeline(token, chatId, prompt) {
   const progressMessageId = await sendProgressMessage(token, chatId, `🎨 <i>در حال خلق تصویر هوش مصنوعی برای: "${escapeHtml(prompt)}"...</i>`);
 
   const imageUrl = buildImageGenerationUrl(prompt);
+  const caption = `✨ <b>تصویر ساخته‌شده با هوش مصنوعی:</b>\n<i>"${escapeHtml(prompt)}"</i>`;
+  const trySendByUrl = async (url) => {
+    const res = await telegramPost(token, "sendPhoto", { chat_id: chatId, photo: url, caption, parse_mode: "HTML" }, 60000).catch(() => null);
+    return Boolean(res && res.ok);
+  };
 
-  const res = await fetchWithTimeout(`https://api.telegram.org/bot${token}/sendPhoto`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      photo: imageUrl,
-      caption: `✨ <b>تصویر ساخته‌شده با هوش مصنوعی:</b>\n<i>"${escapeHtml(prompt)}"</i>`,
-      parse_mode: "HTML"
-    })
-  });
+  // Pollinations generation is often slow or async-pending: the
+  // first send lets Telegram fetch (60s budget), the retry of the
+  // SAME url joins the in-flight generation / hits its cache.
+  let sent = await trySendByUrl(imageUrl);
+  if (!sent) {
+    await new Promise((r) => setTimeout(r, 4000));
+    sent = await trySendByUrl(imageUrl);
+  }
+  if (!sent) {
+    // Last resort: download the bytes here (validating that they
+    // really are an image) and upload them ourselves.
+    for (const candidate of [imageUrl, imageUrl.replace(/&enhance=true/, "")]) {
+      try {
+        const resp = await fetchWithTimeout(candidate, {}, 60000);
+        if (!resp.ok) continue;
+        if (!String(resp.headers.get("content-type") || "").startsWith("image/")) continue;
+        const buf = await resp.arrayBuffer();
+        if (buf.byteLength < 2048) continue;
+        sent = await sendTelegramFileBytes(token, chatId, new Uint8Array(buf), "sylvie-image.jpg", caption);
+        if (sent) break;
+      } catch {}
+    }
+  }
 
-  if (!res.ok) {
-    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ خطا در ارسال تصویر. می‌توانید مستقیماً از لینک مشاهده فرمایید:\n${imageUrl}`);
+  if (!sent) {
+    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ ساخت/ارسال تصویر ناموفق بود. می‌توانید مستقیماً از لینک ببینید:\n${imageUrl}`);
   } else {
     await deleteTelegramMessage(token, chatId, progressMessageId);
   }
@@ -2998,14 +3067,14 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = 10000) {
   }
 }
 
-async function telegramPost(token, method, payload) {
+async function telegramPost(token, method, payload, timeoutMs = 10000) {
   const url = `https://api.telegram.org/bot${token}/${method}`;
   const init = {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   };
-  let res = await fetchWithTimeout(url, init);
+  let res = await fetchWithTimeout(url, init, timeoutMs);
   if (res.status === 429) {
     const data = await res.json().catch(() => null);
     const retryAfterSec = Number(data?.parameters?.retry_after);
@@ -3013,12 +3082,12 @@ async function telegramPost(token, method, payload) {
       ? Math.min(retryAfterSec, 15) * 1000
       : 1000;
     await new Promise((resolve) => setTimeout(resolve, baseMs + Math.floor(Math.random() * 250)));
-    res = await fetchWithTimeout(url, init);
+    res = await fetchWithTimeout(url, init, timeoutMs);
   }
   return res;
 }
 
-async function sendTelegramFileBytes(token, chatId, bytes, filename) {
+async function sendTelegramFileBytes(token, chatId, bytes, filename, caption = "") {
   const { kind, ext } = classifyMediaUrl(`https://files.local/${filename}`);
   const methodByKind = { photo: ["sendPhoto", "photo"], video: ["sendVideo", "video"], audio: ["sendAudio", "audio"], voice: ["sendVoice", "voice"], animation: ["sendAnimation", "animation"], sticker: ["sendSticker", "sticker"], document: ["sendDocument", "document"] };
   const [method, field] = methodByKind[kind] || methodByKind.document;
@@ -3026,6 +3095,7 @@ async function sendTelegramFileBytes(token, chatId, bytes, filename) {
   const form = new FormData();
   form.append("chat_id", String(chatId));
   form.append(field, new Blob([bytes], { type: mime }), filename || "file");
+  if (caption) { form.append("caption", caption); form.append("parse_mode", "HTML"); }
   const res = await fetchWithTimeout(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", body: form }, 60000);
   return Boolean(res && res.ok);
 }
@@ -3038,6 +3108,12 @@ async function sendOneMediaUrl(token, chatId, url, kind) {
   if (res && res.ok) return true;
   if (safeKind !== "document") return sendOneMediaUrl(token, chatId, url, "document");
   throw new Error("telegram_media_failed");
+}
+
+function normalizeShotTarget(raw) {
+  const t = String(raw || "").trim().split(/\s+/)[0] || "";
+  if (!t) return "";
+  return /^https?:\/\//i.test(t) ? t : `https://${t}`;
 }
 
 async function sendMessage(token, chatId, text) {

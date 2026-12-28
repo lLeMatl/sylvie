@@ -794,6 +794,38 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 21 RE helpers + media classification + complete skill wiring!");
 }
 
+// Test 45: Cycle 22 bug-fix cycle — screenshot routing (brand-aware),
+// self-fix proposal routing, prompt capability honesty.
+{
+  const sk45 = await import("../worker/skills.js");
+  const det = sk45.detectNaturalCommandIntent;
+  // Screenshot: brand name without URL must still route (digikala case)
+  const shotBrand = det("برو تو سایت دیجی‌کالا یه اسکرین‌شات بگیر بفرست");
+  assert(shotBrand && shotBrand.command === "/shot" && shotBrand.args === "https://www.digikala.com", "brand screenshot routes to /shot with the brand URL");
+  assert.strictEqual(det("از این سایت اسکرین شات بگیر https://example.com/news")?.command, "/shot", "screenshot + explicit URL");
+  const shotBare = det("یه اسکرین شات بگیر");
+  assert(shotBare && shotBare.command === "/shot" && shotBare.args === "", "bare screenshot request routes to /shot usage instead of an LLM refusal");
+  assert.strictEqual(det("اسکرین شات بگیر بفرست https://x.ir/a")?.command, "/shot", "screenshot wins over generic media-send");
+  assert.strictEqual(det("این اسکرین‌شات رو دیدی؟ خیلی خوب بود"), null, "conversational screenshot mention stays with the LLM");
+  // Screenshot URL ladder shape
+  const shotUrls = sk45.buildScreenshotUrls("www.digikala.com");
+  assert(shotUrls[0].includes("s0.wp.com/mshots/v1/https%3A%2F%2Fwww.digikala.com?w=1280&h=960"), "mShots URL encodes the full target");
+  assert(shotUrls[1].includes("image.thum.io/get/width/1280"), "thum.io fallback present");
+  assert.strictEqual(sk45.buildScreenshotUrls("")[0], undefined, "empty target yields no URLs");
+  // Self-fix requests route to the proposal queue, not a code lecture
+  assert.strictEqual(det("این مشکل رو از تو کدت درست کن")?.command, "/propose", "fix-it-in-your-code phrase");
+  assert.strictEqual(det("روی کد خودت اعمال کن")?.command, "/propose", "apply-on-your-code phrase");
+  assert.strictEqual(det("این باگ رو تو کدت درست کن")?.command, "/propose", "bug-in-your-code phrase");
+  const notPropose = det("این prefix رو روی کدت بررسی کن");
+  assert(!notPropose || notPropose.command !== "/propose", "english substring 'fix' alone must not route to /propose");
+  // Capability honesty in prompts (the refusal-loop root cause)
+  assert(sk45.buildFocusedCapabilitiesPrompt("general").includes("/shot"), "focused prompt lists the screenshot tool");
+  assert(sk45.buildFocusedCapabilitiesPrompt("code").includes("how-to tutorials"), "focused prompt forbids manual-tutorial deflection");
+  assert(sk45.buildCapabilitiesPrompt().includes("/shot <url>"), "capabilities prompt documents screenshots");
+  assert(sk45.buildHelpText().length <= 4096, "help still fits Telegram's 4096 cap after /shot");
+  console.log("✓ Cycle 22 screenshot + self-fix routing and prompt honesty!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

@@ -83,6 +83,16 @@ try:
 finally:
     agent.B64_CAP = _old_cap
 
+# shot job (Cycle 22): URL validation + environment-tolerant browser path
+res = agent.execute_job({"kind": "shot", "url": "javascript:alert(1)"})
+check("shot rejects non-http url", not res["ok"] and "http" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "shot", "url": "-oProxyCommand=touch hacked https://example.com"})
+check("shot rejects flag-like url", not res["ok"], str(res))
+res = agent.execute_job({"kind": "shot", "url": "https://example.com"})
+_shot_ok = res["ok"] and _b64.b64decode(res.get("content_b64", "")).startswith(b"\x89PNG")
+_shot_nobrowser = (not res["ok"]) and "browser" in (res["error"] or "")
+check("shot works or explains missing browser", _shot_ok or _shot_nobrowser, str(res)[:200])
+
 # term
 res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})
 check("term echo", res["ok"] and "hello-from-term" in res["output"], str(res))

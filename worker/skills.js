@@ -13,7 +13,7 @@ export const SKILL_PRESETS = {
     aliases: ["qa", "quick", "fast", "سریع", "پاسخ سریع"],
     keywords: ["سریع جواب بده", "مختصر جواب بده", "بدون مقدمه", "در یک جمله", "quick answer", "be brief", "short answer", "کوتاه جواب بده", "مختصر بگو", "مختصر جواب بده", "فوری جواب بده"],
     examples: ["چرا آسمان آبی است؟ در یک جمله بگو"],
-    tools: ["trySolveCalculation", "searchWeb", "processTimestampConversion", "convertUnits", "generateQrCodeUrl", "/doctor", "/status", "/quote", "/dice", "/poll"],
+    tools: ["trySolveCalculation", "searchWeb", "processTimestampConversion", "convertUnits", "generateQrCodeUrl", "buildScreenshotUrls", "/doctor", "/status", "/quote", "/dice", "/poll"],
     systemPrompt: `You are Sylvie acting as a Fast Reasoning and Direct Q&A Engine.
 Provide immediate, direct, and factual answers without conversational filler or unnecessary preamble.
 Organize your response with bullet points, numbered lists, or key takeaways whenever explaining concepts.`
@@ -66,7 +66,7 @@ Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clich
     aliases: ["research", "analyst", "analysis", "پژوهش", "تحقیق", "تحلیل", "علمی"],
     keywords: ["مقایسه کن", "مزایا و معایب", "تحقیق کن", "پژوهش کن", "شواهد بیاور", "compare", "pros and cons", "evidence", "research", "تحقیق درباره", "جستجو کن", "منابع معتبر"],
     examples: ["مزایا و معایب انرژی خورشیدی را مقایسه کن"],
-    tools: ["searchWeb", "parseAndAnalyzeUrl", "analyzeTextStatistics", "/fetch", "/learn"],
+    tools: ["searchWeb", "parseAndAnalyzeUrl", "analyzeTextStatistics", "/fetch", "/learn", "buildScreenshotUrls"],
     systemPrompt: `You are Sylvie acting as a Senior Research Analyst and Critical Thinker.
 Approach every query with structured analytical rigor:
 1. Break down complex problems into core principles (first principles thinking).
@@ -230,7 +230,7 @@ export function buildFocusedCapabilitiesPrompt(skillId) {
     .join("\n");
   focusedCapabilitiesCache[cacheKey] =
 `[Active Sylvie skill for this turn: ${preset.id} — ${preset.description}
-Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language. Never emit pipe tables in Telegram; use bold-titled lines.
+Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language. Never emit pipe tables in Telegram; use bold-titled lines.
 Most relevant tools for this skill (invoke-by-user-text, run for real in this bot):
 ${toolLines}
 Full catalog: ${TOOL_CATALOG.length} tools and ${Object.keys(SKILL_PRESETS).length} skills — the user can browse them with /help and /skills.]`;
@@ -317,8 +317,9 @@ export const TOOL_CATALOG = [
   { fn: "hexDump", command: "/hexdump", triggers: ["هگزدامپ"], group: "tools", title: "نمایش هگز و ASCII داده", emoji: "🧾", usage: "<داده>", blurb: "classic 16-byte hex dump with ASCII gutter" },
   { fn: "analyzeEntropy", command: "/entropy", triggers: ["آنتروپی"], group: "tools", title: "تحلیل آنتروپی داده", emoji: "🎲", usage: "<داده>", blurb: "Shannon entropy — packed/encrypted data detector" },
   { fn: "identifyMagicBytes", command: "/magic", triggers: ["شناسایی فایل"], group: "tools", title: "شناسایی نوع فایل", emoji: "🪄", usage: "<هگز>", blurb: "magic-byte file-type ID + basic ELF/PE header parse" },
-  { fn: "classifyMediaUrl", command: "/send", triggers: ["بفرست"], group: "media", title: "ارسال رسانه از لینک", emoji: "📤", usage: "<لینک> [لینک…]", blurb: "send photo/video/audio/voice/animation/document/album from public URLs" },
-  { fn: null, command: "/dice", triggers: ["تاس بنداز"], group: "tools", title: "تاس متحرک در چت", emoji: "🎲", usage: "[🎲🎯🏀⚽🎳🎰]", blurb: "animated dice/slot/ball throw in chat" },
+  { fn: "classifyMediaUrl", command: "/send", triggers: ["بفرست"], group: "media", title: "ارسال رسانه از لینک", emoji: "📤", usage: "<لینک…>", blurb: "send photo/video/audio/voice/animation/document/album from public URLs" },
+  { fn: "buildScreenshotUrls", command: "/shot", triggers: ["اسکرین شات"], group: "media", title: "اسکرین‌شات", emoji: "📸", usage: "<لینک>", blurb: "website screenshot (mShots + thum.io ladder, VPS browser fallback)" },
+  { fn: null, command: "/dice", triggers: ["تاس بنداز"], group: "tools", title: "تاس متحرک در چت", emoji: "🎲", usage: "", blurb: "animated dice/slot/ball throw in chat" },
   { fn: null, command: "/poll", triggers: ["نظرسنجی"], group: "tools", title: "ساخت نظرسنجی در چت", emoji: "📊", usage: "<سوال> | <گزینه۱> | <گزینه۲>", blurb: "native Telegram poll from chat text" },
   { fn: null, command: "/vpssend", triggers: [], group: "tools", title: "ارسال فایل از VPS", emoji: "🖥", usage: "<مسیر فایل>", blurb: "owner-only: send a workspace file from the VPS as a real Telegram attachment (base64 relay, 1MB cap)" },
   { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", emoji: "🟢", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
@@ -360,6 +361,7 @@ export function buildCapabilitiesPrompt() {
     .join("\n");
   capabilitiesCache = `[Your capabilities as Sylvie in Telegram (always true \u2014 never contradict them):
 - You HAVE live web search and a deterministic local toolbelt (listed below). Tools run for real inside this bot when the user invokes them (commands or natural phrases). Never say you have no internet access, cannot browse, or cannot search.
+- You can also take real website screenshots (/shot <url>), read any public page (/fetch), generate images (/draw), speak (/tts), and send photos/videos/audio/files (/send). Never say you cannot screenshot a site, and never substitute keyboard-shortcut tutorials for doing the task. When the user says 'fix this in your own code' / «روی کد خودت اعمال کن», the runtime records a proposal — confirm briefly instead of pasting generic code.
 - Today is ${today} (UTC). For "latest/today" questions, treat the live web findings as the current state of the world and date your summary accordingly.
 - When the user message contains a "\u06cc\u0627\u0641\u062a\u0647\u200c\u0647\u0627\u06cc \u0632\u0646\u062f\u0647 \u0648\u0628" (live web findings) block, base your answer on it and mention the named sources.
 - If asked about breaking news and no live findings are attached this turn, briefly say live data is not attached this time and point to the best sources \u2014 but never claim you entirely lack internet/search tools; this bot has them.
@@ -400,7 +402,7 @@ export function buildHelpText() {
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
     `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n${tools}\n\n` +
-    `<i>💡 لازم نیست دستور را با / بنویسید؛ طبیعی بنویسید (مثل «هدرهای سایت رو چک کن»، «روی VPS دستور \`uptime\` رو بزن») و سیلوی خودش تشخیص می‌دهد.\nیا مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
+    `<i>💡 لازم نیست با / بنویسید؛ طبیعی بنویسید؛ مثل «هدرهای سایت رو چک کن»، «روی VPS دستور بزن») و سیلوی خودش تشخیص می‌دهد.\nیا مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
   return helpCache;
 }
 
@@ -2523,6 +2525,23 @@ export function classifyMediaUrl(url) {
   return { kind: table[ext] || "document", ext };
 }
 
+// Screenshot ladder (Cycle 22): WordPress mShots first (real
+// browser render, no key; first responses may be a 307 placeholder
+// the handler retries through), thum.io as second source. The
+// target is fully URL-encoded so its query string cannot leak
+// into mShots parameters.
+export function buildScreenshotUrls(targetUrl) {
+  let target = String(targetUrl || "").trim().split(/\s+/)[0] || "";
+  if (target && !/^https?:\/\//i.test(target)) target = `https://${target}`;
+  if (!target) return [];
+  const width = 1280;
+  const height = 960;
+  return [
+    `https://s0.wp.com/mshots/v1/${encodeURIComponent(target)}?w=${width}&h=${height}`,
+    `https://image.thum.io/get/width/${width}/crop/${height}/${target}`,
+  ];
+}
+
 export function detectNaturalCommandIntent(raw) {
   const text = String(raw ?? "").trim();
   if (!text || text.startsWith("/")) return null;
@@ -2859,6 +2878,49 @@ export function detectNaturalCommandIntent(raw) {
     }
     const parts = body.split(/[|،,]/).map((x) => x.trim()).filter(Boolean);
     if (parts.length >= 3) return hit("/poll", parts.slice(0, 11).join(" | "));
+  }
+
+  // Website screenshots ("یه اسکرین شات بگیر بفرست" + url/brand):
+  // a bare screenshot request must never fall through to an LLM
+  // refusal — with no target the /shot handler asks for the link.
+  {
+    const BRAND_SITES = {
+      "دیجیکالا": "www.digikala.com",
+      "گوگل": "www.google.com",
+      "یوتیوب": "www.youtube.com",
+      "اینستاگرام": "www.instagram.com",
+      "آپارات": "www.aparat.com",
+      "تلگرام": "web.telegram.org",
+      "ورزش سه": "www.varzesh3.com",
+      "خبرآنلاین": "www.khabaronline.ir",
+      "گوگل ترنسلیت": "translate.google.com",
+      "جی میل": "mail.google.com",
+      "فیلیمو": "www.filimo.com",
+      "نماوا": "www.namava.ir",
+      "ایسنا": "www.isna.ir",
+      "فارس نیوز": "www.farsnews.ir",
+      "مهر نیوز": "www.mehrnews.com",
+    };
+    if (has("اسکرین شات", "اسکرینشات", "screenshot", "screen shot", "عکس بگیر از سایت", "از سایت عکس بگیر", "capture the site", "capture this page", "take a screenshot")) {
+      let target = siteArg;
+      if (!target) {
+        for (const [brand, host] of Object.entries(BRAND_SITES)) {
+          if (m.includes(brand)) { target = `https://${host}`; break; }
+        }
+      }
+      if (target) return hit("/shot", target.replace(/^https:\/\//i, "https://"));
+      // Bare mentions ("این اسکرین‌شات رو دیدی؟") stay conversational;
+      // only imperative requests route to the usage reply.
+      if (has("بگیر", "گرفتن", "take", "capture")) return hit("/shot", "");
+    }
+  }
+
+  // Self-fix requests ("این مشکل رو از تو کدت درست کن",
+  // "روی کد خودت اعمال کن") route to the recorded-proposal queue
+  // (owner-gated downstream) instead of an LLM code lecture.
+  if (has("این مشکل رو درست کن", "این باگ رو درست کن", "مشکل رو از تو کدت درست کن")) return hit("/propose", text.slice(0, 600));
+  if (/(روی\s*کدت|تو\s*کدت|در\s*کدت|کد\s*خودت|your own code|your code itself)/.test(m) && has("درست کن", "اصلاح کن", "اعمال کن", "فیکس کن")) {
+    return hit("/propose", text.slice(0, 600));
   }
 
   if (has("رمز قوی بساز", "یه رمز قوی", "یک رمز قوی", "پسورد قوی تولید", "رمز امن بساز", "رمز تصادفی بساز", "strong password")) return hit("/password");

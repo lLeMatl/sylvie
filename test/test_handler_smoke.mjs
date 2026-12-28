@@ -541,6 +541,23 @@ await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: sBody.j
 assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "binary result must relay as a real photo attachment");
 console.log("✓ /vpssend binary relay (queue -> poll -> attachment) works!");
 
+// 4o. Cycle 22 regression: the exact reported failures.
+//     (a) screenshot request (brand, no URL) must hit the /shot
+//         handler — never an LLM refusal; mocked fetch makes the
+//         ladder miss, so the honest failure reply is asserted.
+//     (b) "fix it in your own code" must reach the proposal queue.
+providerBodies.length = 0; calls.length = 0;
+await send("برو تو سایت دیجی‌کالا یه اسکرین‌شات بگیر بفرست");
+const shotTexts = telegramTexts().join("\n");
+assert.ok(shotTexts.includes("digikala"), "screenshot request must target the Digikala URL (progress/fallback text)");
+assert.ok(shotTexts.includes("اسکرین‌شات ساخته نشد") || calls.some((c) => c.url.includes("/sendPhoto")), "screenshot ladder must end in a photo or an honest failure, not an LLM lecture");
+assert.strictEqual(providerBodies.length, 0, "screenshot routing must not call providers");
+console.log("✓ screenshot brand request routes to /shot (no refusal lecture)!");
+calls.length = 0;
+await sendAgent("این مشکل رو از تو کدت درست کن");
+assert.ok(telegramTexts().join("\n").includes("پیشنهاد در صف بهبود ثبت شد"), "self-fix request must record a proposal");
+console.log("✓ self-fix request records a proposal instead of lecturing!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");
