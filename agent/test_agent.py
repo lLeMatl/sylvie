@@ -1195,5 +1195,155 @@ for _k, _v in _eg65_saved.items():
     else:
         os.environ[_k] = _v
 
+# --- Self-hosted Piper TTS + whisper.cpp STT engine tests ---
+import hashlib as _hashlib
+_ve_mod = agent._load_voice_engine_module()
+check("voice normalize folds arabic & expands symbols",
+      "سلام" in _ve_mod.normalize_tts_text("<b>سلام كة ي</b> 50% و Docker! https://example.com")
+      and "که ی" in _ve_mod.normalize_tts_text("<b>سلام كة ي</b> 50% و Docker! https://example.com")
+      and "درصد" in _ve_mod.normalize_tts_text("50%")
+      and "داکر" in _ve_mod.normalize_tts_text("تست Docker")
+      and "example.com" not in _ve_mod.normalize_tts_text("ببین https://example.com"))
+check("voice normalize preserves ZWNJ & removes zwsp",
+      "\u200c" in _ve_mod.normalize_tts_text("می\u200cروم")
+      and "\u200b" not in _ve_mod.normalize_tts_text("تست\u200bپاک"))
+check("voice split chunks respects max_chars",
+      all(len(c) <= 45 for c in _ve_mod.split_tts_chunks("جمله اول. جمله دوم کوتاه است. جمله سوم هم اینجا آمده است.", max_chars=45))
+      and len(_ve_mod.split_tts_chunks("جمله اول. جمله دوم کوتاه است. جمله سوم هم اینجا آمده است.", max_chars=45)) >= 2)
+check("voice hallucination cleaner filters boilerplate",
+      _ve_mod.clean_whisper_transcript("[Music]\nسلام دنیا\nلطفا کانال را سابسکرایب کنید\nAmara.org") == "سلام دنیا")
+
+import stat as _stat
+import wave as _wave
+
+_vtmp = Path(tempfile.mkdtemp(prefix="sylvie-voice-test-"))
+_vbin = _vtmp / "bin"
+_vbin.mkdir(parents=True, exist_ok=True)
+_fake_piper = _vbin / "piper"
+_fake_piper.write_text(
+    "#!/usr/bin/env python3\n"
+    "import sys, wave\n"
+    "out = sys.argv[sys.argv.index('--output_file') + 1]\n"
+    "_txt = sys.stdin.read()\n"
+    "with wave.open(out, 'wb') as w:\n"
+    "    w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)\n"
+    "    w.writeframes(b'\\x01\\x00' * 4410)\n",
+    encoding="utf-8",
+)
+_fake_piper.chmod(_fake_piper.stat().st_mode | _stat.S_IXUSR)
+
+_fake_ffmpeg = _vbin / "ffmpeg"
+_fake_ffmpeg.write_text(
+    "#!/usr/bin/env python3\n"
+    "import sys, wave\n"
+    "out = sys.argv[-1]\n"
+    "if out.endswith('.wav'):\n"
+    "    with wave.open(out, 'wb') as w:\n"
+    "        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)\n"
+    "        w.writeframes(b'\\x02\\x00' * 1600)\n"
+    "else:\n"
+    "    open(out, 'wb').write(b'OggS' + b'\\x00' * 120)\n",
+    encoding="utf-8",
+)
+_fake_ffmpeg.chmod(_fake_ffmpeg.stat().st_mode | _stat.S_IXUSR)
+
+_fake_whisper = _vbin / "whisper-cli"
+_fake_whisper.write_text(
+    "#!/usr/bin/env python3\n"
+    "import sys\n"
+    "pref = sys.argv[sys.argv.index('-of') + 1]\n"
+    "open(pref + '.txt', 'w', encoding='utf-8').write('[Music]\\nسلام تست ویسپر\\n')\n",
+    encoding="utf-8",
+)
+_fake_whisper.chmod(_fake_whisper.stat().st_mode | _stat.S_IXUSR)
+
+_vws = _vtmp / "ws"
+(_vws / ".sylvie-voice" / "piper").mkdir(parents=True, exist_ok=True)
+(_vws / ".sylvie-voice" / "whisper").mkdir(parents=True, exist_ok=True)
+(_vws / ".sylvie-voice" / "piper" / "fa_IR-mana-medium.onnx").write_bytes(b"ONNX" * 30000)
+(_vws / ".sylvie-voice" / "piper" / "fa_IR-mana-medium.onnx.json").write_text('{"audio":{"sample_rate":22050}}', encoding="utf-8")
+(_vws / ".sylvie-voice" / "piper" / "fa_IR-gyro-medium.onnx").write_bytes(b"ONNX" * 30000)
+(_vws / ".sylvie-voice" / "piper" / "fa_IR-gyro-medium.onnx.json").write_text('{"audio":{"sample_rate":22050}}', encoding="utf-8")
+with open(_vws / ".sylvie-voice" / "whisper" / "ggml-small-q5_1.bin", "wb") as _wf:
+    _wf.truncate(11 * 1024 * 1024)
+
+_saved_venv = {k: os.environ.get(k) for k in ("SYLVIE_PIPER_BIN", "SYLVIE_WHISPER_BIN", "SYLVIE_FFMPEG_BIN", "SYLVIE_VOICE_DIR")}
+os.environ["SYLVIE_PIPER_BIN"] = str(_fake_piper)
+os.environ["SYLVIE_WHISPER_BIN"] = str(_fake_whisper)
+os.environ["SYLVIE_FFMPEG_BIN"] = str(_fake_ffmpeg)
+os.environ["SYLVIE_VOICE_DIR"] = str(_vws / ".sylvie-voice")
+
+_eng = _ve_mod.VoiceEngine(_vws)
+_vst = _eng.status()
+check("voice status detects ready stack",
+      _vst["piper"] and _vst["piperReady"] and _vst["whisper"] and _vst["whisperReady"] and _vst["ffmpeg"], str(_vst))
+check("resolve default voice fa -> mana female",
+      _eng.resolve_voice("auto", "سلام دوستان") == ("fa_IR-mana-medium", False))
+check("resolve english -> hfc_female",
+      _eng.resolve_voice("auto", "Hello world") == ("en_US-hfc_female-medium", False))
+check("resolve gyro-female sets pitch flag",
+      _eng.resolve_voice("gyro-female", "سلام") == ("fa_IR-gyro-medium", True))
+
+_tts_res = _eng.synthesize("سلام دنیا، تست با ۱۰۰ درصد!", voice="mana", speed=1.1, output_format="ogg")
+check("voice synthesize returns valid OggS bytes",
+      _tts_res.get("ok") is True and _tts_res.get("bytes", b"").startswith(b"OggS") and _tts_res.get("mime") == "audio/ogg",
+      str({k: v for k, v in _tts_res.items() if k != "bytes"}))
+
+_stt_res = _eng.transcribe(b"OggS" + b"\x00" * 100, file_name="voice.ogg", language="fa")
+check("voice transcribe cleans hallucination and returns text",
+      _stt_res.get("ok") is True and _stt_res.get("text") == "سلام تست ویسپر", str(_stt_res))
+
+_orig_ws_v = agent.WORKSPACE
+_orig_ve_cache = agent._VOICE_ENGINE
+agent.WORKSPACE = _vws
+agent._VOICE_ENGINE = _eng
+check("egress classifies voice jobs as local",
+      agent._egress_classify({"kind": "tts"}) == "local"
+      and agent._egress_classify({"kind": "stt"}) == "local"
+      and agent._egress_classify({"kind": "voice"}) == "local")
+
+_jtts = agent.execute_job({"id": "jt1", "kind": "tts", "text": "سلام تست رله", "voice": "mana", "format": "ogg"})
+check("agent run_tts_job returns base64 OGG & duration meta",
+      _jtts.get("ok") is True and base64.b64decode(_jtts.get("content_b64", "")).startswith(b"OggS")
+      and isinstance(_jtts.get("meta", {}).get("duration"), int),
+      str({k: v for k, v in _jtts.items() if k != "content_b64"}))
+
+_raw_audio = b"OggS" + b"\x11" * 200
+_raw_b64 = base64.b64encode(_raw_audio).decode()
+_jstt_inline = agent.execute_job({"id": "js1", "kind": "stt", "audioB64": _raw_b64, "fileName": "voice.ogg"})
+check("agent run_stt_job handles inline b64",
+      _jstt_inline.get("ok") is True and _jstt_inline.get("output") == "سلام تست ویسپر", str(_jstt_inline))
+
+# Blob chunked fetch + sha256 verification test
+_orig_http_json = agent.http_json
+_b64_c0 = base64.b64encode(_raw_audio[:100]).decode()
+_b64_c1 = base64.b64encode(_raw_audio[100:]).decode()
+_blob_sha = _hashlib.sha256(_raw_audio).hexdigest()
+def _fake_blob_http(method, path, payload=None, timeout=20):
+    if "chunk=0" in path:
+        return {"ok": True, "chunkIndex": 0, "totalChunks": 2, "chunkB64": _b64_c0, "sha256": _blob_sha}
+    if "chunk=1" in path:
+        return {"ok": True, "chunkIndex": 1, "totalChunks": 2, "chunkB64": _b64_c1, "sha256": _blob_sha}
+    return {"ok": False}
+agent.http_json = _fake_blob_http
+_jstt_blob = agent.execute_job({"id": "js2", "kind": "stt", "blobId": "blob-abc", "fileName": "video_note.mp4"})
+check("agent run_stt_job reassembles chunked blob & verifies sha256",
+      _jstt_blob.get("ok") is True and _jstt_blob.get("output") == "سلام تست ویسپر", str(_jstt_blob))
+agent.http_json = _orig_http_json
+
+_jvoice = agent.execute_job({"id": "jv1", "kind": "voice", "action": "status"})
+check("agent run_voice_job status reports installed voices",
+      _jvoice.get("ok") is True and "fa_IR-mana-medium" in _jvoice.get("output", ""), str(_jvoice))
+
+agent.WORKSPACE = _orig_ws_v
+agent._VOICE_ENGINE = _orig_ve_cache
+for _k, _v in _saved_venv.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
+import shutil as _shutil
+_shutil.rmtree(_vtmp, ignore_errors=True)
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

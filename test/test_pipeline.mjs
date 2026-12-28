@@ -1399,7 +1399,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.18.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1465,7 +1465,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.18.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1526,10 +1526,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.55.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.56.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.18.0"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1542,10 +1542,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.55.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.56.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.18.0"']) {
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -2208,6 +2208,64 @@ console.log("✓ Edge cases and security tests passed!");
   assert.strictEqual(cmd66("اینترنت چیه"), null, "no proxy word stays conversational");
   assert.strictEqual(cmd66("پروکسی یعنی چی"), null, "meaning questions stay conversational");
   console.log("✓ Cycle 66 proxy intent (پروکسی بده)!");
+}
+
+// Self-hosted Piper TTS + whisper.cpp STT helper suite (worker/sylvie/voice.js + skills.js)
+{
+  const voiceMod = await import("../worker/sylvie/voice.js");
+  const skillsMod = await import("../worker/skills.js");
+  const idxSrc = (await import("node:fs")).readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+
+  // Clean text normalization & Persian stripping
+  assert.strictEqual(voiceMod.cleanTextForSpeech("<b>سلام</b> [دنیا](https://x.com) `code`"), "سلام دنیا code");
+  assert.ok(!voiceMod.cleanTextForSpeech("```js\nconst a = 1;\n```\nمتن اصلی").includes("const a"));
+
+  // Default voice & user override resolution
+  const cDef = voiceMod.resolveVoiceChoice("سلام خوبی", voiceMod.DEFAULT_VOICE_PREF);
+  assert.strictEqual(cDef.piperVoice, "fa_IR-mana-medium");
+  assert.strictEqual(cDef.cloudVoice, "nova");
+  const cMale = voiceMod.resolveVoiceChoice("با صدای مرد بگو سلام", voiceMod.DEFAULT_VOICE_PREF);
+  assert.strictEqual(cMale.piperVoice, "fa_IR-gyro-medium");
+  assert.strictEqual(cMale.cloudVoice, "onyx");
+  assert.strictEqual(cMale.cleanedText, "سلام");
+  const cEn = voiceMod.resolveVoiceChoice("Hello world today", voiceMod.DEFAULT_VOICE_PREF);
+  assert.strictEqual(cEn.piperVoice, "en_US-hfc_female-medium");
+
+  // /voice command parsing & pref normalization
+  assert.strictEqual(voiceMod.parseVoiceCommand("on", voiceMod.DEFAULT_VOICE_PREF).pref.replyMode, "on");
+  assert.strictEqual(voiceMod.parseVoiceCommand("off", voiceMod.DEFAULT_VOICE_PREF).pref.replyMode, "off");
+  assert.strictEqual(voiceMod.parseVoiceCommand("auto", voiceMod.DEFAULT_VOICE_PREF).pref.replyMode, "auto");
+  assert.strictEqual(voiceMod.parseVoiceCommand("speed 1.25", voiceMod.DEFAULT_VOICE_PREF).pref.speed, 1.25);
+  assert.strictEqual(voiceMod.parseVoiceCommand("gyro-female", voiceMod.DEFAULT_VOICE_PREF).pref.voice, "gyro-female");
+  assert.strictEqual(voiceMod.parseVoiceCommand("download stt", voiceMod.DEFAULT_VOICE_PREF).action, "download");
+
+  // Voice reply intent detection + /tts bypass
+  const vr1 = voiceMod.detectVoiceReplyIntent("با ویس جواب بده چرا آسمان آبی است؟");
+  assert.ok(vr1 && vr1.wantsVoice && vr1.cleanPrompt.includes("آسمان آبی"));
+  assert.strictEqual(voiceMod.detectVoiceReplyIntent("ویس بده بگو سلام"), null, "literal read must stay /tts");
+  assert.strictEqual(skillsMod.detectNaturalCommandIntent("با ویس جواب بده چرا آسمان آبی است؟"), null, "voice-reply AI prompt must bypass literal /tts intent");
+  assert.strictEqual(skillsMod.detectNaturalCommandIntent("تنظیمات صدا").command, "/voice");
+  assert.strictEqual(skillsMod.detectNaturalCommandIntent("ویس بده بگو سلام").command, "/tts");
+
+  // MP3 ID3v2 concatenation & OGG/WAV validation
+  const mkId3Mp3 = (payloadByte) => {
+    const out = new Uint8Array(12);
+    out.set([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]); // ID3 header (size=0 -> 10 bytes)
+    out[10] = 0xff;
+    out[11] = payloadByte;
+    return out;
+  };
+  const merged = voiceMod.concatMp3Chunks([mkId3Mp3(0xfb), mkId3Mp3(0xf3)]);
+  assert.strictEqual(merged.length, 14, "second chunk's 10-byte ID3 tag must be stripped");
+  assert.ok(voiceMod.isOggAudioBytes(new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 0, 0, 0])));
+  assert.ok(voiceMod.isWavAudioBytes(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])));
+  assert.ok(!voiceMod.isAudioPayloadBytes(new TextEncoder().encode("<html>error</html>")));
+
+  // Every voice_* callback data defined cleanly in worker/index.js
+  for (const cb of ["voice_menu", "voice_refresh", "voice_mode_auto", "voice_mode_on", "voice_mode_off", "voice_pick_mana", "voice_pick_gyrofem", "voice_spd_115"]) {
+    assert.ok(idxSrc.includes(`data === "${cb}"`), `worker/index.js must handle ${cb}`);
+  }
+  console.log("✓ Self-hosted Piper TTS + Whisper STT helper & wiring suite!");
 }
 
 // Test 67: Cycle 67 — ProxyMTProto channel (t.me/s) HTML parsing.

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Unreleased]
+
+## [1.56.0] - 2026-12-28
+
+### Added (Self-hosted Voice Stack: Piper TTS + whisper.cpp STT, Worker 1.56.0; agent 1.19.0)
+- Self-hosted VPS Piper neural TTS (`agent/voice_engine.py`, `worker/sylvie/voice.js`) producing native OGG/Opus voice bubbles (`sendVoice`) for Persian (`fa_IR-mana-medium`, `fa_IR-gyro-medium`, `fa_IR-amir-medium`, `fa_IR-ganji_adabi-medium`) and English (`en_US-hfc_female-medium`, `en_US-ryan-medium`) plus ffmpeg pitch-shifted `gyro-female`.
+- Self-hosted VPS `whisper.cpp` / `pywhispercpp` (`ggml-small-q5_1.bin` default) transcription for incoming Telegram `voice`, `audio`, and `video_note` messages, with chunked SHA-256-verified `/agent/blob/<id>?chunk=N` relay for payloads >350 KB base64.
+- `/voice` inline control panel (`auto` / `on` / `off` reply modes, speaker & speed selector, VPS readiness status, owner-gated `/voice download`), plus natural-language «با ویس جواب بده …» spoken AI replies and `/tts` with automatic Pollinations/Google/Groq cloud fallbacks when the VPS speech stack is offline.
+- `deploy-agent.yml` proxy-aware, RAM/disk-guarded installer for `ffmpeg`, `espeak-ng`, `/opt/sylvie-agent/venv` (`piper-tts` + `pywhispercpp` / optional `whisper-cli`), and default voice/STT models.
+
 ## [1.55.0] - 2026-12-28
 
 ### Response velocity + answer quality (Cycle 70)

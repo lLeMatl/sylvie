@@ -17,6 +17,7 @@ let mediaUrlFail51 = false; // Cycle 51: URL-media sends fail, uploads succeed
 let ttsUrlFail55 = false; // Cycle 55: sendAudio-by-URL fails, forcing the byte fallback
 let providerFailure = false;
 let mtproxyFixture66 = null;
+let overrideBotFilePayload = null;
 let mtproxyChannelFixture67 = null;
 
 globalThis.fetch = async (url, init = {}) => {
@@ -28,6 +29,7 @@ globalThis.fetch = async (url, init = {}) => {
     });
   }
   if (u.includes("/file/bot")) {
+    if (overrideBotFilePayload) return overrideBotFilePayload();
     return new Response("الف".repeat(20000) + "TAILMARKER", {
       headers: { "Content-Type": "text/plain" },
     });
@@ -2278,6 +2280,183 @@ console.log("✓ /start displays preset skill names!");
   mtproxyChannelFixture67 = null;
   mtproxyFixture66 = null;
   console.log("✓ Cycle 67 /proxy: ProxyMTProto channel-first harvest + fallback + cache!");
+}
+
+// 6. Self-hosted Voice Pipeline end-to-end tests:
+//    - /voice panel & callback persistence (mode, speaker, speed)
+//    - VPS Piper TTS primary path (even under SYLVIE_PRIVACY_MODE=1 -> zero cloud fetches -> sendVoice with duration)
+//    - VPS Whisper STT primary path (inline + large chunked /agent/blob/<id> with auth gate) + auto voice reply
+//    - Natural «با ویس جواب بده» AI + Piper TTS synthesis
+//    - Fallback to cloud when VPS reports voice failure / offline
+{
+  const sendVoiceUpdate = async (message, envToUse) => {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, ...message } }),
+    });
+    const before = pending.length;
+    const res = await worker.fetch(req, envToUse, ctx);
+    assert.strictEqual(res.status, 200);
+    await Promise.allSettled(pending.splice(before));
+  };
+  const sendVoiceCb = async (data, envToUse) => {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq,
+        callback_query: { id: `vcb-${seq}`, data, message: { message_id: 777, chat: { id: 555 } } },
+      }),
+    });
+    const before = pending.length;
+    const res = await worker.fetch(req, envToUse, ctx);
+    assert.strictEqual(res.status, 200);
+    await Promise.allSettled(pending.splice(before));
+  };
+
+  // Seed VPS voice capabilities via /agent/poll
+  const voiceEnv = { ...agentEnv, SYLVIE_PRIVACY_MODE: "1" };
+  await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true, voices: ["fa_IR-mana-medium", "fa_IR-gyro-medium"], sttModels: ["ggml-small.bin"] },
+  });
+
+  // 6a. /voice panel + callbacks persist per-chat prefs
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/voice" }, voiceEnv);
+  assert.ok(telegramTexts().join("\n").includes("تنظیمات ویس"), "/voice must open voice panel");
+  await sendVoiceCb("voice_pick_gyrofem", voiceEnv);
+  await sendVoiceCb("voice_spd_115", voiceEnv);
+  await sendVoiceCb("voice_mode_on", voiceEnv);
+  const stRes = await worker.fetch(new Request("http://worker.local/agent/status", { headers: { Authorization: "Bearer smoke-agent-token" } }), voiceEnv, ctx);
+  const stJson = await stRes.json();
+  assert.strictEqual(stJson.voice?.piperReady, true, "/agent/status must reflect voice capability");
+
+  // 6b. VPS Piper TTS works even under SYLVIE_PRIVACY_MODE=1 with zero external fetches
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/tts سلام سیلوی عزیز" }, voiceEnv);
+  const pollTts = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(pollTts.job?.kind, "tts", "/tts must enqueue VPS tts job when piperReady");
+  assert.strictEqual(pollTts.job?.voice, "gyro-female", "selected gyro-female pref must propagate to job");
+  assert.strictEqual(pollTts.job?.speed, 1.15, "selected 1.15 speed pref must propagate to job");
+  assert.ok(!calls.some((c) => c.url.includes("pollinations") || c.url.includes("translate.google")), "VPS TTS must not call cloud TTS providers");
+
+  const fakeOgg = new Uint8Array(128).fill(0);
+  fakeOgg.set([0x4f, 0x67, 0x67, 0x53]);
+  const fakeOggB64 = Buffer.from(fakeOgg).toString("base64");
+  calls.length = 0;
+  await agentPost(voiceEnv, "/agent/result", "smoke-agent-token", {
+    jobId: pollTts.job.id,
+    ok: true,
+    contentB64: fakeOggB64,
+    fileName: "voice.ogg",
+    mime: "audio/ogg",
+    meta: { durationSec: 3, voiceId: "fa_IR-gyro-medium" },
+  });
+  const voiceUploads = calls.filter((c) => c.url.includes("/sendVoice"));
+  assert.strictEqual(voiceUploads.length, 1, "completed VPS tts must upload OGG via Telegram sendVoice");
+  assert.strictEqual(voiceUploads[0].init.body.get("duration"), "3", "sendVoice form must carry duration");
+  assert.ok(calls.some((c) => c.url.includes("/deleteMessage")), "tts progress message must delete after voice delivery");
+
+  // Reset voice mode to auto + mana
+  await sendVoiceCb("voice_pick_mana", voiceEnv);
+  await sendVoiceCb("voice_mode_auto", voiceEnv);
+
+  // 6c. Large incoming video_note (>350KB) -> chunked /agent/blob/<id> relay + auth gate + VPS whisper STT + auto voice-reply
+  const bigBytes = new Uint8Array(290000).fill(0x55);
+  bigBytes.set([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+  overrideBotFilePayload = () => new Response(bigBytes, { headers: { "Content-Type": "video/mp4" } });
+  try {
+    calls.length = 0;
+    await sendVoiceUpdate({ video_note: { file_id: "vn-big-1", duration: 12 } }, voiceEnv);
+  } finally {
+    overrideBotFilePayload = null;
+  }
+  const pollStt = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(pollStt.job?.kind, "stt", "video_note must enqueue VPS stt job");
+  assert.ok(pollStt.job?.blobId, "audio >350k b64 chars must use /agent/blob/<id> relay");
+
+  // Unauthenticated blob fetch must return 401
+  const unauthBlob = await worker.fetch(new Request(`http://worker.local/agent/blob/${pollStt.job.blobId}?chunk=0`), voiceEnv, ctx);
+  assert.strictEqual(unauthBlob.status, 401, "/agent/blob must fail closed without agent token");
+  const authBlob = await worker.fetch(new Request(`http://worker.local/agent/blob/${pollStt.job.blobId}?chunk=0`, {
+    headers: { Authorization: "Bearer smoke-agent-token" },
+  }), voiceEnv, ctx);
+  assert.strictEqual(authBlob.status, 200, "authenticated /agent/blob fetch must return chunk 0");
+  const blobJson = await authBlob.json();
+  assert.ok(blobJson.ok && blobJson.totalChunks >= 2 && blobJson.chunkB64.length > 0, "blob must be split into chunks <=350k");
+
+  // Agent posts Whisper transcript -> Worker triggers AI + automatic Piper voice reply
+  stubReply = "این یک پاسخ تستی برای ویس شماست.";
+  calls.length = 0;
+  await agentPost(voiceEnv, "/agent/result", "smoke-agent-token", {
+    jobId: pollStt.job.id,
+    ok: true,
+    output: "سلام سیلوی، هوا چطوره؟",
+  });
+  assert.ok(calls.some((c) => c.url.includes("editMessageText") && String(c.init?.body || "").includes("سلام سیلوی")), "STT transcript must display in chat");
+  const autoTtsPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(autoTtsPoll.job?.kind, "tts", "voice reply in auto mode must follow STT->AI turn with a TTS job");
+  assert.ok(autoTtsPoll.job?.text.includes("پاسخ تستی"), "auto TTS job must speak the AI reply");
+  await agentPost(voiceEnv, "/agent/result", "smoke-agent-token", {
+    jobId: autoTtsPoll.job.id,
+    ok: true,
+    contentB64: fakeOggB64,
+    fileName: "voice.ogg",
+    mime: "audio/ogg",
+    meta: { durationSec: 2 },
+  });
+
+  // 6d. Natural «با ویس جواب بده» routes to AI and speaks reply
+  calls.length = 0;
+  stubReply = "چون نور آبی بیشتر پراکنده می‌شود.";
+  await sendVoiceUpdate({ text: "با ویس جواب بده چرا آسمان آبی است؟" }, voiceEnv);
+  const vrPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(vrPoll.job?.kind, "tts", "«با ویس جواب بده» must enqueue a voice reply job after AI answers");
+  assert.ok(vrPoll.job?.text.includes("نور آبی"));
+  await agentPost(voiceEnv, "/agent/result", "smoke-agent-token", {
+    jobId: vrPoll.job.id,
+    ok: true,
+    contentB64: fakeOggB64,
+    fileName: "voice.ogg",
+    mime: "audio/ogg",
+    meta: { durationSec: 2 },
+  });
+
+  // 6e. When VPS TTS job fails (not privacy mode), Worker falls back cleanly to cloud TTS
+  const hybridEnv = { ...agentEnv };
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/tts متن فال‌بک" }, hybridEnv);
+  const fbPoll = await (await agentPost(hybridEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(fbPoll.job?.kind, "tts");
+  calls.length = 0;
+  await agentPost(hybridEnv, "/agent/result", "smoke-agent-token", {
+    jobId: fbPoll.job.id,
+    ok: false,
+    error: "simulated piper failure",
+  });
+  assert.ok(calls.some((c) => c.url.includes("/sendAudio")), "failed VPS tts must gracefully deliver cloud fallback audio");
+
+  stubReply = null;
+  console.log("✓ End-to-end Self-hosted Speech Pipeline (Piper TTS, Whisper STT + blob relay, /voice UI, auto voice-reply & fallback)!");
 }
 
 // Cycle 70: quality doctrine rides every provider payload, and the
