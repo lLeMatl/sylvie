@@ -99,6 +99,13 @@ native replacement (feedwatch job, /vpspdf job, /summarize
 command); the vendored upstream files stay verbatim, and the
 agent's requirements parser now reads bins only inside a
 `requires` object (install manifests no longer false-flag).
+Cycle 41 runtime pass: `/shot` and `/browse` also render
+workspace files (`.html/.svg/.txt/.md` paths or `file://`,
+owner-only, agent-guarded) so the diagram-maker and
+frontend-engineer verification loops actually run on local
+artifacts; skills installed via `/vpsskills install` have
+their bodies cached in Worker KV by the result relay and are
+injectable via `$slug` in chat (dynskill loop).
 Overlap skills (clawhub/github/weather/tmux/summarize/
 skill-creator) already wired via the nanobot set.
 Not taken: platform skills (apple-*, bear-notes, things-mac,
