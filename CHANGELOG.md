@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.2] - 2026-12-28
+
+### Fixed
+- Live heartbeat restored (Cycle 33 keep), but skills/cron stayed
+  at 0 and /vpsstatus showed 4 agent auth failures (Cycle 34,
+  user screenshot). Root cause: the systemd service runs as user
+  `sylvie`, while dispatch chowned the workspace to the SSH user —
+  the agent could read the snapshot but WRITE nothing (seed
+  skills, cron.json), and the seed failures were silently
+  swallowed.
+  - Dispatch now ensures the `sylvie` system user exists, chowns
+    /opt/sylvie-agent and the workspace to it, sets the workspace
+    2775 (setgid) and adds the SSH user to the sylvie group so the
+    snapshot sync keeps working.
+  - ensure_seed_skills is per-file resilient and remembers the
+    first failure: it rides the heartbeat as `seedError` and
+    /vpsstatus shows «خطای ساخت اسکیل‌ها» instead of a silent 0.
+  - The agent token secret is provisioned just before the agent
+    restart (was: at dispatch start), shrinking the old-agent
+    401 rotation window that produced the auth-fail counter.
+  - Dispatch readback now also requires skillsCount >= 9, so a
+    seed failure turns the dispatch red instead of green.
+  Agent VERSION 1.6.1 -> 1.6.2.
+
+### Tests
+- Pipeline Test 58 (ownership workflow shape, late token,
+  seedError plumbing), smoke 4za (seedError warning line), agent
+  tests (per-file seed resilience, recovery, setup() startup
+  seeding).
+
 ## [1.27.1] - 2026-12-28
 
 ### Fixed

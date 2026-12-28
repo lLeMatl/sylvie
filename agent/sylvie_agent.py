@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.6.1"
+VERSION = "1.6.2"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -561,26 +561,38 @@ NANO_SEED_FILES = {
 _SEED_SKILLS.update(NANO_SEED_SKILLS)
 
 
+_seed_error = None
+
+
 def ensure_seed_skills():
-    """Write bundled seed skills into the workspace on first run."""
+    """Write bundled seed skills into the workspace on first run.
+
+    Per-file resilient: one unwritable path (e.g. workspace owned by
+    the SSH user while the service runs as `sylvie`) must not abort
+    the rest, and the first failure is remembered for the heartbeat
+    (`seedError`) instead of being silently swallowed (Cycle 34).
+    """
+    global _seed_error
     base = WORKSPACE / "skills"
-    try:
-        for name, body in _SEED_SKILLS.items():
-            path = base / name / "SKILL.md"
+    for name, body in _SEED_SKILLS.items():
+        path = base / name / "SKILL.md"
+        try:
             if not path.is_file():
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(body, encoding="utf-8")
-    except OSError:
-        pass
-    try:
-        for name, files in NANO_SEED_FILES.items():
-            for rel, body in files.items():
-                target = base / name / rel
+        except OSError as exc:
+            if _seed_error is None:
+                _seed_error = "%s: %s" % (type(exc).__name__, str(exc)[:120])
+    for name, files in NANO_SEED_FILES.items():
+        for rel, body in files.items():
+            target = base / name / rel
+            try:
                 if not target.is_file():
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(body, encoding="utf-8")
-    except OSError:
-        pass
+            except OSError as exc:
+                if _seed_error is None:
+                    _seed_error = "%s: %s" % (type(exc).__name__, str(exc)[:120])
 
 
 def _skills_count():
@@ -1003,10 +1015,12 @@ def poll_once():
         payload["cronNotes"] = _cron_drain_notes()
         payload["cronJobs"] = len(_cron_load().get("jobs") or [])
         payload["skillsCount"] = _skills_count()
+        payload["seedError"] = _seed_error
     except Exception:
         payload["cronNotes"] = []
         payload["cronJobs"] = 0
         payload["skillsCount"] = None
+        payload["seedError"] = None
     resp = http_json("POST", "/agent/poll", payload)
     return resp.get("job")
 
@@ -1034,6 +1048,7 @@ def setup():
         return False
     WORKSPACE.mkdir(parents=True, exist_ok=True)
     ensure_seed_skills()
+    log("seeded skills:", _skills_count(), "seedError=", _seed_error)
     _OPENER = make_opener()
     return True
 

@@ -264,6 +264,8 @@ async function touchAgentHeartbeat(env, info = {}) {
     if (info.version && String(info.version).slice(0, 32) !== localAgentHeartbeat.version) {
       patch.version = String(info.version).slice(0, 32);
     }
+    const newSeedError = info.seedError ? String(info.seedError).slice(0, 160) : null;
+    if (newSeedError !== (localAgentHeartbeat.seedError || null)) patch.seedError = newSeedError;
     if (Object.keys(patch).length) {
       localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
       const kv2 = env?.SYLVIE_KV || null;
@@ -285,7 +287,8 @@ async function touchAgentHeartbeat(env, info = {}) {
       (info.browser ? String(info.browser).slice(0, 32) : null) !== (current.browser || null) ||
       (Number.isFinite(info.cronJobs) && numOrNull(info.cronJobs) !== current.cronJobs) ||
       (Number.isFinite(info.skillsCount) && numOrNull(info.skillsCount) !== current.skillsCount) ||
-      (Boolean(info.version) && String(info.version).slice(0, 32) !== current.version);
+      (Boolean(info.version) && String(info.version).slice(0, 32) !== current.version) ||
+      ((info.seedError ? String(info.seedError).slice(0, 160) : null) !== (current.seedError || null));
     if (!changed) return;
   }
   const record = {
@@ -297,6 +300,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     srcBytes: Number.isFinite(info.srcBytes) ? Math.max(0, Math.floor(info.srcBytes)) : null,
     cronJobs: Number.isFinite(info.cronJobs) ? Math.max(0, Math.floor(info.cronJobs)) : null,
     skillsCount: Number.isFinite(info.skillsCount) ? Math.max(0, Math.floor(info.skillsCount)) : null,
+    seedError: info.seedError ? String(info.seedError).slice(0, 160) : null,
     browser: info.browser ? String(info.browser).slice(0, 32) : null,
   };
   localAgentHeartbeat = record;
@@ -444,7 +448,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.27.1";
+const RELEASE_VERSION = "1.27.2";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -706,6 +710,7 @@ export default {
         heartbeatAgeSec: hb && hb.ts ? Math.max(0, Math.floor((Date.now() - hb.ts) / 1000)) : null,
         agentVersion: hb?.version || null,
         skillsCount: hb?.skillsCount ?? null,
+        seedError: hb?.seedError ?? null,
         cronJobs: hb?.cronJobs ?? null,
         browser: hb?.browser || null,
         workerVersion: RELEASE_VERSION,
@@ -1052,6 +1057,7 @@ export default {
             `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +
             `▫️ کرون VPS: ${hb && hb.cronJobs != null ? `${hb.cronJobs} کار فعال` : "—"}\n` +
             `▫️ اسکیل‌های VPS: ${hb && hb.skillsCount != null ? `${hb.skillsCount} اسکیل (SKILL.md)` : "—"}\n` +
+            (hb && hb.seedError ? `▫️ ⚠️ خطای ساخت اسکیل‌ها در VPS: ${escapeHtml(hb.seedError)}\n` : "") +
             `▫️ کارهای در صف: ${qLen}\n` +
             (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
             (touchFails > 0 ? `▫️ ⚠️ ثبت heartbeat ناموفق: ${touchFails} بار (جزئیات: ‏<code>/doctor</code>)\n` : "") +
