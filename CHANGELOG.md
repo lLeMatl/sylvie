@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.3] - 2026-12-28
+
+### Fixed
+- Auth-failure counter kept climbing at every dispatch (4 -> 7,
+  Cycle 35 screenshot): the agent polls every 3s, so the seconds
+  between the token-secret flip and the agent restart produced a
+  few 401s per rotation — expected physics, but indistinguishable
+  from a real desync in /vpsstatus, and the counter never reset.
+  - Dual-token grace: dispatch publishes the VPS's current token
+    as SYLVIE_AGENT_TOKEN_PREV before flipping the primary; the
+    Worker accepts either (constant-time compared), so rotation
+    has no desync window at all.
+  - New token-gated POST /agent/diag/reset: after a proven
+    readback the dispatcher resets the auth/touch counters, so
+    /vpsstatus only shows failures since the last good dispatch.
+  - /vpsstatus auth line copy updated accordingly.
+
+### Tests
+- Pipeline Test 59 (grace + reset workflow shape), smoke 4zb
+  (PREV accepted, primary kept, garbage 401, reset clears the
+  status line).
+
 ## [1.27.2] - 2026-12-28
 
 ### Fixed

@@ -193,6 +193,15 @@ export function recordDiagError(code) {
   while (diagErrors.length > MAX_DIAG_ERRORS) diagErrors.shift();
 }
 
+// Drop isolate-local diag entries for the given codes (used by the
+// dispatcher's post-readback counter reset, Cycle 35).
+export function clearDiagErrors(codes) {
+  const drop = new Set((codes || []).map(String));
+  for (let i = diagErrors.length - 1; i >= 0; i--) {
+    if (drop.has(diagErrors[i].code)) diagErrors.splice(i, 1);
+  }
+}
+
 export function getDiagSnapshot() {
   return {
     isolateQuarantined: isolateQuarantineCount,

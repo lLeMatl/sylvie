@@ -94,12 +94,28 @@ jobs:
       - name: Install locked Wrangler (package-lock.json)
         run: npm --prefix worker ci --no-audit --no-fund
 
+      - name: Prepare SSH (key + pinned known_hosts when provided)
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_key && chmod 600 ~/.ssh/id_key
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+          fi
+
       - name: Resolve Worker URL, verify live version, provision agent token
         id: prov
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           OWNER_CHAT_ID: ${{ inputs.owner_chat_id }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
         run: |
           set -euo pipefail
           TOKEN="$(openssl rand -hex 32)"
@@ -119,6 +135,19 @@ jobs:
             echo "owner_set=yes" >> "$GITHUB_OUTPUT"
           else
             echo "owner_set=no" >> "$GITHUB_OUTPUT"
+          fi
+          # Dual-token grace (Cycle 35): publish the VPS's current
+          # token as SYLVIE_AGENT_TOKEN_PREV BEFORE the late primary
+          # flip, so the Worker accepts old and new throughout the
+          # rotation — the agent polls every 3s and any desync
+          # window became visible auth failures in /vpsstatus.
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          OLD_TOKEN="$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "grep -E '^SYLVIE_AGENT_TOKEN=' /opt/sylvie-agent/agent.env 2>/dev/null | cut -d= -f2-" 2>/dev/null | tr -d '\r\n' || true)"
+          if [ -n "$OLD_TOKEN" ]; then
+            printf '%s' "$OLD_TOKEN" | wrangler secret put SYLVIE_AGENT_TOKEN_PREV || echo "::warning::PREV token put failed; rotation may log a few auth failures"
+            echo "previous-token grace published"
+          else
+            echo "no existing agent token on the VPS (first dispatch) — skipping PREV grace"
           fi
           CANDIDATES=""
           SUB="$(curl -s --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])' 2>/dev/null || true)"
@@ -141,18 +170,6 @@ jobs:
           fi
           echo "worker_url=$WORKER_URL" >> "$GITHUB_OUTPUT"
           echo "Worker URL resolved: $WORKER_URL"
-
-      - name: Prepare SSH (key + pinned known_hosts when provided)
-        env:
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_key && chmod 600 ~/.ssh/id_key
-          if [ -n "$VPS_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
-          fi
 
       - name: Copy agent files to the VPS
         env:
@@ -406,6 +423,7 @@ jobs:
           sys.exit(0 if ok else 1)
           '; then
               echo "Heartbeat readback OK: a fresh heartbeat with the expected agent version is visible on the Worker."
+              curl -s --max-time 15 -X POST -H "Authorization: Bearer $(cat /tmp/agent-token.txt)" "${URL%/agent/status}/agent/diag/reset" >/dev/null || true
               exit 0
             fi
             sleep 10
