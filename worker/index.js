@@ -4352,12 +4352,12 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     }
   }
 
-  const failureText = "خطا در پردازش پیام از طریق همه ارائه‌دهنده‌ها. لطفاً مجدداً امتحان کنید.";
+  const failureText = "⚠️ خطا در پردازش پیام از طریق همهٔ ارائه‌دهنده‌ها. لطفاً مجدداً امتحان کنید.";
   if (messageId) {
-    const editRes = await editMessage(token, chatId, messageId, failureText);
-    if (editRes.ok) return;
+    const editRes = await editMessage(token, chatId, messageId, failureText).catch(() => null);
+    if (editRes && editRes.ok) return;
   }
-  await sendMessage(token, chatId, failureText);
+  await sendMessage(token, chatId, failureText).catch(() => {});
 }
 
 async function deliverFinalResponse(token, chatId, fullText) {
