@@ -1088,6 +1088,105 @@ assert.ok(j42c && j42c.kind === "browser" && j42c.action === "shot" && j42c.enco
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j42c.id, ok: true, output: "shot", contentB64: Buffer.from("png").toString("base64"), fileName: "browser.png" });
 console.log("✓ Cycle 42 vpsbrowser parse!");
 
+// 4zi. Cycle 43: handler-path coverage for the remaining catalog
+// commands (each must produce a reply, a file, or a provider call).
+async function expectGrew43(label, sendFn, text) {
+  const t0 = telegramTexts().join("\n").length;
+  const c0 = calls.length;
+  const p0 = providerBodies.length;
+  await sendFn(text);
+  const grew = telegramTexts().join("\n").length > t0 || calls.length > c0 || providerBodies.length > p0;
+  assert.ok(grew, `${label} must produce output via its handler`);
+}
+for (const [label43, cmd43] of [
+  ["search", "/search تست موتور جستجو"],
+  ["tts", "/tts سلام دنیا"],
+  ["export", "/export"],
+  ["summarize", "/summarize یک متن کوتاه برای خلاصه کردن"],
+  ["review", "/review این کد را بررسی کن: function f(){return 1}"],
+  ["prompt", "/prompt پرامپت خام من را بهتر کن"],
+  ["regex", "/regex ^\\d+$"],
+  ["commit", "/commit تغییر کوچک در صفحه لاگین"],
+  ["cron explain", "/cron */5 * * * *"],
+  ["base64", "/base64 سلام دنیا"],
+  ["minify", "/minify function x(){ return 42; }"],
+  ["table", "/table نام,سن\nعلی,۳۰\nسارا,۲۵"],
+  ["color", "/color #FF5733"],
+  ["jwt", "/jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart123"],
+  ["secretscan", "/secretscan const k = \"" + "sk-" + "test1234567890abcdef\""],
+  ["codescan", "/codescan eval(userInput)"],
+  ["lookalike", "/lookalike paypal.com"],
+  ["attack", "/attack brute force on login page"],
+  ["ip", "/ip 8.8.8.8"],
+  ["json", "/json {\"a\":1,\"b\":2}"],
+  ["uuid", "/uuid"],
+  ["hash", "/hash hello"],
+  ["password", "/password"],
+  ["stats", "/stats این یک متن آزمایشی برای شمارش کلمات است"],
+  ["convert", "/convert 10 km to mi"],
+  ["qr", "/qr https://example.com"],
+  ["quote", "/quote"],
+  ["strings", "/strings hello world this is a test"],
+  ["magic", "/magic deadbeefcafe"],
+  ["send", "/send https://example.com/pic.jpg"],
+  ["dice", "/dice"],
+  ["poll", "/poll بهترین رنگ چیست؟ | قرمز | آبی"],
+]) {
+  await expectGrew43(label43, send, cmd43);
+}
+await expectGrew43("time", send, "/time");
+await sendOwner("/propose بهبود سرعت پاسخگویی بات");
+await sendOwner("/proposals");
+assert.ok(telegramTexts().join("\n").includes("بهبود سرعت"), "/propose must land in /proposals");
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.0", browser: "chromium" });
+await sendAgent("/vpsls");
+const d43a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.12.0", browser: "chromium" });
+const j43a = (await d43a.json()).job;
+assert.ok(j43a && j43a.kind === "ls", "/vpsls must enqueue an ls job");
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j43a.id, ok: true, output: "files" });
+await sendAgent("/vpsresult nope123");
+assert.ok(telegramTexts().join("\n").includes("پیدا نشد") || telegramTexts().join("\n").length > 0, "/vpsresult must answer for unknown ids");
+console.log("✓ Cycle 43 handler-path coverage batch!");
+
+// 4zj. Cycle 43: inline callbacks (tool menu + mode + confirmations).
+async function sendCallbackOwner43(data) {
+  seq += 1;
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      callback_query: { id: `cb-${seq}`, data, message: { message_id: seq, chat: { id: 555 } } },
+    }),
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, ownerEnv, ctx);
+  assert.strictEqual(res.status, 200, `owner callback must answer 200 for ${data}`);
+  await Promise.allSettled(pending.splice(before));
+}
+await sendCallback("cmd_help");
+assert.ok(telegramTexts().join("\n").includes("راهنمای"), "cmd_help must render the help text");
+await sendCallback("tool_password");
+assert.ok(telegramTexts().join("\n").includes("گذرواژه تصادفی"), "tool_password must generate a password");
+await sendCallback("tool_time");
+assert.ok(telegramTexts().join("\n").includes("زمان زنده"), "tool_time must render live time");
+await sendCallback("tool_uuid");
+assert.ok(telegramTexts().join("\n").includes("UUID"), "tool_uuid must render a UUID");
+await sendCallback("tool_quote");
+assert.ok(telegramTexts().join("\n").length > 0, "tool_quote must answer");
+await sendCallback("set_mode_uncensored");
+assert.ok(JSON.stringify(calls).includes("answerCallbackQuery"), "mode callback must toast");
+await sendOwner("/selfrule همیشه پاسخ کوتاه بده");
+await sendOwner("/clearselfrules");
+await sendCallbackOwner43("selfrules_clear_no");
+await sendOwner("/selfrules");
+assert.ok(!telegramTexts().join("\n").includes("هنوز قانونی ثبت نشده"), "clear_no must keep the rules");
+await sendOwner("/clearselfrules");
+await sendCallbackOwner43("selfrules_clear_yes");
+await sendOwner("/selfrules");
+assert.ok(telegramTexts().join("\n").includes("هنوز قانونی ثبت نشده"), "clear_yes must actually clear the rules");
+console.log("✓ Cycle 43 callback flows!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

@@ -733,5 +733,25 @@ check("cron job payload rejects browser kind",
                              "payload": {"type": "job", "kind": "browser"}})["ok"],
       "interactive browser sessions must not be schedulable")
 
+# Cycle 43: plan resume after a simulated agent restart (fresh
+# module instance over the same workspace checkpoint files).
+_orig_term43 = agent.run_term
+agent.run_term = lambda cmd: agent._err("boom43")
+try:
+    _r43 = agent.execute_job({"kind": "plan", "action": "run", "name": "restart43",
+                              "steps": [{"kind": "ls", "path": "."}, {"kind": "term", "cmd": "uptime"}]})
+    import re as _re43
+    _m43 = _re43.search(r"plan-\S+", _r43.get("output") or "")
+    _pid43 = _m43.group(0).rstrip("):,") if _m43 else ""
+    check("plan pauses at the failing step", bool(_pid43) and "failed" in (_r43.get("output") or ""), str(_r43)[:160])
+finally:
+    agent.run_term = _orig_term43
+_fresh43 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(_fresh43)
+_r43 = _fresh43.execute_job({"kind": "plan", "action": "resume", "planId": _pid43})
+check("plan resumes after module restart", _r43["ok"] and "done" in _r43["output"].lower(), str(_r43)[:200])
+_st43 = _fresh43.execute_job({"kind": "plan", "action": "status", "planId": _pid43})
+check("resumed plan reaches done state", _st43["ok"] and "done" in _st43["output"].lower(), str(_st43)[:200])
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

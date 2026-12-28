@@ -459,7 +459,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.33.0";
+const RELEASE_VERSION = "1.33.1";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -3879,6 +3879,15 @@ function normalizeShotTarget(raw) {
   const hostLike = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(firstSeg) && !firstSeg.startsWith(".");
   if (!hostLike && (/^file:\/\//i.test(t) || /\.(html?|svg|txt|md)$/i.test(t))) return t;
   return `https://${t}`;
+}
+
+async function sendPhoto(token, chatId, photoUrl, caption) {
+  const res = await telegramPost(token, "sendPhoto", { chat_id: chatId, photo: photoUrl, caption, parse_mode: "HTML" }, 30000).catch(() => null);
+  if (res && res.ok) return res.result;
+  // Fallback: deliver the payload as plain text so the user still
+  // receives the QR payload even if the image service is unreachable.
+  await sendMessage(token, chatId, caption);
+  return null;
 }
 
 async function sendMessage(token, chatId, text) {

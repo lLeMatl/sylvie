@@ -1,12 +1,12 @@
 {
   "name": "sylvie-worker",
   "private": true,
-  "version": "1.33.0",
+  "version": "1.33.1",
   "engines": {
     "node": ">=22"
   },
   "type": "module",
-  "description": "Sylvie — unified Telegram bot and AI core on a single Cloudflare Worker",
+  "description": "Sylvie \u2014 unified Telegram bot and AI core on a single Cloudflare Worker",
   "scripts": {
     "test": "node ../test/test_pipeline.mjs && node ../test/test_sylvie_core.mjs && node ../test/test_handler_smoke.mjs",
     "dev": "wrangler dev",

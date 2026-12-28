@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.33.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.33.1"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.0"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.33.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.33.1"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.0"']) {
@@ -1356,6 +1356,88 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.ok(nano66.ALL_SKILLS.memory.includes("not auto-written"), "memory footer must be honest about history.jsonl");
   assert.ok(nano66.ALL_SKILLS.clawhub.includes("install Node.js there first"), "clawhub footer must caveat node/npx");
   console.log("✓ Cycle 42 CDP browser wiring + mirror honesty!");
+}
+
+// Test 67: Cycle 43 — natural-intent detector table (every branch)
+// + README catalog-count pin.
+{
+  const { readFileSync: rf67 } = await import("node:fs");
+  const sk67 = await import("../worker/skills.js");
+  const det = sk67.detectNaturalCommandIntent;
+  const cases67 = [
+    ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c", "/jwt"],
+    ["هش کن: hello123", "/hash"],
+    ["این هش چیه؟ $2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy", "/hashid"],
+    ["روی VPS این فایل رو بفرست: report.pdf", "/vpssend"],
+    ["روی VPS دستور uptime رو بزن", "/vps"],
+    ["دامنه جعلی paypal.com رو پیدا کن", "/lookalike"],
+    ["هدرهای این سایت رو چک کن https://example.com", "/headers"],
+    ["متن صفحه رو بیار https://example.com/article", "/fetch"],
+    ["این لینک مشکوکه؟ https://example.com/login", "/url"],
+    ["این کد رو اسکن راز کن:\n```\nconst password = \"hunter2-secret-value\"\n```", "/secretscan"],
+    ["کد رو اسکن کن:\n```\nvar x = eval(input)\n```", "/codescan"],
+    ["این رو ریویو کن:\n```\nfunction f(){ return 1 }\n```", "/review"],
+    ["این کد رو فشرده کن:\n```\nfunction longName(){ return 42 }\n```", "/minify"],
+    ["براش کامیت بنویس:\n```\nfix: auth bypass in login handler\n```", "/commit"],
+    ["این json رو فرمت کن:\n```\n{\"a\":1,\"b\":2}\n```", "/json"],
+    ["این جیسون رو درست کن {\"key\": \"value\", \"n\": 42}", "/json"],
+    ["تحلیل حمله این رخداد رو بگو با جزئیات کامل", "/attack"],
+    ["قدرت رمز اینه: Tr0ub4dor&3xtra", "/passaudit"],
+    ["این آی‌پی رو تحلیل کن: 8.8.8.8", "/ip"],
+    ["یه عکس از گربه بساز", "/draw"],
+    ["عکس یک کوه برفی رو بکش", "/draw"],
+    ["draw a picture of a red car", "/draw"],
+    ["اینو با صدا بخون: سلام دنیا امروز هوا خوب است", "/tts"],
+    ["خلاصه کن: این یک متن طولانی برای تست خلاصه‌سازی خودکار است که باید حتماً بیشتر از شصت کاراکتر باشد و شامل چند جملهٔ کامل دربارهٔ موضوعات مختلف فناوری و برنامه‌نویسی و هوش مصنوعی می‌شود.", "/summarize"],
+    ["برای این لینک کیوآر بساز: https://example.com", "/qr"],
+    ["تعداد کلمه‌های این متن: این یک متن آزمایشی برای شمارش کلمات است", "/stats"],
+    ["base64 کن: hello world", "/base64"],
+    ["۱۵ کیلومتر چند مایله؟", "/convert"],
+    ["convert 10 km to miles", "/convert"],
+    ["این رنگ #FF5733 چیه؟", "/color"],
+    ["معنی این کرون چیه؟ 0 9 * * 1", "/cron"],
+    ["این ریجکس یعنی چی: ^\\d+$", "/regex"],
+    ["به خاطر بسپار: جلسه ما هر پنجشنبه ساعت ده صبح است", "/remember"],
+    ["یادت باشه که رمز وای‌فای دفتر عوض شده است", "/remember"],
+    ["یه جمله انگیزشی بگو", "/quote"],
+    ["خروجی چت رو بده", "/export"],
+    ["این ویدیو رو بفرست https://example.com/clip.mp4", "/send"],
+    ["رشته‌های مخفی این رو دربیار: `aGVsbG8gd29ybGQhIGJpbmFyeQ==`", "/strings"],
+    ["هگزدامپ بگیر: `deadbeefcafe`", "/hexdump"],
+    ["آنتروپی این چیه: `aaaaaaaaaabbbbbbbbbb`", "/entropy"],
+    ["این چه فایلیه؟ `89504e470d0a1a0a`", "/magic"],
+    ["تاس بنداز", "/dice"],
+    ["نظرسنجی بساز: بهترین زبان برنامه‌نویسی چیست؟ پایتون | جاوااسکریپت | راست", "/poll"],
+    ["یه اسکرین شات از دیجی‌کالا بگیر", "/shot"],
+    ["از این سایت اسکرین‌شات بگیر و صبر کن کامل لود بشه https://example.com", "/shot"],
+    ["هنوز صفحه کامل لود نشده، دوباره اسکرین‌شات بگیر", "/shot"],
+    ["با مرورگر باز کن https://example.com/app", "/browse"],
+    ["open this in browser https://example.com/app", "/browse"],
+    ["اسکیل‌های VPS رو نشون بده", "/vpsskills"],
+    ["یه یادآوری هر ۳۰ دقیقه بذار: استراحت کن", "/vpscron"],
+    ["کرون هر ۳۰ دقیقه اجرا کن: uptime", "/vpscron"],
+    ["کدت رو درست کن و باگ لاگین رو رفع کن", "/propose"],
+    ["به سورس کد خودت دسترسی داری؟", "/vpsstatus"],
+    ["کدت رو نشون بده", "/vpsfile"],
+    ["دنبال handleMessage تو کدت بگرد", "/vpsgrep"],
+    ["یه رمز قوی بساز", "/password"],
+    ["یه uuid بساز برام", "/uuid"],
+    ["ساعت چنده؟", "/time"],
+    ["وضعیت بات چطوره؟", "/doctor"],
+    ["وضعیت مدل‌ها چطوره؟", "/status"],
+    ["سلام! امروز می‌خوام دربارهٔ تاریخ ایران صحبت کنیم، نظرت چیه؟", null],
+    ["اینو بخون و توضیح بده", null],
+    ["این کد من رو بررسی کن و بگو کجاش مشکل داره", null],
+    ["این اسکرین‌شات رو دیدی؟ خیلی خوب شده", null],
+  ];
+  for (const [text67, expected67] of cases67) {
+    const got67 = det(text67);
+    assert.strictEqual(got67 ? got67.command : null, expected67, `detector mismatch for: ${text67.slice(0, 50)}`);
+  }
+  const readme67 = rf67(new URL("../README.md", import.meta.url), "utf8");
+  const faDigits67 = String(sk67.TOOL_CATALOG.length).replace(/[0-9]/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+  assert.ok(readme67.includes(`${faDigits67} ابزار`), "README must state the live catalog size");
+  console.log("✓ Cycle 43 natural-intent table + README pin!");
 }
 
 console.log("✓ Edge cases and security tests passed!");
