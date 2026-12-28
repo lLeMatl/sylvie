@@ -246,6 +246,13 @@ check("skill-creator scripts seeded",
       (_pl32.Path(agent.WORKSPACE) / "skills" / "skill-creator" / "scripts" / "init_skill.py").is_file(),
       "vendored scripts written")
 check("skills count helper", agent._skills_count() >= 12, str(agent._skills_count()))
+_orig_wurl = agent.WORKER_URL
+agent.WORKER_URL = "https://telegram-bot.example.workers.dev"
+check("worker_host parses URL",
+      agent.worker_host() == "telegram-bot.example.workers.dev", agent.worker_host())
+agent.WORKER_URL = ""
+check("worker_host empty fallback", agent.worker_host() == "?", agent.worker_host())
+agent.WORKER_URL = _orig_wurl
 check("cron term nonzero exit is err",
       any("(err)" in n and "ls" not in n.split(":")[0] for n in _notes31b)
       and any("(err)" in n for n in _notes31b), str(_notes31b)[:220])

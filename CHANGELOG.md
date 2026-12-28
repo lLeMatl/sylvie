@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.1] - 2026-12-28
+
+### Fixed
+- Agent heartbeat still absent live (Cycle 33, user screenshot):
+  `/vpsstatus` showed the new v1.27.0 Worker but "no agent has
+  connected yet", no snapshot, no browser — while dispatch kept
+  going green. Root cause: TWO deploy paths with different store
+  bindings — deploy-bot deploys with the SYLVIE_KV binding injected
+  (real KV store), the dispatch workflow redeployed plain
+  (Durable Object fallback store). Whichever deployed last defined
+  the live store; heartbeat state could sit in the other store,
+  invisible to /vpsstatus. The journal-only smoke-check could not
+  see any of this.
+  - deploy.yml (deploy-bot) is now the ONLY Worker deployer;
+    dispatch no longer runs `wrangler deploy` (secrets + verify
+    only), and it fails fast if the live Worker version differs
+    from the repo.
+  - New token-gated `GET /agent/status` readback (storeKind,
+    store write-probe, heartbeat age/version/skills/cron);
+    dispatch now requires a fresh heartbeat with the expected
+    agent version visible ON the Worker before going green.
+  - `/vpsstatus` shows the store kind honestly (KV / DO) instead
+    of an ambiguous "KV: ✅".
+  - Agent journal "poll ok" lines now include the target worker
+    host. Agent VERSION 1.6.0 -> 1.6.1.
+
+### Tests
+- Pipeline Test 57 (single-deployer workflow shape + readback
+  wiring), smoke 4z (/agent/status auth + storeKind + probe),
+  agent worker_host test. Existing status asserts updated to the
+  explicit store-kind labels.
+
 ## [1.27.0] - 2026-12-28
 
 ### Added

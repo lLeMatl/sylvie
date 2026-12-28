@@ -719,7 +719,7 @@ await sendAgent("/vpsstatus");
 const statusBodies28 = calls.filter((c) => c.url.includes("/sendMessage")).map((c) => String(c.init?.body || ""));
 assert.ok(statusBodies28.some((b) => b.includes("&lt;دستور&gt;")), "status footer placeholders must be single-escaped entities");
 assert.ok(!statusBodies28.some((b) => b.includes("&amp;lt;")), "status footer must not double-escape entities");
-assert.ok(statusBodies28.some((b) => b.includes("KV: ✅") || b.includes("KV: ✔")), "status must report KV bound when present");
+assert.ok(statusBodies28.some((b) => b.includes("KV ✅")), "status must report KV bound when present");
 const savedKv28 = agentEnv.SYLVIE_KV;
 delete agentEnv.SYLVIE_KV;
 try {
@@ -729,7 +729,7 @@ try {
   agentEnv.SYLVIE_KV = savedKv28;
 }
 const noKvBodies28 = calls.filter((c) => c.url.includes("/sendMessage")).map((c) => String(c.init?.body || "")).join("\n");
-assert.ok(noKvBodies28.includes("KV: ➖"), "status must honestly show KV missing when unbound");
+assert.ok(noKvBodies28.includes("ذخیره: ➖"), "status must honestly show no store when unbound");
 assert.strictEqual(providerBodies.length, 0, "status paths must not call providers");
 console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
 
@@ -773,7 +773,7 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
   calls.length = 0;
   await send29("/vpsstatus");
   const b29 = calls.filter((c) => c.url.includes("/sendMessage")).map((c) => String(c.init?.body || "")).join("\n");
-  assert.ok(b29.includes("KV: ✅"), "status must report the persistent store bound via DO fallback");
+  assert.ok(b29.includes("DO ✅"), "status must report the DO fallback store kind");
   assert.ok(b29.includes("نسخهٔ ایجنت") && b29.includes("firefox"), "status must show the DO-persisted heartbeat + browser");
   assert.strictEqual(providerBodies.length, 0, "DO-store paths must not call providers");
   console.log("✓ DO store fallback: heartbeat persists without KV!");
@@ -847,19 +847,19 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
 //     cronNotes arriving in a poll payload push to the owner.
 providerBodies.length = 0; calls.length = 0;
 await sendAgent("/vpsskills");
-const d31a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium" });
+const d31a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.1", browser: "chromium" });
 const j31a = (await d31a.json()).job;
 assert.ok(j31a && j31a.kind === "skills", "vpsskills must enqueue a skills job");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j31a.id, ok: true, output: "workspace skills (3):\nweb-scout — pick the right web tool" });
 assert.ok(telegramTexts().join("\n").includes("web-scout"), "skills list must relay to chat");
 calls.length = 0;
 await sendAgent("/vpscron add every 30m note یادآوری تست");
-const d31b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium" });
+const d31b = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.1", browser: "chromium" });
 const j31b = (await d31b.json()).job;
 assert.ok(j31b && j31b.kind === "cron" && j31b.action === "add" && j31b.schedule.kind === "every" && j31b.schedule.everySec === 1800 && j31b.payload.type === "note" && j31b.payload.text.includes("یادآوری"), "cron add must parse schedule + payload");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j31b.id, ok: true, output: "cron job added: cron-1 next 2026-12-28 13:00" });
 calls.length = 0;
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium", cronNotes: ["cron-1 (ok): یادآوری تست"] });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.1", browser: "chromium", cronNotes: ["cron-1 (ok): یادآوری تست"] });
 assert.ok(telegramTexts().join("\n").includes("نتیجهٔ اجرای خودکار VPS") && telegramTexts().join("\n").includes("یادآوری تست"), "cron notes must push to the owner chat");
 assert.strictEqual(providerBodies.length, 0, "Cycle 31 paths must not call providers");
 console.log("✓ /vpsskills + /vpscron add parse + cronNotes push!");
@@ -871,18 +871,40 @@ providerBodies.length = 0; calls.length = 0;
 await sendAgent("$weather وضعیت هوای تهران چطور است؟");
 assert.ok(providerBodies.join("\n").includes("### Skill: weather") && providerBodies.join("\n").includes("wttr.in"), "$weather must inject the vendored skill body into the provider prompt");
 calls.length = 0;
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium", skillsCount: 12, cronJobs: 2 });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.1", browser: "chromium", skillsCount: 12, cronJobs: 2 });
 await sendAgent("/vpsstatus");
 const st32 = telegramTexts().join("\n");
 assert.ok(st32.includes("اسکیل‌های VPS: 12 اسکیل"), "status must show heartbeat skillsCount");
 assert.ok(st32.includes("کرون VPS: 2 کار فعال"), "status must show heartbeat cronJobs");
 providerBodies.length = 0; calls.length = 0;
 await sendAgent("/vpscron add every نیم ساعت note تست چرخه");
-const d32 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.0", browser: "chromium" });
+const d32 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.6.1", browser: "chromium" });
 const j32 = (await d32.json()).job;
 assert.ok(j32 && j32.kind === "cron" && j32.schedule.kind === "every" && j32.schedule.everySec === 1800 && j32.payload.type === "note", "نیم ساعت must parse to everySec 1800");
 assert.strictEqual(providerBodies.length, 0, "Cycle 32 paths must not call providers beyond the $skill chat");
 console.log("✓ $skill injection + skillsCount status + نیم ساعت cron!");
+
+// 4z. Cycle 33: /agent/status is token-gated and reports store
+//     kind + write probe + heartbeat summary for dispatch readback.
+{
+  const getStatus = async (envToUse, token) => {
+    const headers = {};
+    if (token != null) headers.Authorization = `Bearer ${token}`;
+    const res = await worker.fetch(new Request("http://worker.local/agent/status", { method: "GET", headers }), envToUse, ctx);
+    await Promise.allSettled(pending.splice(0));
+    return res;
+  };
+  assert.strictEqual((await getStatus(agentEnv, null)).status, 401, "status without token must be 401");
+  assert.strictEqual((await getStatus(agentEnv, "wrong")).status, 401, "status with wrong token must be 401");
+  const stRes = await getStatus(agentEnv, "smoke-agent-token");
+  assert.strictEqual(stRes.status, 200, "status with the agent token must be 200");
+  const stJson = await stRes.json();
+  assert.strictEqual(stJson.storeKind, "kv", "KV env must report storeKind kv");
+  assert.strictEqual(stJson.storeWriteOk, true, "store probe must write+read back");
+  assert.strictEqual(typeof stJson.agentVersion, "string", "heartbeat version must be echoed");
+  assert.ok(stJson.heartbeatAgeSec == null || typeof stJson.heartbeatAgeSec === "number", "age must be number|null");
+  console.log("✓ /agent/status readback (auth + storeKind + probe)!");
+}
 
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;

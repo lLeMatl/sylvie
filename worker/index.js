@@ -444,7 +444,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.27.0";
+const RELEASE_VERSION = "1.27.1";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -587,6 +587,7 @@ function doKvAdapter(env) {
   if (adapter) return adapter;
   const stub = env.SYLVIE_DO.get(env.SYLVIE_DO.idFromName("sylvie-main"));
   adapter = {
+    __sylvieDoStore: true,
     get: (k) => stub.kvGet(k).catch(() => null),
     put: async (k, v, opts) => {
       try { await stub.kvPut(k, v, (opts && opts.expirationTtl) || 0); return true; }
@@ -639,6 +640,16 @@ function withStore(env) {
   }
 }
 
+// Which persistent store backs env.SYLVIE_KV right now: a real KV
+// binding ("kv"), the Durable Object fallback adapter ("do"), or
+// nothing ("none"). The two deploy paths once flipped this between
+// deploys and split heartbeat state across stores (Cycle 33).
+function storeKindOf(env) {
+  const kv = env?.SYLVIE_KV || null;
+  if (!kv) return "none";
+  return kv.__sylvieDoStore ? "do" : "kv";
+}
+
 export default {
   async fetch(request, env, ctx) {
     env = withStore(env);
@@ -667,6 +678,37 @@ export default {
         catalogHash: CATALOG_HASH,
         uptimeMs: Date.now() - PROCESS_STARTED_AT,
         ts: new Date().toISOString(),
+      });
+    }
+    // Token-gated bridge readback for the deploy workflow: proves a
+    // fresh heartbeat with the expected agent version actually landed
+    // in THIS Worker's store (journal-only smoke checks were fooled
+    // by split-brain stores, Cycle 33). Also probes store writability.
+    if (pathname === "/agent/status") {
+      if (request.method !== "GET") return methodNotAllowedResponse(["GET"]);
+      const auth = await agentAuthorized(env, request);
+      if (auth === "disabled") return jsonResponse({ error: "agent bridge disabled" }, 503);
+      if (!auth) return jsonResponse({ error: "unauthorized" }, 401);
+      const kv = env?.SYLVIE_KV || null;
+      let storeWriteOk = false;
+      if (kv) {
+        try {
+          const probeVal = String(Date.now());
+          await kv.put("sylvie:diag:store-probe", probeVal);
+          storeWriteOk = (await kv.get("sylvie:diag:store-probe")) === probeVal;
+        } catch { storeWriteOk = false; }
+      }
+      const hb = await agentHeartbeat(env).catch(() => null);
+      return jsonResponse({
+        ok: true,
+        storeKind: storeKindOf(env),
+        storeWriteOk,
+        heartbeatAgeSec: hb && hb.ts ? Math.max(0, Math.floor((Date.now() - hb.ts) / 1000)) : null,
+        agentVersion: hb?.version || null,
+        skillsCount: hb?.skillsCount ?? null,
+        cronJobs: hb?.cronJobs ?? null,
+        browser: hb?.browser || null,
+        workerVersion: RELEASE_VERSION,
       });
     }
     if (pathname === "/agent/poll" || pathname === "/agent/result") {
@@ -1004,7 +1046,7 @@ export default {
               : `آخرین تپش ${hbAgeMin} دقیقه پیش${hbAgeMin > 5 ? " ⚠️ (احتمالاً آفلاین)" : ""} · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}`;
           ctx.waitUntil(sendMessage(token, chatId,
             `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · KV: ${env.SYLVIE_KV ? "✅" : "➖"}\n` +
+            `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · ذخیره: ${storeKindOf(env) === "kv" ? "KV ✅" : storeKindOf(env) === "do" ? "DO ✅" : "➖"}\n` +
             `▫️ ${escapeHtml(hbText)}\n` +
             `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcBytes ? ` (~${Math.round(hb.srcBytes / 1024)}KB)` : ""}${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
             `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +

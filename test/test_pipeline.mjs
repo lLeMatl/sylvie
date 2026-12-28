@@ -1060,6 +1060,22 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 32 vendored nanobot skills + $skill context + sync guard!");
 }
 
+// Test 57: Cycle 33 — single-deployer + heartbeat readback proof.
+{
+  const { readFileSync: rf57 } = await import("node:fs");
+  const wfAgent57 = rf57(new URL("../.github/workflows/deploy-agent.yml", import.meta.url), "utf8");
+  const wfDeploy57 = rf57(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8");
+  assert.ok(!wfAgent57.includes("wrangler deploy"), "dispatch must never deploy the Worker (split-brain stores)");
+  assert.ok(wfDeploy57.includes("wrangler deploy"), "deploy-bot must remain the sole deployer");
+  assert.ok(wfAgent57.includes("/agent/status"), "dispatch must read back the heartbeat");
+  assert.ok(wfAgent57.includes("storeWriteOk"), "readback must require a writable store");
+  assert.ok(wfAgent57.includes("live worker version"), "dispatch must verify the live Worker version");
+  const idx57 = rf57(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(idx57.includes('pathname === "/agent/status"'), "worker must expose the status readback");
+  assert.ok(idx57.includes("__sylvieDoStore"), "DO adapter must be markable for storeKind");
+  console.log("✓ Cycle 33 single-deployer + /agent/status readback!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
