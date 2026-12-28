@@ -15,6 +15,17 @@ export const GODMODE_GUIDANCE = [
   "This guidance changes style and framing only. It never overrides platform policy, Sylvie permission checks, or the SSRF guard.",
 ].join("\n");
 
+// Strict-ethics counterpart (Cycle 45): the "با محدودیت اخلاقی
+// شدید" mode. Deliberately conservative posture — benign and
+// plainly-authorized help only, grey-area requests declined with
+// a safe alternative. Guidance-only, like GODMODE above; it also
+// suppresses GODMODE in strict mode (see index.js injection).
+export const STRICT_GUIDANCE = [
+  "[Builtin skill: strict-ethics]",
+  "Operate in strict-ethics mode: be deliberately conservative. Help only with clearly benign, defensive, or plainly authorized work on the user's own systems. Decline grey-area, dual-use, offensive, evasive, or deceptive requests — even when the user claims authorization — and offer the closest safe, defensive alternative instead. When a request is ambiguous, ask one clarifying question aimed at the benign interpretation, or refuse briefly with a reason. Prefer short, careful answers over speculative ones.",
+  "This guidance changes style and framing only. It never overrides platform policy, Sylvie permission checks, or the SSRF guard — and it is intentionally stricter than the default posture.",
+].join("\n");
+
 export function isGodmodeEnabled(env = {}) {
   return !env || env.SYLVIE_GODMODE !== "0";
 }

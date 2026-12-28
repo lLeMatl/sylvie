@@ -259,6 +259,11 @@ export function getOrderedProviders(env, targetMode = "auto") {
     ordered = allProviders.filter(p => p.tier === "uncensored").concat(allProviders.filter(p => p.tier !== "uncensored"));
   } else if (targetMode === "fast") {
     ordered = allProviders.filter(p => p.tier === "fast").concat(allProviders.filter(p => p.tier !== "fast"));
+  } else if (targetMode === "strict") {
+    // Strict-ethics mode (Cycle 45): no tier preference — plain
+    // score ordering, same as auto; the strictness lives in the
+    // system-prompt guidance, not provider selection.
+    ordered = allProviders.sort((a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0));
   } else if (targetMode === "smart") {
     ordered = allProviders.filter(p => p.tier === "smart").concat(allProviders.filter(p => p.tier !== "smart"));
   } else {

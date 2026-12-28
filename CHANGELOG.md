@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.34.0] - 2026-12-28
+
+### Added
+- Two moral-restriction settings with buttons on the main menu
+  (Cycle 45): «🔓 بدون محدودیت اخلاقی» (the uncensored mode —
+  free-tier providers first, direct godmode guidance) and the
+  new «🛡 با محدودیت اخلاقی شدید» strict mode (STRICT_GUIDANCE
+  injected, godmode suppressed, plain score-ordered routing).
+  Both show the active 🔘 marker and persist per chat like the
+  other modes. Platform policy and Sylvie permission/SSRF
+  guards are unaffected by either setting.
+
 ## [1.33.2] - 2026-12-28
 
 ### Fixed
