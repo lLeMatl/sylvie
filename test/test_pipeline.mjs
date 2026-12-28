@@ -499,7 +499,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const cleanScan = sk.scanSecrets('const r = await fetch(url, { headers: { "Content-Type": "application/json" } });');
   assert.strictEqual(cleanScan.findings.length, 0, "benign fetch code has no secret findings");
   const fakePemBody = "MIIEow" + "IBAAKCAQEAsecretbody";
-  const pem = sk.scanSecrets(["-----BEGIN RSA PRIVATE KEY-----", fakePemBody, "-----END RSA PRIVATE KEY-----"].join("\n"));
+  const pem = sk.scanSecrets(["-----BEGIN RSA PRIVATE" + " KEY-----", fakePemBody, "-----END RSA PRIVATE" + " KEY-----"].join("\n"));
   assert(pem.findings.some((f) => f.rule === "private-key"), "PEM private key detected");
   assert(!JSON.stringify(pem).includes(fakePemBody), "PEM body never echoed");
 
@@ -996,7 +996,11 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.ok(toml.includes('new_sqlite_classes = ["SylvieStore"]'), "DO migration must declare the store class");
   const idx = readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
   assert.ok(idx.includes("export class SylvieStore"), "worker must export the DO class");
-  assert.ok(idx.includes("if (!env || env.SYLVIE_KV || !env.SYLVIE_DO) return env;"), "withStore must prefer a real KV binding");
+  // Cycle 59: withStore was restructured for at-rest encryption; the
+  // DO adapter now applies only when no real KV binding exists (same
+  // preference, new shape) — guard the new markers instead.
+  assert.ok(idx.includes("if (!env.SYLVIE_KV && env.SYLVIE_DO)"), "withStore must prefer a real KV binding (DO adapter only without one)");
+  assert.ok(idx.includes("__sylvieEncStore"), "withStore must wrap the store with at-rest encryption when SYLVIE_DATA_KEY is set");
   assert.ok(idx.includes("env = withStore(env);"), "fetch entry must normalize env through withStore");
   assert.ok(idx.includes('idFromName("sylvie-main")'), "DO adapter must use the singleton store instance");
   console.log("✓ Cycle 29 Durable Object store wiring!");
@@ -1328,7 +1332,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.43.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.44.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.14.0"']) {
@@ -1344,7 +1348,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.43.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.44.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.14.0"']) {

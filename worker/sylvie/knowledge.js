@@ -216,9 +216,11 @@ export function createKnowledgeStore(env = {}) {
       try {
         await kv.put(keyOf(key), JSON.stringify(corpus));
       } catch (err) {
+        // Cycle 59: route through the same secret redaction as every
+        // other log line — raw errors can embed request URLs/tokens.
         console.warn(JSON.stringify({
           level: "warn", event: "knowledge_persist_failed",
-          error: String(err?.message || err).slice(0, 200),
+          error: redactSecrets(String(err?.message || err)).slice(0, 200),
         }));
       }
     }

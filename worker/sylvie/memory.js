@@ -216,7 +216,15 @@ export async function quarantineValue(env, key, rawValue) {
   isolateQuarantineCount += 1;
   recordDiagError(`kv_corrupt:${diagKeyTag(key)}`);
   try {
-    await kv.put(`sylvie:quarantine:${key}:${Date.now()}`, String(rawValue).slice(0, 8192));
+    // Cycle 59: quarantine keeps only a fingerprint (length + SHA-256),
+    // never the raw payload — a corrupt value may still contain user
+    // text, and an indefinite plaintext copy in KV defeats /forget.
+    let fingerprint = `bytes:${String(rawValue).length}`;
+    try {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(rawValue)));
+      fingerprint += `:sha256:${[...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+    } catch {}
+    await kv.put(`sylvie:quarantine:${key}:${Date.now()}`, fingerprint);
   } catch {}
   try { await kv.delete(key); } catch {}
   try {

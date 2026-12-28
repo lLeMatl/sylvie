@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -25,6 +27,8 @@ jobs:
         run: node test/test_sylvie_core.mjs
       - name: Handler smoke tests (mocked Telegram + providers)
         run: node test/test_handler_smoke.mjs
+      - name: Security hardening tests (encryption, scrubbing, privacy mode)
+        run: node test/test_security_hardening.mjs
       - name: Syntax check (Worker entry and Sylvie modules)
         run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: VPS agent unit tests (stdlib python, no network)
@@ -32,7 +36,7 @@ jobs:
       - name: Secret-shaped string scan (no live credentials in tree)
         run: |
           set -e
-          if grep -rInE "(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|bot[0-9]{6,}:[A-Za-z0-9_-]{30,}" --exclude-dir=node_modules --exclude-dir=.git . ; then
+          if grep -rInE -e "-----BEGIN [A-Z ]*PRIVATE KEY-----|(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|bot[0-9]{6,}:[A-Za-z0-9_-]{30,}" --exclude-dir=node_modules --exclude-dir=.git . ; then
             echo "::error::secret-shaped string found in tree (see matches above)"
             exit 1
           fi

@@ -850,5 +850,13 @@ _sk44 = agent.execute_job({"kind": "skills", "action": "list"})
 check("skills list shows real pr-design-doc description",
       _sk44["ok"] and "self-contained HTML design doc" in _sk44["output"], str(_sk44)[:200])
 
+# Cycle 59: journal log scrubbing redacts token-shaped substrings.
+_scrubbed59 = agent.scrub_secrets(
+    "Bearer " + "x" * 12 + " bot" + "123456:" + "B" * 32 + " ghp_" + "A" * 24 + " ok")
+check("log scrubber redacts tokens", "[REDACTED]" in _scrubbed59 and "ok" in _scrubbed59
+      and "ghp_" not in _scrubbed59 and "Bearer" not in _scrubbed59, _scrubbed59[:160])
+check("log scrubber leaves plain text alone",
+      agent.scrub_secrets("agent poll ok version 1.14.0") == "agent poll ok version 1.14.0")
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

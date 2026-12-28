@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -31,6 +33,7 @@ jobs:
           node test/test_pipeline.mjs
           node test/test_sylvie_core.mjs
           node test/test_handler_smoke.mjs
+          node test/test_security_hardening.mjs
           for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: Deploy Worker and Register Webhook
         env:
@@ -54,6 +57,8 @@ jobs:
           CROWLLM_API_KEY_2: ${{ secrets.CROWLLM_API_KEY_2 }}
           CROWLLM_API_KEY_3: ${{ secrets.CROWLLM_API_KEY_3 }}
           CROWLLM_API_KEY_4: ${{ secrets.CROWLLM_API_KEY_4 }}
+          SYLVIE_DATA_KEY: ${{ secrets.SYLVIE_DATA_KEY }}
+          SYLVIE_PRIVACY_MODE: ${{ secrets.SYLVIE_PRIVACY_MODE }}
         run: |
           cd worker
           # Locked local Wrangler (package-lock.json), never a floating
@@ -90,6 +95,7 @@ jobs:
               "KILO_BASE_URL", "KILO_MODEL",
               "SYLVIE_GODMODE", "SYLVIE_ALLOWED_CHAT_IDS",
               "SYLVIE_AGENT_TOKEN", "SYLVIE_OWNER_CHAT_ID",
+              "SYLVIE_DATA_KEY", "SYLVIE_PRIVACY_MODE",
           }
           parsed = {}
           for raw_line in os.environ.get("SYLVIE_MASTER_ENV", "").splitlines():
@@ -110,7 +116,7 @@ jobs:
             fi
             rm -f secrets.json
           fi
-          for secret_name in TELEGRAM_WEBHOOK_SECRET SYLVIE_ALLOWED_CHAT_IDS GROQ_API_KEY GEMINI_API_KEY CROWLLM_API_KEY CROWLLM_API_KEY_2 CROWLLM_API_KEY_3 CROWLLM_API_KEY_4 KITANI_API_KEY INFERCOM_API_KEY AI_API_KEY AI_BASE_URL AI_MODEL OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL; do
+          for secret_name in TELEGRAM_WEBHOOK_SECRET SYLVIE_ALLOWED_CHAT_IDS GROQ_API_KEY GEMINI_API_KEY CROWLLM_API_KEY CROWLLM_API_KEY_2 CROWLLM_API_KEY_3 CROWLLM_API_KEY_4 KITANI_API_KEY INFERCOM_API_KEY AI_API_KEY AI_BASE_URL AI_MODEL OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL SYLVIE_DATA_KEY SYLVIE_PRIVACY_MODE; do
             if [ -n "${!secret_name:-}" ]; then
               echo "${!secret_name}" | wrangler secret put "$secret_name"
             fi

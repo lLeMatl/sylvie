@@ -14,6 +14,13 @@ compatibility_date = "2025-01-01"
 #   GROQ_API_KEY, GEMINI_API_KEY, CROWLLM_API_KEY, KITANI_API_KEY,
 #   INFERCOM_API_KEY     (optional AI providers)
 #   POLLINATIONS_API_KEY (optional; enables keyed TTS POST path)
+#   SYLVIE_DATA_KEY      (optional) seals every stored value with
+#                        AES-256-GCM (sylvie/security.js): KV/DO then
+#                        hold ciphertext, not readable chat/memory/job
+#                        text. Rotating/removing it resets sealed data.
+#   SYLVIE_PRIVACY_MODE  (optional, "1") refuses features that would
+#                        send user content in a URL to a third party
+#                        (QR render, keyless/Google TTS, free image gen).
 #   OPENAI_API_KEY (+ optional OPENAI_BASE_URL / OPENAI_MODEL) for any
 #   OpenAI-compatible endpoint (OpenAI, DeepSeek, OpenRouter, ...)
 [vars]
@@ -33,6 +40,11 @@ SYLVIE_GODMODE = "1"
 # in index.js) are queryable in the Cloudflare dashboard.
 [observability]
 enabled = true
+# Privacy note (Cycle 59): Workers Logs are visible to the Cloudflare
+# account, so log lines are scrubbed in code (no tokens, chat ids, or
+# user-content URL parameters — sylvie/security.js). For a stricter
+# posture set enabled = false here after setup; debugging then relies
+# on in-bot /doctor and /agent/status instead of dashboard logs.
 
 # Durable Object persistent-store fallback (Cycle 29): used as the
 # SYLVIE_KV substitute when no KV binding is present (see withStore

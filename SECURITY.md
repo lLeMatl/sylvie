@@ -27,6 +27,10 @@ test → merge → deploy pipeline on `main`.
 
 ## Operator notes
 
+- At-rest encryption (`SYLVIE_DATA_KEY`), privacy mode
+  (`SYLVIE_PRIVACY_MODE=1`), log scrubbing, and the honest limits of
+  hiding content from platform operators are documented in
+  [`SECURITY_HARDENING.md`](SECURITY_HARDENING.md).
 - Credentials live only in environment secrets (`wrangler secret put` or
   GitHub Actions secrets). Never commit tokens or API keys.
 - Set `TELEGRAM_WEBHOOK_SECRET` so Telegram webhook requests are

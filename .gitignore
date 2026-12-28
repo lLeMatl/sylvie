@@ -5,3 +5,11 @@ node_modules/
 *.log
 __pycache__/
 *.py[cod]
+.env.*
+!.env.example
+.dev.vars.*
+*.pem
+*.key
+agent.env
+id_key
+id_ed25519

@@ -10,9 +10,24 @@ EnvironmentFile=/opt/sylvie-agent/agent.env
 ExecStart=/usr/bin/python3 /opt/sylvie-agent/sylvie_agent.py
 Restart=always
 RestartSec=5
+# Hardening (Cycle 59). The agent needs: read its own install dir,
+# write only the workspace, loopback+internet TCP for polling and the
+# local Chromium CDP socket, and AF_UNIX for Chromium helpers.
+# Deliberately NOT set: MemoryDenyWriteExecute / SystemCallFilter
+# allowlists — the agent launches Chromium, and a filter tuned wrong
+# breaks the browser path silently; tighten only after staging tests.
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
 ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
 ReadWritePaths=/opt/sylvie-workspace
 
 [Install]
