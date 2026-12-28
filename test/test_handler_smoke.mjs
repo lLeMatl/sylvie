@@ -350,6 +350,26 @@ assert.ok(headersRendered.includes("درجه"), "/headers must render a graded r
 assert.ok(headersRendered.includes("CSP"), "/headers must flag the missing CSP");
 console.log("✓ /headers renders a graded security-header report!");
 
+// Cycle 62 persona fixes: bare /headers and /cookies must answer with
+// a usage hint locally (no provider call, no silent fall-through).
+calls.length = 0;
+providerBodies.length = 0;
+await send("/headers");
+assert.strictEqual(providerBodies.length, 0, "bare /headers must not call a provider");
+assert.ok(telegramTexts().join("\n").includes("/headers https://example.com"), "bare /headers shows usage");
+calls.length = 0;
+await send("/cookies");
+assert.strictEqual(providerBodies.length, 0, "bare /cookies must not call a provider");
+assert.ok(telegramTexts().join("\n").includes("/cookies https://example.com"), "bare /cookies shows usage");
+console.log("✓ bare /headers and /cookies show usage hints locally (Cycle 62)!");
+calls.length = 0;
+await send("بررسی هدر https://example.com");
+assert.ok(telegramTexts().join("\n").includes("درجه"), "Persian header trigger still audits");
+calls.length = 0;
+await send("/cookies https://example.com");
+assert.ok(telegramTexts().join("\n").includes("ممیزی کوکی"), "/cookies renders a cookie report");
+console.log("✓ Persian /headers trigger + /cookies handler render (Cycle 62)!");
+
 calls.length = 0;
 await send("/hashid $2b$12$GhvMmNVjRW29ulnudl.LbuAnUtN/LRfe1oOF6UEt8CQjW8/7Cq0S6");
 assert.ok(telegramTexts().join("\n").includes("bcrypt"), "/hashid must identify bcrypt");
@@ -1797,7 +1817,7 @@ console.log("✓ inline search intent + calculator!");
 calls.length = 0;
 await send("/start");
 const welcomeRendered = telegramTexts().join("\n");
-assert.ok(welcomeRendered.includes("تبدیل متن به گفتار صوتی"), "/start examples must come from the catalog");
+assert.ok(welcomeRendered.includes("متن به گفتار"), "/start examples must come from the catalog");
 assert.ok(welcomeRendered.includes("محاسبه کن"), "/start examples must include the calculator trigger");
 console.log("✓ /start examples generated from the catalog!");
 

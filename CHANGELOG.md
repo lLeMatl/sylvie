@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.47.0] - 2026-12-28
+
+### Added
+- Cycle 62: professionalized defensive security toolkit (Worker
+  1.47.0; agent unchanged at 1.16.0). New `/cookies` audit
+  (Secure/HttpOnly/SameSite/__Host-/__Secure- prefix rules; cookie
+  values never shown). `/headers` now penalizes CSP wildcards and
+  enforces cookie prefix rules with a capped cookie deduction.
+  `/jwt` v2: duplicate-JSON-key (parser-differential) detection via
+  raw-text scan, `crit` header, future-`iat`, non-numeric `exp`,
+  `nbf > exp`, long-lifetime warnings, plus structured
+  `iss`/`aud`/lifetime claims surfaced in chat. `/passaudit` v2:
+  common word hiding behind glued digits/symbols, repeated-chunk and
+  8-digit date-run penalties, reversed keyboard walks, short-length
+  score caps. `/hashid` v2: NetNTLMv2 (hashcat 5600) and Kerberos
+  TGS/AS-REP (19600/19800/18200) recognized before the dump-prefix
+  peel; 40-hex gains the MySQL 4.1 candidate. `/secretscan` v2:
+  OpenAI/PyPI/Bearer-header rules and span-overlap dedupe (specific
+  rule wins over generic-assignment). `/codescan` v2:
+  dangerouslySetInnerHTML, string-form setTimeout/setInterval,
+  child_process `shell:true`, JWT alg-none acceptance, Python
+  `random` used for secrets. `/attack` KB grows 28 -> 43 techniques
+  (DNS C2, AiTM, Kerberoast-adjacent SAM theft, DDoS, cryptomining,
+  port scanning, sudo abuse, ...) with occurrence-weighted scoring.
+
 ## [1.46.0] - 2026-12-28
 
 ### Added
