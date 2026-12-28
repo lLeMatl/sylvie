@@ -19,6 +19,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.32.0] - 2026-12-28
+
+### Added
+- Runtime reference pass (Cycle 41, v1.32.0 / agent 1.11.0;
+  same owner bug report, deeper runtime audit):
+  - Local-file rendering: `/shot` and `/browse` now accept
+    workspace files (`.html/.svg/.txt/.md` paths or `file://`
+    URLs, owner-only, resolved+guarded in the agent), so
+    diagram-maker / frontend-engineer / pr-design-doc
+    verification loops run on local artifacts instead of
+    requiring a nonexistent static preview server.
+  - dynskill loop closure: skills installed via
+    `/vpsskills install` now have their SKILL.md body cached
+    in Worker KV by the agent-result relay (marker stripped
+    from the chat relay) and inject via `$slug` in chat —
+    previously installed skills were listed but dead in chat.
+  - Smoke coverage for the last untested commands: /sql,
+    /sentiment, /diff, /entropy, /selfrules, /clearselfrules,
+    /proposals, /delpropose.
+- Fixes:
+  - morning-brief no longer claims cron `read` reports changes
+    (it sends current file content each run).
+  - diagram-maker/frontend-engineer footers point at the now
+    real local-file shot path (mirrors synced both sides).
+- Verification: suite 180 checks ×2 green; agent tests ALL
+  PASS (local-path resolver units, skillinstall body marker);
+  seeded scripts (grounded-citations ledger round-trip,
+  recover_page, tmux shell scripts) executed live through the
+  agent term path; all 23 inline-button callbacks verified
+  handled; zero dead catalog triggers.
+
 ## [1.31.0] - 2026-12-28
 
 ### Added

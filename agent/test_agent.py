@@ -607,5 +607,33 @@ check("skills list has no stale missing-bin for replaced CLIs",
       "blogwatcher/nano-pdf/summarize must not warn")
 check("recipes README seeded", (_c40_ws / "recipes" / "README.md").is_file(), "recipes/README.md missing")
 
+# Cycle 41: local page paths for shot/browse, skillinstall body marker.
+_c41_ws = Path(agent.WORKSPACE)
+(_c41_ws / ".pr").mkdir(parents=True, exist_ok=True)
+(_c41_ws / ".pr" / "design.html").write_text("<html><body>hi</body></html>", encoding="utf-8")
+check("local page path resolves to file url",
+      agent._page_url_or_local(".pr/design.html").startswith("file://"), agent._page_url_or_local(".pr/design.html"))
+check("file:// relative resolves too",
+      agent._page_url_or_local("file://.pr/design.html").startswith("file://"), agent._page_url_or_local("file://.pr/design.html"))
+check("http url passes through",
+      agent._page_url_or_local("https://example.com/x") == "https://example.com/x", "passthrough")
+check("escaping local path refused", agent._page_url_or_local("../outside.html") == "", "escape")
+check("missing local file refused", agent._page_url_or_local("nope/missing.html") == "", "missing")
+check("bad extension refused", agent._page_url_or_local(".pr/design.exe") == "", "ext")
+check("spaces refused", agent._page_url_or_local(".pr/my design.html") == "", "spaces")
+_shotres41 = agent.execute_job({"kind": "shot", "url": ".pr/design.html"})
+check("shot accepts workspace path (no url-shape error)",
+      "needs an http" not in str(_shotres41.get("error") or "") and "needs an http" not in str(_shotres41.get("output") or ""),
+      str(_shotres41)[:160])
+_orig_fetch41 = agent._fetch_skill_text
+agent._fetch_skill_text = lambda url: "---\nname: c41demo\ndescription: demo forty-one\n---\n\nC41BODYMARKER\n"
+try:
+    _r41 = agent.execute_job({"kind": "skillinstall", "url": "https://example.com/c41demo/SKILL.md"})
+    check("skillinstall carries body marker for worker cache",
+          _r41["ok"] and "---SYLVIE-SKILL-BODY---" in _r41["output"] and "C41BODYMARKER" in _r41["output"],
+          str(_r41)[:200])
+finally:
+    agent._fetch_skill_text = _orig_fetch41
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

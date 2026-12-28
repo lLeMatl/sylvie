@@ -4,7 +4,7 @@ import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapsho
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
-import { buildExplicitSkillContext } from "./nano-skills.js";
+import { buildExplicitSkillContext, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 
 // Constant-time secret comparison: hash both values with SHA-256 and
@@ -459,7 +459,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.31.0";
+const RELEASE_VERSION = "1.32.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -801,6 +801,19 @@ export default {
       if (!record.ok) recordDiagError("agent_job_failed");
       const pending = await loadAgentPending(env).catch(() => ({}));
       const meta = pending[res.jobId];
+      if (meta && meta.kind === "skillinstall" && record.ok && kv) {
+        // Cache the installed SKILL.md body (agent appends it after a
+        // marker) so $slug injection works in chat without a VPS
+        // round-trip per message (Cycle 41).
+        const outTxt = String(record.output || "");
+        const bodyIdx = outTxt.indexOf("\n---SYLVIE-SKILL-BODY---\n");
+        const slugM = outTxt.match(/skill installed: ([a-z0-9][a-z0-9-]*)/);
+        if (bodyIdx >= 0 && slugM) {
+          const dynBody = outTxt.slice(bodyIdx + "\n---SYLVIE-SKILL-BODY---\n".length);
+          record.output = outTxt.slice(0, bodyIdx);
+          await kv.put("dynskill:" + slugM[1], dynBody.slice(0, 12000), { expirationTtl: 2592000 }).catch(() => {});
+        }
+      }
       if (meta && env.TELEGRAM_BOT_TOKEN) {
         if (meta.encoding === "base64" && record.ok && record.contentB64) {
           const bin = atob(record.contentB64);
@@ -817,7 +830,7 @@ export default {
         } else if (meta.kind === "browse" && meta.url && !record.ok) {
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست صفحه را باز کند (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 160))}).`).catch(() => {});
         } else if (meta.kind === "shot" && meta.url && !record.ok) {
-          const attempt = buildScreenshotUrls(meta.url, 0)[0] || meta.url;
+          const attempt = /^https?:\/\//i.test(meta.url || "") ? (buildScreenshotUrls(meta.url, 0)[0] || meta.url) : meta.url;
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست اسکرین‌شات بگیرد (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 160))}). تلاش آنلاین: ${escapeHtml(attempt)}`).catch(() => {});
         } else {
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
@@ -2234,7 +2247,12 @@ export default {
             }
             if (!target) target = lastShotTargetByChat.get(chatId) || "";
             if (!target) {
-              await sendMessage(token, chatId, "📸 <b>اسکرین‌شات از سایت</b> — لینک بدهید؛ مثال: <code>/shot https://www.digikala.com</code> یا طبیعی بگویید «اسکرین‌شات دیجی‌کالا رو بگیر». با «صبر کن کامل لود بشه» نسخهٔ دیرتر و کامل‌تر گرفته می‌شود.");
+              await sendMessage(token, chatId, "📸 <b>اسکرین‌شات از سایت</b> — لینک بدهید؛ مثال: <code>/shot https://www.digikala.com</code> یا فایل ورک‌اسپیس مثل <code>/shot .pr/design.html</code> (فقط مالک) یا طبیعی بگویید «اسکرین‌شات دیجی‌کالا رو بگیر». با «صبر کن کامل لود بشه» نسخهٔ دیرتر و کامل‌تر گرفته می‌شود.");
+              return;
+            }
+            const isLocalTarget = !/^https?:\/\//i.test(target);
+            if (isLocalTarget && agentGateReply(env, chatId)) {
+              await sendMessage(token, chatId, "📂 اسکرین‌شات از فایل‌های Workspace فقط برای مالک بات است (مرورگر VPS).");
               return;
             }
             lastShotTargetByChat.set(chatId, target);
@@ -2255,7 +2273,7 @@ export default {
             // unlimited quota, real full-load waits, zero third-party caps.
             const hbNow = await agentHeartbeat(env).catch(() => null);
             const vpsBrowserReady = Boolean(hbNow && hbNow.browser && Date.now() - (hbNow.ts || 0) < 180000);
-            if (vpsBrowserReady && !agentGateReply(env, chatId)) {
+            if (isLocalTarget || (vpsBrowserReady && !agentGateReply(env, chatId))) {
               const jobId = await enqueueAgentJob(env, { kind: "shot", url: target, waitSec, encoding: "base64", chatId }).catch(() => null);
               if (jobId) {
                 await replaceProgressMessage(token, chatId, progressId, `🖥 اسکرین‌شات از مرورگر VPS شما گرفته می‌شود${waitSec > 0 ? ` (با صبر ${waitSec} ثانیه‌ای تا لود کامل)` : ""}…`);
@@ -2325,7 +2343,7 @@ export default {
           }
           const target = normalizeShotTarget(targetTok);
           if (!target) {
-            ctx.waitUntil(sendMessage(token, chatId, "🌐 <b>بازکردن صفحه در مرورگر VPS</b> — لینک بدهید؛ مثال: <code>/browse https://www.digikala.com</code> (با <code>--wait=10</code> صبر بیشتر تا لود کامل). متن رندرشدهٔ صفحه (با جاوااسکریپت) برمی‌گردد."));
+            ctx.waitUntil(sendMessage(token, chatId, "🌐 <b>بازکردن صفحه در مرورگر VPS</b> — لینک بدهید؛ مثال: <code>/browse https://www.digikala.com</code> (با <code>--wait=10</code> صبر بیشتر تا لود کامل). متن رندرشدهٔ صفحه (با جاوااسکریپت) برمی‌گردد. فایل Workspace هم می‌شود: <code>/browse .pr/design.html</code>."));
             return okResponse();
           }
           ctx.waitUntil((async () => {
@@ -3083,6 +3101,18 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // refs in the user text inject bundled SKILL.md bodies for this turn.
   const nanoSkillCtx = buildExplicitSkillContext(turnText);
   if (nanoSkillCtx) systemPrompt += "\n\n" + nanoSkillCtx;
+  // Runtime-installed skills (Cycle 41): bodies cached in KV by the
+  // skillinstall result relay; unknown $refs resolve from there.
+  if (env?.SYLVIE_KV) {
+    const dynRefs = [...new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]))]
+      .filter((n) => !Object.prototype.hasOwnProperty.call(ALL_SKILLS, n)).slice(0, 3);
+    for (const dynName of dynRefs) {
+      const dynBody = await env.SYLVIE_KV.get("dynskill:" + dynName).catch(() => null);
+      if (dynBody) {
+        systemPrompt += `\n\n### Skill: ${dynName} (installed via /vpsskills install)\n\n` + stripSkillFrontmatter(String(dynBody)).slice(0, 6000);
+      }
+    }
+  }
   await memoryStore.remember(chatId, "user", turnText).catch(() => {});
 
   const history = [
@@ -3803,7 +3833,14 @@ async function sendOneMediaUrl(token, chatId, url, kind) {
 function normalizeShotTarget(raw) {
   const t = String(raw || "").trim().split(/\s+/)[0] || "";
   if (!t) return "";
-  return /^https?:\/\//i.test(t) ? t : `https://${t}`;
+  if (/^https?:\/\//i.test(t)) return t;
+  // Workspace file rendered by the VPS browser (owner-only; the
+  // agent resolves and guards the path): file://..., or a path with
+  // a document extension whose first segment is not host-like.
+  const firstSeg = t.split("/")[0];
+  const hostLike = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(firstSeg) && !firstSeg.startsWith(".");
+  if (!hostLike && (/^file:\/\//i.test(t) || /\.(html?|svg|txt|md)$/i.test(t))) return t;
+  return `https://${t}`;
 }
 
 async function sendMessage(token, chatId, text) {

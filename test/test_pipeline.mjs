@@ -1199,7 +1199,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.10.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.11.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1265,7 +1265,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.10.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.11.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1319,6 +1319,22 @@ console.log("✓ JWT decoder and security inspector passed!");
   }
   assert.ok(skills64.buildHelpText().length < 4096, "help must still fit Telegram's cap after additions");
   console.log("✓ Cycle 40 bidirectional skill parity + vpspdf + recipe edges!");
+}
+
+// Test 65: Cycle 41 — local-file shot/browse + dynskill loop closure.
+{
+  const { readFileSync: rf65 } = await import("node:fs");
+  const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
+  const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.32.0"']) {
+    assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
+  }
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.11.0"']) {
+    assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
+  }
+  // normalizeShotTarget is internal; pin its host-like guard by source shape
+  assert.ok(idx65.includes("hostLike"), "local-path detection must keep bare hosts on the https path");
+  console.log("✓ Cycle 41 local shot/browse + dynskill wiring!");
 }
 
 console.log("✓ Edge cases and security tests passed!");
