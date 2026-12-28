@@ -1123,6 +1123,23 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 36 cron enable/disable + availability + specs wiring!");
 }
 
+// Test 61: Cycle 37 — vendored upstream parity (vendor = worker = agent).
+{
+  const { readFileSync: rf61, readdirSync: rd61, existsSync: ex61 } = await import("node:fs");
+  const skillDirs61 = rd61(new URL("../vendor/nanobot/nanobot/skills", import.meta.url), { withFileTypes: true })
+    .filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  assert.ok(skillDirs61.length >= 9, "vendored tree must carry the upstream skills");
+  const nano61 = await import("../worker/nano-skills.js");
+  assert.deepStrictEqual(Object.keys(nano61.NANO_SKILLS).sort(), skillDirs61, "worker mirror must match the vendored upstream skills");
+  assert.ok(ex61(new URL("../vendor/nanobot/nanobot/cron/types.py", import.meta.url)), "vendored cron types must exist");
+  assert.ok(ex61(new URL("../vendor/nanobot/LICENSE", import.meta.url)), "upstream MIT LICENSE must be vendored");
+  const agentSrc61 = rf61(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  for (const n61 of skillDirs61) {
+    assert.ok(agentSrc61.includes(`'${n61}':`), `agent seeds must include ${n61}`);
+  }
+  console.log("✓ Cycle 37 vendored nanobot three-way parity!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

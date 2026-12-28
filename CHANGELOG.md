@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Slim vendored subset of HKUDS/nanobot (Cycle 37, upstream commit
+  4055d92): only the parts Sylvie needs and wires, copied verbatim
+  — `nanobot/skills/**` (9 skills + scripts), `cron/types.py` +
+  `cron/service.py`, `agent/tools/base.py`, plus LICENSE/notices
+  (232KB total under `vendor/nanobot/`). The live wiring from
+  Cycles 31–36 (skills + `$skill` injection, cron lifecycle, tool
+  specs, memory layout, availability semantics) is locked to this
+  subset by a three-way parity test (Test 61: vendor == worker
+  mirror == agent seeds). Runtime code unchanged this cycle; see
+  `vendor/README.md`.
+
 ## [1.28.0] - 2026-12-28
 
 ### Added
