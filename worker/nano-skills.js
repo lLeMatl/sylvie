@@ -15,8 +15,8 @@ export const NANO_SKILLS = {
 };
 
 const _SKILL_REFERENCE = /(?<![\w$])\$([A-Za-z0-9_-]+)/g;
-const _PER_SKILL_CAP = 6000;
-const _TOTAL_CAP = 12000;
+const _PER_SKILL_CAP = 12000;
+const _TOTAL_CAP = 24000;
 
 // nanobot strips the YAML frontmatter when a skill is loaded for context.
 export function stripSkillFrontmatter(content) {

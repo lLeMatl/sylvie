@@ -4,6 +4,7 @@ import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapsho
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
+import { SKILL_BODIES } from "./skill-bodies.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
@@ -460,7 +461,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.37.0";
+const RELEASE_VERSION = "1.38.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -587,17 +588,20 @@ function buildSkillsMenuKeyboard(activeSlug) {
 // (12 per page; callbacks carry the global index, so the four
 // cross-source duplicate names stay distinct).
 const REG_PAGE_SIZE = 12;
-function buildRegistryKeyboard(page) {
+function buildRegistryKeyboard(page, chatId) {
   const total = SKILL_REGISTRY.length;
   const pages = Math.max(1, Math.ceil(total / REG_PAGE_SIZE));
   const p = Math.min(Math.max(0, page | 0), pages - 1);
   const slice = SKILL_REGISTRY.slice(p * REG_PAGE_SIZE, p * REG_PAGE_SIZE + REG_PAGE_SIZE);
   const rows = [];
   for (let i = 0; i < slice.length; i += 2) {
-    rows.push(slice.slice(i, i + 2).map((e, j) => ({
-      text: `${ALL_SKILLS[e.name] ? "✅ " : ""}${e.name}`,
-      callback_data: `reginfo_${p * REG_PAGE_SIZE + i + j}`,
-    })));
+    rows.push(slice.slice(i, i + 2).map((e, j) => {
+      const gi = p * REG_PAGE_SIZE + i + j;
+      return {
+        text: `${stickyRegistrySkills[chatId]?.has(gi) ? "🔘 " : ALL_SKILLS[e.name] ? "✅ " : ""}${e.name}`,
+        callback_data: `reginfo_${gi}`,
+      };
+    }));
   }
   const nav = [];
   if (p > 0) nav.push({ text: "◀ قبلی", callback_data: `reg_page_${p - 1}` });
@@ -609,11 +613,16 @@ function buildRegistryKeyboard(page) {
 }
 
 function buildWelcomeText(chatId, compact = false) {
-  const currentSkill = stickyBundledSkills[chatId] && ALL_SKILLS[stickyBundledSkills[chatId]]
+  let currentSkill = stickyBundledSkills[chatId] && ALL_SKILLS[stickyBundledSkills[chatId]]
     ? `${stickyBundledSkills[chatId]} (همهٔ مهارت‌ها)`
     : userSkills[chatId]
       ? getSkillName(userSkills[chatId])
       : `خودکار (پیش‌فرض: ${getSkillName("general")})`;
+  const regActive51 = stickyRegistrySkills[chatId];
+  if (regActive51 && regActive51.size) {
+    const names51 = [...regActive51].slice(0, 3).map((i) => SKILL_REGISTRY[i]?.name).filter(Boolean);
+    if (names51.length) currentSkill += ` + رجیستری: ${names51.join("، ")}${regActive51.size > 3 ? "…" : ""}`;
+  }
   const currentMode = getModeName(userModes[chatId] || "auto");
   const welcomeExamples = ["buildTtsAudioUrl", "buildImageGenerationUrl", "buildSummarizerPrompt", "trySolveCalculation", "searchWeb"]
     .map((fn) => TOOL_CATALOG.find((t) => t.fn === fn))
@@ -1039,6 +1048,23 @@ export default {
           if (naturalIntent && naturalIntent.rewritten) {
             logEvent("info", "natural_intent", { command: naturalIntent.command, confidence: naturalIntent.confidence });
             text = naturalIntent.rewritten;
+          }
+        }
+
+        // Cycle 51: pending TTS — after a bare «ویس بده», the next
+        // plain message is spoken aloud instead of going to chat.
+        {
+          const pend51 = pendingTtsByChat.get(chatId);
+          if (pend51) {
+            if (text.startsWith("/")) {
+              pendingTtsByChat.delete(chatId); // any command cancels (as the prompt promises)
+            } else {
+              pendingTtsByChat.delete(chatId);
+              if (Date.now() - pend51.at < 10 * 60 * 1000 && text.length >= 2) {
+                ctx.waitUntil(handleTtsPipeline(token, chatId, pend51.onyx ? `با صدای مرد ${text}` : text));
+                return okResponse();
+              }
+            }
           }
         }
 
@@ -1656,9 +1682,26 @@ export default {
           return okResponse();
         }
 
-        // Text-to-Speech (TTS) Trigger (/tts, "بخوان", "تلفظ کن", "صدا بساز")
-        if (text.startsWith("/tts ") || text.startsWith("بخوان ") || text.startsWith("تلفظ کن ") || text.startsWith("صدا بساز ")) {
-          const ttsText = text.replace(/^(\/tts|بخوان|تلفظ کن|صدا بساز)\s+/i, "").trim();
+        // Text-to-Speech (TTS) Trigger (/tts, "بخوان", "تلفظ کن", "صدا بساز").
+        // Cycle 51: bare "/tts" (from a bare «ویس بده» intent) or a
+        // voice-only argument arms the pending-TTS flow below.
+        if (text === "/tts" || text.startsWith("/tts ") || text.startsWith("بخوان ") || text.startsWith("تلفظ کن ") || text.startsWith("صدا بساز ")) {
+          let ttsText = text.trim();
+          for (const cmd51 of ["/tts", "تلفظ کن", "صدا بساز", "بخوان"]) {
+            if (ttsText.toLowerCase().startsWith(cmd51)) { ttsText = ttsText.slice(cmd51.length).trim(); break; }
+          }
+          const voiceOnly51 = ttsText
+            .replace(/با\s*صدای\s*(?:زن|مرد|دخترانه|مردانه|خانم|پسرانه)/g, "")
+            .replace(/صدای\s*(?:زن|مرد|دخترانه|مردانه|خانم|پسرانه)/g, "")
+            .replace(/(?:دخترانه|مردانه|خانم|پسرانه)/g, "")
+            .trim();
+          if (!voiceOnly51) {
+            const onyx51 = /صدای\s*(?:مرد|پسرانه)|مردانه/.test(ttsText);
+            pendingTtsByChat.set(chatId, { onyx: onyx51, at: Date.now() });
+            ctx.waitUntil(sendMessage(token, chatId, `🗣 متن را بفرستید تا با صدای ${onyx51 ? "مرد" : "زن"} برایتان بخوانم. (برای انصراف یک دستور بفرستید؛ مثال: <code>/start</code>)`));
+            return okResponse();
+          }
+          pendingTtsByChat.delete(chatId);
           ctx.waitUntil(handleTtsPipeline(token, chatId, ttsText));
           return okResponse();
         }
@@ -2361,7 +2404,9 @@ export default {
                 return;
               }
               if (urls.length >= 2 && forcedKind && forcedKind !== "sticker") {
-                for (const u of urls) await sendOneMediaUrl(token, chatId, u, forcedKind);
+                let anyForced51 = false;
+                for (const u of urls) { try { await sendOneMediaUrl(token, chatId, u, forcedKind); anyForced51 = true; } catch {} }
+                if (!anyForced51) throw new Error("forced media failed");
                 return;
               }
               if (urls.length >= 2 && !forcedKind) {
@@ -2373,15 +2418,18 @@ export default {
                 const sameType = media.every((x) => x.type === media[0].type);
                 const photoVideoMix = media.every((x) => x.type === "photo" || x.type === "video");
                 if (sameType || photoVideoMix) {
-                  const res = await telegramPost(token, "sendMediaGroup", { chat_id: chatId, media });
+                  let res = null;
+                  try { res = await telegramPost(token, "sendMediaGroup", { chat_id: chatId, media }, 45000); } catch { res = null; }
                   if (res && res.ok) return;
                 }
-                for (const u of urls) await sendOneMediaUrl(token, chatId, u, classifyMediaUrl(u).kind);
+                let anySingle51 = false;
+                for (const u of urls) { try { await sendOneMediaUrl(token, chatId, u, classifyMediaUrl(u).kind); anySingle51 = true; } catch {} }
+                if (!anySingle51) throw new Error("all media failed");
                 return;
               }
               await sendOneMediaUrl(token, chatId, urls[0], forcedKind || classifyMediaUrl(urls[0]).kind);
             } catch {
-              await sendMessage(token, chatId, "⚠️ <b>ارسال رسانه ناموفق بود.</b> لینک باید عمومی و مستقیمِ فایل باشد (لینک صفحهٔ دانلود/درایو معمولاً کار نمی‌کند) و برای عکس زیر ۵MB و بقیه زیر ۲۰MB باشد.");
+              await sendMessage(token, chatId, "⚠️ <b>ارسال رسانه ناموفق بود.</b> لینک باید عمومی و مستقیمِ فایل باشد (لینک صفحهٔ دانلود/درایو معمولاً کار نمی‌کند). ربات در صورت نیاز فایل را خودش دانلود و آپلود می‌کند: عکس/صدا/گیف تا ۱۰MB و فیلم تا ۲۰MB.");
             }
           })());
           return okResponse();
@@ -2651,6 +2699,13 @@ const userSkills = {};
 // panel (all 30 ALL_SKILLS slugs; presets keep using
 // userSkills). Memory-only, like userModes.
 const stickyBundledSkills = {};
+// Cycle 51: sticky full-body activation for registry skills
+// (chatId -> Set of SKILL_REGISTRY indexes; bodies vendored in
+// skill-bodies.js). Index-keyed so duplicate names stay distinct.
+const stickyRegistrySkills = {};
+// Cycle 51: bare "ویس بده" flow — the next plain message from
+// this chat is spoken aloud (voice chosen by the prompt phrase).
+const pendingTtsByChat = new Map();
 
 // Per-isolate maps keyed by chat id must not grow without bound for the
 // lifetime of a warm isolate. Telegram chat ids are broadly increasing,
@@ -2661,7 +2716,7 @@ const stickyBundledSkills = {};
 const MAX_TRACKED_CHATS = 1000;
 function pruneTrackedChats(currentChatId) {
   const current = String(currentChatId);
-  for (const store of [chatMemory, userModes, userSkills]) {
+  for (const store of [chatMemory, userModes, userSkills, stickyBundledSkills, stickyRegistrySkills]) {
     const keys = Object.keys(store);
     if (keys.length <= MAX_TRACKED_CHATS) continue;
     let excess = keys.length - MAX_TRACKED_CHATS;
@@ -2674,6 +2729,31 @@ function pruneTrackedChats(currentChatId) {
   }
 }
 
+// Cycle 51: one render for the registry detail view — used by
+// both reginfo_* (open) and regact_* (toggle sticky activation).
+function registryInfoView(idx51, chatId) {
+  const entry51 = SKILL_REGISTRY[idx51];
+  if (!entry51) return null;
+  const bundled51 = Boolean(ALL_SKILLS[entry51.name]);
+  const url51 = skillRegistryInstallUrl(entry51);
+  const repoShort51 = String(entry51.repo || "").replace(/^https?:\/\//, "").replace(/\.git$/, "");
+  const regOn51 = Boolean(stickyRegistrySkills[chatId]?.has(idx51));
+  const info51 = `🧩 <b>${escapeHtml(entry51.name)}</b>\n` +
+    `<i>${escapeHtml(entry51.source)} · ${escapeHtml(repoShort51)}@${escapeHtml(String(entry51.commit || "").slice(0, 7))}</i>\n\n` +
+    `${escapeHtml((entry51.description || "").slice(0, 300))}\n\n` +
+    (bundled51
+      ? `✅ این اسکیل به‌صورت داخلی در بات فعال است؛ از پنل چسبانش کنید یا در چت بنویسید: <code>$${escapeHtml(entry51.name)}</code>`
+      : regOn51
+        ? `🔘 بدنهٔ کامل این اسکیل همین حالا در همهٔ پیام‌ها تزریق می‌شود؛ برای خاموش‌کردن دوباره دکمهٔ زیر را بزنید. در یک پیام تنها هم با <code>$${escapeHtml(entry51.name)}</code> فعال می‌شود.`
+        : `با دکمهٔ زیر بدنهٔ کامل اسکیل همین حالا در بات فعال می‌شود (بدون نصب). برای فایل‌های جانبی روی VPS هم می‌توانید نصبش کنید:\n<code>/vpsskills install ${escapeHtml(url51)}</code>`);
+  const backPage51 = Math.floor(idx51 / REG_PAGE_SIZE);
+  const kb51 = [];
+  if (bundled51) kb51.push([{ text: stickyBundledSkills[chatId] === entry51.name ? "🔘 فعال است (کلیک = خاموش)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${entry51.name}` }]);
+  else kb51.push([{ text: regOn51 ? "🔘 فعال است (کلیک = خاموش)" : "▶️ فعال‌سازی بدنهٔ کامل", callback_data: `regact_${idx51}` }]);
+  kb51.push([{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPage51}` }]);
+  return { text: info51, keyboard: { inline_keyboard: kb51 } };
+}
+
 async function handleCallbackQuery(token, callbackQuery, env) {
   const data = String(callbackQuery.data || "");
   const chatId = callbackQuery.message?.chat?.id;
@@ -2684,6 +2764,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const skillAllSlug = data.startsWith("skillall_") ? data.slice(9) : null;
   const regPage51 = data.startsWith("reg_page_") ? Number.parseInt(data.slice(9), 10) : null;
   const regInfoIdx51 = data.startsWith("reginfo_") ? Number.parseInt(data.slice(8), 10) : null;
+  const regActIdx51 = data.startsWith("regact_") ? Number.parseInt(data.slice(7), 10) : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
@@ -2698,6 +2779,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     : data === "set_mode_uncensored" ? "حالت فعال شد: 🔓 بدون محدودیت اخلاقی"
     : data === "set_mode_strict" ? "حالت فعال شد: 🛡 با محدودیت اخلاقی شدید"
     : skillAllSlug ? (stickyBundledSkills[chatId] === skillAllSlug ? `غیرفعال شد: ${skillAllSlug}` : `فعال شد: ${skillAllSlug}`)
+    : regActIdx51 !== null ? (stickyRegistrySkills[chatId]?.has(regActIdx51) ? `غیرفعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}` : `فعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}`)
     : (regPage51 !== null || regInfoIdx51 !== null) ? null
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
@@ -2758,27 +2840,21 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     const pages51 = Math.max(1, Math.ceil(SKILL_REGISTRY.length / REG_PAGE_SIZE));
     const p51 = Math.min(Math.max(0, regPage51), pages51 - 1);
     await editMessageWithKeyboard(token, chatId, messageId,
-      `📚 <b>رجیستری کامل اسکیل‌ها (${SKILL_REGISTRY.length})</b> — صفحهٔ ${p51 + 1} از ${pages51}\n✅ یعنی همین حالا به‌صورت داخلی در بات فعال است. روی هر مورد بزنید تا جزئیات و دستور نصبش را ببینید.`,
-      buildRegistryKeyboard(p51));
+      `📚 <b>رجیستری کامل اسکیل‌ها (${SKILL_REGISTRY.length})</b> — صفحهٔ ${p51 + 1} از ${pages51}\n✅ یعنی همین حالا به‌صورت داخلی در بات فعال است. 🔘 یعنی بدنهٔ کاملش با پنل چسبان شده؛ ✅ یعنی همین حالا داخلی فعال است. روی هر مورد بزنید تا جزئیات، فعال‌سازی و دستور نصبش را ببینید.`,
+      buildRegistryKeyboard(p51, chatId));
   } else if (regInfoIdx51 !== null && !Number.isNaN(regInfoIdx51)) {
-    const entry51 = SKILL_REGISTRY[regInfoIdx51];
-    if (!entry51) {
-      await editMessageWithKeyboard(token, chatId, messageId, "⚠️ این ورودی رجیستری پیدا نشد.", buildRegistryKeyboard(0));
+    const view51 = registryInfoView(regInfoIdx51, chatId);
+    if (!view51) {
+      await editMessageWithKeyboard(token, chatId, messageId, "⚠️ این ورودی رجیستری پیدا نشد.", buildRegistryKeyboard(0, chatId));
     } else {
-      const bundled51 = Boolean(ALL_SKILLS[entry51.name]);
-      const url51 = skillRegistryInstallUrl(entry51);
-      const repoShort51 = String(entry51.repo || "").replace(/^https?:\/\//, "").replace(/\.git$/, "");
-      const info51 = `🧩 <b>${escapeHtml(entry51.name)}</b>\n` +
-        `<i>${escapeHtml(entry51.source)} · ${escapeHtml(repoShort51)}@${escapeHtml(String(entry51.commit || "").slice(0, 7))}</i>\n\n` +
-        `${escapeHtml((entry51.description || "").slice(0, 300))}\n\n` +
-        (bundled51
-          ? `✅ این اسکیل همین حالا به‌صورت داخلی در بات فعال است؛ از منوی «همهٔ مهارت‌ها» می‌توانید چسبانش کنید یا در چت بنویسید: <code>$${escapeHtml(entry51.name)}</code>`
-          : `برای نصب روی VPS و فعال‌سازی با ‎$${escapeHtml(entry51.name)}‎:\n<code>/vpsskills install ${escapeHtml(url51)}</code>\n(اگر لینک خام خطا داد، لینک مستقیم فایل SKILL.md در گیت‌هاب را بفرستید.)`);
-      const backPage51 = Math.floor(regInfoIdx51 / REG_PAGE_SIZE);
-      const kb51 = [[{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPage51}` }]];
-      if (bundled51) kb51.unshift([{ text: "✅ فعال‌سازی در پنل", callback_data: `skillall_${entry51.name}` }]);
-      await editMessageWithKeyboard(token, chatId, messageId, info51, { inline_keyboard: kb51 });
+      await editMessageWithKeyboard(token, chatId, messageId, view51.text, view51.keyboard);
     }
+  } else if (regActIdx51 !== null && !Number.isNaN(regActIdx51) && SKILL_REGISTRY[regActIdx51]) {
+    const set51 = stickyRegistrySkills[chatId] || (stickyRegistrySkills[chatId] = new Set());
+    if (set51.has(regActIdx51)) set51.delete(regActIdx51); else set51.add(regActIdx51);
+    if (!set51.size) delete stickyRegistrySkills[chatId];
+    const view51b = registryInfoView(regActIdx51, chatId);
+    if (view51b) await editMessageWithKeyboard(token, chatId, messageId, view51b.text, view51b.keyboard);
   } else if (data.startsWith("skill_") && SKILL_PRESETS[data.slice(6)]) {
     const skillId = data.slice(6);
     const preset = SKILL_PRESETS[skillId];
@@ -3144,12 +3220,13 @@ async function handleTtsPipeline(token, chatId, text) {
   // Cycle 49: voice selection — female (nova) by default per
   // operator request; «صدای مرد» switches to onyx. The phrases are
   // stripped from the spoken text.
-  let voice49 = "nova";
+  let voice49 = "nova"; // female by default (operator request)
   let clean = String(text || "").trim();
-  if (/صدای\s*مرد|مردانه/.test(clean)) voice49 = "onyx";
+  if (/صدای\s*(?:مرد|پسرانه)|مردانه/.test(clean)) voice49 = "onyx";
   clean = clean
-    .replace(/^با\s*صدای\s*(?:زن|مرد)\s*(?:بگو|بخون)?\s*[:؛]?\s*/i, "")
-    .replace(/صدای\s*(?:زن|مرد)\s*[:؛]?\s*/gi, "")
+    .replace(/^با\s*صدای\s*(?:زن|مرد|دخترانه|مردانه|خانم|پسرانه)\s*(?:بگو|بخون|بخوان)?\s*[:؛]?\s*/i, "")
+    .replace(/صدای\s*(?:زن|مرد|دخترانه|مردانه|خانم|پسرانه)\s*[:؛]?\s*/gi, "")
+    .replace(/(^|[:؛]\s*)(?:دخترانه|مردانه|خانم|پسرانه)\s*[:؛]?\s*/g, "$1")
     .trim();
   if (!clean) clean = String(text || "").trim();
   const caption = `🗣 <i>"${escapeHtml(clean.slice(0, 300))}"</i>`;
@@ -3354,16 +3431,48 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       if (blk49) systemPrompt += "\n\n" + blk49;
     }
   }
-  // Runtime-installed skills (Cycle 41): bodies cached in KV by the
-  // skillinstall result relay; unknown $refs resolve from there.
-  if (env?.SYLVIE_KV) {
-    const dynRefs = [...new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((m) => m[1]))]
-      .filter((n) => !Object.prototype.hasOwnProperty.call(ALL_SKILLS, n)).slice(0, 3);
-    for (const dynName of dynRefs) {
-      const dynBody = await env.SYLVIE_KV.get("dynskill:" + dynName).catch(() => null);
-      if (dynBody) {
-        systemPrompt += `\n\n### Skill: ${dynName} (installed via /vpsskills install)\n\n` + stripSkillFrontmatter(String(dynBody)).slice(0, 6000);
+  // Cycle 51: sticky full-body registry skills from the panel
+  // (all 200 SKILL.md bodies vendored in skill-bodies.js). Budget
+  // keeps several sticky skills from blowing the context window.
+  {
+    const regSet51 = stickyRegistrySkills[chatId];
+    if (regSet51 && regSet51.size) {
+      const refs51 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
+      let budget51 = 24000;
+      for (const idx51 of regSet51) {
+        const e51 = SKILL_REGISTRY[idx51];
+        if (!e51 || !SKILL_BODIES[idx51]) continue;
+        if (stickyBundledSkills[chatId] === e51.name) continue; // bundled body already injected above
+        if (refs51.has(e51.name)) continue; // $ref path below injects it this turn
+        const room51 = Math.min(12000, Math.max(budget51, 0));
+        if (!room51) break;
+        const body51 = stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, room51);
+        systemPrompt += `\n\n### Skill: ${e51.name}\n\n${body51}`;
+        budget51 -= body51.length;
       }
+    }
+  }
+  // Runtime-installed skills (Cycle 41) + Cycle 51 registry
+  // $refs: $name resolves KV-installed bodies first, then the
+  // vendored registry bodies (first source match).
+  {
+    const injectedNames51 = new Set();
+    const dollarRefs51 = [...new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]))]
+      .filter((n) => !Object.prototype.hasOwnProperty.call(ALL_SKILLS, n)).slice(0, 3);
+    if (env?.SYLVIE_KV) {
+      for (const dynName of dollarRefs51) {
+        const dynBody = await env.SYLVIE_KV.get("dynskill:" + dynName).catch(() => null);
+        if (dynBody) {
+          systemPrompt += `\n\n### Skill: ${dynName} (installed via /vpsskills install)\n\n` + stripSkillFrontmatter(String(dynBody)).slice(0, 12000);
+          injectedNames51.add(dynName);
+        }
+      }
+    }
+    for (const ref51 of dollarRefs51) {
+      if (injectedNames51.has(ref51)) continue;
+      const idx51 = SKILL_REGISTRY.findIndex((e) => e.name === ref51);
+      if (idx51 < 0 || !SKILL_BODIES[idx51]) continue;
+      systemPrompt += `\n\n### Skill: ${ref51}\n\n` + stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, 12000);
     }
   }
   await memoryStore.remember(chatId, "user", turnText).catch(() => {});
@@ -4078,23 +4187,34 @@ async function sendOneMediaUrl(token, chatId, url, kind) {
   const methodByKind = { photo: "sendPhoto", video: "sendVideo", audio: "sendAudio", voice: "sendVoice", animation: "sendAnimation", document: "sendDocument" };
   const fieldByKind = { photo: "photo", video: "video", audio: "audio", voice: "voice", animation: "animation", document: "document" };
   const safeKind = methodByKind[kind] ? kind : "document";
-  const res = await telegramPost(token, methodByKind[safeKind], { chat_id: chatId, [fieldByKind[safeKind]]: url });
+  // Cycle 51 root-cause fix: telegramPost THROWS on timeout/network
+  // error (fetchWithTimeout abort). The old code let that escape, so
+  // any slow Telegram-side URL fetch (common for videos) killed the
+  // whole send before the document/bytes fallbacks ever ran — the
+  // bot appeared to send nothing. Now every stage is guarded, and
+  // the URL post gets a realistic 45s budget.
+  let res = null;
+  try {
+    res = await telegramPost(token, methodByKind[safeKind], { chat_id: chatId, [fieldByKind[safeKind]]: url }, 45000);
+  } catch { res = null; }
   if (res && res.ok) return true;
+  // Bytes fallback first (preserves the media type): download via
+  // the SSRF guard (capped) and upload ourselves. Video included,
+  // capped at Telegram's 20MB URL-fetch ceiling.
+  try {
+    const maxBytes51 = safeKind === "video" ? 20 * 1024 * 1024 : 10 * 1024 * 1024;
+    const bytes51 = await fetchPublicBytes(url, { maxBytes: maxBytes51, timeoutMs: 30000 });
+    const base51 = String(url).split(/[?#]/)[0].split("/").pop().replace(/[^a-zA-Z0-9._-]/g, "") || "";
+    const kindExt51 = { photo: "jpg", video: "mp4", audio: "mp3", voice: "ogg", animation: "gif" };
+    const fname51 = base51 && base51.includes(".") ? base51 : `file.${classifyMediaUrl(url).ext || kindExt51[safeKind] || "bin"}`;
+    const sent51 = await sendTelegramFileBytes(token, chatId, bytes51, fname51);
+    if (sent51) return true;
+  } catch {}
+  // Last resort: deliver as a document by URL.
   if (safeKind !== "document") {
-    try { return await sendOneMediaUrl(token, chatId, url, "document"); } catch {}
-  }
-  // Cycle 49 bytes fallback: Telegram-side URL fetch fails for
-  // some hosts (hotlink protection, slow origins). Fetch the
-  // bytes through the SSRF guard (capped) and upload ourselves.
-  // Video stays URL-only (upload caps/memory); photos/audio/
-  // animation/documents get the bounded retry.
-  if (safeKind !== "video") {
     try {
-      const bytes49 = await fetchPublicBytes(url, { maxBytes: 10 * 1024 * 1024, timeoutMs: 25000 });
-      const base49 = String(url).split(/[?#]/)[0].split("/").pop().replace(/[^a-zA-Z0-9._-]/g, "") || "";
-      const fname49 = base49 && base49.includes(".") ? base49 : `file.${classifyMediaUrl(url).ext || "bin"}`;
-      const sent49 = await sendTelegramFileBytes(token, chatId, bytes49, fname49);
-      if (sent49) return true;
+      const resDoc = await telegramPost(token, "sendDocument", { chat_id: chatId, document: url }, 45000);
+      if (resDoc && resDoc.ok) return true;
     } catch {}
   }
   throw new Error("telegram_media_failed");
