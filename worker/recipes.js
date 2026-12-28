@@ -145,7 +145,7 @@ export function buildRecipePrompt(input, overrides) {
     const usage = recipe.parameters
       .map((p) => (p.required ? `${p.key}=&lt;${p.key}&gt;` : `${p.key}=&lt;${p.key}&gt;?`))
       .join(" ");
-    return { error: `⚠️ پارامتر لازم «${missing.map((p) => p.key).join("، ")}» داده نشده است.\nمثال: ‏<code>/recipe ${recipe.id} ${usage}</code>\n${recipe.description}`, recipeId: recipe.id };
+    return { error: `⚠️ پارامتر لازم «${missing.map((p) => p.key).join("، ")}» داده نشده است.\nمثال: ‏<code>/recipe ${recipe.id} ${usage}</code>\n${recipe.description}`, recipeId: recipe.id, params: parsed.params, recipe, id };
   }
   const prompt = substitute(recipe.instructions + "\n\n---\n" + recipe.prompt, params).slice(0, PROMPT_TOTAL_CAP);
   return { prompt, recipe, recipeId: recipe.id, params };
@@ -182,13 +182,14 @@ export function classifyPrRisk(files) {
 // Fetch open PRs + touched files from the GitHub REST API and render
 // the heuristic lines the release-risk-check recipe consumes.
 export async function fetchOpenPrRiskText(repo = "lLeMatl/sylvie") {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(String(repo || ""))) repo = "lLeMatl/sylvie";
   const headers = { "User-Agent": "sylvie-bot", Accept: "application/vnd.github+json" };
   const prRes = await fetch(`https://api.github.com/repos/${repo}/pulls?state=open&per_page=20`, {
     headers, signal: AbortSignal.timeout(8000),
   });
   if (!prRes.ok) throw new Error("github pulls HTTP " + prRes.status);
   const prs = await prRes.json();
-  if (!Array.isArray(prs) || !prs.length) return "";
+  if (!Array.isArray(prs) || !prs.length) return "No open pull requests.";
   const lines = [];
   for (const pr of prs.slice(0, 10)) {
     let files = [];

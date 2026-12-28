@@ -532,5 +532,80 @@ finally:
     agent._fetch_feed_text = _orig_feed_fetch39
     agent._feed_url_problem = _orig_feed_problem39
 
+# Cycle 40: pdf job round-trip, cron kind restrictions, scoped
+# requirements parsing, recipes README seed.
+import zlib as _zlib40
+def _c40_pdf_bytes40():
+    content = b"BT /F1 24 Tf 100 700 Td (Hello World) Tj ET"
+    comp = _zlib40.compress(content)
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+        b"<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream" % (len(comp), comp),
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (i, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n" % (len(objs) + 1)
+    out += b"0000000000 65535 f \n"
+    for o in offsets:
+        out += b"%010d 00000 n \n" % o
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return bytes(out)
+
+_c40_ws = Path(agent.WORKSPACE)
+_c40_ws.mkdir(parents=True, exist_ok=True)
+(_c40_ws / "c40hello.pdf").write_bytes(_c40_pdf_bytes40())
+(_c40_ws / "c40hello.edited.pdf").unlink(missing_ok=True)
+_orig_pdftotext40 = agent._pdf_pdftotext_bin
+agent._pdf_pdftotext_bin = lambda: None  # force the stdlib path in tests
+try:
+    res = agent.execute_job({"kind": "pdf", "action": "info", "path": "c40hello.pdf"})
+    check("pdf info reports pages", res["ok"] and "pages: 1" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "pdf", "action": "extract", "path": "c40hello.pdf"})
+    check("pdf extract (stdlib) finds literal text", res["ok"] and "Hello World" in res["output"], str(res)[:160])
+    _before40 = (_c40_ws / "c40hello.pdf").read_bytes()
+    res = agent.execute_job({"kind": "pdf", "action": "replace", "path": "c40hello.pdf", "old": "Hello World", "new": "Goodbye World"})
+    check("pdf replace writes edited sibling", res["ok"] and "c40hello.edited.pdf" in res["output"], str(res)[:200])
+    check("pdf replace leaves original untouched", (_c40_ws / "c40hello.pdf").read_bytes() == _before40, "bytes differ")
+    res = agent.execute_job({"kind": "pdf", "action": "extract", "path": "c40hello.edited.pdf"})
+    check("edited pdf extracts the new text", res["ok"] and "Goodbye World" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "pdf", "action": "replace", "path": "c40hello.pdf", "old": "Hello World", "new": "X"})
+    check("pdf replace refuses to overwrite existing output", not res["ok"] and "already exists" in str(res.get("error")), str(res)[:160])
+    (_c40_ws / "c40hello.edited.pdf").unlink(missing_ok=True)
+    res = agent.execute_job({"kind": "pdf", "action": "replace", "path": "c40hello.pdf", "old": "No Such Text", "new": "X"})
+    check("pdf replace errors when literal missing", not res["ok"] and "not found" in str(res.get("error")), str(res)[:160])
+    (_c40_ws / "c40notpdf.txt").write_text("hello", encoding="utf-8")
+    res = agent.execute_job({"kind": "pdf", "action": "info", "path": "c40notpdf.txt"})
+    check("pdf info rejects non-PDF", not res["ok"] and "not a PDF" in str(res.get("error")), str(res)[:120])
+    res = agent.execute_job({"kind": "pdf", "action": "extract", "path": "../outside.pdf"})
+    check("pdf path escape refused", not res["ok"], str(res)[:120])
+finally:
+    agent._pdf_pdftotext_bin = _orig_pdftotext40
+check("cron job payload rejects skillinstall kind",
+      not agent.execute_job({"kind": "cron", "action": "add", "name": "bad40",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "skillinstall"}})["ok"],
+      "skillinstall must not be schedulable")
+check("cron job payload rejects plan kind",
+      not agent.execute_job({"kind": "cron", "action": "add", "name": "bad40b",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "plan"}})["ok"],
+      "plan must not be schedulable as a cron payload")
+check("requirements parser ignores install bins",
+      agent._skill_requirements('{"install":[{"bins":["nope-bin-xyz-40"]}]}', None) == ([], []),
+      str(agent._skill_requirements('{"install":[{"bins":["nope-bin-xyz-40"]}]}', None)))
+_mb40, _me40 = agent._skill_requirements('{"requires":{"bins":["nope-bin-xyz-40"]}}', None)
+check("requirements parser still reads requires bins", _mb40 == ["nope-bin-xyz-40"], str(_mb40))
+_sk40 = agent.run_skills_list()["output"]
+check("skills list has no stale missing-bin for replaced CLIs",
+      "missing bins: blogwatcher" not in _sk40 and "missing bins: nano-pdf" not in _sk40 and "missing bins: summarize" not in _sk40,
+      "blogwatcher/nano-pdf/summarize must not warn")
+check("recipes README seeded", (_c40_ws / "recipes" / "README.md").is_file(), "recipes/README.md missing")
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)
