@@ -228,6 +228,14 @@ res = agent.execute_job({"kind": "cron", "action": "add",
                          "schedule": {"kind": "every", "everySec": 30},
                          "payload": {"type": "note", "text": "x"}})
 check("cron every<60 rejected", not res["ok"], str(res)[:120])
+res = agent.execute_job({"kind": "cron", "action": "add",
+                         "schedule": {"kind": "every", "everySec": 60},
+                         "payload": {"type": "term", "cmd": "ls /nonexistent-xyz-31"}})
+_notes31b = agent.run_cron_due(now_ts=int(_time31.time()) + 3600)
+agent._cron_drain_notes()
+check("cron term nonzero exit is err",
+      any("(err)" in n and "ls" not in n.split(":")[0] for n in _notes31b)
+      and any("(err)" in n for n in _notes31b), str(_notes31b)[:220])
 
 # term
 res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})

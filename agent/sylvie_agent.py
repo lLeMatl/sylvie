@@ -45,7 +45,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -742,7 +742,11 @@ def _cron_execute(rec):
             return ("ok" if res.get("ok") else "err"), str(res.get("output") or res.get("error") or "")[:240]
         if ptype == "term":
             res = run_term(payload.get("cmd") or "")
-            return ("ok" if res.get("ok") else "err"), str(res.get("output") or res.get("error") or "")[:240]
+            out = str(res.get("output") or res.get("error") or "")
+            # run_term reports ok for any completed process; a non-zero
+            # exit appends "[exit N]" — surface that as an err status.
+            status = "ok" if res.get("ok") and "[exit " not in out else "err"
+            return status, out[:240]
         return "err", "unknown payload type: %s" % ptype
     except Exception as exc:
         return "err", "%s: %s" % (type(exc).__name__, exc)
