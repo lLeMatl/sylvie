@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-12-28
+
+### Added
+- nanobot integration (MIT, HKUDS/nanobot; attribution in
+  `THIRD_PARTY_NOTICES.md`): the SKILL.md workspace-skill convention
+  and the cron schedule model are vendored/adapted into the stdlib
+  VPS agent (no PyYAML — a small frontmatter parser; no croniter —
+  a small 5-field evaluator on `datetime`). Three bundled seed
+  skills (web-scout, code-reader, morning-brief) are written into
+  `workspace/skills/<name>/SKILL.md` on first run; user skills drop
+  in the same format and are readable via `/vpsskills <name>`.
+- Agent v1.5.0: job dispatch is now a kind->handler registry
+  (behavior-identical for existing kinds, locked by tests) with new
+  `skills`/`skill`/`cron` kinds. The cron service persists
+  `cron.json` in the guarded workspace: schedules `every` (>=60s) /
+  `at` / `daily` / `cron` (5-field expression); payloads `note` /
+  `read` / `term` (term still goes through the allowlist and
+  `run_term`). Due jobs run each poll cycle; results queue as
+  `cronNotes` in the next heartbeat poll and drain exactly once;
+  the run log keeps the last 30 runs. The poll payload now also
+  reports `cronJobs` (active count).
+- Worker: owner-only `/vpsskills [name]` and `/vpscron`
+  (list/log/del/add). The add parser accepts `every 30m`,
+  `daily 08:00`, `at 2026-12-29T08:00`, `cron "0 9 * * 1"`, and the
+  Persian forms «هر N دقیقه/ساعت» and «روزانه ساعت». Natural
+  phrases («کرون هر ۳۰ دقیقه …», «اسکیل‌های VPS», "cron job …")
+  rewrite to these commands. Poll-delivered cron notes push to the
+  owner chat («نتیجهٔ اجرای خودکار VPS»); `/vpsstatus` shows the
+  active cron count. Catalog 68 -> 70; `/help` re-trimmed to fit.
+
+### Tests
+- Pipeline Test 55 (routing + catalog + help fit), smoke 4x
+  (skills relay, cron-add parsing, cronNotes push), agent tests
+  (seed skills, traversal guard, cron_next semantics,
+  execute-through-read, drain-once, the >=60s floor).
+
 ## [1.25.0] - 2026-12-28
 
 ### Fixed

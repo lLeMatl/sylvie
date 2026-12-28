@@ -272,6 +272,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     srcFiles: Number.isFinite(info.srcFiles) ? Math.max(0, Math.floor(info.srcFiles)) : null,
     srcSyncedAt: Number.isFinite(info.srcSyncedAt) ? Math.floor(info.srcSyncedAt) : null,
     srcBytes: Number.isFinite(info.srcBytes) ? Math.max(0, Math.floor(info.srcBytes)) : null,
+    cronJobs: Number.isFinite(info.cronJobs) ? Math.max(0, Math.floor(info.cronJobs)) : null,
     browser: info.browser ? String(info.browser).slice(0, 32) : null,
   };
   localAgentHeartbeat = record;
@@ -419,7 +420,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.25.0";
+const RELEASE_VERSION = "1.26.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -658,6 +659,10 @@ export default {
         let info = {};
         try { info = (await request.json()) || {}; } catch { info = {}; }
         await touchAgentHeartbeat(env, info).catch(async () => { await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); });
+        if (Array.isArray(info.cronNotes) && info.cronNotes.length && env.SYLVIE_OWNER_CHAT_ID && env.TELEGRAM_BOT_TOKEN) {
+          const notesTxt = info.cronNotes.slice(0, 5).map((n) => String(n).slice(0, 300)).join("\n");
+          if (notesTxt) ctx.waitUntil(sendMessage(env.TELEGRAM_BOT_TOKEN, env.SYLVIE_OWNER_CHAT_ID, `⏰ <b>نتیجهٔ اجرای خودکار VPS</b>\n${escapeHtml(notesTxt)}`).catch(() => {}));
+        }
         const queue = await loadAgentQueue(env);
         const job = queue.shift() || null;
         if (job) await saveAgentQueue(env, queue);
@@ -979,6 +984,7 @@ export default {
             `▫️ ${escapeHtml(hbText)}\n` +
             `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcBytes ? ` (~${Math.round(hb.srcBytes / 1024)}KB)` : ""}${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
             `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +
+            `▫️ کرون VPS: ${hb && hb.cronJobs != null ? `${hb.cronJobs} کار فعال` : "—"}\n` +
             `▫️ کارهای در صف: ${qLen}\n` +
             (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
             (touchFails > 0 ? `▫️ ⚠️ ثبت heartbeat ناموفق: ${touchFails} بار (جزئیات: ‏<code>/doctor</code>)\n` : "") +
@@ -1027,6 +1033,79 @@ export default {
         }
 
         // VPS terminal / listing / reading — owner only, queued to the agent
+        // Workspace skills (nanobot-format SKILL.md) — owner-only.
+        // Bare lists bundled + user skills; a name reads that skill.
+        if (text.startsWith("/vpsskills") || text === "/vpsskills") {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const skillName = text.slice("/vpsskills".length).trim().split(/\s+/).filter(Boolean)[0] || "";
+          const job = skillName ? { kind: "skill", name: skillName, chatId } : { kind: "skills", chatId };
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          const ack = jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
+          return okResponse();
+        }
+
+        // Scheduled jobs on the VPS agent (nanobot cron model) — owner-only.
+        // /vpscron | log | del <id> | add every 30m|2h <action> |
+        // add daily HH:MM <action> | add at YYYY-MM-DDTHH:MM <action> |
+        // add cron "expr" <action>; action = note <text> | read <path> | <shell cmd>
+        if (text.startsWith("/vpscron") || text === "/vpscron") {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const enDigits = (s) => String(s).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+          let rest = enDigits(text.slice("/vpscron".length).trim());
+          let job = null;
+          const usage = "⏰ <b>زمان‌بند VPS</b> — مثال‌ها:\n<code>/vpscron</code> فهرست · <code>/vpscron log</code> اجراهای اخیر · <code>/vpscron del cron-1</code>\n<code>/vpscron add every 30m note یادآوری</code>\n<code>/vpscron add daily 08:00 read notes/status.txt</code>\n<code>/vpscron add cron \"0 9 * * 1\" uptime</code>\nعملیات: note متن · read مسیر · یا دستور شل (allowlist ایجنت).";
+          if (!rest) job = { kind: "cron", action: "list", chatId };
+          else if (rest === "log") job = { kind: "cron", action: "log", chatId };
+          else if (rest.startsWith("del ")) job = { kind: "cron", action: "del", id: rest.slice(4).trim().split(/\s+/)[0], chatId };
+          else {
+            if (rest.startsWith("add ")) rest = rest.slice(4).trim();
+            let schedule = null;
+            let tail = "";
+            let mm;
+            if ((mm = rest.match(/^every\s+(\d+)\s*(s|sec|m|min|h|hr|d)\b\s*(.*)$/is))) {
+              const mult = { s: 1, sec: 1, m: 60, min: 60, h: 3600, hr: 3600, d: 86400 }[mm[2].toLowerCase()] || 60;
+              schedule = { kind: "every", everySec: Math.max(60, (parseInt(mm[1], 10) || 0) * mult) };
+              tail = mm[3].trim();
+            } else if ((mm = rest.match(/^daily\s+(\d{1,2}):(\d{2})\b\s*(.*)$/is))) {
+              schedule = { kind: "daily", at: `${String(parseInt(mm[1], 10)).padStart(2, "0")}:${mm[2]}` };
+              tail = mm[3].trim();
+            } else if ((mm = rest.match(/^(?:هر\s*روز\s+ساعت|روزانه\s+ساعت)\s*(\d{1,2})(?::(\d{2}))?\b\s*(.*)$/is))) {
+              schedule = { kind: "daily", at: `${String(parseInt(mm[1], 10)).padStart(2, "0")}:${mm[2] || "00"}` };
+              tail = mm[3].trim();
+            } else if ((mm = rest.match(/^at\s+(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})?)\s+(.*)$/is))) {
+              const ts = Date.parse(mm[1].replace(" ", "T"));
+              if (Number.isFinite(ts)) { schedule = { kind: "at", atTs: Math.floor(ts / 1000) }; tail = mm[2].trim(); }
+            } else if ((mm = rest.match(/^cron\s+["']([^"']+)["']\s+(.*)$/is))) {
+              schedule = { kind: "cron", expr: mm[1].trim() };
+              tail = mm[2].trim();
+            } else if ((mm = rest.match(/^هر\s+(\d+)\s*(دقیقه|ساعت)\s+(.*)$/is))) {
+              schedule = { kind: "every", everySec: Math.max(60, parseInt(mm[1], 10) * (mm[2] === "ساعت" ? 3600 : 60)) };
+              tail = mm[3].trim();
+            }
+            if (schedule && tail) {
+              let payload;
+              if (tail.startsWith("note ")) payload = { type: "note", text: tail.slice(5).trim().slice(0, 300) };
+              else if (tail.startsWith("read ")) payload = { type: "read", path: tail.slice(5).trim().split(/\s+/)[0].slice(0, 200) };
+              else payload = { type: "term", cmd: tail.slice(0, 500) };
+              if ((payload.type !== "note" || payload.text) && (payload.type !== "read" || payload.path) && (payload.type !== "term" || payload.cmd)) {
+                job = { kind: "cron", action: "add", schedule, payload, chatId };
+              }
+            }
+          }
+          if (!job) { ctx.waitUntil(sendMessage(token, chatId, usage)); return okResponse(); }
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          const ack = jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
+          return okResponse();
+        }
+
         // Workspace literal grep (/vpsgrep <pattern> [path]) — owner-only
         if (text.startsWith("/vpsgrep ") || text === "/vpsgrep") {
           const gateMsg = agentGateReply(env, chatId);

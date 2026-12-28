@@ -182,6 +182,53 @@ check("poll outcome lines: first+recovery only",
       and _seq30[5] == "poll recovered",
       str(_seq30))
 
+# skills + cron (Cycle 31, adapted from HKUDS/nanobot, MIT)
+agent.ensure_seed_skills()
+res = agent.execute_job({"kind": "skills"})
+check("skills list includes seeds",
+      res["ok"] and "web-scout" in res["output"] and "code-reader" in res["output"]
+      and "morning-brief" in res["output"], str(res)[:200])
+res = agent.execute_job({"kind": "skill", "name": "web-scout"})
+check("skill read returns frontmatter body",
+      res["ok"] and "name: web-scout" in res["output"] and "HKUDS/nanobot" in res["output"],
+      str(res)[:200])
+res = agent.execute_job({"kind": "skill", "name": "../escape"})
+check("skill read traversal blocked", not res["ok"], str(res)[:120])
+import datetime as _dt31
+import time as _time31
+_now31 = int(_dt31.datetime(2026, 1, 5, 10, 30, 45).timestamp())  # a Monday
+check("cron_next every-15",
+      _dt31.datetime.fromtimestamp(agent.cron_next("*/15 * * * *", _now31)).strftime("%H:%M") == "10:45",
+      "*/15 step")
+check("cron_next daily 9am",
+      _dt31.datetime.fromtimestamp(agent.cron_next("0 9 * * *", _now31)).strftime("%Y-%m-%d %H:%M") == "2026-01-06 09:00",
+      "daily rollover")
+check("cron_next weekday",
+      _dt31.datetime.fromtimestamp(agent.cron_next("0 9 * * 1", _now31)).strftime("%Y-%m-%d %H:%M") == "2026-01-12 09:00",
+      "mondays only")
+try:
+    agent.cron_next("bad expr", _now31)
+    _cron_bad31 = False
+except ValueError:
+    _cron_bad31 = True
+check("cron_next rejects bad expr", _cron_bad31, "5-field validation")
+res = agent.execute_job({"kind": "cron", "action": "add",
+                         "schedule": {"kind": "every", "everySec": 600},
+                         "payload": {"type": "read", "path": "sylvie-src/worker/probe.js"}})
+check("cron add every", res["ok"] and "cron job added" in res["output"], str(res)[:160])
+res = agent.execute_job({"kind": "cron", "action": "list"})
+check("cron list shows job", res["ok"] and "cron-" in res["output"] and "every 600s" in res["output"], str(res)[:200])
+_notes31 = agent.run_cron_due(now_ts=int(_time31.time()) + 601)
+check("cron due executes read action", len(_notes31) == 1 and "handleShot" in _notes31[0], str(_notes31)[:200])
+_drained31 = agent._cron_drain_notes()
+check("cron notes drain once", len(_drained31) == 1 and agent._cron_drain_notes() == [], str(_drained31)[:160])
+res = agent.execute_job({"kind": "cron", "action": "del", "id": "cron-1"})
+check("cron del removes", res["ok"], str(res)[:120])
+res = agent.execute_job({"kind": "cron", "action": "add",
+                         "schedule": {"kind": "every", "everySec": 30},
+                         "payload": {"type": "note", "text": "x"}})
+check("cron every<60 rejected", not res["ok"], str(res)[:120])
+
 # term
 res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})
 check("term echo", res["ok"] and "hello-from-term" in res["output"], str(res))

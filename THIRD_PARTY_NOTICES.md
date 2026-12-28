@@ -1,0 +1,54 @@
+# Third-Party Notices
+
+This project incorporates/adapts material from the following open-source project, under the terms below.
+
+## HKUDS/nanobot
+
+- Source: https://github.com/HKUDS/nanobot
+- License: MIT License
+- Copyright (c) 2025-present Xubin Ren and the nanobot contributors
+
+What was adapted into Sylvie (Cycle 31, v1.26.0), rewritten for the
+stdlib-only VPS agent (`agent/sylvie_agent.py`) and the Cloudflare
+Worker surface (`worker/index.js`, `worker/skills.js`):
+
+- The `SKILL.md` workspace-skill convention with YAML frontmatter
+  (`name`, `description`, `metadata`) from `nanobot/agent/skills.py`,
+  adapted with a small stdlib frontmatter parser (no PyYAML) and
+  mapped to Sylvie's `/vpsskills` command and seed skills.
+- The cron schedule model (`at` / `every` / `cron`-expression kinds)
+  from `nanobot/cron/types.py`, adapted with a small stdlib 5-field
+  cron evaluator and a `daily` shorthand, exposed via `/vpscron`.
+- The tool-kind dispatch/registry shape from `nanobot/agent/tools/base.py`,
+  adapted as the agent's `JOB_HANDLERS` registry.
+
+Sylvie does not include nanobot's agent loop, channels, web UI, or
+third-party Python dependencies. Tool names, commands, and guard rails
+(Sylvie's term allowlist, workspace path guards, owner gate) are
+Sylvie's own.
+
+### MIT License
+
+```
+MIT License
+
+Copyright (c) 2025-present Xubin Ren and the nanobot contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
