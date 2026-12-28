@@ -1268,6 +1268,30 @@ await send("ویس بده: امروز هوا عالی است");
 assert.ok(JSON.stringify(calls.slice(callsBeforeVoice49)).includes("sendAudio"), "«ویس بده» must route to TTS");
 console.log("✓ Cycle 49 skills panel + TTS!");
 
+// 4zn. Cycle 50: 200-entry registry browser in the panel.
+await sendCallback("cmd_skills_menu");
+assert.ok(JSON.stringify(calls).includes("رجیستری کامل"), "skills menu must carry the registry button");
+await sendCallback("reg_page_0");
+{
+  const cj50 = JSON.stringify(calls);
+  assert.ok(cj50.includes("reginfo_0") && cj50.includes("1password"), "registry page 0 must render entry buttons");
+  assert.ok(cj50.includes("1 / 17"), "registry pagination must show page 1 of 17");
+}
+await sendCallback("reginfo_0");
+assert.ok(JSON.stringify(calls).includes("/vpsskills install https://raw.githubusercontent.com/NousResearch/hermes-agent/95e707d"), "registry info must show the install command URL");
+await sendCallback("reg_page_16");
+assert.ok(JSON.stringify(calls).includes("reginfo_199"), "last registry page must render the final entries");
+{
+  const regMod50 = await import("../worker/skill-registry.js");
+  const idx50 = regMod50.SKILL_REGISTRY.findIndex((e) => e.name === "systematic-debugging" && e.source === "hermes");
+  assert.ok(idx50 >= 0, "bundled overlap entry must exist in the registry");
+  await sendCallback(`reginfo_${idx50}`);
+  const cj50b = JSON.stringify(calls);
+  assert.ok(cj50b.includes("skillall_systematic-debugging"), "bundled registry entry must offer panel activation");
+  assert.ok(cj50b.includes("به‌صورت داخلی در بات فعال است"), "bundled registry entry must be marked active");
+}
+console.log("✓ Cycle 50 registry panel!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

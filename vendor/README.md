@@ -94,6 +94,10 @@ binaries the VPS lacks — availability warnings would be noise);
 `optional-skills/security/godmode/**` templates+scripts
 (jailbreak material — Sylvie's `worker/sylvie/godmode.js` keeps
 only the defensive operational summary ported in an earlier cycle).
+Cycle 50 registry note: the pre-Worker `catalog.json` index
+(185 hermes + 15 superpowers entries, metadata only) now lives
+on as `worker/skill-registry.js` for the panel's browsable
+registry; bodies still arrive via `/vpsskills install`.
 Cycle 46 re-audit (requested "real complete godmode"): upstream
 `SKILL.md` + scripts were read in full — system-prompt jailbreak
 templates, parseltongue input obfuscation, prefill attacks,

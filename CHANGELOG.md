@@ -30,6 +30,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   jailbreak machinery (templates/parseltongue/prefill/racing)
   remains intentionally excluded; see `vendor/README.md`.
 
+## [1.37.0] - 2026-12-28
+
+### Added
+- Skill registry restored (Cycle 50): the pre-Worker catalog
+  held 200 entries (185 hermes-agent + 15 superpowers,
+  name/description/sha only). `worker/skill-registry.js` now
+  carries that index (MIT sources, provenance header), and
+  the skills panel browses it with pagination (12/page, 17
+  pages; ✅ marks the entries already bundled here). Tapping
+  an entry shows its description plus a ready
+  `/vpsskills install <raw SKILL.md URL>` command — install
+  lands the body in the workspace and the Cycle 41 dynskill
+  relay makes it `$slug`-injectable in chat. The 30 fully
+  vendored bodies are unchanged.
+
 ## [1.36.0] - 2026-12-28
 
 ### Added
