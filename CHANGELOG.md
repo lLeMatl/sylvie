@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.3] - 2026-12-27
+
+### Fixed
+- Deploy VPS agent workflow: restart the agent service on
+  (re)install instead of `enable --now`, so a rotated agent token
+  written to agent.env is actually picked up by the running
+  process on repeat dispatches.
+
 ## [1.12.2] - 2026-12-27
 
 ### Fixed

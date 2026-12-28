@@ -391,7 +391,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.12.2";
+const RELEASE_VERSION = "1.12.3";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
