@@ -39,7 +39,7 @@ console.log("✓ Image generation URL builder passed!");
 // Test 4: TTS URL Builder
 import { buildTtsAudioUrl } from "../worker/skills.js";
 const ttsUrl = buildTtsAudioUrl("سلام به هوش مصنوعی خوش آمدید");
-assert(ttsUrl.includes("text.pollinations.ai") && ttsUrl.includes("voice=nova"), "TTS URL generation failed (Cycle 49: pollinations female default)");
+assert(ttsUrl.includes("gen.pollinations.ai/audio/") && ttsUrl.includes("voice=nova"), "TTS URL generation failed (Cycle 49: pollinations female default)");
 assert(buildTtsAudioUrl("hello world", "en").includes("hello%20world"), "English text must pass through the TTS URL builder (Cycle 49: language auto-detected by the model)");
 
 const ttsUrlEn = buildTtsAudioUrl("Hello world and welcome to Sylvie AI");
@@ -1201,7 +1201,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.13.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.14.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1267,7 +1267,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.13.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.14.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1328,10 +1328,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.39.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.40.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.13.0"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.14.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1344,10 +1344,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.39.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.40.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.13.0"']) {
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.14.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -1533,7 +1533,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const spec72 = agentSrc72.match(/JOB_SPECS\s*=\s*\{([\s\S]*?)\n\}/);
   assert.ok(spec72, "JOB_SPECS block must exist");
   const kinds72 = [...spec72[1].matchAll(/^ {4}"([a-z]+)": \{/gm)].map((m) => m[1]);
-  assert.strictEqual(kinds72.length, 16, `expected 16 job kinds, got ${kinds72.length}`);
+  assert.strictEqual(kinds72.length, 17, `expected 17 job kinds, got ${kinds72.length}`);
   for (const k72 of kinds72) {
     assert.ok(agentReadme72.includes(k72), `agent/README.md must document kind '${k72}'`);
   }
@@ -1549,7 +1549,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const nano73 = await import("../worker/nano-skills.js");
   const guard73 = rf73(new URL("../worker/sylvie/netguard.js", import.meta.url), "utf8");
   // TTS builder: pollinations openai-audio, female default.
-  assert.ok(sk73.buildTtsAudioUrl("سلام دنیا").includes("text.pollinations.ai"), "TTS must use pollinations");
+  assert.ok(sk73.buildTtsAudioUrl("سلام دنیا").includes("gen.pollinations.ai/audio/"), "TTS must use pollinations");
   assert.ok(sk73.buildTtsAudioUrl("سلام دنیا").includes("voice=nova"), "TTS default voice must be female (nova)");
   assert.ok(sk73.buildTtsAudioUrl("hello", "en", "onyx").includes("voice=onyx"), "male voice must be selectable");
   // Detector: «ویس بده» routes to /tts; bare read-aloud stays LLM.
@@ -1666,8 +1666,8 @@ console.log("✓ JWT decoder and security inspector passed!");
   const w76 = await import("../worker/index.js");
   const bundledOnly76 = Object.keys(nano76.ALL_SKILLS).filter((n) => !reg76.SKILL_REGISTRY.some((e) => e.name === n));
   assert.deepStrictEqual(w76.REGISTRY_BUNDLED_ONLY, bundledOnly76, "bundled-only list must be ALL_SKILLS minus registry names");
-  assert.strictEqual(w76.REGISTRY_TOTAL, reg76.SKILL_REGISTRY.length + bundledOnly76.length);
-  assert.strictEqual(w76.REGISTRY_TOTAL, 217, "panel list must cover every skill without exception");
+  assert.strictEqual(w76.REGISTRY_TOTAL, reg76.SKILL_REGISTRY.length + bundledOnly76.length + 3, "registry + bundled-only + 3 morality guards");
+  assert.strictEqual(w76.REGISTRY_TOTAL, 220, "panel list must cover every skill without exception");
   assert.ok(bundledOnly76.includes("weather") && bundledOnly76.includes("agent-browser"), "known bundled-only skills must be listed");
   const pick76 = w76.pickRegistrySkill52("youtube transcripts summaries threads blogs");
   assert.ok(pick76 >= 0 && reg76.SKILL_REGISTRY[pick76].name.includes("youtube"), `auto-route fixture must resolve to a youtube skill, got ${pick76}`);
@@ -1680,6 +1680,35 @@ console.log("✓ JWT decoder and security inspector passed!");
   const src76 = rfs76(new URL("../worker/index.js", import.meta.url), "utf8");
   assert.ok(src76.includes("registry_autoroute") && src76.includes("pickRegistrySkill52"), "auto-route wiring must exist in the chat pipeline");
   console.log("✓ Cycle 52 unified skill list + auto-routing!");
+}
+
+// Test 77: Cycle 53 — morality-guard skills (off by default,
+// never auto-routed), owner skill management wiring, and the
+// gen.pollinations.ai TTS endpoint (female default, «بگو» strip).
+{
+  const guards77 = await import("../worker/guard-skills.js");
+  assert.deepStrictEqual(guards77.GUARD_SLUGS, ["ethics-guard", "privacy-guard", "safety-guard"]);
+  for (const slug77 of guards77.GUARD_SLUGS) {
+    const b77 = guards77.GUARD_SKILLS[slug77];
+    assert.ok(typeof b77 === "string" && b77.length > 400, `guard body too short: ${slug77}`);
+    const fm77 = b77.match(/^---\n[\s\S]*?^name:\s*(.+)$/m);
+    assert.ok(fm77 && fm77[1].trim() === slug77, `guard frontmatter mismatch: ${slug77}`);
+    assert.ok(b77.includes("OFF by default"), `guard must declare default-off: ${slug77}`);
+  }
+  const { readFileSync: rfs77 } = await import("node:fs");
+  const src77 = rfs77(new URL("../worker/index.js", import.meta.url), "utf8");
+  for (const n77 of ["disabledSkills51", "ensureDisabledLoaded51", "regdisable_", "regdel_", "reg_search", "reg_add", "guardtoggle_", "stickyGuardSkills", "sendRegistrySearch53", "gen.pollinations.ai/v1/audio/speech"]) {
+    assert.ok(src77.includes(n77), `index.js missing Cycle 53 wiring: ${n77}`);
+  }
+  const sk77 = await import("../worker/skills.js");
+  const tts77 = sk77.buildTtsAudioUrl("بگو سلام دنیا");
+  assert.ok(tts77.startsWith("https://gen.pollinations.ai/audio/"), `TTS must use the gen endpoint: ${tts77}`);
+  assert.ok(tts77.includes("voice=nova"), "female voice must stay the default");
+  assert.ok(!decodeURIComponent(tts77).includes("بگو"), "leading «بگو» must be stripped from spoken text");
+  assert.ok(sk77.buildTtsAudioUrl("سلام", "fa", "onyx").includes("voice=onyx"), "male voice mapping must survive");
+  const agentSrc77 = rfs77(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  assert.ok(agentSrc77.includes("def run_skilldelete"), "agent must implement skilldelete");
+  console.log("✓ Cycle 53 skill management + guards + TTS endpoint!");
 }
 
 console.log("✓ Edge cases and security tests passed!");

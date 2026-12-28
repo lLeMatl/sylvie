@@ -13,6 +13,7 @@ compatibility_date = "2025-01-01"
 #   TELEGRAM_BOT_TOKEN   (required)
 #   GROQ_API_KEY, GEMINI_API_KEY, CROWLLM_API_KEY, KITANI_API_KEY,
 #   INFERCOM_API_KEY     (optional AI providers)
+#   POLLINATIONS_API_KEY (optional; enables keyed TTS POST path)
 #   OPENAI_API_KEY (+ optional OPENAI_BASE_URL / OPENAI_MODEL) for any
 #   OpenAI-compatible endpoint (OpenAI, DeepSeek, OpenRouter, ...)
 [vars]

@@ -691,6 +691,30 @@ finally:
     agent._skill_tree_files = _orig_tree52
     agent._fetch_skill_bytes = _orig_bytes52
 
+# Cycle 53: skilldelete — slug-validated, confined to skills/,
+# symlink-refusing, and never schedulable via cron payloads.
+_ws53 = Path(agent.WORKSPACE)
+(_ws53 / "skills" / "c53del").mkdir(parents=True, exist_ok=True)
+(_ws53 / "skills" / "c53del" / "SKILL.md").write_text("x", encoding="utf-8")
+_r53 = agent.execute_job({"kind": "skilldelete", "name": "c53del"})
+check("skilldelete removes installed skill dir",
+      _r53["ok"] and not (_ws53 / "skills" / "c53del").exists(), str(_r53)[:160])
+check("skilldelete refuses missing skill",
+      not agent.execute_job({"kind": "skilldelete", "name": "c53del"})["ok"])
+check("skilldelete refuses traversal name",
+      not agent.execute_job({"kind": "skilldelete", "name": "../plans"})["ok"])
+check("skilldelete refuses empty name",
+      not agent.execute_job({"kind": "skilldelete", "name": ""})["ok"])
+check("skilldelete refuses dotdot name",
+      not agent.execute_job({"kind": "skilldelete", "name": ".."})["ok"])
+check("skilldelete kind registered",
+      "skilldelete" in agent.JOB_SPECS and "skilldelete" in agent.JOB_HANDLERS)
+check("cron job payload rejects skilldelete kind",
+      not agent.execute_job({"kind": "cron", "action": "add", "name": "bad53",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "skilldelete", "name": "x"}})["ok"],
+      "skilldelete must not be schedulable")
+
 # Cycle 42: CDP websocket framing + browser session logic on fakes.
 import json as _json42
 json = _json42

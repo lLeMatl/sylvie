@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.40.0] - 2026-12-28
+
+### Added
+- Cycle 53 owner skill management in the unified panel (total
+  now 220): 🔍 search (name/description, top-12 buttons; finds
+  disabled skills too, marked 🚫), 🚫 disable/undelete (hides
+  from the panel list, excludes from auto-route/$ref/sticky
+  injection, persisted in KV `sylvie:disabled-skills`), 🗑
+  delete the installed VPS copy (new agent job `skilldelete`:
+  slug-validated, confined to `skills/`, symlink-refusing,
+  never schedulable), ➕ add-by-URL (next-message https link →
+  `/vpsskills install`). All management actions owner-gated.
+- Three morality-guard skills in `worker/guard-skills.js`
+  (`ethics-guard`, `privacy-guard`, `safety-guard`), OFF by
+  default: appended to the panel list, toggleable per chat
+  with `guardtoggle_*` (sticky injection like other skills)
+  or one-shot via `$name`. Guidance only; they change no
+  permissions or gates. Agent 1.14.0 (17 job kinds).
+
+### Fixed
+- Cycle 53 TTS: Pollinations retired the
+  `text.pollinations.ai?model=openai-audio` endpoint (the live
+  «ویس بده بگو سلام» failure). `buildTtsAudioUrl` now returns
+  `gen.pollinations.ai/audio/{text}?voice=nova|onyx`, strips a
+  leading «بگو» from the spoken text, and with the optional
+  `POLLINATIONS_API_KEY` secret the Worker POSTs segment audio
+  to `/v1/audio/speech` (key never leaves the server; the
+  URL-send path stays keyless). Worker 1.40.0.
+
 ### Added
 - Slim vendored subset of HKUDS/nanobot (Cycle 37, upstream commit
   4055d92): only the parts Sylvie needs and wires, copied verbatim
