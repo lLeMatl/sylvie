@@ -487,6 +487,24 @@ await send("سلام، خوبی؟ یه سوال کلی دارم");
 assert.ok(providerBodies.length > 0, "casual chat must still reach the LLM");
 console.log("✓ casual chat still falls through to the LLM!");
 
+// 4l. Cycle 20 mid-sentence natural triggers reach their real
+//     handlers deterministically (draw/hash/convert), zero providers.
+providerBodies.length = 0; calls.length = 0;
+await send("یه عکس از یه گربه فضایی بساز برام");
+assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "natural draw phrasing must reach the image pipeline");
+assert.strictEqual(providerBodies.length, 0, "natural draw must not call text providers");
+console.log("✓ natural-language draw phrasing reaches the image pipeline!");
+providerBodies.length = 0; calls.length = 0;
+await send("هش کن: hello123");
+assert.ok(/[0-9a-f]{64}/.test(telegramTexts().join("\n")), "natural hash phrasing must compute a sha256 digest");
+assert.strictEqual(providerBodies.length, 0, "natural hash must not call providers");
+console.log("✓ natural-language hash phrasing computes deterministically!");
+providerBodies.length = 0; calls.length = 0;
+await send("۱۵ کیلومتر چند مایله؟");
+assert.ok(telegramTexts().join("\n").includes("مایل"), "natural convert phrasing (Persian digits) must convert");
+assert.strictEqual(providerBodies.length, 0, "natural convert must not call providers");
+console.log("✓ natural-language unit conversion works with Persian digits!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

@@ -665,6 +665,69 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Natural-language intent routing (detector battery + skill keywords)!");
 }
 
+// Test 43: Cycle 20 natural coverage — mid-sentence tool triggers,
+// Arabic-script normalization, widened search intent.
+{
+  const sk43 = await import("../worker/skills.js");
+  const det = sk43.detectNaturalCommandIntent;
+  const cases = [
+    ["یه عکس از یه گربه فضایی بساز برام", "/draw"],
+    ["عکس بساز از غروب دریا", "/draw"],
+    ["draw an image of a retro robot", "/draw"],
+    ["برای این لینک کیوآر بساز https://example.com", "/qr"],
+    ["make a QR code for https://google.com", "/qr"],
+    ["هش کن: hello123", "/hash"],
+    ["محتوای این صفحه رو بگیر https://example.com/article", "/fetch"],
+    ["تعداد کلمه‌های این متن چنده: این یک متن آزمایشی کوتاه است", "/stats"],
+    ["بیس ۶۴ کن: hello", "/base64"],
+    ["۱۵ کیلومتر چند مایله؟", "/convert"],
+    ["100 km to mi", "/convert"],
+    ["این رنگ #FF5733 چیه؟", "/color"],
+    ["کرون 0 9 * * * یعنی چی؟", "/cron"],
+    ["این ریجکس یعنی چی: ^\\d+$", "/regex"],
+    ["به خاطر بسپار: من چای رو بدون قند می‌خورم", "/remember"],
+    ["یادت باشه که جلسه‌ها دوشنبه‌ها ساعت ۱۰ است", "/remember"],
+    ["یه جمله انگیزشی بگو", "/quote"],
+    ["چت رو خروجی بگیر", "/export"],
+    // Arabic-script spellings fold onto Persian keywords
+    ["هدرهاي امنيتي اين سايت رو چك كن https://example.com", "/headers"],
+    ["اين آي‌پي مال كجاست 8.8.8.8؟", "/ip"],
+    // precision negatives
+    ["یه عکس از گربه دیدم خیلی قشنگ بود", null],
+    ["عکس رو بساز", null],
+    ["این لینک رو برام توضیح بده https://example.com/article", null],
+    ["خلاصه کن", null],
+    ["سلام، امروز چطوری؟", null],
+  ];
+  for (const [text, expected] of cases) {
+    const got = det(text);
+    assert.strictEqual(got ? got.command : null, expected, `intent for "${text.slice(0, 40)}"`);
+  }
+  assert.strictEqual(det("یه عکس از یه گربه فضایی بساز برام").args.includes("گربه"), true, "draw prompt extraction");
+  assert.strictEqual(det("هش کن: hello123").args, "hello123", "hash candidate extraction");
+  assert.strictEqual(det("۱۵ کیلومتر چند مایله؟").args, "15 کیلومتر به مایل", "convert rewrite shape (Persian digits)");
+  assert.strictEqual(det("کرون 0 9 * * * یعنی چی؟").args, "0 9 * * *", "cron expression extraction");
+  assert(det("این کد رو ریویو کن\n```js\nconst x=1\n```")?.command === "/review", "fence + ریویو -> review");
+  assert(det("این کد رو فشرده کن\n```js\nlet a = 1;\n```")?.command === "/minify", "fence + فشرده کن -> minify");
+  assert(det("برای این دیف پیام کامیت بنویس\n```\n+const x=1\n```")?.command === "/commit", "fence + کامیت -> commit");
+  assert(det("این JSON رو مرتب کن\n```json\n{\"a\":1}\n```")?.command === "/json", "json fence + فرمت intent -> json");
+  assert.strictEqual(det("این کد رو بررسی کن\n```\nconst x=1\n```"), null, "plain code fence stays with the LLM");
+  const longBody = "این یک متن آزمایشی بلند است که برای تست خلاصه‌سازی خودکار نوشته شده و باید حداقل شصت نویسه طول داشته باشد تا تشخیص فعال شود";
+  const sumHit = det("خلاصه کن این متن رو: " + longBody);
+  assert(sumHit && sumHit.command === "/summarize" && sumHit.args.length >= 60, "long body after خلاصه کن -> summarize");
+  assert.strictEqual(det("میتونی اینو خلاصه کنی؟"), null, "bare follow-up summarize stays with the LLM");
+  // Widened web-search intent
+  assert.strictEqual(sk43.detectSearchIntent("درباره هوش مصنوعی جستجو کن"), "هوش مصنوعی", "mid-sentence search topic");
+  assert.strictEqual(sk43.detectSearchIntent("گوگل کن قیمت دلار"), "قیمت دلار", "گوگل کن verb");
+  assert.strictEqual(sk43.detectSearchIntent("search the web for mars rover"), "mars rover", "english search verb");
+  assert.strictEqual(sk43.detectSearchIntent("یه مقاله درباره مریخ بنویس"), null, "writing about a topic is not a search");
+  assert.strictEqual(sk43.detectSearchIntent("جستجو کن تهران"), "تهران", "legacy prefix search still works");
+  // Skill keyword additions
+  assert.strictEqual(sk43.resolveSkill({ text: "این برنامه رو دیباگ کن" }).skillId, "code", "دیباگ کن routes to code");
+  assert.strictEqual(sk43.resolveSkill({ text: "رمز لو رفته باید چیکار کنم" }).skillId, "security", "رمز لو رفته routes to security");
+  console.log("✓ Cycle 20 natural coverage (mid-sentence tools, Arabic folding, search widening)!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

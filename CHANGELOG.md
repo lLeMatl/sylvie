@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-28
+
+### Added
+- Deeper natural-language understanding (Cycle 20): the intent layer
+  now also fires mid-sentence for the tools that previously only
+  triggered at the start of a message — image generation ("یه عکس از
+  گربه بساز"), read-aloud TTS ("اینو با صدا بخون: ..."), QR codes,
+  hashing ("هش کن: ..."), page fetch ("محتوای این صفحه رو بگیر ..."),
+  word statistics, base64 encode/decode, unit conversion with Persian
+  digits ("۱۵ کیلومتر چند مایله؟"), color codes, cron and regex
+  explainers, /remember phrasings, motivational quote and chat export.
+  Fenced code also routes to /review, /minify, /commit and /json by
+  intent. New mappings are shape/keyword gated like Cycle 19:
+  rewrites go through the same handlers and gates, uncertain text
+  still falls through to the LLM untouched.
+
+### Changed
+- Persian/Arabic text folding in the intent layer: Arabic ي/ى/ك/ة,
+  harakat and tatweel fold onto Persian forms, نیم‌فاصله variants
+  (می‌شود / می شود / میشود) match alike, and Persian/Arabic-Indic
+  digits normalize for shape checks — so prompts typed with an
+  Arabic keyboard or Persian numerals route correctly. Web-search
+  intent ("دربارهٔ X جستجو کن", "گوگل کن X", "search the web for X")
+  now also fires mid-sentence. Skill auto-routing gained keyword
+  families (دیباگ کن/باگ داره for code, رمز لو رفته for security,
+  منابع معتبر for research) and the per-turn fast-mode hint accepts
+  colloquial phrasings ("زود باش", "فوری جواب بده", "respond fast").
+
 ## [1.14.0] - 2026-12-27
 
 ### Added
