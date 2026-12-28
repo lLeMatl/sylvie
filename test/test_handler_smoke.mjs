@@ -2539,4 +2539,68 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ Cycle 73 smoke: PV owner-only + group open + user gates!");
 }
 
+// Cycle 75 per-user accounts in groups: memory, conversation and
+// mode are scoped to the person — never pooled under group/owner.
+{
+  const env75 = { ...env, SYLVIE_OWNER_CHAT_ID: "555" };
+  async function send75(chatId, chatType, fromId, text75, firstName = "U") {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq,
+        message: { message_id: seq, chat: { id: chatId, type: chatType }, from: { id: fromId, first_name: firstName }, text: text75 },
+      }),
+    });
+    const before75 = pending.length;
+    const res = await worker.fetch(req, env75, ctx);
+    assert.strictEqual(res.status, 200, `account-model send must answer 200: ${text75}`);
+    await Promise.allSettled(pending.splice(before75));
+  }
+  async function cb75(fromId, data75) {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq,
+        callback_query: { id: `cb-${seq}`, from: { id: fromId }, data: data75, message: { message_id: seq, chat: { id: -700, type: "supergroup" } } },
+      }),
+    });
+    const before75 = pending.length;
+    const res = await worker.fetch(req, env75, ctx);
+    assert.strictEqual(res.status, 200, `account-model callback must answer 200: ${data75}`);
+    await Promise.allSettled(pending.splice(before75));
+  }
+  const texts75 = () => telegramTexts().join("\n");
+  // 1) Long-term memory isolation between two group members.
+  await send75(-700, "supergroup", 777, "/remember سیب سبز اختصاصی الف است");
+  calls.length = 0;
+  await send75(-700, "supergroup", 888, "/memory");
+  assert.ok(!texts75().includes("سیب سبز"), "other member must not see 777's memory in /memory");
+  calls.length = 0;
+  await send75(-700, "supergroup", 777, "/memory");
+  assert.ok(texts75().includes("سیب سبز"), "owner of the memory sees it in /memory");
+  // 2) Conversation isolation: B's provider payload never carries A's turn.
+  providerBodies.length = 0;
+  await send75(-700, "supergroup", 777, "کلمه رمز من انارستان است");
+  providerBodies.length = 0;
+  await send75(-700, "supergroup", 888, "پایتخت فرانسه کجاست؟");
+  const bodyB75 = providerBodies[providerBodies.length - 1] || "";
+  assert.ok(bodyB75.length > 0, "B's turn must reach a provider");
+  assert.ok(!bodyB75.includes("انارستان"), "B's context must not contain A's conversation");
+  // 3) Mode isolation: 777 switches to fast; 888 stays auto (temp 0.7).
+  await cb75(777, "set_mode_fast");
+  providerBodies.length = 0;
+  await send75(-700, "supergroup", 888, "یک سؤال ساده دیگر بپرس");
+  const body888_75 = providerBodies[providerBodies.length - 1] || "";
+  assert.ok(body888_75.includes('"temperature":0.7'), "888 keeps auto mode despite 777's fast switch");
+  providerBodies.length = 0;
+  await send75(-700, "supergroup", 777, "یک سؤال ساده دیگر بپرس");
+  const body777_75 = providerBodies[providerBodies.length - 1] || "";
+  assert.ok(body777_75.includes('"temperature":0.5'), "777 runs in fast mode (temp 0.5)");
+  console.log("✓ Cycle 75 smoke: per-user accounts in groups!");
+}
+
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

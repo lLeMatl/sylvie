@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.62.0] - 2026-12-29
+
+### Per-user accounts in groups (Cycle 75)
+- Every person who talks to Sylvie — PV or group — now has their own account scope keyed by user id: conversation history, long-term memory, learned knowledge, sticky skills/panels, processing mode, voice preferences and pending confirmations are all per-person. Nothing pools under the group chat or the owner anymore.
+- What a member connects (documents, links, /remember facts, voice notes, photos) lands in their own memory/knowledge, and their provider context never contains another member's turns.
+- In PV the account key equals the chat id, so owner behavior is unchanged; anonymous group posters without a user id fall back to a chat bucket (still not the owner's).
+
 ## [1.61.0] - 2026-12-29
 
 ### UX psychology pass (Cycle 74)
