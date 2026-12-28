@@ -1526,7 +1526,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.51.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.52.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.18.0"']) {
@@ -1542,7 +1542,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.51.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.52.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.18.0"']) {
@@ -2205,6 +2205,26 @@ console.log("✓ Edge cases and security tests passed!");
   assert.strictEqual(cmd66("اینترنت چیه"), null, "no proxy word stays conversational");
   assert.strictEqual(cmd66("پروکسی یعنی چی"), null, "meaning questions stay conversational");
   console.log("✓ Cycle 66 proxy intent (پروکسی بده)!");
+}
+
+// Test 67: Cycle 67 — ProxyMTProto channel (t.me/s) HTML parsing.
+{
+  const idx67 = await import("../worker/index.js");
+  const html67 = `<div class="tgme_widget_message" data-post="ProxyMTProto/54490"><span>Server: Unknown</span><a href="https://t.me/proxy?server=FreeConnect.LOL&amp;port=443&amp;secret=eeec15a78c3842e866c302c8526175a68c7975672d6c696e6b2e7275">Connect</a></div>
+<div class="tgme_widget_message" data-post="ProxyMTProto/54497"><a href="tg://proxy?server=web.my-miner.info.&amp;port=8443&amp;secret=EERighJJvXrFGRMCIMjdCQ">Connect</a>, <a href="https://t.me/proxy?server=85.133.219.112&amp;port=8443&amp;secret=EERighJJvXrFGRMCIMJdCQ">Connect</a></div>
+<div data-post="ProxyMTProto/54497"><a href="https://t.me/proxy?server=85.133.219.112&amp;port=8443&amp;secret=EERighJJvXrFGRMCIMJdCQ">dup</a></div>`;
+  const items67 = idx67.parseMtProxyHtml(html67);
+  assert.strictEqual(items67.length, 3, "channel HTML must yield 3 unique proxies");
+  assert.strictEqual(items67[0].server, "freeconnect.lol", "server lowercased");
+  assert.strictEqual(items67[0].src, "ch", "channel items tagged src=ch");
+  assert.strictEqual(items67[1].server, "web.my-miner.info", "trailing dot stripped");
+  assert.strictEqual(items67[1].secret, "EERighJJvXrFGRMCIMjdCQ", "base64 secret case preserved exactly");
+  assert.strictEqual(items67[2].secret, "EERighJJvXrFGRMCIMJdCQ", "case-distinct secrets stay distinct");
+  assert.strictEqual(idx67.mtProxyChannelBefore(html67), 54490, "pagination cursor = oldest post id");
+  assert.strictEqual(idx67.mtProxyChannelBefore("<p>none</p>"), null, "no posts -> null cursor");
+  assert.strictEqual(idx67.parseMtProxyHtml("<p>no links</p>").length, 0, "linkless HTML yields nothing");
+  assert.strictEqual(idx67.parseMtProxyHtml('<a href="https://t.me/proxy?server=ok.example&amp;port=443&amp;secret=abc123abc123abc123abc123abc123ab">x</a>')[0].server, "ok.example", "entity-escaped href parses via the HTML path");
+  console.log("✓ Cycle 67 channel HTML parsing (t.me/s)!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
