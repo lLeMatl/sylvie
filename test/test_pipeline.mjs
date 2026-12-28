@@ -1527,7 +1527,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.64.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.65.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.20.0"']) {
@@ -1543,7 +1543,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.64.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.65.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.20.0"']) {
@@ -2530,6 +2530,70 @@ console.log("✓ Edge cases and security tests passed!");
   }
   console.log("✓ Cycle 76 media speed + quality!");
 }
+
+// Test 77: Cycle 77 — polite-colloquial Persian register engine.
+{
+  const fa77 = await import("../worker/sylvie/persian.js");
+  const style77 = fa77.styleFaReply;
+  const norm77 = fa77.normalizeFaText;
+  const num77 = fa77.faNumberToWords;
+
+  // orthography layer (every register): Arabic letters, ZWNJ, tanvin
+  assert.strictEqual(norm77("يكي كتابها"), "یکی کتابها", "Arabic ي/ك unify to Persian");
+  assert.ok(norm77("مي خواهم").startsWith("می‌خواهم"), "spaced می joins with ZWNJ");
+  assert.ok(norm77("لطفا کتاب ها را").includes("لطفاً"), "tanvin restored on لطفاً");
+
+  // polite colloquial (Level 4): spoken verbs, رو, اون, اگه, copula ـه
+  const colloquial77 = style77("می‌خواهم کتاب را بگیرم؛ این کار خوب است. اگر باران ببارد نمی‌رویم.", "سلام", {});
+  assert.ok(colloquial77.includes("می‌خوام"), "می‌خواهم contracts to می‌خوام");
+  assert.ok(colloquial77.includes("کتاب رو"), "standalone را becomes رو");
+  assert.ok(colloquial77.includes("خوبه"), "predicative است attaches as ـه");
+  assert.ok(colloquial77.includes("اگه"), "اگر softens to اگه");
+  assert.ok(colloquial77.includes("نمی‌ریم"), "negated present contracts (نمی‌رویم -> نمی‌ریم)");
+  assert.ok(!colloquial77.includes("می‌خواهم") && !colloquial77.includes("خوب است."), "no bookish forms remain");
+
+  const copula77 = style77("این خانه است و کتاب رفته است.", "سلام", {});
+  assert.ok(copula77.includes("خونه‌ست"), "ه-final predicate takes ـست (خونه‌ست)");
+  assert.ok(copula77.includes("رفته‌ست"), "participle + است -> ـست (رفته‌ست)");
+
+  // شما address & politeness stay: no تو-forms are ever produced
+  const polite77 = style77("شما می‌توانید این کار را انجام دهید.", "سلام", {});
+  assert.ok(polite77.includes("شما می‌تونید"), "polite شما + contracted verb");
+
+  // mirroring guard: formal/official requests keep the formal register
+  const formal77 = style77("می‌خواهم این نامه را بفرستم؛ این متن خوب است.", "خواهشمند است این نامه را رسمی بنویسید", {});
+  assert.ok(formal77.includes("می‌خواهم"), "formal request must not be colloquialized");
+  assert.ok(formal77.includes("خوب است"), "formal request keeps unattached copula");
+
+  // protected segments: HTML tags, inline code, URLs, quotes untouched
+  const prot77 = styleFaReplySafe77(fa77, "می‌خواهم <b>کتاب را</b> بخوانم `code را` https://x.y/را «متن را»", "سلام");
+  assert.ok(prot77.includes("<b>کتاب رو</b>"), "HTML content still styled, tags intact");
+  assert.ok(prot77.includes("`code را`"), "inline code protected");
+  assert.ok(prot77.includes("https://x.y/را"), "URL protected");
+  assert.ok(prot77.includes("«متن را»"), "quoted text protected");
+
+  // kill-switch + non-Persian passthrough
+  assert.strictEqual(style77("می‌خواهم کتاب را بگیرم.", "سلام", { SYLVIE_FA_STYLE: "off" }), "می‌خواهم کتاب را بگیرم.", "SYLVIE_FA_STYLE=off disables styling");
+  assert.strictEqual(style77("Hello world, this is English.", "hi", {}), "Hello world, this is English.", "English text untouched");
+
+  // spoken numbers for TTS
+  assert.strictEqual(num77("1403"), "هزار و چهارصد و سه");
+  assert.strictEqual(num77("2550000"), "دو میلیون و پانصد و پنجاه هزار");
+  assert.strictEqual(num77("12.5"), "دوازده ممیز پنج");
+  assert.strictEqual(num77("1000"), "هزار", "1000 is هزار, never یک هزار");
+  assert.strictEqual(num77("0"), "صفر");
+  assert.ok(fa77.digitsToFaWordsInText("۵۰٪ تخفیف ساعت ۱۲:۳۰").includes("پنجاه درصد"), "percent spelled out");
+  assert.ok(fa77.digitsToFaWordsInText("۵۰٪ تخفیف ساعت ۱۲:۳۰").includes("دوازده و سی"), "clock time spelled out");
+  assert.ok(fa77.prepareFaSpeechText("يكي 12 كتاب").includes("یکی"), "speech prep normalizes Arabic letters");
+
+  const src77 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(src77.includes("styleFaReply"), "index.js imports the register engine");
+  assert.ok(src77.includes("محاوره‌ای ملایم"), "doctrine teaches polite-colloquial register");
+  const voice77 = await readFile(new URL("../worker/sylvie/voice.js", import.meta.url), "utf8");
+  assert.ok(voice77.includes("prepareFaSpeechText"), "TTS text shaping wired in voice.js");
+  console.log("✓ Cycle 77 polite-colloquial Persian!");
+}
+function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text, userText, {}); }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

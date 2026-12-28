@@ -2,6 +2,17 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
+## Cycle 77 register engine (2026-12-29)
+
+- **KalimIzy/persian-colloquial-skill** (MIT License, Copyright (c)
+  2026 Ehsan) — `worker/sylvie/persian.js`: formal→colloquial verb
+  and word mappings adapted from its verb tables (upstream forms
+  generated with the shekar Conjugator and checked by hand) and
+  word pairs, plus its five-level register model (we target level 4,
+  «محاوره‌ای ملایم») and mirroring rule. Number-to-words and
+  normalization rules follow standard Persian conventions
+  (cf. roshan-research/hazm).
+
 ## Cycle 38 multi-repo additions (2026-12-28)
 
 Audited upstream projects whose needed subsets are vendored

@@ -156,6 +156,8 @@ export function resolveVoiceChoice(rawText, pref = null) {
   };
 }
 
+import { prepareFaSpeechText } from "./persian.js";
+
 export function cleanTextForSpeech(text, maxChars = 2400) {
   let s = String(text || "");
   if (!s.trim()) return "";
@@ -177,6 +179,10 @@ export function cleanTextForSpeech(text, maxChars = 2400) {
   s = s.replace(/[━─═]{3,}/g, ". ");
   s = s.replace(/\s*\n+\s*/g, ". ");
   s = s.replace(/\s{2,}/g, " ").trim();
+  // Cycle 77: Persian speech shaping — unify ی/ک and ZWNJ spacing,
+  // spell digits out as words (دوازده، پنجاه درصد) so Piper/Google
+  // voices pronounce natural numbers instead of reading digit strings.
+  s = prepareFaSpeechText(s);
   if (s.length > maxChars) {
     const cut = Math.max(s.lastIndexOf(".", maxChars), s.lastIndexOf(" ", maxChars));
     s = s.slice(0, cut > 200 ? cut : maxChars).trim();

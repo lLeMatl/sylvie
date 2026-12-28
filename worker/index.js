@@ -9,6 +9,7 @@ import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
+import { styleFaReply } from "./sylvie/persian.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 import {
   isPrivateChatType, isGroupChatType, isChannelChatType,
@@ -956,7 +957,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.64.0";
+const RELEASE_VERSION = "1.65.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -967,7 +968,7 @@ const ANSWER_QUALITY_GUIDANCE = `[Answer quality doctrine (always apply):
 - Match length to the ask: a simple factual question gets a short, complete answer; expand only when the task genuinely needs depth (code, analysis, multi-part asks). Never pad.
 - Structure only when it helps: short answers stay plain sentences; longer answers use bold-titled bullet lines (never pipe tables) and fenced code blocks with a language tag.
 - Be accurate over fluent: if unsure, say so plainly with your best bounded answer — never invent citations, links, numbers, quotes, or sources. Prefer attached live findings when present.
-- Write natural, fluent Persian when the user writes Persian: idiomatic word order, no translationese; keep established technical terms in English where Persian speakers normally do.
+- Write Persian the way a courteous native speaker actually talks (polite colloquial, محاوره‌ای ملایم): contracted spoken verbs (می‌خوام، می‌شه، می‌تونه، نمی‌خواد), object marker رو, اون/اگه/واسه, attached copula (خوبه), همیشه خطابِ «شما» — never bookish رسمی stiffness (می‌خواهم، می‌شود، خواهشمند است) and never street slang or تو-forms; exceptions only when the user explicitly asks for a formal/official text; if the user writes Finglish (Latin-script Persian), answer in Finglish. Idiomatic word order, no translationese; keep established technical terms in English where Persian speakers normally do.
 - End cleanly: no filler closing and no unsolicited follow-up offers; a concrete next step only when it truly helps.]`;
 
 // Cycle 59: every response carries the same hardening headers. The
@@ -6330,7 +6331,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     isEditing = true;
     lastEditTime = Date.now();
     const shownQ55 = extractLeakedTtsCommand(accumulatedText);
-    await editWithStop73((shownQ55 ? shownQ55.cleaned : accumulatedText) + " ✍️").catch(() => {});
+    await editWithStop73(styleFaReply(shownQ55 ? shownQ55.cleaned : accumulatedText, userText, env) + " ✍️").catch(() => {});
     isEditing = false;
   };
 
@@ -6410,7 +6411,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
             isInitialSent = true;
             lastEditTime = now;
             const shownI55 = extractLeakedTtsCommand(accumulatedText);
-            const sendRes = await sendMessageWithKeyboard(token, chatId, (shownI55 ? shownI55.cleaned : accumulatedText) + " ✍️", stopMarkup73);
+            const sendRes = await sendMessageWithKeyboard(token, chatId, styleFaReply(shownI55 ? shownI55.cleaned : accumulatedText, userText, env) + " ✍️", stopMarkup73);
             const sendData = await sendRes.json().catch(() => ({}));
             if (sendData?.result?.message_id) { messageId = sendData.result.message_id; aiTask73.messageId = messageId; }
           } else if (messageId && now - lastEditTime >= 850) {
@@ -6431,7 +6432,12 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     // Cycle 55: execute a leaked "/tts ..." line as real TTS instead
     // of showing the raw command to the user.
     const leak55 = extractLeakedTtsCommand(accumulatedText.trim());
-    const finalReply55 = leak55 ? leak55.cleaned : accumulatedText.trim();
+    let finalReply55 = leak55 ? leak55.cleaned : accumulatedText.trim();
+    // Cycle 77: teach the final Persian reply the polite-colloquial
+    // register algorithmically (mirrors the user's own formality:
+    // official/formal requests stay formal). Display, memory and
+    // the auto TTS voice reply all speak the same natural Persian.
+    if (finalReply55) finalReply55 = styleFaReply(finalReply55, userText, env);
     if (finalReply55) {
       chatMemory[acct75].push({ role: "assistant", content: finalReply55 });
       memoryStore.remember(acct75, "assistant", finalReply55).catch(() => {});
@@ -6956,7 +6962,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `⏱ uptime این isolate: ${uptimeMin} دقیقه · ابزارها: ${TOOL_CATALOG.length} · مهارت‌ها: ${Object.keys(SKILL_PRESETS).length}\n\n` +
     `<b>قابلیت‌ها</b>\n` +
-    `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))}\n\n` +
+    `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))} · لحن فارسی: ${String(env?.SYLVIE_FA_STYLE || "").trim().toLowerCase() === "off" ? "رسمی (غیرفعال)" : "محاوره‌ای مؤدبانه"}\n\n` +
     `▫️ رمزنگاری در حالت سکون (SYLVIE_DATA_KEY): ${boolFa(dataEncryptionEnabled(env))} · حالت حریم خصوصی (SYLVIE_PRIVACY_MODE): ${boolFa(isPrivacyMode(env))} · پل VPS رمز‌شده (SYLVIE_E2E_KEY): ${boolFa(e2eEnabled(env))}\n\n` +
     `<b>سیاست دسترسی («پدر»، Cycle 67)</b>\n` +
     `▫️ ${env.SYLVIE_OWNER_CHAT_ID

@@ -1644,7 +1644,7 @@ console.log("✓ Cycle 54 help navigation + @page toggle!");
     await send("چرا ویس نمیدی");
     const segL55 = JSON.stringify(calls.slice(markL55));
     assert.ok(!segL55.includes("/tts سلام به همه"), "leaked /tts command must never reach the chat as raw text");
-    assert.ok(segL55.includes("در ادامه یک پیام صوتی"), "cleaned reply text must still be delivered");
+    assert.ok(segL55.includes("در ادامه") && segL55.includes("پیام صوتی"), "cleaned reply text must still be delivered (Cycle 77: polite-colloquial register)");
     assert.ok(segL55.includes("gen.pollinations.ai/audio/") && segL55.includes("voice=nova"), "leaked /tts must execute as real TTS audio");
   } finally {
     stubReply = null;
@@ -2264,6 +2264,30 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(getFile76 && getFile76.url.includes("file_id=ph-mid"), "vision must fetch the >=1280px variant, not the multi-MB original (Cycle 76)");
   assert.ok(editedBodyTexts().some((t) => t.includes("تحلیل تصویر تست")), "vision analysis must still be delivered (Cycle 76)");
   console.log("✓ Cycle 76 media routing smoke (video + audio-doc STT, fa lock, sized vision)!");
+
+  // Cycle 77: formal model output is taught the polite-colloquial
+  // register before it reaches the chat; formal requests stay formal.
+  stubReply = "می‌خواهم کتاب را بگیرم؛ این کار خوب است و اگر باران ببارد نمی‌رویم.";
+  calls.length = 0;
+  await sendRawUpdate({ text: "سلام، چه کار می‌کنی؟" });
+  assert.ok(editedBodyTexts().some((t) => t.includes("می‌خوام کتاب رو")), "final reply must use polite-colloquial register (Cycle 77)");
+  assert.ok(editedBodyTexts().some((t) => t.includes("خوبه")), "copula must attach colloquially (Cycle 77)");
+  assert.ok(editedBodyTexts().some((t) => t.includes("نمی‌ریم")), "negated verbs must contract (Cycle 77)");
+
+  stubReply = "می‌خواهم این نامه را بفرستم؛ این متن خوب است.";
+  calls.length = 0;
+  await sendRawUpdate({ text: "خواهشمند است این نامه را رسمی بنویسید" });
+  assert.ok(editedBodyTexts().every((t) => !t.includes("می‌خوام")), "formal request must keep the formal register (Cycle 77)");
+  stubReply = null;
+
+  // Cycle 77: /tts speaks numbers as words, never digit strings.
+  calls.length = 0;
+  await sendRawUpdate({ text: "/tts ساعت ۱۲:۳۰ و ۵۰٪ تخفیف است" });
+  let callsBlob77 = "";
+  try { callsBlob77 = decodeURIComponent(calls.map((c) => c.url + " " + (typeof c.init?.body === "string" ? c.init.body : "")).join("\n")); } catch { callsBlob77 = ""; }
+  assert.ok(callsBlob77.includes("دوازده و سی"), "TTS payload must spell clock time in words (Cycle 77)");
+  assert.ok(!callsBlob77.includes("۱۲:۳۰") && !callsBlob77.includes("12:30"), "TTS payload must not carry raw digit time (Cycle 77)");
+  console.log("✓ Cycle 77 register smoke (colloquial reply, formal guard, spoken numbers)!");
   console.log("✓ UI surfaces (auto button, reachable helps, unified welcome)!");
   console.log("✓ journey cleanup (placeholder reuse, failure edit, media receipts)!");
 }
