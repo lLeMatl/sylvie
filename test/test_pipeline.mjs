@@ -1526,7 +1526,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.57.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.58.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.19.0"']) {
@@ -1542,7 +1542,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.57.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.58.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.19.0"']) {
@@ -2395,6 +2395,32 @@ console.log("✓ Edge cases and security tests passed!");
   assert.ok(profFast.connectMs < profSlow.connectMs, "faster lane earns a tighter connect budget");
   assert.ok(profFast.connectMs >= 2500 && profFast.firstTokenMs >= 4500, "budgets never drop below floors");
   console.log("✓ Cycle 70 speed/quality shaping!");
+}
+
+// Test 71: Cycle 71 — stale-while-revalidate serving + wiring.
+{
+  const idx71s = await import("../worker/index.js");
+  const { readFileSync: rf71s } = await import("node:fs");
+  const idxSrc71 = rf71s(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(idxSrc71.includes("loadMtProxiesFast"), "fast loader must exist");
+  assert.ok(idxSrc71.includes("MTPROXY_STALE_GRACE_MS"), "stale grace window must exist");
+  assert.ok(idxSrc71.includes("در حال گرفتن و تست پروکسی‌های تازه"), "handler must show instant placeholder");
+  assert.ok(idxSrc71.includes("Promise.all(MTPROXY_SOURCES.map"), "list sources must fetch concurrently");
+  const kv71 = new Map();
+  const env71s = { SYLVIE_KV: { get: async (k) => kv71.get(k) ?? null, put: async (k, v) => { kv71.set(k, v); } } };
+  kv71.set("sylvie:mtproxy:cache:v4", JSON.stringify({
+    ts: Date.now() - 30 * 60 * 1000,
+    items: [{ server: "stale.example.com", port: 443, secret: "abc123abc123abc123ab" }],
+    stats: { checked: 1, alive: 1, verified: 0 },
+  }));
+  const t0_71 = Date.now();
+  const fast71 = await idx71s.loadMtProxiesFast(env71s, false);
+  const dt71 = Date.now() - t0_71;
+  assert.strictEqual(fast71.record.items[0].server, "stale.example.com", "stale record served instantly");
+  assert.ok(fast71.refreshP, "background refresh must be running");
+  assert.ok(dt71 < 3000, "stale serving must not wait on upstream harvest");
+  await Promise.race([Promise.resolve(fast71.refreshP).catch(() => {}), new Promise((r) => setTimeout(r, 25000))]);
+  console.log("✓ Cycle 71 stale-while-revalidate!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");

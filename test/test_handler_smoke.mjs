@@ -2475,4 +2475,22 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ Cycle 70 smoke: doctrine + early placeholder!");
 }
 
+// Cycle 71: /proxy placeholder + typing land first, reply edits in place.
+{
+  mtproxyChannelFixture67 = {
+    page1: `<div data-post="ProxyMTProto/90001"><a href="https://t.me/proxy?server=fast71.example.com&amp;port=443&amp;secret=ee00112233445566778899aabbccddeeff">Connect</a></div>`,
+    page2: `<div data-post="ProxyMTProto/90001"></div>`,
+  };
+  calls.length = 0;
+  await send("/proxy");
+  const raw71 = JSON.stringify(calls.map((c) => String(c.init?.body || "")));
+  assert.ok(raw71.includes("در حال گرفتن و تست پروکسی‌های تازه"), "placeholder must be sent");
+  assert.ok(calls.some((c) => String(c.url || "").includes("sendChatAction")), "typing indicator must fire");
+  assert.ok(raw71.includes("editMessageText") || calls.some((c) => String(c.url || "").includes("editMessageText")), "reply must edit the placeholder in place");
+  assert.ok(raw71.includes("tg://proxy?server="), "edited reply carries one-tap proxy buttons");
+  assert.ok(raw71.includes("reply_markup"), "edited reply carries the inline keyboard");
+  mtproxyChannelFixture67 = null;
+  console.log("✓ Cycle 71 smoke: instant placeholder + in-place edit!");
+}
+
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");
