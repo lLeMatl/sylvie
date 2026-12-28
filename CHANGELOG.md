@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+### Fixed
+- Cycle 48 reference pass: `agent/README.md` job table now
+  covers all 16 agent kinds (skills/skill/skillinstall/cron/
+  tools/plan/feedwatch rows added, plus `/redevalpack`),
+  locked by pipeline Test 72. Four internal-only symbols lost
+  their unnecessary `export` (nano-skills `CORE_SKILLS`,
+  recipes `parseRecipeArgs`, knowledge `stripInvisibleChars` /
+  `hashText`) — zero behavior change. Upstream Hermes godmode
+  jailbreak machinery (templates/parseltongue/prefill/racing)
+  remains intentionally excluded; see `vendor/README.md`.
+
 ## [1.35.0] - 2026-12-28
 
 ### Added

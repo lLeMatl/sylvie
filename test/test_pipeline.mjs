@@ -1524,6 +1524,22 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 47 redevalpack + knobs wired!");
 }
 
+// Test 72: Cycle 48 — every agent JOB_SPECS kind is documented
+// in agent/README.md (docs<->code reference integrity).
+{
+  const { readFileSync: rf72 } = await import("node:fs");
+  const agentSrc72 = rf72(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  const agentReadme72 = rf72(new URL("../agent/README.md", import.meta.url), "utf8");
+  const spec72 = agentSrc72.match(/JOB_SPECS\s*=\s*\{([\s\S]*?)\n\}/);
+  assert.ok(spec72, "JOB_SPECS block must exist");
+  const kinds72 = [...spec72[1].matchAll(/^ {4}"([a-z]+)": \{/gm)].map((m) => m[1]);
+  assert.strictEqual(kinds72.length, 16, `expected 16 job kinds, got ${kinds72.length}`);
+  for (const k72 of kinds72) {
+    assert.ok(agentReadme72.includes(k72), `agent/README.md must document kind '${k72}'`);
+  }
+  console.log("✓ Cycle 48 agent kinds documented!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
