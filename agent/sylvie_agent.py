@@ -50,7 +50,7 @@ import ipaddress
 import socket
 from pathlib import Path
 
-VERSION = "1.12.1"
+VERSION = "1.13.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -1313,6 +1313,83 @@ def _validate_skill_text(text):
     return name, ""
 
 
+SKILL_DIR_MAX_FILES = 60
+SKILL_DIR_MAX_FILE = 1024 * 1024
+SKILL_DIR_MAX_TOTAL = 8 * 1024 * 1024
+_SKILL_TEXT_EXTS = {
+    ".md", ".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts",
+    ".tsx", ".jsx", ".vue", ".json", ".yaml", ".yml", ".toml", ".txt",
+    ".html", ".htm", ".css", ".ini", ".cfg", ".xml", ".csv", ".r", ".rb",
+    ".pl", ".php", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".hpp",
+    ".sql", ".ps1", ".psm1", ".lua", ".swift", ".kt", ".scala",
+}
+
+
+def _parse_github_skill_url(url):
+    """(owner, repo, commit, dir_path) for a pinned-commit raw/blob
+    SKILL.md URL, else None. Full 40-hex commits only — a branch
+    name would let the installed folder drift from the pin."""
+    u = str(url or "").strip()
+    m = (re.match(r"^https://raw\.githubusercontent\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/([0-9a-f]{40})/(.+)/SKILL\.md$", u)
+         or re.match(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/blob/([0-9a-f]{40})/(.+)/SKILL\.md$", u))
+    if not m:
+        return None
+    owner, repo, commit, dir_path = m.groups()
+    dir_path = dir_path.strip("/")
+    if not dir_path or ".." in dir_path.split("/"):
+        return None
+    return owner, repo, commit, dir_path
+
+
+def _fetch_skill_bytes(url, max_bytes):
+    """Bytes twin of _fetch_skill_text (same SSRF stance)."""
+    problem = _skill_url_problem(url)
+    if problem:
+        raise ValueError(problem)
+    opener = urllib.request.build_opener(_SkillRedirectHandler())
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "sylvie-agent/skillinstall",
+        "Accept": "*/*"})
+    try:
+        with opener.open(req, timeout=15) as resp:
+            data = resp.read(max_bytes + 1)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise ValueError("fetch failed: %s" % str(exc)[:160])
+    if len(data) > max_bytes:
+        raise ValueError("file too large")
+    return data
+
+
+def _skill_tree_files(owner, repo, commit, dir_path):
+    """[(relpath, raw_url)] for blobs under dir_path at the pinned
+    commit via the GitHub git-trees API. Raises ValueError on any
+    failure; callers degrade to a SKILL.md-only install."""
+    api_url = "https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1" % (owner, repo, commit)
+    problem = _skill_url_problem(api_url)
+    if problem:
+        raise ValueError(problem)
+    opener = urllib.request.build_opener(_SkillRedirectHandler())
+    req = urllib.request.Request(api_url, headers={
+        "User-Agent": "sylvie-agent/skillinstall",
+        "Accept": "application/vnd.github+json"})
+    try:
+        with opener.open(req, timeout=15) as resp:
+            payload = json.loads(resp.read(4 * 1024 * 1024).decode("utf-8", errors="replace"))
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise ValueError("tree fetch failed: %s" % str(exc)[:160])
+    prefix = dir_path.strip("/") + "/"
+    out = []
+    for item in payload.get("tree") or []:
+        if item.get("type") != "blob" or item.get("mode") == "120000":
+            continue
+        path = str(item.get("path") or "")
+        if path.startswith(prefix) and len(out) < 500:
+            rel = path[len(prefix):]
+            if rel and ".." not in rel.split("/"):
+                out.append((rel, "https://raw.githubusercontent.com/%s/%s/%s/%s" % (owner, repo, commit, path)))
+    return out
+
+
 def run_skillinstall(job):
     url = str((job or {}).get("url") or "").strip()
     if not url:
@@ -1329,7 +1406,51 @@ def run_skillinstall(job):
     res = run_write("skills/%s/SKILL.md" % name, text)
     if not res.get("ok"):
         return res
-    return _ok("skill installed: %s — list with /vpsskills, read with /vpsskills %s\n---SYLVIE-SKILL-BODY---\n%s" % (name, name, text[:10000]))
+    # Cycle 52: for pinned GitHub SKILL.md URLs, install the whole
+    # skill folder (scripts/, references/, templates/, ...) so the
+    # skill's real actions work on the VPS — not just its body.
+    # Any listing/fetch failure degrades to the SKILL.md-only
+    # install above; binary/oversized/existing files are skipped
+    # and reported. Caps: per-file 1MB, total 8MB, 60 files.
+    extra_note = ""
+    gh52 = _parse_github_skill_url(url)
+    if gh52:
+        try:
+            dir_files52 = _skill_tree_files(*gh52)
+        except ValueError:
+            dir_files52 = []
+            extra_note = " (folder listing unavailable; SKILL.md only)"
+        installed52, skipped52, total52 = 0, [], 0
+        for rel52, furl52 in dir_files52:
+            if rel52 == "SKILL.md":
+                continue
+            ext52 = os.path.splitext(rel52)[1].lower()
+            dest52 = "skills/%s/%s" % (name, rel52)
+            if installed52 >= SKILL_DIR_MAX_FILES or (ext52 and ext52 not in _SKILL_TEXT_EXTS):
+                skipped52.append(rel52)
+                continue
+            if (WORKSPACE / dest52).is_file():
+                skipped52.append(rel52 + " (exists)")
+                continue
+            try:
+                data52 = _fetch_skill_bytes(furl52, SKILL_DIR_MAX_FILE)
+                text52 = data52.decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                skipped52.append(rel52)
+                continue
+            if total52 + len(data52) > SKILL_DIR_MAX_TOTAL:
+                skipped52.append(rel52)
+                continue
+            if run_write(dest52, text52).get("ok"):
+                installed52 += 1
+                total52 += len(data52)
+            else:
+                skipped52.append(rel52)
+        if installed52:
+            extra_note += " + %d folder files (scripts/references/templates)" % installed52
+        if skipped52:
+            extra_note += "; skipped %d: %s" % (len(skipped52), ", ".join(skipped52[:6]))
+    return _ok("skill installed: %s — list with /vpsskills, read with /vpsskills %s%s\n---SYLVIE-SKILL-BODY---\n%s" % (name, name, extra_note, text[:10000]))
 
 
 # --- Durable plan runner (langgraph checkpoint adaptation, Cycle 38) ---
@@ -2274,7 +2395,7 @@ JOB_SPECS = {
              "parameters": {"type": "object", "properties": {"action": {"type": "string"}, "id": {"type": "string"}, "name": {"type": "string"}, "schedule": {"type": "object"}, "payload": {"type": "object"}}}},
     "tools": {"name": "tools", "description": "Return this tool specification registry as JSON.",
               "parameters": {"type": "object", "properties": {}}},
-    "skillinstall": {"name": "skillinstall", "description": "Fetch a SKILL.md from an https URL, validate it, and install it into the workspace skills (SSRF-guarded, no overwrite).",
+    "skillinstall": {"name": "skillinstall", "description": "Fetch a SKILL.md from an https URL, validate it, and install it into the workspace skills (SSRF-guarded, no overwrite); pinned GitHub repo URLs also install the full skill folder (scripts/references/templates, capped).",
                      "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}},
     "plan": {"name": "plan", "description": "Run/resume/list/status a durable multi-step plan of leaf jobs with per-step checkpoints (plans/<id>.json).",
              "parameters": {"type": "object", "properties": {"action": {"type": "string"}, "planId": {"type": "string"}, "name": {"type": "string"}, "steps": {"type": "array", "items": {"type": "object"}}}}},

@@ -461,7 +461,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.38.0";
+const RELEASE_VERSION = "1.39.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -579,7 +579,7 @@ function buildSkillsMenuKeyboard(activeSlug) {
       };
     }));
   }
-  rows.push([{ text: `📚 رجیستری کامل اسکیل‌ها (${SKILL_REGISTRY.length})`, callback_data: "reg_page_0" }]);
+  rows.push([{ text: `📚 همهٔ اسکیل‌ها (${REGISTRY_TOTAL})`, callback_data: "reg_page_0" }]);
   rows.push([{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]);
   return { inline_keyboard: rows };
 }
@@ -588,17 +588,75 @@ function buildSkillsMenuKeyboard(activeSlug) {
 // (12 per page; callbacks carry the global index, so the four
 // cross-source duplicate names stay distinct).
 const REG_PAGE_SIZE = 12;
+// Cycle 52: the panel's "all skills" list is the registry PLUS
+// bundled skills that never entered the registry (17: weather,
+// memory, agent-browser, ...). Registry indexes 0..199 keep
+// their meaning (regact_/SKILL_BODIES alignment); bundled-only
+// entries append after them and activate via skillall_<slug>.
+export const REGISTRY_BUNDLED_ONLY = Object.keys(ALL_SKILLS)
+  .filter((n) => !SKILL_REGISTRY.some((e) => e.name === n));
+export const REGISTRY_TOTAL = SKILL_REGISTRY.length + REGISTRY_BUNDLED_ONLY.length;
+function registryNameAt(idx52) {
+  return idx52 < SKILL_REGISTRY.length
+    ? SKILL_REGISTRY[idx52].name
+    : REGISTRY_BUNDLED_ONLY[idx52 - SKILL_REGISTRY.length];
+}
+
+// Cycle 52 auto-routing: Sylvie must know where each registry
+// skill applies. Server-side keyword scoring (name parts weigh
+// 3, description tokens 1; inject the winner at score >= 4)
+// picks the body to inject for this turn — no user action
+// needed. Conservative by design: ambiguous/short messages
+// inject nothing.
+const REG_TOKEN_STOP52 = new Set([
+  "the", "and", "for", "with", "this", "that", "from", "use", "using",
+  "when", "your", "you", "are", "can", "into", "set", "setup", "create",
+  "make", "write", "help", "skill", "skills",
+]);
+const REG_NAMEPARTS52 = SKILL_REGISTRY.map((e) => new Set(e.name.split("-").filter(Boolean)));
+const REG_TOKEN_MAP52 = new Map();
+for (let i52 = 0; i52 < SKILL_REGISTRY.length; i52++) {
+  const toks52 = new Set([
+    ...REG_NAMEPARTS52[i52],
+    ...(String(SKILL_REGISTRY[i52].description || "").toLowerCase().match(/[a-z0-9][a-z0-9-]*/g) || [])
+      .filter((w) => w.length >= 3 && !REG_TOKEN_STOP52.has(w)),
+  ]);
+  for (const t52 of toks52) {
+    const arr52 = REG_TOKEN_MAP52.get(t52);
+    if (arr52) arr52.push(i52); else REG_TOKEN_MAP52.set(t52, [i52]);
+  }
+}
+export function pickRegistrySkill52(text) {
+  const toks52 = new Set(String(text || "").toLowerCase().match(/[a-z0-9][a-z0-9-]*/g) || []);
+  if (!toks52.size) return -1;
+  for (const t52 of [...toks52]) if (t52.includes("-")) t52.split("-").forEach((part) => toks52.add(part));
+  const scores52 = new Map();
+  for (const t52 of toks52) {
+    const hits52 = REG_TOKEN_MAP52.get(t52);
+    if (!hits52) continue;
+    for (const idx52 of hits52) {
+      scores52.set(idx52, (scores52.get(idx52) || 0) + (REG_NAMEPARTS52[idx52].has(t52) ? 3 : 1));
+    }
+  }
+  let best52 = -1; let bestScore52 = 0;
+  for (const [idx52, sc52] of scores52) {
+    if (sc52 > bestScore52) { bestScore52 = sc52; best52 = idx52; }
+  }
+  return bestScore52 >= 4 ? best52 : -1;
+}
+
 function buildRegistryKeyboard(page, chatId) {
-  const total = SKILL_REGISTRY.length;
+  const total = REGISTRY_TOTAL;
   const pages = Math.max(1, Math.ceil(total / REG_PAGE_SIZE));
   const p = Math.min(Math.max(0, page | 0), pages - 1);
-  const slice = SKILL_REGISTRY.slice(p * REG_PAGE_SIZE, p * REG_PAGE_SIZE + REG_PAGE_SIZE);
+  const slice = Array.from({ length: Math.min(REG_PAGE_SIZE, total - p * REG_PAGE_SIZE) }, (_, k) => p * REG_PAGE_SIZE + k);
   const rows = [];
   for (let i = 0; i < slice.length; i += 2) {
-    rows.push(slice.slice(i, i + 2).map((e, j) => {
+    rows.push(slice.slice(i, i + 2).map((_e, j) => {
       const gi = p * REG_PAGE_SIZE + i + j;
+      const nm52 = registryNameAt(gi);
       return {
-        text: `${stickyRegistrySkills[chatId]?.has(gi) ? "🔘 " : ALL_SKILLS[e.name] ? "✅ " : ""}${e.name}`,
+        text: `${stickyRegistrySkills[chatId]?.has(gi) ? "🔘 " : ALL_SKILLS[nm52] ? "✅ " : ""}${nm52}`,
         callback_data: `reginfo_${gi}`,
       };
     }));
@@ -2733,7 +2791,25 @@ function pruneTrackedChats(currentChatId) {
 // both reginfo_* (open) and regact_* (toggle sticky activation).
 function registryInfoView(idx51, chatId) {
   const entry51 = SKILL_REGISTRY[idx51];
-  if (!entry51) return null;
+  if (!entry51) {
+    // Cycle 52: bundled-only skills (appended after the registry).
+    const nameB52 = REGISTRY_BUNDLED_ONLY[idx51 - SKILL_REGISTRY.length];
+    if (!nameB52 || !ALL_SKILLS[nameB52]) return null;
+    const metaB52 = getSkillDescription(nameB52);
+    const onB52 = stickyBundledSkills[chatId] === nameB52;
+    const textB52 = `🧩 <b>${escapeHtml(nameB52)}</b>\\n` +
+      `<i>داخلی · باندل‌شده در بات</i>\\n\\n` +
+      `${escapeHtml((metaB52.description || "").slice(0, 300))}\\n\\n` +
+      `✅ این اسکیل به‌صورت داخلی در بات فعال است؛ از پنل چسبانش کنید یا در چت بنویسید: <code>$${escapeHtml(nameB52)}</code>`;
+    const backPageB52 = Math.floor(idx51 / REG_PAGE_SIZE);
+    return {
+      text: textB52,
+      keyboard: { inline_keyboard: [
+        [{ text: onB52 ? "🔘 فعال است (کلیک = خاموش)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${nameB52}` }],
+        [{ text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPageB52}` }],
+      ] },
+    };
+  }
   const bundled51 = Boolean(ALL_SKILLS[entry51.name]);
   const url51 = skillRegistryInstallUrl(entry51);
   const repoShort51 = String(entry51.repo || "").replace(/^https?:\/\//, "").replace(/\.git$/, "");
@@ -2837,10 +2913,10 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       ,
       buildSkillsMenuKeyboard(turningOn49 ? skillAllSlug : null));
   } else if (regPage51 !== null && !Number.isNaN(regPage51)) {
-    const pages51 = Math.max(1, Math.ceil(SKILL_REGISTRY.length / REG_PAGE_SIZE));
+    const pages51 = Math.max(1, Math.ceil(REGISTRY_TOTAL / REG_PAGE_SIZE));
     const p51 = Math.min(Math.max(0, regPage51), pages51 - 1);
     await editMessageWithKeyboard(token, chatId, messageId,
-      `📚 <b>رجیستری کامل اسکیل‌ها (${SKILL_REGISTRY.length})</b> — صفحهٔ ${p51 + 1} از ${pages51}\n✅ یعنی همین حالا به‌صورت داخلی در بات فعال است. 🔘 یعنی بدنهٔ کاملش با پنل چسبان شده؛ ✅ یعنی همین حالا داخلی فعال است. روی هر مورد بزنید تا جزئیات، فعال‌سازی و دستور نصبش را ببینید.`,
+      `📚 <b>همهٔ اسکیل‌ها (${REGISTRY_TOTAL})</b> — صفحهٔ ${p51 + 1} از ${pages51}\n🔘 یعنی بدنهٔ کاملش با پنل چسبان شده؛ ✅ یعنی همین حالا داخلی فعال است. روی هر مورد بزنید تا جزئیات و فعال‌سازی را ببینید.`,
       buildRegistryKeyboard(p51, chatId));
   } else if (regInfoIdx51 !== null && !Number.isNaN(regInfoIdx51)) {
     const view51 = registryInfoView(regInfoIdx51, chatId);
@@ -3473,6 +3549,24 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       const idx51 = SKILL_REGISTRY.findIndex((e) => e.name === ref51);
       if (idx51 < 0 || !SKILL_BODIES[idx51]) continue;
       systemPrompt += `\n\n### Skill: ${ref51}\n\n` + stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, 12000);
+    }
+  }
+  // Cycle 52: auto-routed registry skill — the best-matching
+  // full body injects for this turn without user invocation
+  // (skipped when the same skill already arrived this turn via
+  // sticky panel activation, $ref, or the bundled sticky).
+  {
+    const autoIdx52 = pickRegistrySkill52(turnText);
+    if (autoIdx52 >= 0 && SKILL_BODIES[autoIdx52]) {
+      const e52 = SKILL_REGISTRY[autoIdx52];
+      const refs52 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
+      const already52 = refs52.has(e52.name)
+        || Boolean(stickyRegistrySkills[chatId]?.has(autoIdx52))
+        || stickyBundledSkills[chatId] === e52.name;
+      if (!already52) {
+        systemPrompt += `\n\n### Skill: ${e52.name}\n\n` + stripSkillFrontmatter(SKILL_BODIES[autoIdx52]).slice(0, 12000);
+        logEvent("info", "registry_autoroute", { skill: e52.name, index: autoIdx52 });
+      }
     }
   }
   await memoryStore.remember(chatId, "user", turnText).catch(() => {});

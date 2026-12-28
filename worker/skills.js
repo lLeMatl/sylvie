@@ -2,6 +2,7 @@
  * Sylvie Pro Skills, Memory, Agentic Tools, Media Synthesis, TTS & Document Export Engine
  * Inspired by LangChain, AutoGPT, ReAct, Open-WebSearch, Pollinations OSS, Edge-TTS, and Markdown-Exporters.
  */
+import { SKILL_REGISTRY } from "./skill-registry.js";
 
 export const SKILL_PRESETS = {
   // General QA & Quick Knowledge Query
@@ -383,6 +384,7 @@ export function buildCapabilitiesPrompt() {
 ${skillLines}
 - Tools (${TOOL_CATALOG.length} available in this bot, invoke-by-user-text; results are computed for real):
 ${toolLines}
+- Skill registry (${SKILL_REGISTRY.length} full-body skills; Sylvie auto-applies the matching skill's body when relevant — or the user invokes one by $name or from the skills panel): ${SKILL_REGISTRY.map((e) => e.name).join(", ")}
 - Always reply in exactly the user's language (Persian message -> Persian reply, English message -> English reply). Never switch languages mid-conversation.]`;
   capabilitiesCacheDate = today;
   return capabilitiesCache;

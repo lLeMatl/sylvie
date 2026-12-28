@@ -635,6 +635,62 @@ try:
 finally:
     agent._fetch_skill_text = _orig_fetch41
 
+# Cycle 52: full-folder skillinstall for pinned GitHub URLs —
+# the whole skill dir (scripts/references/templates) installs
+# alongside SKILL.md; binary/oversized/existing files skip+report;
+# a listing failure degrades to the SKILL.md-only install.
+_SHA52 = "95e707d1a2d73f8624480957e192a7bdb4cb6e5b"
+check("github skill url parses (raw, pinned)",
+      agent._parse_github_skill_url("https://raw.githubusercontent.com/NousResearch/hermes-agent/%s/skills/demo/SKILL.md" % _SHA52) == ("NousResearch", "hermes-agent", _SHA52, "skills/demo"))
+check("github skill url parses (blob form)",
+      agent._parse_github_skill_url("https://github.com/obra/superpowers/blob/522986dabe61efd8bee711a6ffe30df679cf6195/skills/demo/SKILL.md")[3] == "skills/demo")
+check("branch-pinned skill url refused for folder mode",
+      agent._parse_github_skill_url("https://raw.githubusercontent.com/o/r/main/skills/demo/SKILL.md") is None)
+check("non-github url not folder mode",
+      agent._parse_github_skill_url("https://example.com/x/SKILL.md") is None)
+check("traversal in github skill url refused",
+      agent._parse_github_skill_url("https://raw.githubusercontent.com/o/r/%s/../etc/SKILL.md" % _SHA52) is None)
+_orig_fetch52 = agent._fetch_skill_text
+_orig_tree52 = agent._skill_tree_files
+_orig_bytes52 = agent._fetch_skill_bytes
+agent._fetch_skill_text = lambda url: "---\nname: c52demo\ndescription: demo fifty-two\n---\n\nC52BODY\n"
+agent._skill_tree_files = lambda *a: [
+    ("SKILL.md", "https://raw.githubusercontent.com/o/r/%s/skills/c52demo/SKILL.md" % _SHA52),
+    ("scripts/run.py", "https://raw.githubusercontent.com/o/r/x/scripts/run.py"),
+    ("references/guide.md", "https://raw.githubusercontent.com/o/r/x/references/guide.md"),
+    ("assets/logo.png", "https://raw.githubusercontent.com/o/r/x/assets/logo.png"),
+    ("notes.txt", "https://raw.githubusercontent.com/o/r/x/notes.txt"),
+]
+def _fake_bytes52(url, max_bytes):
+    if url.endswith("run.py"):
+        return b"print('hi')\n"
+    if url.endswith("guide.md"):
+        return "reference text\n".encode("utf-8")
+    if url.endswith("notes.txt"):
+        return b"\xff\xfe binary"  # invalid utf-8 -> skipped
+    raise ValueError("unexpected url " + url)
+agent._fetch_skill_bytes = _fake_bytes52
+try:
+    _r52 = agent.execute_job({"kind": "skillinstall", "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/%s/skills/c52demo/SKILL.md" % _SHA52})
+    _ws52 = Path(agent.WORKSPACE)
+    check("folder install writes script + reference",
+          _r52["ok"] and (_ws52 / "skills/c52demo/scripts/run.py").is_file() and (_ws52 / "skills/c52demo/references/guide.md").is_file(),
+          str(_r52)[:200])
+    check("folder install note reports count + skips",
+          "+ 2 folder files" in _r52["output"] and "assets/logo.png" in _r52["output"] and "notes.txt" in _r52["output"],
+          _r52["output"][:300])
+    check("SKILL.md body marker contract preserved",
+          "---SYLVIE-SKILL-BODY---" in _r52["output"] and "C52BODY" in _r52["output"])
+    agent._skill_tree_files = lambda *a: (_ for _ in ()).throw(ValueError("boom"))
+    agent._fetch_skill_text = lambda url: "---\nname: c52demo2\ndescription: demo fifty-two two\n---\n\nC52BODY2\n"
+    _r52b = agent.execute_job({"kind": "skillinstall", "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/%s/skills/c52demo2/SKILL.md" % _SHA52})
+    check("folder listing failure degrades to body-only install",
+          _r52b["ok"] and "SKILL.md only" in _r52b["output"], str(_r52b)[:200])
+finally:
+    agent._fetch_skill_text = _orig_fetch52
+    agent._skill_tree_files = _orig_tree52
+    agent._fetch_skill_bytes = _orig_bytes52
+
 # Cycle 42: CDP websocket framing + browser session logic on fakes.
 import json as _json42
 json = _json42

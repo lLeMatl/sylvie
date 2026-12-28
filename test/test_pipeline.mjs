@@ -1201,7 +1201,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.12.1"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.13.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1267,7 +1267,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.12.1"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.13.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1328,10 +1328,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.38.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.39.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.1"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.13.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1344,10 +1344,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.38.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.39.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.1"']) {
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.13.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -1655,6 +1655,31 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.strictEqual(det75.classifyMediaUrl("https://x.example/a.JPG#frag").kind, "photo");
   assert.strictEqual(det75.classifyMediaUrl("https://x.example/noext").kind, "document");
   console.log("✓ Cycle 51 full-body registry + media/TTS hardening!");
+}
+
+// Test 76: Cycle 52 — unified all-skills list (200 registry +
+// bundled-only appended), auto-routing picker thresholds, and
+// Sylvie's capabilities knowing the registry by name.
+{
+  const reg76 = await import("../worker/skill-registry.js");
+  const nano76 = await import("../worker/nano-skills.js");
+  const w76 = await import("../worker/index.js");
+  const bundledOnly76 = Object.keys(nano76.ALL_SKILLS).filter((n) => !reg76.SKILL_REGISTRY.some((e) => e.name === n));
+  assert.deepStrictEqual(w76.REGISTRY_BUNDLED_ONLY, bundledOnly76, "bundled-only list must be ALL_SKILLS minus registry names");
+  assert.strictEqual(w76.REGISTRY_TOTAL, reg76.SKILL_REGISTRY.length + bundledOnly76.length);
+  assert.strictEqual(w76.REGISTRY_TOTAL, 217, "panel list must cover every skill without exception");
+  assert.ok(bundledOnly76.includes("weather") && bundledOnly76.includes("agent-browser"), "known bundled-only skills must be listed");
+  const pick76 = w76.pickRegistrySkill52("youtube transcripts summaries threads blogs");
+  assert.ok(pick76 >= 0 && reg76.SKILL_REGISTRY[pick76].name.includes("youtube"), `auto-route fixture must resolve to a youtube skill, got ${pick76}`);
+  assert.strictEqual(w76.pickRegistrySkill52("youtube"), -1, "a lone name token (3 pts) must stay below the auto-route threshold");
+  assert.strictEqual(w76.pickRegistrySkill52("سلام دنیا چه خبر"), -1, "Persian chatter must not auto-route");
+  assert.strictEqual(w76.pickRegistrySkill52(""), -1);
+  const sk76 = await import("../worker/skills.js");
+  assert.ok(sk76.buildCapabilitiesPrompt().includes("Skill registry (200"), "Sylvie must know the registry by name in her capabilities prompt");
+  const { readFileSync: rfs76 } = await import("node:fs");
+  const src76 = rfs76(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(src76.includes("registry_autoroute") && src76.includes("pickRegistrySkill52"), "auto-route wiring must exist in the chat pipeline");
+  console.log("✓ Cycle 52 unified skill list + auto-routing!");
 }
 
 console.log("✓ Edge cases and security tests passed!");
