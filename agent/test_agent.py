@@ -1036,5 +1036,164 @@ for _k, _v in _eg_saved_env.items():
     else:
         os.environ[_k] = _v
 
+
+# ── Cycle 65: professional egress (scoring, jitter, pins, autopool, socks5) ──
+import time as _time65
+_eg65_saved = {k: os.environ.get(k) for k in (
+    "SYLVIE_EGRESS_PROXIES", "SYLVIE_EGRESS_AUTOPOOL_URLS", "SYLVIE_EGRESS_ROTATE_SEC")}
+for _k in _eg65_saved:
+    os.environ.pop(_k, None)
+_orig_susp = agent._egress_ip_suspicious
+_orig_probe = agent._egress_probe
+
+agent._egress_ip_suspicious = lambda ip: False
+_jit = [agent._egress_next_rotate_delay() for _ in range(60)]
+check("egress jitter within 240..375", all(240 <= j <= 375 for j in _jit), str(_jit[:5]))
+
+os.environ["SYLVIE_EGRESS_PROXIES"] = "http://a:1,http://b:2,http://c:3"
+agent._EGRESS["quarantine"] = set()
+agent._EGRESS["probes"] = {}
+agent._EGRESS["pentestIndex"] = 0
+agent._EGRESS["directIp"] = "9.9.9.9"
+_probe_map = {"http://a:1": ("1.1.1.1", 800), "http://b:2": ("2.2.2.2", 900), "http://c:3": ("3.3.3.3", 100)}
+agent._egress_probe = lambda proxy, *a: _probe_map.get(proxy, (None, -1))
+agent._EGRESS["pins"] = {}
+agent._egress_rotate_now("pentest", "test")
+check("egress scoring picks fastest",
+      agent._EGRESS["pentestIndex"] == 2 and agent._EGRESS["ip"] == "3.3.3.3", str(agent._EGRESS["pentestIndex"]))
+check("egress ewma recorded", (agent._EGRESS["probes"]["http://c:3"].get("ewma") or -1) == 100)
+check("egress rotation counters", agent._EGRESS["rotations"] >= 1 and agent._EGRESS["lastReason"] == "test")
+
+agent._egress_probe = lambda proxy, *a: ("9.9.9.9", 50)
+check("egress transparent proxy rejected", agent._egress_probe_health("http://a:1") is None)
+
+agent._egress_probe = lambda proxy, *a: ("4.4.4.4", 100)
+agent._EGRESS["quarantine"] = set()
+agent._EGRESS["pentestIndex"] = 0
+agent._EGRESS["nextRotateAt"] = _time65.time() + 10000
+agent._EGRESS["forceRotate"] = None
+agent._EGRESS["pentestFail"] = 0
+agent._EGRESS["pins"] = {}
+agent._egress_ensure("pentest", "alpha.example")
+_pinned_a = agent._EGRESS_ACTIVE_PROXY
+agent._EGRESS["pentestIndex"] = 1
+agent._egress_ensure("pentest", "alpha.example")
+check("egress pin sticky per host", agent._EGRESS_ACTIVE_PROXY == _pinned_a == "http://a:1")
+agent._egress_ensure("pentest", "beta.example")
+check("egress new host follows class index", agent._EGRESS_ACTIVE_PROXY == "http://b:2")
+check("egress pins recorded", set(agent._EGRESS["pins"]) == {"alpha.example", "beta.example"})
+
+agent._EGRESS["pins"] = {"alpha.example": {"proxy": "http://a:1", "exp": _time65.time() + 999}}
+agent._egress_probe = lambda proxy, *a: (None, -1)
+agent._egress_probe_health("http://a:1")
+agent._egress_probe_health("http://a:1")
+check("egress quarantine drops pins",
+      "alpha.example" not in agent._EGRESS["pins"] and "http://a:1" in agent._EGRESS["quarantine"])
+
+agent._EGRESS["pentestFail"] = 0
+agent._EGRESS["forceRotate"] = None
+agent._egress_note_result("pentest", {"ok": False, "error": "curl: (22) 403", "output": ""})
+check("pentest block signal forces rotate",
+      agent._EGRESS["forceRotate"] == "block" and agent._EGRESS["pentestFail"] == 1)
+agent._EGRESS["forceRotate"] = None
+agent._egress_note_result("pentest", {"ok": True, "output": "ok"})
+check("pentest success resets fails", agent._EGRESS["pentestFail"] == 0)
+
+_st65 = agent._egress_status()
+check("egress status pool fields", "mech=pool" in _st65 and "rotN=" in _st65 and "pins=" in _st65 and len(_st65) <= 240, _st65)
+
+agent._egress_probe = _orig_probe
+agent._egress_ip_suspicious = _orig_susp
+agent._EGRESS["directIp"] = None
+agent._EGRESS["pins"] = {}
+agent._EGRESS["probes"] = {}
+agent._EGRESS["quarantine"] = set()
+agent._EGRESS["forceRotate"] = None
+agent._EGRESS["pentestFail"] = 0
+os.environ.pop("SYLVIE_EGRESS_PROXIES", None)
+
+_txt65 = "\n".join([
+    "http://1.2.3.4:8080", "5.6.7.8:3128", "socks5://9.9.9.9:1080",
+    "# comment", "garbage", "http://999.1.1.1:80", "1.1.1.1:0",
+    "1.1.1.1:70000", "user:pass@2.2.2.2:80", "example.com:8080",
+    "https://3.3.3.3:8443/path", "5.6.7.8:3128",
+])
+check("autopool parse strict",
+      agent._egress_parse_proxy_lines(_txt65) == [
+          "http://1.2.3.4:8080", "http://5.6.7.8:3128", "socks5://9.9.9.9:1080"],
+      str(agent._egress_parse_proxy_lines(_txt65)))
+check("autopool urls unset empty", agent._egress_autopool_urls() == [])
+os.environ["SYLVIE_EGRESS_AUTOPOOL_URLS"] = "default"
+check("autopool urls default", len(agent._egress_autopool_urls()) == 2)
+
+class _FakeSock65:
+    def __init__(self, data):
+        self.buf = data
+        self.sent = b""
+    def sendall(self, data):
+        self.sent += data
+    def recv(self, n):
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+def _socks_trial(data, cfg):
+    fs = _FakeSock65(data)
+    try:
+        agent._socks5_handshake(fs, cfg)
+        return True, fs.sent
+    except Exception:
+        return False, fs.sent
+
+_connresp = bytes([5, 0, 0, 1, 1, 2, 3, 4, 0, 80])
+_ok1, _sent1 = _socks_trial(bytes([5, 0]) + _connresp, {"host": "93.184.216.34", "port": 8080, "user": "", "pass": ""})
+check("socks5 noauth ipv4 connect", _ok1 and _sent1[6] == 1, str(list(_sent1[:10])))
+_ok2, _sent2 = _socks_trial(bytes([5, 0]) + _connresp, {"host": "example.com", "port": 443, "user": "", "pass": ""})
+check("socks5 domain connect", _ok2 and _sent2[6] == 3 and b"example.com" in _sent2)
+_ok3, _sent3 = _socks_trial(bytes([5, 2, 1, 0]) + _connresp, {"host": "10.0.0.1", "port": 1080, "user": "u1", "pass": "p1"})
+check("socks5 auth connect", _ok3 and b"u1" in _sent3)
+_ok4, _ = _socks_trial(bytes([5, 2, 1, 1]), {"host": "10.0.0.1", "port": 1080, "user": "u1", "pass": "bad"})
+check("socks5 auth failure raises", not _ok4)
+_ok5, _ = _socks_trial(bytes([5, 0, 5, 1, 0, 1, 0, 0, 0, 0, 0, 0]), {"host": "10.0.0.1", "port": 1080, "user": "", "pass": ""})
+check("socks5 connect refused raises", not _ok5)
+check("socks5 parse cfg", agent._egress_parse_socks("socks5://u:p@h1.example:1080") == {"host": "h1.example", "port": 1080, "user": "u", "pass": "p"})
+check("socks5 parse rejects http", agent._egress_parse_socks("http://h1:80") is None)
+
+class _FakeResp65:
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def read(self, n=-1):
+        return _txt65.encode()
+
+class _FakeOpener65:
+    def open(self, req, timeout=None):
+        return _FakeResp65()
+
+_orig_opener = agent._egress_opener
+_orig_health = agent._egress_probe_health
+agent._egress_opener = lambda proxy: _FakeOpener65()
+def _fake_health(proxy, timeout=6):
+    return "7.7.7.7" if proxy == "socks5://9.9.9.9:1080" else None
+agent._egress_probe_health = _fake_health
+agent._EGRESS["autoPool"] = []
+agent._EGRESS["lastHarvest"] = 0.0
+agent._EGRESS["quarantine"] = set()
+_added65 = agent._egress_harvest()
+check("autopool harvest adds healthy only",
+      _added65 == 1 and agent._EGRESS["autoPool"] == ["socks5://9.9.9.9:1080"], str(agent._EGRESS["autoPool"]))
+check("autopool harvest throttled", agent._egress_harvest() == 0)
+agent._egress_opener = _orig_opener
+agent._egress_probe_health = _orig_health
+agent._EGRESS["autoPool"] = []
+agent._EGRESS["lastHarvest"] = 0.0
+os.environ.pop("SYLVIE_EGRESS_AUTOPOOL_URLS", None)
+
+for _k, _v in _eg65_saved.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

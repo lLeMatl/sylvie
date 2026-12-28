@@ -78,6 +78,7 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | `SYLVIE_EGRESS_ROTATE_SEC` | `300` | دورهٔ چرخش خروجی کلاس تست‌نفوذ (بین ۶۰ تا ۳۶۰۰ بریده می‌شود) |
 | `SYLVIE_EGRESS_PROBE_URL` | `https://api.ipify.org?format=json` | آدرس تست سلامت خروجی (باید IP خروجی را برگرداند) |
 | `SYLVIE_EGRESS_BLOCK_IPS` | خالی | آی‌پی/CIDRهای مسدودشدهٔ خروجی (همیشه رد می‌شوند) |
+| `SYLVIE_EGRESS_AUTOPOOL_URLS` | خالی = غیرفعال | استخر خودکار: ‏`default` یا لیست URLهای متنی پروکسی (محتوای غیرقابل اعتماد — همه با همان گیت سلامت پروب می‌شوند) |
 | `SYLVIE_EGRESS_TOR_CONTROL` | خالی | `host:port` کنترل تور برای NEWNYM (مکانیزم ۲؛ + `SYLVIE_EGRESS_TOR_PASSWORD` اختیاری) |
 | `SYLVIE_EGRESS_ROTATE_CMD` | خالی | دستور اپراتور هنگام چرخش، مثل سوییچ کانفیگ WireGuard (مکانیزم ۳) |
 | `SYLVIE_AGENT_POLL_INTERVAL` | `3` ثانیه | فاصلهٔ poll |
@@ -95,6 +96,8 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 مکانیزم چرخش (اولینِ پیکربندی‌شده برنده است): `SYLVIE_EGRESS_PROXIES` (استخر پراکسی HTTP(S)، چرخش = پراکسی سالم بعدی) → `SYLVIE_EGRESS_TOR_CONTROL` (SIGNAL NEWNYM) → `SYLVIE_EGRESS_ROTATE_CMD` (هوک اپراتور، مثل `wg-quick down wg0 && wg-quick up wg1`). هیچ‌کدام ست نباشد، خروجی همان آی‌پی مستقیم VPS است و وضعیت صادقانه همین را می‌گوید.
 
 **فقط آی‌پی سالم و غیرمشکوک:** هر کاندید قبل از استفاده پروب زنده می‌شود (`SYLVIE_EGRESS_PROBE_URL`)؛ باید آی‌پی عمومی unicast باشد، در `SYLVIE_EGRESS_BLOCK_IPS` نباشد و نام reverse-DNS آن (اگر resolve شد) نشان tor/vpn/proxy/abuse نداشته باشد. دو پروب ناموفقِ متوالی = قرنطینه تا پایان عمر پروسه. کرون مرورگر بعد از چرخش با پروکسی جدید relaunch می‌شود (`--proxy-server`) و jobهای ترمینال `http_proxy` را به ارث می‌برند.
+
+**به‌روزرسانی حرفه‌ای (چرخهٔ ۶۵):** انتخاب کاندید امتیازمحور است — تأخیر هر پروکسی با EWMA دنبال می‌شود و سریع‌ترین خروجی سالم برنده است، نه صرفاً بعدی در صف. فاصلهٔ چرخش jitter دارد (−۲۰٪/+۲۵٪) تا دورهٔ دقیق ۵ دقیقه خودش اثرانگشت نشود. خروجی برای هر مقصد (host) تا دو پنجرهٔ چرخش **پین** می‌شود تا آی‌پی یک سایت وسط فلو نپرد. برای کلاس تست‌نفوذ هم مثل تلگرام تریگر هوشمند هست: سیگنال بلاک (403/429/407، ‏captcha، ‏rate limit…) چرخش فوری می‌دهد و دو خطای متوالی job هم همین‌طور. پروکسی شفاف (خروجی‌اش همان آی‌پی مستقیم VPS است) مردود می‌شود. ‏**SOCKS5** به‌صورت بومی پشتیبانی می‌شود (دست‌دادن RFC 1928 روی stdlib؛ ‏SOCKS4 عمداً رد می‌شود تا نشت مستقیم رخ ندهد) و با `SYLVIE_EGRESS_AUTOPOOL_URLS=default` ایجنت از لیست‌های عمومیِ به‌روز (proxifly) کاندید جمع می‌کند و فقط سالم‌های تأییدشده را نگه می‌دارد — پیش‌فرض خاموش است. وضعیت کامل در `/egress`: ‏`mech/rotN/last/next/pins/auto/q` و دلیل آخرین چرخش (timer/block/fail/smart/manual).
 
 از تلگرام (فقط مالک): ‏`/egress` وضعیت · ‏`/egress rotate` چرخش فوری کلاس تست‌نفوذ · ‏`/egress rotate telegram` چرخش دستی هویت تلگرام · ‏`/egress probe` تست سلامت خروجی فعلی. وضعیت نشست هم در ‏`/vpsstatus` دیده می‌شود. توجه: خروجی مستقیم خودِ Worker از استخر اشتراکی کلودفلر است و انتخاب/چرخش آی‌پی توسط کد Worker ممکن نیست — چرخش واقعی روی VPS انجام می‌شود.
 
@@ -133,7 +136,7 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | job نوع `feedwatch` (از `/vpsfeeds` در ورکر) | پایش RSS/Atom: افزودن، فهرست، اسکن تغییرات و حذف (جایگزین باینری blogwatcher) |
 | `/vpsresult <jobId>` | دوباره‌خوانی نتیجهٔ ذخیره‌شده (نگهداری ۲۴ ساعت) |
 | `/vpsstatus` | وضعیت پل: توکن، آخرین تپش ایجنت، طول صف |
-| `/egress [rotate\|rotate telegram\|probe]` | وضعیت/چرخش آی‌پی خروجی VPS (چرخهٔ ۶۴) |
+| `/egress [rotate\|rotate telegram\|probe\|harvest]` | وضعیت/چرخش آی‌پی خروجی VPS (چرخه‌های ۶۴–۶۵) |
 
 ## اسنپ‌شات کد خودِ سیلوی
 

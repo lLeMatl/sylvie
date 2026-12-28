@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.50.0] - 2026-12-28
+
+### Added
+- Cycle 65: professionalized egress manager (Worker 1.50.0,
+  agent 1.18.0). Score-based candidate selection with EWMA
+  latency (fastest healthy exit wins, failures penalized);
+  jittered rotation cadence (-20%/+25%) so the 5-minute rhythm is
+  not itself a fingerprint; per-host sticky pinning for two
+  rotation windows so a target never sees its IP flip mid-flow
+  (pins drop instantly on quarantine). Pentest class gains smart
+  triggers like Telegram's: block signals (403/429/407, captcha,
+  rate-limit, access-denied) rotate immediately, and two
+  consecutive job failures rotate early instead of waiting out
+  the timer. Transparent proxies are rejected: a candidate whose
+  probed IP equals the VPS direct IP provides no rotation and
+  fails the health gate. Native SOCKS5 support in the stdlib
+  opener (RFC 1928 handshake, user/pass auth, domain or IP
+  CONNECT) for probe/fetch traffic, `--proxy-server` passthrough
+  for Chromium, and `all_proxy` env for terminal jobs; SOCKS4 is
+  rejected loudly rather than silently bypassed. Optional
+  auto-pool (`SYLVIE_EGRESS_AUTOPOOL_URLS`, off by default;
+  `default` uses the maintained proxifly HTTP/SOCKS5 lists):
+  untrusted list content is parsed strictly (ip:port or
+  scheme://ip:port only), every candidate passes the same probe
+  + suspicion gate, probing is capped and throttled, and manual
+  `/egress harvest` bypasses the throttle. Observability:
+  rotation counter, last-rotation reason (timer/block/fail/
+  smart/manual), next-rotation countdown, pin and quarantine
+  counts in the status line (heartbeat slice widened to 240).
+  27 new agent unit checks (jitter bounds, scoring/EWMA,
+  transparent rejection, pinning, quarantine pin-drop, block
+  signals, strict list parsing, harvest caps, scripted-socket
+  SOCKS5 handshakes) plus handler-smoke harvest/heartbeat
+  coverage; all suites green.
+
 ## [1.49.0] - 2026-12-28
 
 ### Added
