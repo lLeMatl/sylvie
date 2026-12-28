@@ -19,6 +19,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.29.0] - 2026-12-28
+
+### Added
+- Multi-repo audit + integration (Cycle 38, v1.29.0 / agent 1.8.0):
+  all 15 listed agent frameworks audited (see vendor/README.md for
+  per-repo provenance, wiring, and deliberate exclusions).
+  - 12 new verbatim vendored skills wired live both sides
+    ($skill injection + workspace seeds): picoclaw agent-browser,
+    nanoclaw frontend-engineer, hermes systematic-debugging /
+    requesting-code-review / simplify-code / grounded-citations
+    (+stdlib ledger scripts) / blocked-page-recovery, openclaw
+    healthcheck / spike / diagram-maker / blogwatcher / nano-pdf.
+    Workspace skill count 12 -> 24.
+  - Goose-style workflow recipes: worker/recipes.js + /recipes and
+    /recipe <id> [k=v] [text] (release-risk-check adapted from
+    goose, research-report from crewAI + agent-zero personas,
+    sprint-plan from MetaGPT SOPs).
+  - Agent skillinstall job + /vpsskills install <https-url>:
+    SSRF-guarded fetch (https only, public-IP resolution only,
+    redirect re-checked), size-capped, frontmatter-validated,
+    refuses overwrite (picoclaw installer pattern).
+  - Agent plan job kind + /vpsplan run|resume|status|list:
+    durable multi-step leaf-job plans with per-step checkpoint
+    files (langgraph checkpoint semantics at VPS scale).
+  - Cron prompt payloads (khoj automations / nanobot agent_turn):
+    `/vpscron add every 1d prompt <question>` — at due time the
+    Worker answers via the chat pipeline and pushes the reply.
+  - SKILL.toml manifest support (nullclaw/zeroclaw format) in the
+    agent availability check; zeroclaw workspace templates
+    (HEARTBEAT/IDENTITY/TOOLS/AGENTS) seeded alongside SOUL/USER.
+  - Help-text trims to keep /help under Telegram's 4096 cap with
+    the three new catalog entries (73 tools).
+- Tests 62 (parity/recipes/wiring) + smoke 4zd; agent tests cover
+  SKILL.toml, skillinstall guards, plan checkpoints, cron prompts.
+  Suite 173 checks, agent tests ALL PASS.
+
 ## [1.28.0] - 2026-12-28
 
 ### Added

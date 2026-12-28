@@ -5,6 +5,7 @@ import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 import { buildExplicitSkillContext } from "./nano-skills.js";
+import { buildRecipePrompt, buildRecipesListText } from "./recipes.js";
 
 // Constant-time secret comparison: hash both values with SHA-256 and
 // XOR-fold the digests, so neither length nor content leaks via timing.
@@ -458,7 +459,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.28.0";
+const RELEASE_VERSION = "1.29.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -762,8 +763,16 @@ export default {
         try { info = (await request.json()) || {}; } catch { info = {}; }
         await touchAgentHeartbeat(env, info).catch(async () => { await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); });
         if (Array.isArray(info.cronNotes) && info.cronNotes.length && env.SYLVIE_OWNER_CHAT_ID && env.TELEGRAM_BOT_TOKEN) {
-          const notesTxt = info.cronNotes.slice(0, 5).map((n) => String(n).slice(0, 300)).join("\n");
+          const textNotes = info.cronNotes.filter((n) => typeof n === "string").slice(0, 5);
+          const notesTxt = textNotes.map((n) => String(n).slice(0, 300)).join("\n");
           if (notesTxt) ctx.waitUntil(sendMessage(env.TELEGRAM_BOT_TOKEN, env.SYLVIE_OWNER_CHAT_ID, `⏰ <b>نتیجهٔ اجرای خودکار VPS</b>\n${escapeHtml(notesTxt)}`).catch(() => {}));
+          // Khoj-automation / nanobot agent_turn prompts: answer via the
+          // chat pipeline and deliver to the owner in this same chat.
+          const promptNotes = info.cronNotes.filter((n) => n && typeof n === "object" && n.prompt).slice(0, 3);
+          for (const pn of promptNotes) {
+            const q = `⏰ پرسش خودکار زمان‌بندی‌شده (کرون ${String(pn.job || "").slice(0, 40)}):\n${String(pn.prompt).slice(0, 1000)}`;
+            ctx.waitUntil(handleUnifiedAiPipeline(env.TELEGRAM_BOT_TOKEN, env.SYLVIE_OWNER_CHAT_ID, q, env).catch(() => {}));
+          }
         }
         const queue = await loadAgentQueue(env);
         const job = queue.shift() || null;
@@ -1142,8 +1151,17 @@ export default {
         if (text.startsWith("/vpsskills") || text === "/vpsskills") {
           const gateMsg = agentGateReply(env, chatId);
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
-          const skillName = text.slice("/vpsskills".length).trim().split(/\s+/).filter(Boolean)[0] || "";
-          const job = skillName ? { kind: "skill", name: skillName, chatId } : { kind: "skills", chatId };
+          const skillTokens = text.slice("/vpsskills".length).trim().split(/\s+/).filter(Boolean);
+          let job;
+          if (skillTokens[0] === "install") {
+            if (!skillTokens[1]) {
+              ctx.waitUntil(sendMessage(token, chatId, "📦 <b>نصب اسکیل از URL</b> — مثال: ‏<code>/vpsskills install https://raw.githubusercontent.com/owner/repo/main/SKILL.md</code>\nفقط https؛ اسکیل موجود بازنویسی نمی‌شود؛ فهرست: ‏<code>/vpsskills</code>"));
+              return okResponse();
+            }
+            job = { kind: "skillinstall", url: skillTokens[1].slice(0, 500), chatId };
+          } else {
+            job = skillTokens[0] ? { kind: "skill", name: skillTokens[0], chatId } : { kind: "skills", chatId };
+          }
           const jobId = await enqueueAgentJob(env, job).catch(() => null);
           const ack = jobId
             ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
@@ -1162,7 +1180,7 @@ export default {
           const enDigits = (s) => String(s).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
           let rest = enDigits(text.slice("/vpscron".length).trim());
           let job = null;
-          const usage = "⏰ <b>زمان‌بند VPS</b> — مثال‌ها:\n<code>/vpscron</code> فهرست · <code>/vpscron log</code> اجراهای اخیر · <code>/vpscron del cron-1</code> · <code>enable/disable cron-1</code>\n<code>/vpscron add every 30m note یادآوری</code>\n<code>/vpscron add daily 08:00 read notes/status.txt</code>\n<code>/vpscron add cron \"0 9 * * 1\" uptime</code>\nعملیات: note متن · read مسیر · یا دستور شل (allowlist ایجنت).";
+          const usage = "⏰ <b>زمان‌بند VPS</b> — مثال‌ها:\n<code>/vpscron</code> فهرست · <code>/vpscron log</code> اجراهای اخیر · <code>/vpscron del cron-1</code> · <code>enable/disable cron-1</code>\n<code>/vpscron add every 30m note یادآوری</code>\n<code>/vpscron add daily 08:00 read notes/status.txt</code>\n<code>/vpscron add cron \"0 9 * * 1\" uptime</code>\n<code>/vpscron add every 1d prompt خلاصهٔ اخبار امروز را بگو</code>\nعملیات: note متن · read مسیر · prompt سؤال زمان‌بندی‌شده (پاسخ خودکار) · یا دستور شل (allowlist ایجنت).";
           if (!rest) job = { kind: "cron", action: "list", chatId };
           else if (rest === "log") job = { kind: "cron", action: "log", chatId };
           else if (rest.startsWith("del ")) job = { kind: "cron", action: "del", cronId: rest.slice(4).trim().split(/\s+/)[0], chatId };
@@ -1206,13 +1224,66 @@ export default {
               let payload;
               if (tail.startsWith("note ")) payload = { type: "note", text: tail.slice(5).trim().slice(0, 300) };
               else if (tail.startsWith("read ")) payload = { type: "read", path: tail.slice(5).trim().split(/\s+/)[0].slice(0, 200) };
+              else if (tail.startsWith("prompt ")) payload = { type: "prompt", text: tail.slice(7).trim().slice(0, 300) };
               else payload = { type: "term", cmd: tail.slice(0, 500) };
-              if ((payload.type !== "note" || payload.text) && (payload.type !== "read" || payload.path) && (payload.type !== "term" || payload.cmd)) {
+              if ((payload.type !== "note" || payload.text) && (payload.type !== "prompt" || payload.text) && (payload.type !== "read" || payload.path) && (payload.type !== "term" || payload.cmd)) {
                 job = { kind: "cron", action: "add", schedule, payload, chatId };
               }
             }
           }
           if (!job) { ctx.waitUntil(sendMessage(token, chatId, usage)); return okResponse(); }
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          const ack = jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
+          return okResponse();
+        }
+
+        // Durable multi-step VPS plans (langgraph-checkpoint adaptation) — owner-only.
+        // /vpsplan list | status <id> | resume <id> | run <json{steps:[{kind,...}]}>
+        if (text.startsWith("/vpsplan") || text === "/vpsplan") {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const planUsage = "🪜 <b>پلن چندمرحله‌ای VPS</b> — اجرای پشت‌سرهم jobها با ذخیرهٔ وضعیت بعد از هر گام (قابل resume):\n<code>/vpsplan list</code> · <code>/vpsplan status &lt;id&gt;</code> · <code>/vpsplan resume &lt;id&gt;</code>\nفرم ساده: ‏<code>/vpsplan run ls:. ; grep:TODO ; term:uptime</code>\nفرم JSON: ‏<code>/vpsplan run {\"steps\":[{\"kind\":\"ls\"}]}</code>\nگام‌های ساده: ls:مسیر · read:مسیر · grep:عبارت · term:دستور · browse/shot:لینک";
+          const rest = text.slice("/vpsplan".length).trim();
+          let job = null;
+          if (rest === "list") job = { kind: "plan", action: "list", chatId };
+          else if (rest.startsWith("status ")) job = { kind: "plan", action: "status", planId: rest.slice(7).trim().split(/\s+/)[0].slice(0, 80), chatId };
+          else if (rest.startsWith("resume ")) job = { kind: "plan", action: "resume", planId: rest.slice(7).trim().split(/\s+/)[0].slice(0, 80), chatId };
+          else if (rest.startsWith("run ")) {
+            const specRaw = rest.slice(4).trim();
+            if (specRaw.startsWith("{")) {
+              try {
+                const spec = JSON.parse(specRaw);
+                if (spec && Array.isArray(spec.steps) && spec.steps.length) {
+                  job = { kind: "plan", action: "run", planId: String(spec.planId || spec.id || "").slice(0, 80), name: String(spec.name || "").slice(0, 60), steps: spec.steps.slice(0, 10), chatId };
+                }
+              } catch { job = null; }
+            } else if (specRaw) {
+              // Shorthand (Cycle 38 UX fix): `ls:. ; grep:TODO ; term:uptime`
+              // segments split on ";", first colon separates kind from arg.
+              const planShorthand = [];
+              const fieldByKind = { ls: "path", read: "path", grep: "pattern", term: "cmd", browse: "url", shot: "url" };
+              let shorthandOk = true;
+              for (const seg of specRaw.split(";")) {
+                const segT = seg.trim();
+                if (!segT) continue;
+                const m = segT.match(/^([a-z]+)\s*:\s*(.*)$/s) || segT.match(/^([a-z]+)\s+(.*)$/s);
+                const kind = m ? m[1].toLowerCase() : "";
+                const arg = m ? m[2].trim() : "";
+                const field = fieldByKind[kind];
+                if (!field || (kind !== "ls" && !arg)) { shorthandOk = false; break; }
+                const step = { kind };
+                step[field] = (arg || ".").slice(0, 500);
+                planShorthand.push(step);
+              }
+              if (shorthandOk && planShorthand.length) {
+                job = { kind: "plan", action: "run", planId: "", steps: planShorthand.slice(0, 10), chatId };
+              }
+            }
+          }
+          if (!job) { ctx.waitUntil(sendMessage(token, chatId, planUsage)); return okResponse(); }
           const jobId = await enqueueAgentJob(env, job).catch(() => null);
           const ack = jobId
             ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
@@ -1407,6 +1478,18 @@ export default {
           const rawCode = text.replace(/^(\/review|\/audit|بررسی کد|ممیزی کد)\s+/i, "").trim();
           const reviewPrompt = buildCodeReviewPrompt(rawCode);
           ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, reviewPrompt, env));
+          return okResponse();
+        }
+
+        // Workflow recipes (goose schema, Cycle 38): /recipes list, /recipe <id> [k=v] [text]
+        if (text === "/recipes" || text.startsWith("/recipes ") || text === "/recipe") {
+          ctx.waitUntil(sendMessage(token, chatId, buildRecipesListText()));
+          return okResponse();
+        }
+        if (text.startsWith("/recipe ")) {
+          const built = buildRecipePrompt(text.slice("/recipe ".length));
+          if (built.error) ctx.waitUntil(sendMessage(token, chatId, built.error));
+          else ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, built.prompt, env));
           return okResponse();
         }
 

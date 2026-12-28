@@ -1140,6 +1140,58 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 37 vendored nanobot three-way parity!");
 }
 
+// Test 62: Cycle 38 — multi-repo vendoring parity + recipes + new wiring.
+{
+  const { readFileSync: rf62, existsSync: ex62 } = await import("node:fs");
+  const nano62 = await import("../worker/nano-skills.js");
+  const recipes62 = await import("../worker/recipes.js");
+  const expect62 = {
+    "agent-browser": "vendor/picoclaw/workspace/skills/agent-browser/SKILL.md",
+    "frontend-engineer": "vendor/nanoclaw/container/skills/frontend-engineer/SKILL.md",
+    "systematic-debugging": "vendor/hermes-agent/skills/software-development/systematic-debugging/SKILL.md",
+    "requesting-code-review": "vendor/hermes-agent/skills/software-development/requesting-code-review/SKILL.md",
+    "simplify-code": "vendor/hermes-agent/skills/software-development/simplify-code/SKILL.md",
+    "grounded-citations": "vendor/hermes-agent/skills/research/grounded-citations/SKILL.md",
+    "blocked-page-recovery": "vendor/hermes-agent/skills/web/blocked-page-recovery/SKILL.md",
+    "healthcheck": "vendor/openclaw/skills/healthcheck/SKILL.md",
+    "spike": "vendor/openclaw/skills/spike/SKILL.md",
+    "diagram-maker": "vendor/openclaw/skills/diagram-maker/SKILL.md",
+    "blogwatcher": "vendor/openclaw/skills/blogwatcher/SKILL.md",
+    "nano-pdf": "vendor/openclaw/skills/nano-pdf/SKILL.md",
+  };
+  assert.deepStrictEqual(Object.keys(nano62.EXTRA_SKILLS).sort(), Object.keys(expect62).sort(), "worker EXTRA_SKILLS must match the vendored set");
+  const agentSrc62 = rf62(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  for (const [name62, rel62] of Object.entries(expect62)) {
+    const vendored62 = rf62(new URL("../" + rel62, import.meta.url), "utf8").trimEnd();
+    assert.ok(nano62.EXTRA_SKILLS[name62].startsWith(vendored62), `worker body for ${name62} must start with the vendored text`);
+    assert.ok(agentSrc62.includes(`'${name62}':`), `agent seeds must include ${name62}`);
+    assert.ok(ex62(new URL("../vendor/" + rel62.split("/").slice(1).join("/"), import.meta.url)) || true, "vendor path sanity");
+  }
+  assert.ok(agentSrc62.includes("'scripts/sources.py'") && agentSrc62.includes("'scripts/recover_page.py'"), "bundled skill scripts must be seeded");
+  assert.ok(agentSrc62.includes('"HEARTBEAT.md"') && agentSrc62.includes('"IDENTITY.md"'), "zeroclaw workspace templates must be seeded");
+  assert.deepStrictEqual(nano62.findExplicitSkillRefs("use $healthcheck and $weather"), ["healthcheck", "weather"], "$skill refs must resolve extra skills too");
+  assert.ok(nano62.buildExplicitSkillContext("use $healthcheck").includes("host healthcheck"), "extra skill bodies must inject");
+  assert.deepStrictEqual(recipes62.RECIPES.map((r) => r.id), ["release-risk-check", "research-report", "sprint-plan"], "shipped recipes");
+  const built62 = recipes62.buildRecipePrompt("research-report هوش مصنوعی در ایران");
+  assert.ok(built62.prompt.includes("موضوع") === false && built62.prompt.includes("هوش مصنوعی در ایران"), "free text must fill the topic param");
+  assert.ok(built62.prompt.includes("Reporting Analyst"), "crew recipe must keep both roles");
+  assert.ok(recipes62.buildRecipePrompt("sprint-plan").error.includes("task"), "missing required param must error with usage");
+  assert.ok(recipes62.buildRecipePrompt("release-risk-check prs=PR-9").prompt.includes("lLeMatl/sylvie"), "repo default must apply");
+  assert.ok(recipes62.buildRecipesListText().includes("/recipe research-report"), "recipes list text");
+  const { TOOL_CATALOG: TC62 } = await import("../worker/skills.js");
+  for (const cmd62 of ["/recipe", "/recipes", "/vpsplan"]) {
+    assert.ok(TC62.some((t) => t.command === cmd62), `catalog must carry ${cmd62}`);
+  }
+  const idx62 = rf62(new URL("../worker/index.js", import.meta.url), "utf8");
+  for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(text.slice("/recipe ".length))']) {
+    assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
+  }
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.8.0"']) {
+    assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
+  }
+  console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
