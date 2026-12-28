@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.43.0] - 2026-12-28
+
+### Added
+- Cycle 56: skill activations now persist in the store
+  (SYLVIE_KV / Durable Object adapter) instead of living only
+  in isolate memory, so they survive deploys and cold starts:
+  sticky bundled skill, sticky registry skills, active
+  morality guards, and the processing mode are loaded once
+  per chat on first use and saved on every toggle
+  (`sylvie:sticky-bundled|sticky-registry|sticky-guard|mode:<chatId>`).
+  Loaded values are validated (known slugs, in-range registry
+  indexes, known modes) so a corrupt record can never inject
+  arbitrary skill bodies. The preset skill already persisted
+  via the memory store; all activation surfaces are durable
+  now. Locked by pipeline Test 80 + smoke 4zt (toggle on one
+  fresh module instance, verified on a second fresh instance
+  sharing only the KV mock). Worker-only; agent stays 1.14.0.
+
 ## [1.42.0] - 2026-12-28
 
 ### Fixed

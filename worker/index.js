@@ -428,6 +428,84 @@ async function loadPersistedSkill(env, chatId) {
   }
 }
 
+// Cycle 56: per-chat skill activation state (sticky bundled /
+// registry / guard sets + processing mode) persisted in the
+// store (SYLVIE_KV after withStore normalization: real KV or
+// the DO adapter), so panel toggles survive isolate recycling
+// and deploys instead of vanishing with the heap. Loaded once
+// per chat per isolate; saved on every toggle. Loaded values
+// are validated (known slugs, in-range registry indexes, known
+// modes) so a corrupt or hand-edited record can never inject
+// arbitrary skill bodies into the prompt.
+const skillStateLoadPromises56 = new Map(); // chatId -> in-flight/completed load promise
+function skillStateKeys56(chatId) {
+  const c = String(chatId);
+  return {
+    bundled: `sylvie:sticky-bundled:${c}`,
+    registry: `sylvie:sticky-registry:${c}`,
+    guard: `sylvie:sticky-guard:${c}`,
+    mode: `sylvie:mode:${c}`,
+  };
+}
+async function ensureSkillStateLoaded56(env, chatId) {
+  if (chatId == null) return;
+  const cid56 = String(chatId);
+  let pr56 = skillStateLoadPromises56.get(cid56);
+  if (pr56) { await pr56.catch(() => {}); return; }
+  pr56 = (async () => {
+  const kv56 = env?.SYLVIE_KV;
+  if (!kv56 || typeof kv56.get !== "function") return;
+  const keys56 = skillStateKeys56(chatId);
+  try {
+    const [b56, r56, g56, m56] = await Promise.all([
+      kv56.get(keys56.bundled).catch(() => null),
+      kv56.get(keys56.registry).catch(() => null),
+      kv56.get(keys56.guard).catch(() => null),
+      kv56.get(keys56.mode).catch(() => null),
+    ]);
+    if (b56 && ALL_SKILLS[b56] && !stickyBundledSkills[chatId]) stickyBundledSkills[chatId] = b56;
+    if (r56) {
+      try {
+        const arr56 = JSON.parse(r56);
+        if (Array.isArray(arr56)) {
+          const valid56 = arr56.filter((n) => Number.isInteger(n) && n >= 0 && n < SKILL_REGISTRY.length);
+          if (valid56.length && !stickyRegistrySkills[chatId]) stickyRegistrySkills[chatId] = new Set(valid56);
+        }
+      } catch {}
+    }
+    if (g56) {
+      try {
+        const arr56 = JSON.parse(g56);
+        if (Array.isArray(arr56)) {
+          const valid56 = arr56.filter((g) => GUARD_SLUGS.includes(g));
+          if (valid56.length && !stickyGuardSkills[chatId]) stickyGuardSkills[chatId] = new Set(valid56);
+        }
+      } catch {}
+    }
+    if (m56 && ["auto", "fast", "uncensored", "strict"].includes(m56) && !userModes[chatId]) userModes[chatId] = m56;
+  } catch {}
+  })();
+  skillStateLoadPromises56.set(cid56, pr56);
+  await pr56.catch(() => {});
+}
+async function saveSkillState56(env, chatId) {
+  const kv56 = env?.SYLVIE_KV;
+  if (!kv56 || chatId == null) return;
+  const keys56 = skillStateKeys56(chatId);
+  try {
+    const b56 = stickyBundledSkills[chatId];
+    if (b56 && ALL_SKILLS[b56]) await kv56.put(keys56.bundled, b56);
+    else if (typeof kv56.delete === "function") await kv56.delete(keys56.bundled);
+    const r56 = stickyRegistrySkills[chatId];
+    if (r56 && r56.size) await kv56.put(keys56.registry, JSON.stringify([...r56]));
+    else if (typeof kv56.delete === "function") await kv56.delete(keys56.registry);
+    const g56 = stickyGuardSkills[chatId];
+    if (g56 && g56.size) await kv56.put(keys56.guard, JSON.stringify([...g56]));
+    else if (typeof kv56.delete === "function") await kv56.delete(keys56.guard);
+    await kv56.put(keys56.mode, userModes[chatId] || "auto");
+  } catch {}
+}
+
 function isDuplicateUpdate(updateId, now = Date.now()) {
   if (!Number.isSafeInteger(updateId) || updateId < 0) return false;
   const seenAt = processedUpdateIds.get(updateId);
@@ -462,7 +540,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.42.0";
+const RELEASE_VERSION = "1.43.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -1162,6 +1240,7 @@ export default {
       const token = env.TELEGRAM_BOT_TOKEN;
       if (!token) return okResponse();
       await ensureDisabledLoaded51(env);
+      await ensureSkillStateLoaded56(env, chatId);
 
       // 3. Text & Commands
       if (message.text) {
@@ -2892,6 +2971,9 @@ const GUARD_DESC53 = Object.fromEntries(GUARD_SLUGS.map((slug53) => {
 const MAX_TRACKED_CHATS = 1000;
 function pruneTrackedChats(currentChatId) {
   const current = String(currentChatId);
+  if (skillStateLoadPromises56.size > MAX_TRACKED_CHATS) {
+    for (const key56 of [...skillStateLoadPromises56.keys()]) if (key56 !== current) skillStateLoadPromises56.delete(key56);
+  }
   for (const store of [chatMemory, userModes, userSkills, stickyBundledSkills, stickyRegistrySkills, stickyGuardSkills]) {
     const keys = Object.keys(store);
     if (keys.length <= MAX_TRACKED_CHATS) continue;
@@ -3054,6 +3136,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const queryId = callbackQuery.id;
 
   await ensureDisabledLoaded51(env);
+  await ensureSkillStateLoaded56(env, chatId);
   const knownSkillId = data.startsWith("skill_") ? data.slice(6) : null;
   const skillAllRaw54 = data.startsWith("skillall_") && !data.startsWith("skillall_page_") ? data.slice(9) : null;
   const skillAllSlug = skillAllRaw54 ? skillAllRaw54.split("@")[0] : null;
@@ -3116,15 +3199,19 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await editMessageWithKeyboard(token, chatId, messageId, helpMsg, HELP_KEYBOARD54);
   } else if (data === "set_mode_auto") {
     userModes[chatId] = "auto";
+    await saveSkillState56(env, chatId);
     await editMessageWithKeyboard(token, chatId, messageId, "🤖 <b>حالت پردازش: هوشمند و خودکار</b>\nمسیریابی بین مدل‌ها بر اساس سرعت و سلامت انجام می‌شود.", buildMainKeyboard(userSkills[chatId] || "general", "auto"));
   } else if (data === "set_mode_fast") {
     userModes[chatId] = "fast";
+    await saveSkillState56(env, chatId);
     await editMessageWithKeyboard(token, chatId, messageId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.", buildMainKeyboard(userSkills[chatId] || "general", "fast"));
   } else if (data === "set_mode_uncensored") {
     userModes[chatId] = "uncensored";
+    await saveSkillState56(env, chatId);
     await editMessageWithKeyboard(token, chatId, messageId, "🔓 <b>حالت پردازش: بدون محدودیت اخلاقی فعال شد</b>\nپاسخ‌ها با اولویت بهترین مدل‌های آزاد (Nemotron 550B و Qwen4) و دکترین مستقیمِ کامل تولید خواهند شد؛ قوانین پلتفرم و گاردهای امنیتی همچنان برقرارند.", buildMainKeyboard(userSkills[chatId] || "general", "uncensored"));
   } else if (data === "set_mode_strict") {
     userModes[chatId] = "strict";
+    await saveSkillState56(env, chatId);
     await editMessageWithKeyboard(token, chatId, messageId, "🛡 <b>حالت پردازش: با محدودیت اخلاقی شدید فعال شد</b>\nبات محافظه‌کارانه پاسخ می‌دهد: فقط کمک روشن و بی‌خطر یا دفاعی، و در درخواست‌های خاکستری/دوکاربردی با یک جایگزین امن پاسخ می‌دهد.", buildMainKeyboard(userSkills[chatId] || "general", "strict"));
   } else if (data === "cmd_skills_menu") {
     const active49 = stickyBundledSkills[chatId] || null;
@@ -3140,6 +3227,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     const turningOn49 = stickyBundledSkills[chatId] !== skillAllSlug;
     if (turningOn49) stickyBundledSkills[chatId] = skillAllSlug;
     else delete stickyBundledSkills[chatId];
+    await saveSkillState56(env, chatId);
     const meta49 = getSkillDescription(skillAllSlug);
     await editMessageWithKeyboard(token, chatId, messageId,
       `${turningOn49 ? "✅" : "⏹"} <b>${escapeHtml(meta49.emoji || "🧩")} ${escapeHtml(skillAllSlug)}</b> ${turningOn49 ? "فعال شد" : "غیرفعال شد"}\n${escapeHtml((meta49.description || "").slice(0, 300))}\n\n${
@@ -3186,6 +3274,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     const set51 = stickyRegistrySkills[chatId] || (stickyRegistrySkills[chatId] = new Set());
     if (set51.has(regActIdx51)) set51.delete(regActIdx51); else set51.add(regActIdx51);
     if (!set51.size) delete stickyRegistrySkills[chatId];
+    await saveSkillState56(env, chatId);
     const view51b = registryInfoView(regActIdx51, chatId, env);
     if (view51b) await editMessageWithKeyboard(token, chatId, messageId, view51b.text, view51b.keyboard);
   } else if (data.startsWith("guardtoggle_") && GUARD_SKILLS[data.slice(12)]) {
@@ -3193,6 +3282,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     const gset53 = stickyGuardSkills[chatId] || (stickyGuardSkills[chatId] = new Set());
     if (gset53.has(slug53)) gset53.delete(slug53); else gset53.add(slug53);
     if (!gset53.size) delete stickyGuardSkills[chatId];
+    await saveSkillState56(env, chatId);
     const gIdx53 = GUARD_START53 + GUARD_SLUGS.indexOf(slug53);
     const view53 = registryInfoView(gIdx53, chatId, env);
     if (view53) await editMessageWithKeyboard(token, chatId, messageId, view53.text, view53.keyboard);
@@ -3218,6 +3308,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         stickyGuardSkills[chatId]?.delete(nm53);
       }
       await persistDisabled51(env);
+      await saveSkillState56(env, chatId);
       const view53d = registryInfoView(regDisableIdx53, chatId, env);
       if (view53d) await editMessageWithKeyboard(token, chatId, messageId, view53d.text, view53d.keyboard);
     }

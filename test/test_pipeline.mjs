@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.42.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.43.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.14.0"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.42.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.43.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.14.0"']) {
@@ -1763,6 +1763,19 @@ console.log("✓ JWT decoder and security inspector passed!");
     assert.ok(idx79.includes(n79), `index.js missing Cycle 55 wiring: ${n79}`);
   }
   console.log("✓ Cycle 55 TTS hardening!");
+}
+
+// Test 80: Cycle 56 — skill activations persist in the store:
+// loaded once per chat, saved on every toggle branch.
+{
+  const { readFileSync: rfs80 } = await import("node:fs");
+  const src80 = rfs80(new URL("../worker/index.js", import.meta.url), "utf8");
+  for (const n80 of ["ensureSkillStateLoaded56", "saveSkillState56", "sylvie:sticky-bundled:", "sylvie:sticky-registry:", "sylvie:sticky-guard:", "sylvie:mode:"]) {
+    assert.ok(src80.includes(n80), `index.js missing Cycle 56 wiring: ${n80}`);
+  }
+  const saveCount80 = (src80.match(/await saveSkillState56\(env, chatId\)/g) || []).length;
+  assert.ok(saveCount80 >= 7, `every toggle branch must persist (found ${saveCount80} save sites)`);
+  console.log("✓ Cycle 56 skill-state persistence wiring!");
 }
 
 console.log("✓ Edge cases and security tests passed!");
