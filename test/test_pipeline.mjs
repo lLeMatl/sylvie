@@ -1526,7 +1526,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.60.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.61.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.19.0"']) {
@@ -1542,7 +1542,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.60.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.61.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.19.0"']) {
@@ -2454,6 +2454,21 @@ console.log("✓ Edge cases and security tests passed!");
   assert.ok(idx73c.isOwnerUser({ SYLVIE_OWNER_CHAT_ID: "555" }, "555"));
   assert.ok(!idx73c.isOwnerUser({ SYLVIE_OWNER_CHAT_ID: "555" }, 556));
   console.log("✓ Cycle 73 task card + user gates!");
+}
+
+// Test 74: Cycle 74 — staged thinking card, concrete retry-after.
+{
+  const idx74 = await import("../worker/index.js");
+  const stage0 = idx74.aiThinkingCard73("سؤال من", null, 0, null);
+  assert.ok(stage0.includes("⏳ درک درخواست") && stage0.includes("▫️ تولید پاسخ"), "stage 0: understanding active");
+  const stage2 = idx74.aiThinkingCard73("سؤال من", null, 2, 6);
+  assert.ok(stage2.includes("✅ درک درخواست") && stage2.includes("✅ بازیابی حافظه و زمینه") && stage2.includes("⏳ تولید پاسخ"), "stage 2: context done, generating active");
+  assert.ok(stage2.includes("۲ از ۳") && stage2.includes("۶ ثانیه"), "elapsed + counter render in Persian digits");
+  const { readFileSync: rf74 } = await import("node:fs");
+  const src74 = rf74(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(src74.includes("PRIMARY_SKILL_IDS74"), "main keyboard primaries wired (Hick's law)");
+  assert.ok(src74.includes("aiRetryAfterSec73"), "concrete retry-after wired");
+  console.log("✓ Cycle 74 staged card + concrete waits!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
