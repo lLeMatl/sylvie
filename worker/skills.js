@@ -11,7 +11,7 @@ export const SKILL_PRESETS = {
     buttonLabel: "⚡ پاسخ سریع",
     description: "پاسخ‌های فشرده، صریح و بدون مقدمه‌چینی برای پرسش‌های فوری و آموزشی",
     aliases: ["qa", "quick", "fast", "سریع", "پاسخ سریع"],
-    keywords: ["سریع جواب بده", "مختصر جواب بده", "بدون مقدمه", "در یک جمله", "quick answer", "be brief", "short answer"],
+    keywords: ["سریع جواب بده", "مختصر جواب بده", "بدون مقدمه", "در یک جمله", "quick answer", "be brief", "short answer", "کوتاه جواب بده", "مختصر بگو"],
     examples: ["چرا آسمان آبی است؟ در یک جمله بگو"],
     tools: ["trySolveCalculation", "searchWeb"],
     systemPrompt: `You are Sylvie acting as a Fast Reasoning and Direct Q&A Engine.
@@ -35,7 +35,7 @@ Organize your response with bullet points, numbered lists, or key takeaways when
     buttonLabel: "💻 کدنویسی",
     description: "توسعه، ریفکتور، دیباگ و بررسی امنیت و بهینگی کدهای برنامه‌نویسی",
     aliases: ["code", "coding", "programming", "dev", "developer", "کد", "کدنویسی", "برنامه‌نویسی", "برنامه نویسی"],
-    keywords: ["debug", "bug", "function", "javascript", "typescript", "python", "rust", "golang", "stack trace", "exception", "refactor", "regex", "cron", "commit", "sql query", "دیباگ", "خطای کد", "ریفکتور", "رگکس", "کرون", "کوئری", "کامیت"],
+    keywords: ["debug", "bug", "function", "javascript", "typescript", "python", "rust", "golang", "stack trace", "exception", "refactor", "regex", "cron", "commit", "sql query", "دیباگ", "خطای کد", "ریفکتور", "رگکس", "کرون", "کوئری", "کامیت", "پایتون", "جاوااسکریپت", "خطا میده", "ارور میده", "تابع بنویس", "اسکریپت بنویس", "کد بنویس", "برنامه بنویس", "پیاده‌سازی کن", "syntax error", "runtime error"],
     examples: ["این خطای JavaScript را دیباگ کن: ..."],
     tools: ["buildCodeReviewPrompt", "buildSqlOptimizerPrompt", "explainRegexPattern", "generateCommitMessagePrompt", "processJsonFormatting", "formatOrMinifyCode", "compareTextDiff", "explainCronExpression"],
     systemPrompt: `You are Sylvie acting as a Principal Software Engineer and Architect.
@@ -51,7 +51,7 @@ When analyzing or writing code:
     buttonLabel: "✍️ نویسندگی",
     description: "تولید محتوا، سناریونویسی، بازنویسی متون و مقالات با لحن جذاب",
     aliases: ["writer", "writing", "copywriter", "نویسندگی", "نویسنده", "کپی‌رایتر"],
-    keywords: ["داستان", "داستان بنویس", "شعر بنویس", "سناریو بنویس", "متن تبلیغاتی", "کپی‌رایتینگ", "بازنویسی کن", "write a story", "write a poem", "copywriting", "draft a"],
+    keywords: ["داستان", "داستان بنویس", "شعر بنویس", "سناریو بنویس", "متن تبلیغاتی", "کپی‌رایتینگ", "بازنویسی کن", "write a story", "write a poem", "copywriting", "draft a", "کپشن بنویس", "نامه بنویس", "مقاله بنویس"],
     examples: ["برای یک کافه، متن تبلیغاتی بنویس"],
     tools: ["buildSummarizerPrompt", "optimizeUserPrompt", "analyzeSentimentAndTone"],
     systemPrompt: `You are Sylvie acting as an award-winning creative writer, copywriter, and editor.
@@ -64,7 +64,7 @@ Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clich
     buttonLabel: "🔬 پژوهش و تحلیل",
     description: "استدلال منطقی مرحله‌به‌مرحله، ارزیابی داده‌ها و مرور نقادانه مفاهیم",
     aliases: ["research", "analyst", "analysis", "پژوهش", "تحقیق", "تحلیل", "علمی"],
-    keywords: ["مقایسه کن", "مزایا و معایب", "تحقیق کن", "پژوهش کن", "شواهد بیاور", "compare", "pros and cons", "evidence", "research"],
+    keywords: ["مقایسه کن", "مزایا و معایب", "تحقیق کن", "پژوهش کن", "شواهد بیاور", "compare", "pros and cons", "evidence", "research", "تحقیق درباره", "جستجو کن"],
     examples: ["مزایا و معایب انرژی خورشیدی را مقایسه کن"],
     tools: ["searchWeb", "parseAndAnalyzeUrl", "analyzeTextStatistics"],
     systemPrompt: `You are Sylvie acting as a Senior Research Analyst and Critical Thinker.
@@ -79,7 +79,7 @@ Approach every query with structured analytical rigor:
     buttonLabel: "🛡 امنیت سایبری",
     description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
     aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "امنیت", "سایبری", "گری‌هت", "بلک‌هت"],
-    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat"],
+    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده"],
     examples: ["این کد را از نظر امنیتی ممیزی کن"],
     tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques"],
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
@@ -387,7 +387,7 @@ export function buildHelpText() {
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
     `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n${tools}\n\n` +
-    `<i>💡 همچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
+    `<i>💡 لازم نیست دستور را با / بنویسید؛ طبیعی بنویسید (مثل «هدرهای این سایت رو چک کن»، «یه رمز قوی بساز»، «روی VPS دستور \`uptime\` رو بزن») و سیلوی خودش تشخیص می‌دهد.\nهمچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
   return helpCache;
 }
 
@@ -2316,4 +2316,98 @@ export async function runTermCommand(raw, ctx = {}) {
     default:
       return termErr(`دستور ناشناخته: ${cmd} — «help» را ببینید.`);
   }
+}
+
+/**
+ * Natural-language command intent (Cycle 19): maps confident natural
+ * phrasings to canonical slash commands so the existing handlers (and
+ * their owner/allowlist gates) run unchanged. Hybrid routing —
+ * deterministic, shape+keyword gated, high precision by design;
+ * anything uncertain returns null and falls through to the LLM
+ * pipeline with skill auto-routing. Slash-prefixed text is untouched.
+ */
+export function detectNaturalCommandIntent(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text || text.startsWith("/")) return null;
+  const lower = text.toLowerCase();
+  const has = (...needles) => needles.some((n) => lower.includes(n.toLowerCase()));
+  const hit = (command, args = "", confidence = "high") => ({
+    command,
+    args,
+    confidence,
+    rewritten: args ? `${command} ${args}` : command,
+  });
+
+  // JWT by shape — distinctive enough on its own.
+  const jwt = text.match(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/);
+  if (jwt) return hit("/jwt", jwt[0]);
+
+  // Hash by shape, gated on asking about it.
+  const hash = text.match(/\$2[aby]\$\d{2}\$[\w./+]{53}|\$argon2(?:id|i)\$[\w$+/=.-]+|\$6\$[\w./]+|\b[0-9a-fA-F]{32}\b|\b[0-9a-fA-F]{40}\b|\b[0-9a-fA-F]{56}\b|\b[0-9a-fA-F]{64}\b|\b[0-9a-fA-F]{96}\b|\b[0-9a-fA-F]{128}\b/);
+  if (hash && has("هش", "hash", "این چیه", "شناسایی کن", "چی هست")) return hit("/hashid", hash[0]);
+
+  // VPS work (the /vps handler re-checks the owner gate downstream).
+  if (/(روی\s*(وی\s*پی\s*اس|vps|سرورم|سرور)|توی\s+سرور|داخل\s+سرور)/i.test(text)) {
+    let cmd = "";
+    const tick = text.match(/`([^`\n]+)`/);
+    if (tick) cmd = tick[1].trim();
+    if (!cmd) {
+      const parts = text.split(/[:؛]\s*/);
+      if (parts.length > 1) cmd = parts.pop().trim();
+    }
+    if (!cmd) {
+      cmd = text
+        .replace(/.*?(?:روی\s*(?:وی\s*پی\s*اس|vps|سرورم|سرور)|توی\s+سرور|داخل\s+سرور)/i, "")
+        .replace(/^\s*(دستور\s*)?/, "")
+        .replace(/\s+(رو\s+)?(اجرا|بزن)\s*(کن)?\s*$/i, "")
+        .replace(/\s+را\s+(اجرا|بزن)\s*(کن)?\s*$/i, "")
+        .trim();
+    }
+    if (cmd && cmd.length >= 2 && cmd.length <= 500) return hit("/vps", cmd, "medium");
+  }
+
+  const urlTok = text.match(/https?:\/\/[^\s"'<>]+/i);
+  const domainTok = text.match(/\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|co|app|xyz|info|biz|site|shop|me|cc|top|club|ir|uk|de|dev)(?:\/[^\s"'<>]*)?/i);
+  const siteArg = (urlTok && urlTok[0]) || (domainTok && domainTok[0]) || "";
+
+  if (siteArg && has("مشابه", "lookalike", "تایپ‌اسکوات", "تایپ اسکوات", "typosquat", "دامنه جعلی", "جعل دامنه", "دامنه فیک")) {
+    return hit("/lookalike", siteArg.replace(/^https?:\/\//i, "").split("/")[0]);
+  }
+  if (siteArg && has("هدر", "header", "امنیت سایت", "بررسی امنیتی", "security header")) {
+    return hit("/headers", siteArg);
+  }
+  if (siteArg && has("مشکوک", "فیشینگ", "phishing", "suspicious", "امن هست", "امن است", "لینک امنه", "چک کن این لینک", "این لینک رو چک")) {
+    return hit("/url", siteArg);
+  }
+
+  // Code scans require a fenced block (precision over recall).
+  const fence = text.match(/```(?:[a-zA-Z0-9_-]*)\n?([\s\S]*?)```/);
+  const codeBody = fence ? fence[1].trim() : "";
+  if (codeBody) {
+    if (has("راز", "secret", "کلید لورفته", "رمز لورفته", "leaked", "نشتی داده", "credential")) return hit("/secretscan", codeBody);
+    if (has("اسکن کد", "اشکال امنیتی", "آسیب‌پذیری", "کد رو اسکن", "codescan", "امنیت کد", "مشکل امنیتی")) return hit("/codescan", codeBody);
+  }
+
+  if (has("تحلیل حمله", "نقشه حمله", "mitre", "چه تکنیکی", "تکنیک حمله")) return hit("/attack", text);
+
+  // Password-strength audit: explicit phrase + candidate after a separator.
+  if (has("قدرت رمز", "قدرت پسورد", "بررسی رمز", "چک کردن رمز", "password strength")) {
+    const parts = text.split(/[:؛]\s*/);
+    if (parts.length > 1) {
+      const cand = parts.pop().trim().split(/\s+/)[0] || "";
+      if (cand.length >= 4 && (/\d/.test(cand) || cand.length >= 8)) return hit("/passaudit", cand);
+    }
+  }
+
+  const ip = text.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+  if (ip && has("آی‌پی", "آی پی", "ip address", "this ip", "این آی‌پی")) return hit("/ip", ip[0]);
+
+  if (has("رمز قوی بساز", "یه رمز قوی", "یک رمز قوی", "پسورد قوی تولید", "رمز امن بساز", "رمز تصادفی بساز", "strong password")) return hit("/password");
+  if (has("uuid بساز", "شناسه یکتا بساز", "generate uuid", "یه uuid")) return hit("/uuid");
+  if (has("ساعت چنده", "الان ساعت", "تاریخ امروز", "امروز چه روزی", "what time is it", "current time", "الان چه ساعتیه")) return hit("/time");
+
+  if (has("وضعیت بات چطوره", "سلامت بات چطوره", "بات کار می‌کنه", "بات سالمه", "همه‌چیز مرتبه", "سرور چطوره", "وضعیت بات رو بگو")) return hit("/doctor");
+  if (has("وضعیت مدل‌ها", "مدل‌ها چطورن", "کدوم مدل الان", "پیشرفت مدل")) return hit("/status");
+
+  return null;
 }

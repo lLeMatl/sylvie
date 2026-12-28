@@ -623,6 +623,48 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ /vpswrite catalogued!");
 }
 
+// Test 42: Natural-language command intent (Cycle 19)
+{
+  const sk42 = await import("../worker/skills.js");
+  const det = sk42.detectNaturalCommandIntent;
+  const cases = [
+    ["هدرهای امنیتی این سایت رو چک کن https://example.com", "/headers"],
+    ["check the security headers of example.com", "/headers"],
+    ["این لینک مشکوک نیست؟ https://bank.example.com/login", "/url"],
+    ["یه رمز قوی بساز برام", "/password"],
+    ["ساعت چنده الان؟", "/time"],
+    ["وضعیت بات چطوره؟", "/doctor"],
+    ["یه uuid بساز", "/uuid"],
+    ["این آی‌پی مال کجاست 8.8.8.8؟", "/ip"],
+    ["روی VPS دستور `df -h` رو اجرا کن", "/vps"],
+    ["دامنه مشابه برندم رو بساز: mybrand.com", "/lookalike"],
+    ["تحلیل حمله مرد میانی رو بگو", "/attack"],
+    ["سلام خوبی؟ امروز هوای تهران چطوره؟", null],
+    ["این لینک رو برام توضیح بده https://example.com/article", null],
+    ["قدرت رمز من چقدره؟", null],
+    ["یه متن بلند درباره آی‌پی‌ها بنویس", null],
+    ["/headers https://example.com", null],
+  ];
+  for (const [text, expected] of cases) {
+    const got = det(text);
+    assert.strictEqual(got ? got.command : null, expected, `intent for "${text.slice(0, 40)}"`);
+  }
+  const sec = det("این کد رو اسکن کن، رمز لورفته توش هست؟\n```js\nconst k='x'\n```");
+  assert(sec && sec.command === "/secretscan" && sec.args.includes("const k"), "fence + secret keywords -> secretscan");
+  const code = det("اشکال امنیتی این کد چیه؟\n```\neval(x)\n```");
+  assert.strictEqual(code && code.command, "/codescan", "fence + security keywords -> codescan");
+  assert.strictEqual(det("این کد رو بررسی کن\n```\nconst x=1\n```"), null, "plain code fence stays with the LLM");
+  const pa = det("قدرت رمز رو چک کن: Hunter2!");
+  assert(pa && pa.command === "/passaudit" && pa.args === "Hunter2!", "passaudit needs separator + candidate");
+  const jwtHit = det("این توکن رو باز کن eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIn0.signaturepart123");
+  assert(jwtHit && jwtHit.command === "/jwt", "JWT by shape routes to /jwt");
+  assert.strictEqual(det("روی VPS دستور `df -h` رو اجرا کن").args, "df -h", "vps backtick extraction");
+  assert.strictEqual(det("روی سرورم: uptime").args, "uptime", "vps colon extraction");
+  assert.strictEqual(sk42.resolveSkill({ text: "یه کد پایتون بنویس که فایل رو بخونه" }).skillId, "code", "پایتون keyword routes to code");
+  assert.strictEqual(sk42.resolveSkill({ text: "حسابم هک شده چیکار کنم" }).skillId, "security", "هک شده keyword routes to security");
+  console.log("✓ Natural-language intent routing (detector battery + skill keywords)!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be
@@ -630,7 +672,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "buildBotCommands", "analyzeSecurityHeaders"]);
+  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "buildBotCommands", "analyzeSecurityHeaders"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {

@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-27
+
+### Added
+- Smart intent routing (Cycle 19): Sylvie understands natural
+  Persian/English phrasing and activates the right tool herself —
+  no slash command or mode button needed. A deterministic,
+  high-precision intent layer (`detectNaturalCommandIntent`) maps
+  confident phrasings to the existing handlers before the LLM:
+  security-header audits, suspicious-link checks, lookalike domain
+  generation, JWT decoding by token shape, hash identification by
+  shape, fenced-code secret/dangerous-code scans, ATT&CK mapping,
+  password generation/audit, IP intel, UUID, current time,
+  /doctor and /status — plus owner-gated VPS commands from phrasings
+  like «روی VPS دستور `df -h` رو اجرا کن». Rewrites go through the
+  same handlers, so owner/allowlist gates apply unchanged;
+  uncertain text falls through to skill routing + LLM untouched.
+- Skill auto-routing strengthened: new keyword families (پایتون/
+  جاوااسکریپت/خطا میده/تابع بنویس for code, هک شده/نشت کرده for
+  security, کپشن/نامه/مقاله for writer, تحقیق درباره/جستجو کن for
+  research, کوتاه جواب بده for qa). A natural "سریع جواب بده"
+  also switches an auto-mode turn to the fast provider tier.
+- /help now advertises natural phrasing with examples.
+
 ## [1.13.0] - 2026-12-27
 
 ### Added
