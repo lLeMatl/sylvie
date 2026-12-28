@@ -1076,6 +1076,25 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 33 single-deployer + /agent/status readback!");
 }
 
+// Test 58: Cycle 34 — service-user workspace ownership + seedError.
+{
+  const { readFileSync: rf58 } = await import("node:fs");
+  const wf58 = rf58(new URL("../.github/workflows/deploy-agent.yml", import.meta.url), "utf8");
+  assert.ok(wf58.includes("useradd"), "dispatch must ensure the sylvie service user exists");
+  assert.ok(wf58.includes("chmod 2775"), "workspace must be group-writable for the SSH snapshot sync");
+  assert.ok(wf58.includes("usermod -aG sylvie"), "SSH user must join the sylvie group");
+  assert.ok(wf58.includes('d.get("skillsCount") >= 9'), "readback must require the seeded skills");
+  const putIdx58 = wf58.indexOf("wrangler secret put SYLVIE_AGENT_TOKEN");
+  const envIdx58 = wf58.indexOf("Write agent env, install and start the service");
+  assert.ok(putIdx58 > -1 && envIdx58 > -1 && putIdx58 < envIdx58, "token must be provisioned just before the agent restart");
+  const ag58 = rf58(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  assert.ok(ag58.includes("_seed_error"), "agent must surface seed failures");
+  assert.ok(ag58.includes('"seedError"'), "agent must report seedError in the poll payload");
+  const idx58 = rf58(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(idx58.includes("seedError"), "worker must carry seedError through heartbeat/status");
+  console.log("✓ Cycle 34 ownership fix + seedError surfacing + late token!");
+}
+
 console.log("✓ Edge cases and security tests passed!");
 {
   // Catalog drift guard: every exported tool function must be

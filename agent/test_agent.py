@@ -253,6 +253,33 @@ check("worker_host parses URL",
 agent.WORKER_URL = ""
 check("worker_host empty fallback", agent.worker_host() == "?", agent.worker_host())
 agent.WORKER_URL = _orig_wurl
+
+# Cycle 34: one unwritable seed must not abort the rest; the error
+# is remembered for the heartbeat instead of silently swallowed.
+import pathlib as _pl34
+_skills34 = _pl34.Path(agent.WORKSPACE) / "skills"
+(_skills34 / "github").mkdir(parents=True, exist_ok=True)
+# a DIRECTORY at the SKILL.md path makes is_file() False and the
+# write fail with IsADirectoryError (OSError) for that one skill
+(_skills34 / "github" / "SKILL.md").mkdir(parents=True, exist_ok=True)
+agent._seed_error = None
+agent.ensure_seed_skills()
+check("seed failure isolated + remembered",
+      agent._seed_error is not None and "IsADirectoryError" in agent._seed_error
+      and (_skills34 / "weather" / "SKILL.md").is_file(),
+      str(agent._seed_error)[:120])
+import shutil as _sh34
+_sh34.rmtree(_skills34 / "github" / "SKILL.md")
+agent._seed_error = None
+agent.ensure_seed_skills()
+check("seed recovers after blocker removed",
+      agent._seed_error is None and (_skills34 / "github" / "SKILL.md").is_file(), "retry clean")
+# simulated startup: setup() must seed before the loop starts
+agent.WORKER_URL = "https://telegram-bot.example.workers.dev"
+agent.TOKEN = "test-token"
+check("setup() seeds skills at startup",
+      agent.setup() is True and agent._skills_count() >= 12,
+      "count=%s" % agent._skills_count())
 check("cron term nonzero exit is err",
       any("(err)" in n and "ls" not in n.split(":")[0] for n in _notes31b)
       and any("(err)" in n for n in _notes31b), str(_notes31b)[:220])
