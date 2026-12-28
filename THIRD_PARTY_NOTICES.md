@@ -1,0 +1,129 @@
+# Third-Party Notices
+
+This project incorporates/adapts material from the following open-source project, under the terms below.
+
+## Cycle 38 multi-repo additions (2026-12-28)
+
+Audited upstream projects whose needed subsets are vendored
+verbatim under `vendor/` (per-repo provenance, wiring map, and
+deliberate exclusions in `vendor/README.md`):
+
+- **sipeed/picoclaw** (MIT) — `workspace/skills/agent-browser`.
+- **qwibitai/nanoclaw** (MIT) — `container/skills/frontend-engineer`.
+- **NousResearch/hermes-agent** (MIT, Nous Research) —
+  `skills/software-development/{systematic-debugging,
+  requesting-code-review,simplify-code,test-driven-development,
+  dogfood/**}`, `skills/research/{grounded-citations/**,
+  competitor-news-monitor}`, `skills/web/blocked-page-recovery/**`,
+  `skills/productivity/document-to-action-items`,
+  `skills/note-taking/obsidian`.
+- **openclaw/openclaw** (MIT, OpenClaw Foundation) —
+  `skills/{healthcheck,spike,diagram-maker,blogwatcher,nano-pdf}`.
+- **agent0ai/agent-zero** (MIT, Agent Zero s.r.o) — researcher and
+  developer agent prompt fragments.
+- **block/goose** (Apache-2.0) — `workflow_recipes/release_risk_check`
+  and subrecipe examples; recipe schema adapted in
+  `worker/recipes.js`.
+- **crewAIInc/crewai** (MIT) — canonical crew config templates
+  (`agents.yaml`/`tasks.yaml`).
+- **FoundationAgents/MetaGPT** (MIT) — `metagpt/prompts/generate_skill.md`.
+- **zeroclaw-labs/zeroclaw** (MIT OR Apache-2.0; MIT text vendored) —
+  workspace personality templates.
+- **nullclaw/nullclaw**, **langchain-ai/langgraph**,
+  **microsoft/autogen** (code MIT) — LICENSE files vendored only;
+  their mechanisms (SKILL.toml manifests, checkpointed plans,
+  group-chat sequencing) are reimplemented in Sylvie's own code.
+- **khoj-ai/khoj** (AGPL-3.0) — nothing vendored; the scheduled-
+  query automation idea is reimplemented as cron `prompt`
+  payloads in Sylvie's own words/code.
+- **All-Hands-AI/OpenHands** (MIT) — `skills/pr-design-doc/**`
+  vendored (Cycle 39); the rest of this repo is a TS frontend app
+  whose remaining skills target its own contributor workflow.
+
+Each vendored skill body carries a one-line "Sylvie mapping"
+footer adapting upstream tool names to Sylvie commands, exactly
+like the nanobot set below.
+
+## HKUDS/nanobot
+
+- Source: https://github.com/HKUDS/nanobot
+- License: MIT License
+- Copyright (c) 2025-present Xubin Ren and the nanobot contributors
+
+In Cycle 37 the needed upstream subset (commit `4055d92`: the
+`nanobot/skills/` tree, `nanobot/cron/types.py` +
+`cron/service.py`, and `nanobot/agent/tools/base.py`, plus
+LICENSE/notices — see `vendor/README.md` there) was also vendored
+verbatim under `vendor/nanobot/`; a pipeline parity test locks the
+vendored skills to the live mirrors below. The runtime adaptations:
+
+What was adapted into Sylvie (Cycle 31, v1.26.0), rewritten for the
+stdlib-only VPS agent (`agent/sylvie_agent.py`) and the Cloudflare
+Worker surface (`worker/index.js`, `worker/skills.js`):
+
+- The `SKILL.md` workspace-skill convention with YAML frontmatter
+  (`name`, `description`, `metadata`) from `nanobot/agent/skills.py`,
+  adapted with a small stdlib frontmatter parser (no PyYAML) and
+  mapped to Sylvie's `/vpsskills` command and seed skills.
+- The cron schedule model (`at` / `every` / `cron`-expression kinds)
+  from `nanobot/cron/types.py`, adapted with a small stdlib 5-field
+  cron evaluator and a `daily` shorthand, exposed via `/vpscron`.
+- The tool-kind dispatch/registry shape from `nanobot/agent/tools/base.py`,
+  adapted as the agent's `JOB_HANDLERS` registry.
+- All nine builtin skill packages from `nanobot/skills/` (clawhub,
+  github, image-generation, memory, nanobot-document, skill-creator
+  incl. its `scripts/`, summarize, tmux incl. its `scripts/`,
+  weather), copied verbatim plus a one-line Sylvie-mapping footer
+  each, as agent seeds (`NANO_SEED_SKILLS`/`NANO_SEED_FILES` in
+  `agent/sylvie_agent.py`) and mirrored in `worker/nano-skills.js`.
+- The explicit `$skill` invocation mechanic (`get_explicitly_invoked_skills`
+  + `load_skills_for_context`) from `nanobot/agent/skills.py`,
+  adapted in `worker/nano-skills.js` and wired into the chat system
+  prompt in `worker/index.js`.
+- (Cycle 31 items above remain: SKILL.md convention, cron schedule
+  model, `JOB_HANDLERS` registry.)
+- CronJob parity fields and lifecycle from `nanobot/cron/types.py`
+  (name, enabled, state/run-history semantics) and skill
+  availability/requirements semantics from
+  `nanobot/agent/skills.py` (`get_skill_availability`,
+  disabled-skill exclusion), adapted in Cycle 36.
+- The file-memory layout described by the vendored `memory` skill
+  (MEMORY.md / SOUL.md / USER.md / wiki / history.jsonl), seeded as
+  empty skeletons in the agent workspace.
+- The `nanobot-document` skill's `references/` are seeded as a URL
+  index to the upstream docs (the upstream doc files themselves,
+  ~238KB, are not vendored).
+- Deliberately NOT vendored (Sylvie has its own equivalents):
+  nanobot's agent loop, channels, providers, web UI/TUI/desktop,
+  and the CLI-app skill-alias machinery.
+
+Sylvie does not include nanobot's agent loop, channels, web UI, or
+third-party Python dependencies. Tool names, commands, and guard rails
+(Sylvie's term allowlist, workspace path guards, owner gate) are
+Sylvie's own.
+
+### MIT License
+
+```
+MIT License
+
+Copyright (c) 2025-present Xubin Ren and the nanobot contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

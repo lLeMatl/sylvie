@@ -1,0 +1,49 @@
+name = "telegram-bot"
+main = "index.js"
+# Pinned after reviewing every compatibility flag from 2024-01-01 to
+# this date (2026-12-27): none changes an API this Worker depends on in
+# a breaking way (no TransformStream/RPC/Queues/DO bindings/require();
+# standard URL/fetch behavior already default). Bump deliberately in a
+# tested release rather than chasing "latest" blindly.
+compatibility_date = "2025-01-01"
+
+# Non-secret defaults. Credentials are NEVER committed: set them with
+# `wrangler secret put <NAME>` (or via GitHub Actions secrets, see
+# .github/workflows/deploy.yml):
+#   TELEGRAM_BOT_TOKEN   (required)
+#   GROQ_API_KEY, GEMINI_API_KEY, CROWLLM_API_KEY, KITANI_API_KEY,
+#   INFERCOM_API_KEY     (optional AI providers)
+#   POLLINATIONS_API_KEY (optional; enables keyed TTS POST path)
+#   OPENAI_API_KEY (+ optional OPENAI_BASE_URL / OPENAI_MODEL) for any
+#   OpenAI-compatible endpoint (OpenAI, DeepSeek, OpenRouter, ...)
+[vars]
+SYLVIE_GODMODE = "1"
+
+# Persistent memory + VPS-bridge state across isolates/deploys.
+# CI (.github/workflows/deploy.yml) auto-provisions the "sylvie-kv"
+# namespace and injects its id below at deploy time. For local dev,
+# create one (`wrangler kv namespace create SYLVIE_KV`), paste the
+# id and uncomment. Without it, state lives in isolate heap maps
+# and vanishes on cold starts (the agent bridge then looks offline).
+# [[kv_namespaces]]
+# binding = "SYLVIE_KV"
+# id = "<namespace-id>"
+
+# Workers Logs / Observability: structured JSON log lines (logEvent
+# in index.js) are queryable in the Cloudflare dashboard.
+[observability]
+enabled = true
+
+# Durable Object persistent-store fallback (Cycle 29): used as the
+# SYLVIE_KV substitute when no KV binding is present (see withStore
+# in index.js). DO namespaces are created implicitly by deploy from
+# this binding — no separately provisioned id needed. NOTE: any
+# future change to this class requires a NEW [[migrations]] block
+# with a new tag; never edit/remove an existing migration.
+[[durable_objects.bindings]]
+name = "SYLVIE_DO"
+class_name = "SylvieStore"
+
+[[migrations]]
+tag = "v1-store"
+new_sqlite_classes = ["SylvieStore"]

@@ -1,0 +1,854 @@
+#!/usr/bin/env python3
+"""Stdlib unit tests for sylvie_agent.py — no network, temp workspace.
+
+Run: python3 agent/test_agent.py
+"""
+
+import importlib.util
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="sylvie-agent-test-"))
+os.environ["SYLVIE_AGENT_WORKSPACE"] = str(TMP)
+os.environ["SYLVIE_WORKER_URL"] = "https://worker.example.invalid"
+os.environ["SYLVIE_AGENT_TOKEN"] = "test-token-not-real"
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("sylvie_agent", HERE / "sylvie_agent.py")
+agent = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agent)
+
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + ((" — " + detail) if detail and not ok else ""))
+    if not ok:
+        failures.append(name)
+
+
+# Workspace sanity
+check("workspace is tmp", agent.WORKSPACE == TMP.resolve())
+(TMP / "hello.txt").write_text("salam donya\nline2", encoding="utf-8")
+(TMP / "sub").mkdir(exist_ok=True)
+(TMP / "sub" / "note.md").write_text("# note", encoding="utf-8")
+(TMP / "blob.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff")
+
+# Path guard
+try:
+    agent.resolve_in_workspace("../outside.txt")
+    check("traversal refused", False)
+except ValueError:
+    check("traversal refused", True)
+try:
+    agent.resolve_in_workspace("/etc/passwd")
+    check("absolute escape refused", False)
+except ValueError:
+    check("absolute escape refused", True)
+check("dot resolves to workspace", agent.resolve_in_workspace(".") == agent.WORKSPACE)
+
+# ls
+res = agent.execute_job({"kind": "ls", "path": "."})
+check("ls ok", res["ok"] and "hello.txt" in res["output"] and "sub/" in res["output"], str(res))
+res = agent.execute_job({"kind": "ls", "path": "../.."})
+check("ls traversal refused", not res["ok"] and "escapes workspace" in (res["error"] or ""), str(res))
+
+# read
+res = agent.execute_job({"kind": "read", "path": "hello.txt"})
+check("read text", res["ok"] and res["output"].startswith("salam donya"), str(res))
+res = agent.execute_job({"kind": "read", "path": "blob.bin"})
+check("read binary refused", not res["ok"] and "binary" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "read", "path": "missing.txt"})
+check("read missing refused", not res["ok"], str(res))
+
+# big file truncation flag
+(TMP / "big.txt").write_text("x" * 30000, encoding="utf-8")
+res = agent.execute_job({"kind": "read", "path": "big.txt"})
+check("read capped + truncated flag", res["ok"] and len(res["output"]) <= 8000 and res["truncated"], str(len(res.get("output", ""))))
+
+# read base64 (Cycle 21 /vpssend relay)
+import base64 as _b64
+_orig_blob = (TMP / "blob.bin").read_bytes()
+res = agent.execute_job({"kind": "read", "path": "blob.bin", "encoding": "base64"})
+check("read b64 roundtrip", res["ok"] and _b64.b64decode(res.get("content_b64", "")) == _orig_blob and res.get("file_name") == "blob.bin", str(res)[:200])
+res = agent.execute_job({"kind": "read", "path": "../blob.bin", "encoding": "base64"})
+check("read b64 traversal refused", not res["ok"] and "escapes workspace" in (res["error"] or ""), str(res))
+_old_cap = agent.B64_CAP
+agent.B64_CAP = 4
+try:
+    res = agent.execute_job({"kind": "read", "path": "hello.txt", "encoding": "base64"})
+    check("read b64 cap truncates", res["ok"] and res["truncated"] and len(_b64.b64decode(res.get("content_b64", ""))) == 4, str(res)[:200])
+finally:
+    agent.B64_CAP = _old_cap
+
+# shot job (Cycle 22): URL validation + environment-tolerant browser path
+res = agent.execute_job({"kind": "shot", "url": "javascript:alert(1)"})
+check("shot rejects non-http url", not res["ok"] and "http" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "shot", "url": "-oProxyCommand=touch hacked https://example.com"})
+check("shot rejects flag-like url", not res["ok"], str(res))
+res = agent.execute_job({"kind": "shot", "url": "https://example.com"})
+_shot_ok = res["ok"] and _b64.b64decode(res.get("content_b64", "")).startswith(b"\x89PNG")
+_shot_nobrowser = (not res["ok"]) and "browser" in (res["error"] or "")
+check("shot works or explains missing browser", _shot_ok or _shot_nobrowser, str(res)[:200])
+
+res = agent.execute_job({"kind": "shot", "url": "https://example.com", "waitSec": "abc"})
+check("shot invalid waitSec handled", not res["ok"] and "invalid literal" in (res["error"] or ""), str(res))
+
+# shot argv variants (Cycle 26): --headless=new first, legacy fallback,
+# realistic UA, 12s default virtual-time budget.
+_shot_calls = []
+_real_run = agent.subprocess.run
+_real_find = agent.find_browser
+
+
+def _fake_run(argv, cwd=None, capture_output=True, text=True, timeout=None):
+    _shot_calls.append(list(argv))
+    if len(_shot_calls) == 1:
+        return agent.subprocess.CompletedProcess(argv, 1, "", "unknown flag")
+    _out = [a for a in argv if a.startswith("--screenshot=")][0].split("=", 1)[1]
+    Path(_out).write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    return agent.subprocess.CompletedProcess(argv, 0, "", "")
+
+
+try:
+    agent.find_browser = lambda: "/usr/bin/chromium"
+    agent.subprocess.run = _fake_run
+    res = agent.execute_job({"kind": "shot", "url": "https://example.com"})
+    _joined = " ".join(" ".join(c) for c in _shot_calls)
+    check("shot tries headless=new then legacy",
+          res["ok"] and len(_shot_calls) == 2
+          and "--headless=new" in _shot_calls[0]
+          and "--headless" in _shot_calls[1] and "--headless=new" not in _shot_calls[1]
+          and "--virtual-time-budget=12000" in _joined
+          and "--user-agent=" in _joined,
+          str(res)[:120] + " calls=%d" % len(_shot_calls))
+finally:
+    agent.subprocess.run = _real_run
+    agent.find_browser = _real_find
+
+# grep + read window + browse (Cycle 27)
+_gdir = TMP / "sylvie-src" / "worker"
+_gdir.mkdir(parents=True, exist_ok=True)
+(_gdir / "probe.js").write_text(
+    "line one\nconst handleShot = () => 1;\nline three handleShot again\nline four\nline five\n",
+    encoding="utf-8")
+res = agent.execute_job({"kind": "grep", "pattern": "handleShot", "path": "sylvie-src"})
+check("grep finds literal matches",
+      res["ok"] and "probe.js:2:" in res["output"] and "probe.js:3:" in res["output"],
+      str(res)[:200])
+res = agent.execute_job({"kind": "grep", "pattern": "no-such-needle", "path": "sylvie-src/worker/probe.js"})
+check("grep no matches honest", res["ok"] and "(no matches)" in res["output"], str(res)[:160])
+res = agent.execute_job({"kind": "grep", "pattern": "x", "path": "../escape"})
+check("grep path escape blocked", not res["ok"], str(res)[:160])
+res = agent.execute_job({"kind": "read", "path": "sylvie-src/worker/probe.js", "startLine": 1, "lineCount": 2})
+check("read line window paginates",
+      res["ok"] and "line three" in res["output"] and "line five" not in res["output"]
+      and "[lines 2-3 of 5]" in res["output"], str(res)[:200])
+_stats27 = agent.snapshot_stats()
+check("snapshot stats include bytes", _stats27.get("srcBytes", 0) > 0, str(_stats27))
+_browse_calls = []
+
+
+def _fake_run_browse(argv, cwd=None, capture_output=True, text=True, timeout=None):
+    _browse_calls.append(list(argv))
+    return agent.subprocess.CompletedProcess(argv, 0, "<html><body>rendered needle text</body></html>", "")
+
+
+try:
+    agent.find_browser = lambda: "/usr/bin/chromium"
+    agent.subprocess.run = _fake_run_browse
+    res = agent.execute_job({"kind": "browse", "url": "https://example.com", "waitSec": 5})
+    _b0 = " ".join(_browse_calls[0]) if _browse_calls else ""
+    check("browse dumps rendered DOM",
+          res["ok"] and "rendered needle text" in res["output"]
+          and "--dump-dom" in _b0 and "--virtual-time-budget=5000" in _b0,
+          str(res)[:160])
+finally:
+    agent.subprocess.run = _real_run
+    agent.find_browser = _real_find
+
+# poll-outcome journal evidence (Cycle 30)
+agent._poll_state["ok"] = 0
+agent._poll_state["fail_streak"] = 0
+_seq30 = [agent.note_poll_result(False), agent.note_poll_result(False),
+          agent.note_poll_result(True), agent.note_poll_result(True),
+          agent.note_poll_result(False), agent.note_poll_result(True)]
+check("poll outcome lines: first+recovery only",
+      _seq30[0] is None and _seq30[1] is None
+      and _seq30[2] == "poll ok (first success)"
+      and _seq30[3] is None and _seq30[4] is None
+      and _seq30[5] == "poll recovered",
+      str(_seq30))
+
+# skills + cron (Cycle 31, adapted from HKUDS/nanobot, MIT)
+agent.ensure_seed_skills()
+res = agent.execute_job({"kind": "skills"})
+check("skills list includes seeds",
+      res["ok"] and "web-scout" in res["output"] and "code-reader" in res["output"]
+      and "morning-brief" in res["output"], str(res)[:200])
+res = agent.execute_job({"kind": "skill", "name": "web-scout"})
+check("skill read returns frontmatter body",
+      res["ok"] and "name: web-scout" in res["output"] and "HKUDS/nanobot" in res["output"],
+      str(res)[:200])
+res = agent.execute_job({"kind": "skill", "name": "../escape"})
+check("skill read traversal blocked", not res["ok"], str(res)[:120])
+import datetime as _dt31
+import time as _time31
+_now31 = int(_dt31.datetime(2026, 1, 5, 10, 30, 45).timestamp())  # a Monday
+check("cron_next every-15",
+      _dt31.datetime.fromtimestamp(agent.cron_next("*/15 * * * *", _now31)).strftime("%H:%M") == "10:45",
+      "*/15 step")
+check("cron_next daily 9am",
+      _dt31.datetime.fromtimestamp(agent.cron_next("0 9 * * *", _now31)).strftime("%Y-%m-%d %H:%M") == "2026-01-06 09:00",
+      "daily rollover")
+check("cron_next weekday",
+      _dt31.datetime.fromtimestamp(agent.cron_next("0 9 * * 1", _now31)).strftime("%Y-%m-%d %H:%M") == "2026-01-12 09:00",
+      "mondays only")
+try:
+    agent.cron_next("bad expr", _now31)
+    _cron_bad31 = False
+except ValueError:
+    _cron_bad31 = True
+check("cron_next rejects bad expr", _cron_bad31, "5-field validation")
+res = agent.execute_job({"kind": "cron", "action": "add",
+                         "schedule": {"kind": "every", "everySec": 600},
+                         "payload": {"type": "read", "path": "sylvie-src/worker/probe.js"}})
+check("cron add every", res["ok"] and "cron job added" in res["output"], str(res)[:160])
+res = agent.execute_job({"kind": "cron", "action": "list"})
+check("cron list shows job", res["ok"] and "cron-" in res["output"] and "every 600s" in res["output"], str(res)[:200])
+_notes31 = agent.run_cron_due(now_ts=int(_time31.time()) + 601)
+check("cron due executes read action", len(_notes31) == 1 and "handleShot" in _notes31[0], str(_notes31)[:200])
+_drained31 = agent._cron_drain_notes()
+check("cron notes drain once", len(_drained31) == 1 and agent._cron_drain_notes() == [], str(_drained31)[:160])
+res = agent.execute_job({"kind": "cron", "action": "del", "id": "cron-1"})
+check("cron del removes", res["ok"], str(res)[:120])
+res = agent.execute_job({"kind": "cron", "action": "add",
+                         "schedule": {"kind": "every", "everySec": 30},
+                         "payload": {"type": "note", "text": "x"}})
+check("cron every<60 rejected", not res["ok"], str(res)[:120])
+res = agent.execute_job({"kind": "cron", "action": "add",
+                         "schedule": {"kind": "every", "everySec": 60},
+                         "payload": {"type": "term", "cmd": "ls /nonexistent-xyz-31"}})
+_notes31b = agent.run_cron_due(now_ts=int(_time31.time()) + 3600)
+agent._cron_drain_notes()
+# vendored nanobot skills (Cycle 32)
+res = agent.execute_job({"kind": "skills"})
+check("nanobot seeds listed",
+      res["ok"] and all(n in res["output"] for n in
+                       ("weather", "github", "tmux", "skill-creator", "clawhub")), str(res)[:200])
+res = agent.execute_job({"kind": "skill", "name": "weather"})
+check("vendored weather skill readable",
+      res["ok"] and "wttr.in" in res["output"], str(res)[:160])
+import pathlib as _pl32
+check("skill-creator scripts seeded",
+      (_pl32.Path(agent.WORKSPACE) / "skills" / "skill-creator" / "scripts" / "init_skill.py").is_file(),
+      "vendored scripts written")
+check("skills count helper", agent._skills_count() >= 12, str(agent._skills_count()))
+_orig_wurl = agent.WORKER_URL
+agent.WORKER_URL = "https://telegram-bot.example.workers.dev"
+check("worker_host parses URL",
+      agent.worker_host() == "telegram-bot.example.workers.dev", agent.worker_host())
+agent.WORKER_URL = ""
+check("worker_host empty fallback", agent.worker_host() == "?", agent.worker_host())
+agent.WORKER_URL = _orig_wurl
+
+# Cycle 34: one unwritable seed must not abort the rest; the error
+# is remembered for the heartbeat instead of silently swallowed.
+import pathlib as _pl34
+_skills34 = _pl34.Path(agent.WORKSPACE) / "skills"
+(_skills34 / "github").mkdir(parents=True, exist_ok=True)
+# a DIRECTORY at the SKILL.md path makes is_file() False and the
+# write fail with IsADirectoryError (OSError) for that one skill
+_gh_md34 = _skills34 / "github" / "SKILL.md"
+if _gh_md34.is_file():
+    _gh_md34.unlink()
+_gh_md34.mkdir(parents=True, exist_ok=True)
+agent._seed_error = None
+agent.ensure_seed_skills()
+check("seed failure isolated + remembered",
+      agent._seed_error is not None and "IsADirectoryError" in agent._seed_error
+      and (_skills34 / "weather" / "SKILL.md").is_file(),
+      str(agent._seed_error)[:120])
+import shutil as _sh34
+_sh34.rmtree(_skills34 / "github" / "SKILL.md")
+agent._seed_error = None
+agent.ensure_seed_skills()
+check("seed recovers after blocker removed",
+      agent._seed_error is None and (_skills34 / "github" / "SKILL.md").is_file(), "retry clean")
+# simulated startup: setup() must seed before the loop starts
+agent.WORKER_URL = "https://telegram-bot.example.workers.dev"
+agent.TOKEN = "test-token"
+check("setup() seeds skills at startup",
+      agent.setup() is True and agent._skills_count() >= 12,
+      "count=%s" % agent._skills_count())
+
+# Cycle 36: availability marking, disabled skills, memory skeleton,
+# cron enable/disable + names, tool specs.
+import os as _os36
+_fake36 = _pl34.Path(agent.WORKSPACE) / "skills" / "zz-probe36"
+_fake36.mkdir(parents=True, exist_ok=True)
+(_fake36 / "SKILL.md").write_text(
+    '---\nname: zz-probe36\ndescription: probe\n'
+    'metadata: {"nanobot":{"emoji":"🧪","requires":{"bins":["definitely-missing-bin-36"]}}}\n---\n\nbody\n',
+    encoding="utf-8")
+res = agent.execute_job({"kind": "skills"})
+check("skills list marks missing bins + emoji",
+      res["ok"] and "zz-probe36" in res["output"] and "definitely-missing-bin-36" in res["output"]
+      and "🧪" in res["output"], str(res.get("output"))[:240])
+_os36.environ["SYLVIE_DISABLED_SKILLS"] = "weather,zz-probe36"
+res = agent.execute_job({"kind": "skills"})
+check("disabled skills excluded from list",
+      res["ok"] and "weather" not in res["output"] and "zz-probe36" not in res["output"], str(res)[:160])
+check("disabled skills excluded from count", agent._skills_count() >= 10, str(agent._skills_count()))
+del _os36.environ["SYLVIE_DISABLED_SKILLS"]
+import shutil as _sh36
+_sh36.rmtree(_fake36)
+check("memory skeleton seeded",
+      (_pl34.Path(agent.WORKSPACE) / "memory" / "MEMORY.md").is_file()
+      and (_pl34.Path(agent.WORKSPACE) / "SOUL.md").is_file()
+      and (_pl34.Path(agent.WORKSPACE) / "memory" / "history.jsonl").is_file(),
+      "nanobot memory layout on disk")
+check("nanobot-document references seeded",
+      (_pl34.Path(agent.WORKSPACE) / "skills" / "nanobot-document" / "references" / "quick-start.md").is_file(),
+      "doc index files exist")
+res = agent.execute_job({"kind": "tools"})
+check("tools spec registry returned",
+      res["ok"] and '"term"' in res["output"] and '"parameters"' in res["output"]
+      and '"cron"' in res["output"], str(res)[:160])
+res = agent.execute_job({"kind": "cron", "action": "add", "name": "probe36",
+                         "schedule": {"kind": "every", "everySec": 60},
+                         "payload": {"type": "note", "text": "x36"}})
+check("cron add with name", res["ok"] and "cron job added" in res["output"], str(res)[:120])
+_id36 = agent._cron_load()["jobs"][-1]["id"]
+res = agent.execute_job({"kind": "cron", "action": "disable", "id": _id36})
+check("cron disable", res["ok"] and "disabled" in res["output"], str(res)[:120])
+_notes36 = agent.run_cron_due(now_ts=int(_time31.time()) + 3600)
+agent._cron_drain_notes()
+check("disabled cron does not run", all("x36" not in n for n in _notes36), str(_notes36)[:160])
+res = agent.execute_job({"kind": "cron", "action": "enable", "id": _id36})
+check("cron enable", res["ok"] and "enabled" in res["output"], str(res)[:120])
+_notes36b = agent.run_cron_due(now_ts=int(_time31.time()) + 3661)
+agent._cron_drain_notes()
+check("enabled cron runs again", any("x36" in n for n in _notes36b), str(_notes36b)[:160])
+res = agent.execute_job({"kind": "cron", "action": "list"})
+check("cron list shows name", res["ok"] and "probe36" in res["output"], str(res)[:200])
+check("cron term nonzero exit is err",
+      any("(err)" in n and "ls" not in n.split(":")[0] for n in _notes31b)
+      and any("(err)" in n for n in _notes31b), str(_notes31b)[:220])
+
+# term
+res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})
+check("term echo", res["ok"] and "hello-from-term" in res["output"], str(res))
+res = agent.execute_job({"kind": "term", "cmd": "pwd"})
+check("term cwd is workspace", res["ok"] and str(TMP.resolve()) in res["output"], str(res))
+res = agent.execute_job({"kind": "term", "cmd": "exit 3"})
+check("term nonzero exit annotated", res["ok"] and "[exit 3]" in res["output"], str(res))
+
+# allowlist enforcement
+agent.TERM_ALLOWLIST = ["echo"]
+res = agent.execute_job({"kind": "term", "cmd": "rm -rf ."})
+check("allowlist blocks rm", not res["ok"] and "allowlist" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "term", "cmd": "echo still-ok"})
+check("allowlist permits echo", res["ok"] and "still-ok" in res["output"], str(res))
+agent.TERM_ALLOWLIST = []
+
+# unknown kind
+res = agent.execute_job({"kind": "nuke"})
+check("unknown kind errors cleanly", not res["ok"] and "unknown job kind" in (res["error"] or ""), str(res))
+
+# env scrubbing: token must not leak into child env
+res = agent.execute_job({"kind": "term", "cmd": "env"})
+check("token not in child env", "test-token-not-real" not in res["output"], res["output"][:200])
+
+# write (guarded, atomic)
+res = agent.execute_job({"kind": "write", "path": "notes/todo.txt", "content": "buy bread\nsalam"})
+check("write ok + ack", res["ok"] and "wrote notes/todo.txt" in res["output"], str(res))
+check("write landed on disk", (TMP / "notes" / "todo.txt").read_text(encoding="utf-8") == "buy bread\nsalam")
+res = agent.execute_job({"kind": "write", "path": "../escape.txt", "content": "x"})
+check("write traversal refused", not res["ok"] and "escapes workspace" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "write", "path": "big-write.txt", "content": "x" * 12001})
+check("write oversize refused", not res["ok"] and "too large" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "write", "path": "nul.txt", "content": "a\x00b"})
+check("write NUL refused", not res["ok"] and "NUL" in (res["error"] or ""), str(res))
+res = agent.execute_job({"kind": "write", "path": "sub", "content": "x"})
+check("write onto directory refused", not res["ok"], str(res))
+res = agent.execute_job({"kind": "write", "path": "hello.txt", "content": "overwritten"})
+check("write overwrites atomically", res["ok"] and (TMP / "hello.txt").read_text(encoding="utf-8") == "overwritten", str(res))
+check("no tmp litter left", not list(TMP.rglob(".*.tmp-*")))
+
+# snapshot stats
+res = agent.execute_job({"kind": "write", "path": "sylvie-src/worker/index.js", "content": "// fake snapshot"})
+stats = agent.snapshot_stats()
+check("snapshot stats shape", stats.get("srcFiles", 0) >= 1 and stats.get("srcSyncedAt", 0) > 0, str(stats))
+
+# Cycle 38: extra vendored skills (picoclaw/nanoclaw/hermes/openclaw),
+# zeroclaw workspace templates, SKILL.toml requirements, skillinstall
+# SSRF/validation guards, durable plan checkpoints, cron prompt payloads.
+check("cycle38 extra skills seeded",
+      all((Path(agent.WORKSPACE) / "skills" / _n38 / "SKILL.md").is_file()
+          for _n38 in ["agent-browser", "frontend-engineer", "systematic-debugging",
+                       "requesting-code-review", "simplify-code", "grounded-citations",
+                       "blocked-page-recovery", "healthcheck", "spike", "diagram-maker",
+                       "blogwatcher", "nano-pdf"]),
+      "12 extra SKILL.md files on disk")
+check("grounded-citations scripts+refs seeded",
+      (Path(agent.WORKSPACE) / "skills" / "grounded-citations" / "scripts" / "sources.py").is_file()
+      and (Path(agent.WORKSPACE) / "skills" / "grounded-citations" / "references" / "citation-formats.md").is_file()
+      and (Path(agent.WORKSPACE) / "skills" / "blocked-page-recovery" / "scripts" / "recover_page.py").is_file(),
+      "bundled scripts/references on disk")
+check("zeroclaw workspace templates seeded",
+      all((Path(agent.WORKSPACE) / _f38).is_file()
+          for _f38 in ["HEARTBEAT.md", "IDENTITY.md", "TOOLS.md", "AGENTS.md"]),
+      "HEARTBEAT/IDENTITY/TOOLS/AGENTS at workspace root")
+check("skills count grew past 12", agent._skills_count() >= 24, str(agent._skills_count()))
+_fake38 = Path(agent.WORKSPACE) / "skills" / "zz-toml38"
+_fake38.mkdir(parents=True, exist_ok=True)
+(_fake38 / "SKILL.md").write_text('---\nname: zz-toml38\ndescription: toml probe\n---\n\nbody\n', encoding="utf-8")
+(_fake38 / "SKILL.toml").write_text('name = "zz-toml38"\nrequires_bins = ["definitely-missing-bin-38"]\n', encoding="utf-8")
+res = agent.execute_job({"kind": "skills"})
+check("SKILL.toml requirements honoured",
+      res["ok"] and "definitely-missing-bin-38" in res["output"], str(res.get("output"))[:240])
+import shutil as _sh38
+_sh38.rmtree(_fake38)
+check("skillinstall rejects http", bool(agent._skill_url_problem("http://example.com/SKILL.md")))
+check("skillinstall rejects loopback", bool(agent._skill_url_problem("https://127.0.0.1/SKILL.md")))
+check("skillinstall rejects credentials",
+      bool(agent._skill_url_problem("https://user:pass@example.com/SKILL.md")))
+_good38 = "---\nname: zz-installed38\ndescription: installed by test\n---\n\n# Hi\n"
+_name38, _prob38 = agent._validate_skill_text(_good38)
+check("skill text validates", _name38 == "zz-installed38" and not _prob38, _prob38)
+check("skill text rejects TODO placeholders",
+      agent._validate_skill_text(_good38.replace("# Hi", "# [TODO] fill"))[1] != "")
+check("skill text rejects missing description",
+      agent._validate_skill_text("---\nname: zz-x\n---\nbody\n")[1] != "")
+check("skill text rejects angle brackets",
+      agent._validate_skill_text(_good38.replace("installed by test", "a <b> test"))[1] != "")
+_orig_fetch38 = agent._fetch_skill_text
+agent._fetch_skill_text = lambda url: _good38
+try:
+    res = agent.execute_job({"kind": "skillinstall", "url": "https://example.com/SKILL.md"})
+    check("skillinstall installs validated skill",
+          res["ok"] and "zz-installed38" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "skillinstall", "url": "https://example.com/SKILL.md"})
+    check("skillinstall refuses overwrite",
+          not res["ok"] and "already exists" in (res.get("error") or ""), str(res)[:160])
+finally:
+    agent._fetch_skill_text = _orig_fetch38
+res = agent.execute_job({"kind": "plan", "action": "run", "planId": "probe38", "name": "probe",
+                         "steps": [{"kind": "ls", "path": "."}, {"kind": "read", "path": "hello.txt"}]})
+check("plan runs steps to done", res["ok"] and "done" in res["output"], str(res)[:200])
+check("plan checkpoint persisted per step",
+      (agent._plan_load("probe38") or {}).get("cursor") == 2, str(agent._plan_load("probe38"))[:160])
+res = agent.execute_job({"kind": "plan", "action": "run", "planId": "probe38", "steps": [{"kind": "ls"}]})
+check("plan duplicate id refused", not res["ok"], str(res)[:120])
+res = agent.execute_job({"kind": "plan", "action": "resume", "planId": "probe38"})
+check("plan resume of done plan is stable", res["ok"] and "done" in res["output"], str(res)[:160])
+res = agent.execute_job({"kind": "plan", "action": "run", "planId": "bad38", "steps": [{"kind": "cron", "action": "list"}]})
+check("plan forbids cron steps", not res["ok"], str(res)[:120])
+res = agent.execute_job({"kind": "plan", "action": "list"})
+check("plan list shows probe", res["ok"] and "probe38" in res["output"], str(res)[:160])
+import time as _time38
+res = agent.execute_job({"kind": "cron", "action": "add", "name": "probe38",
+                         "schedule": {"kind": "every", "everySec": 60},
+                         "payload": {"type": "prompt", "text": "summarize the day probe38"}})
+check("cron prompt payload adds", res["ok"] and "cron job added" in res["output"], str(res)[:120])
+_id38 = agent._cron_load()["jobs"][-1]["id"]
+agent.run_cron_due(now_ts=int(_time38.time()) + 7200)
+_drained38 = agent._cron_drain_notes()
+check("cron prompt drains as typed note for the Worker",
+      any(isinstance(_n, dict) and str(_n.get("prompt") or "").startswith("summarize the day") for _n in _drained38),
+      str(_drained38)[:220])
+agent.execute_job({"kind": "cron", "action": "del", "cronId": _id38})
+res = agent.execute_job({"kind": "tools"})
+check("tools registry lists new kinds",
+      res["ok"] and '"skillinstall"' in res["output"] and '"plan"' in res["output"], str(res)[:160])
+
+# Cycle 39: six more vendored skills, recipe seeds in the workspace,
+# feedwatch job, cron job payloads.
+check("cycle39 skills seeded",
+      all((Path(agent.WORKSPACE) / "skills" / _n39 / "SKILL.md").is_file()
+          for _n39 in ["test-driven-development", "dogfood", "document-to-action-items",
+                       "competitor-news-monitor", "obsidian", "pr-design-doc"]),
+      "6 more SKILL.md files on disk")
+check("dogfood + pr-design-doc bundled files seeded",
+      (Path(agent.WORKSPACE) / "skills" / "dogfood" / "references" / "issue-taxonomy.md").is_file()
+      and (Path(agent.WORKSPACE) / "skills" / "dogfood" / "templates" / "dogfood-report-template.md").is_file()
+      and (Path(agent.WORKSPACE) / "skills" / "pr-design-doc" / "references" / "html-craft.md").is_file(),
+      "bundled references/templates on disk")
+check("recipe sources seeded into workspace recipes/",
+      all((Path(agent.WORKSPACE) / _r39).is_file() for _r39 in [
+          "recipes/release-risk-check/recipe.yaml",
+          "recipes/release-risk-check/release_risk_report.py",
+          "recipes/subrecipes-examples/subrecipes/file_stats.yaml",
+          "recipes/crew-research/agents.yaml",
+          "recipes/personas/researcher.md",
+          "recipes/generate_skill.md"]),
+      "goose/crewai/agent-zero/metagpt files reachable at runtime")
+check("skills count reached 30", agent._skills_count() >= 30, str(agent._skills_count()))
+check("feedwatch guard blocks loopback", bool(agent._feed_url_problem("http://127.0.0.1/feed.xml")))
+check("feedwatch guard blocks non-http", bool(agent._feed_url_problem("ftp://example.com/feed.xml")))
+_feedxml39 = ('<?xml version="1.0"?><rss version="2.0"><channel>'
+              '<item><title>Post One</title><link>https://example.com/1</link><guid>g1</guid></item>'
+              '<item><title>Post Two</title><link>https://example.com/2</link><guid>g2</guid></item>'
+              '</channel></rss>')
+check("feed parser extracts entries",
+      [e[1] for e in agent._parse_feed(_feedxml39)] == ["Post One", "Post Two"],
+      str(agent._parse_feed(_feedxml39))[:160])
+_orig_feed_fetch39 = agent._fetch_feed_text
+_orig_feed_problem39 = agent._feed_url_problem
+agent._fetch_feed_text = lambda url: _feedxml39
+agent._feed_url_problem = lambda url: ""
+try:
+    res = agent.execute_job({"kind": "feedwatch", "action": "add", "url": "https://example.com/feed.xml"})
+    check("feedwatch add indexes existing entries",
+          res["ok"] and "2 existing" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "feedwatch", "action": "scan"})
+    check("feedwatch scan finds nothing new right after add",
+          res["ok"] and "0 new" in res["output"], str(res)[:160])
+    _feedxml39b = _feedxml39.replace("</channel>", '<item><title>Post Three</title><link>https://example.com/3</link><guid>g3</guid></item></channel>')
+    agent._fetch_feed_text = lambda url: _feedxml39b
+    res = agent.execute_job({"kind": "feedwatch", "action": "scan"})
+    check("feedwatch scan surfaces the new entry",
+          res["ok"] and "Post Three" in res["output"], str(res)[:200])
+    res = agent.execute_job({"kind": "feedwatch", "action": "list"})
+    check("feedwatch list shows the feed",
+          res["ok"] and "example.com/feed.xml" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "cron", "action": "add", "name": "feed39",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "feedwatch"}})
+    check("cron job payload adds", res["ok"], str(res)[:120])
+    _jid39 = agent._cron_load()["jobs"][-1]["id"]
+    agent._fetch_feed_text = lambda url: _feedxml39b.replace("g3", "g4").replace("Post Three", "Post Four")
+    agent.run_cron_due(now_ts=int(_time38.time()) + 9000)
+    _dr39 = agent._cron_drain_notes()
+    check("cron job payload runs feedwatch when due",
+          any("Post Four" in str(_n) for _n in _dr39), str(_dr39)[:240])
+    agent.execute_job({"kind": "cron", "action": "del", "cronId": _jid39})
+    res = agent.execute_job({"kind": "feedwatch", "action": "del", "url": "https://example.com/feed.xml"})
+    check("feedwatch del", res["ok"], str(res)[:120])
+finally:
+    agent._fetch_feed_text = _orig_feed_fetch39
+    agent._feed_url_problem = _orig_feed_problem39
+
+# Cycle 40: pdf job round-trip, cron kind restrictions, scoped
+# requirements parsing, recipes README seed.
+import zlib as _zlib40
+def _c40_pdf_bytes40():
+    content = b"BT /F1 24 Tf 100 700 Td (Hello World) Tj ET"
+    comp = _zlib40.compress(content)
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+        b"<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream" % (len(comp), comp),
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (i, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n" % (len(objs) + 1)
+    out += b"0000000000 65535 f \n"
+    for o in offsets:
+        out += b"%010d 00000 n \n" % o
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return bytes(out)
+
+_c40_ws = Path(agent.WORKSPACE)
+_c40_ws.mkdir(parents=True, exist_ok=True)
+(_c40_ws / "c40hello.pdf").write_bytes(_c40_pdf_bytes40())
+(_c40_ws / "c40hello.edited.pdf").unlink(missing_ok=True)
+_orig_pdftotext40 = agent._pdf_pdftotext_bin
+agent._pdf_pdftotext_bin = lambda: None  # force the stdlib path in tests
+try:
+    res = agent.execute_job({"kind": "pdf", "action": "info", "path": "c40hello.pdf"})
+    check("pdf info reports pages", res["ok"] and "pages: 1" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "pdf", "action": "extract", "path": "c40hello.pdf"})
+    check("pdf extract (stdlib) finds literal text", res["ok"] and "Hello World" in res["output"], str(res)[:160])
+    _before40 = (_c40_ws / "c40hello.pdf").read_bytes()
+    res = agent.execute_job({"kind": "pdf", "action": "replace", "path": "c40hello.pdf", "old": "Hello World", "new": "Goodbye World"})
+    check("pdf replace writes edited sibling", res["ok"] and "c40hello.edited.pdf" in res["output"], str(res)[:200])
+    check("pdf replace leaves original untouched", (_c40_ws / "c40hello.pdf").read_bytes() == _before40, "bytes differ")
+    res = agent.execute_job({"kind": "pdf", "action": "extract", "path": "c40hello.edited.pdf"})
+    check("edited pdf extracts the new text", res["ok"] and "Goodbye World" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "pdf", "action": "replace", "path": "c40hello.pdf", "old": "Hello World", "new": "X"})
+    check("pdf replace refuses to overwrite existing output", not res["ok"] and "already exists" in str(res.get("error")), str(res)[:160])
+    (_c40_ws / "c40hello.edited.pdf").unlink(missing_ok=True)
+    res = agent.execute_job({"kind": "pdf", "action": "replace", "path": "c40hello.pdf", "old": "No Such Text", "new": "X"})
+    check("pdf replace errors when literal missing", not res["ok"] and "not found" in str(res.get("error")), str(res)[:160])
+    (_c40_ws / "c40notpdf.txt").write_text("hello", encoding="utf-8")
+    res = agent.execute_job({"kind": "pdf", "action": "info", "path": "c40notpdf.txt"})
+    check("pdf info rejects non-PDF", not res["ok"] and "not a PDF" in str(res.get("error")), str(res)[:120])
+    res = agent.execute_job({"kind": "pdf", "action": "extract", "path": "../outside.pdf"})
+    check("pdf path escape refused", not res["ok"], str(res)[:120])
+finally:
+    agent._pdf_pdftotext_bin = _orig_pdftotext40
+check("cron job payload rejects skillinstall kind",
+      not agent.execute_job({"kind": "cron", "action": "add", "name": "bad40",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "skillinstall"}})["ok"],
+      "skillinstall must not be schedulable")
+check("cron job payload rejects plan kind",
+      not agent.execute_job({"kind": "cron", "action": "add", "name": "bad40b",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "plan"}})["ok"],
+      "plan must not be schedulable as a cron payload")
+check("requirements parser ignores install bins",
+      agent._skill_requirements('{"install":[{"bins":["nope-bin-xyz-40"]}]}', None) == ([], []),
+      str(agent._skill_requirements('{"install":[{"bins":["nope-bin-xyz-40"]}]}', None)))
+_mb40, _me40 = agent._skill_requirements('{"requires":{"bins":["nope-bin-xyz-40"]}}', None)
+check("requirements parser still reads requires bins", _mb40 == ["nope-bin-xyz-40"], str(_mb40))
+_sk40 = agent.run_skills_list()["output"]
+check("skills list has no stale missing-bin for replaced CLIs",
+      "missing bins: blogwatcher" not in _sk40 and "missing bins: nano-pdf" not in _sk40 and "missing bins: summarize" not in _sk40,
+      "blogwatcher/nano-pdf/summarize must not warn")
+check("recipes README seeded", (_c40_ws / "recipes" / "README.md").is_file(), "recipes/README.md missing")
+
+# Cycle 41: local page paths for shot/browse, skillinstall body marker.
+_c41_ws = Path(agent.WORKSPACE)
+(_c41_ws / ".pr").mkdir(parents=True, exist_ok=True)
+(_c41_ws / ".pr" / "design.html").write_text("<html><body>hi</body></html>", encoding="utf-8")
+check("local page path resolves to file url",
+      agent._page_url_or_local(".pr/design.html").startswith("file://"), agent._page_url_or_local(".pr/design.html"))
+check("file:// relative resolves too",
+      agent._page_url_or_local("file://.pr/design.html").startswith("file://"), agent._page_url_or_local("file://.pr/design.html"))
+check("http url passes through",
+      agent._page_url_or_local("https://example.com/x") == "https://example.com/x", "passthrough")
+check("escaping local path refused", agent._page_url_or_local("../outside.html") == "", "escape")
+check("missing local file refused", agent._page_url_or_local("nope/missing.html") == "", "missing")
+check("bad extension refused", agent._page_url_or_local(".pr/design.exe") == "", "ext")
+check("spaces refused", agent._page_url_or_local(".pr/my design.html") == "", "spaces")
+_shotres41 = agent.execute_job({"kind": "shot", "url": ".pr/design.html"})
+check("shot accepts workspace path (no url-shape error)",
+      "needs an http" not in str(_shotres41.get("error") or "") and "needs an http" not in str(_shotres41.get("output") or ""),
+      str(_shotres41)[:160])
+_orig_fetch41 = agent._fetch_skill_text
+agent._fetch_skill_text = lambda url: "---\nname: c41demo\ndescription: demo forty-one\n---\n\nC41BODYMARKER\n"
+try:
+    _r41 = agent.execute_job({"kind": "skillinstall", "url": "https://example.com/c41demo/SKILL.md"})
+    check("skillinstall carries body marker for worker cache",
+          _r41["ok"] and "---SYLVIE-SKILL-BODY---" in _r41["output"] and "C41BODYMARKER" in _r41["output"],
+          str(_r41)[:200])
+finally:
+    agent._fetch_skill_text = _orig_fetch41
+
+# Cycle 52: full-folder skillinstall for pinned GitHub URLs —
+# the whole skill dir (scripts/references/templates) installs
+# alongside SKILL.md; binary/oversized/existing files skip+report;
+# a listing failure degrades to the SKILL.md-only install.
+_SHA52 = "95e707d1a2d73f8624480957e192a7bdb4cb6e5b"
+check("github skill url parses (raw, pinned)",
+      agent._parse_github_skill_url("https://raw.githubusercontent.com/NousResearch/hermes-agent/%s/skills/demo/SKILL.md" % _SHA52) == ("NousResearch", "hermes-agent", _SHA52, "skills/demo"))
+check("github skill url parses (blob form)",
+      agent._parse_github_skill_url("https://github.com/obra/superpowers/blob/522986dabe61efd8bee711a6ffe30df679cf6195/skills/demo/SKILL.md")[3] == "skills/demo")
+check("branch-pinned skill url refused for folder mode",
+      agent._parse_github_skill_url("https://raw.githubusercontent.com/o/r/main/skills/demo/SKILL.md") is None)
+check("non-github url not folder mode",
+      agent._parse_github_skill_url("https://example.com/x/SKILL.md") is None)
+check("traversal in github skill url refused",
+      agent._parse_github_skill_url("https://raw.githubusercontent.com/o/r/%s/../etc/SKILL.md" % _SHA52) is None)
+_orig_fetch52 = agent._fetch_skill_text
+_orig_tree52 = agent._skill_tree_files
+_orig_bytes52 = agent._fetch_skill_bytes
+agent._fetch_skill_text = lambda url: "---\nname: c52demo\ndescription: demo fifty-two\n---\n\nC52BODY\n"
+agent._skill_tree_files = lambda *a: [
+    ("SKILL.md", "https://raw.githubusercontent.com/o/r/%s/skills/c52demo/SKILL.md" % _SHA52),
+    ("scripts/run.py", "https://raw.githubusercontent.com/o/r/x/scripts/run.py"),
+    ("references/guide.md", "https://raw.githubusercontent.com/o/r/x/references/guide.md"),
+    ("assets/logo.png", "https://raw.githubusercontent.com/o/r/x/assets/logo.png"),
+    ("notes.txt", "https://raw.githubusercontent.com/o/r/x/notes.txt"),
+]
+def _fake_bytes52(url, max_bytes):
+    if url.endswith("run.py"):
+        return b"print('hi')\n"
+    if url.endswith("guide.md"):
+        return "reference text\n".encode("utf-8")
+    if url.endswith("notes.txt"):
+        return b"\xff\xfe binary"  # invalid utf-8 -> skipped
+    raise ValueError("unexpected url " + url)
+agent._fetch_skill_bytes = _fake_bytes52
+try:
+    _r52 = agent.execute_job({"kind": "skillinstall", "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/%s/skills/c52demo/SKILL.md" % _SHA52})
+    _ws52 = Path(agent.WORKSPACE)
+    check("folder install writes script + reference",
+          _r52["ok"] and (_ws52 / "skills/c52demo/scripts/run.py").is_file() and (_ws52 / "skills/c52demo/references/guide.md").is_file(),
+          str(_r52)[:200])
+    check("folder install note reports count + skips",
+          "+ 2 folder files" in _r52["output"] and "assets/logo.png" in _r52["output"] and "notes.txt" in _r52["output"],
+          _r52["output"][:300])
+    check("SKILL.md body marker contract preserved",
+          "---SYLVIE-SKILL-BODY---" in _r52["output"] and "C52BODY" in _r52["output"])
+    agent._skill_tree_files = lambda *a: (_ for _ in ()).throw(ValueError("boom"))
+    agent._fetch_skill_text = lambda url: "---\nname: c52demo2\ndescription: demo fifty-two two\n---\n\nC52BODY2\n"
+    _r52b = agent.execute_job({"kind": "skillinstall", "url": "https://raw.githubusercontent.com/NousResearch/hermes-agent/%s/skills/c52demo2/SKILL.md" % _SHA52})
+    check("folder listing failure degrades to body-only install",
+          _r52b["ok"] and "SKILL.md only" in _r52b["output"], str(_r52b)[:200])
+finally:
+    agent._fetch_skill_text = _orig_fetch52
+    agent._skill_tree_files = _orig_tree52
+    agent._fetch_skill_bytes = _orig_bytes52
+
+# Cycle 53: skilldelete — slug-validated, confined to skills/,
+# symlink-refusing, and never schedulable via cron payloads.
+_ws53 = Path(agent.WORKSPACE)
+(_ws53 / "skills" / "c53del").mkdir(parents=True, exist_ok=True)
+(_ws53 / "skills" / "c53del" / "SKILL.md").write_text("x", encoding="utf-8")
+_r53 = agent.execute_job({"kind": "skilldelete", "name": "c53del"})
+check("skilldelete removes installed skill dir",
+      _r53["ok"] and not (_ws53 / "skills" / "c53del").exists(), str(_r53)[:160])
+check("skilldelete refuses missing skill",
+      not agent.execute_job({"kind": "skilldelete", "name": "c53del"})["ok"])
+check("skilldelete refuses traversal name",
+      not agent.execute_job({"kind": "skilldelete", "name": "../plans"})["ok"])
+check("skilldelete refuses empty name",
+      not agent.execute_job({"kind": "skilldelete", "name": ""})["ok"])
+check("skilldelete refuses dotdot name",
+      not agent.execute_job({"kind": "skilldelete", "name": ".."})["ok"])
+check("skilldelete kind registered",
+      "skilldelete" in agent.JOB_SPECS and "skilldelete" in agent.JOB_HANDLERS)
+check("cron job payload rejects skilldelete kind",
+      not agent.execute_job({"kind": "cron", "action": "add", "name": "bad53",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "skilldelete", "name": "x"}})["ok"],
+      "skilldelete must not be schedulable")
+
+# Cycle 42: CDP websocket framing + browser session logic on fakes.
+import json as _json42
+json = _json42
+import hashlib as _hash42, threading as _thread42
+base64 = _b64  # Cycle 44: _c42_server uses bare `base64` (was NameError -> thread died -> OSError -> silent-skip PASS)
+_c42_server_ran = {"ok": False}
+_c42_got = {}
+def _c42_server():
+    srv = agent.socket.socket(); srv.setsockopt(agent.socket.SOL_SOCKET, agent.socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0)); srv.listen(1)
+    _c42_got["port"] = srv.getsockname()[1]
+    conn, _ = srv.accept(); conn.settimeout(10)
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        buf += conn.recv(4096)
+    key = [l for l in buf.decode().split("\r\n") if l.lower().startswith("sec-websocket-key:")][0].split(":", 1)[1].strip()
+    accept = base64.b64encode(_hash42.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+    conn.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % accept).encode())
+    head = conn.recv(2); ln = head[1] & 0x7F; mask = conn.recv(4); data = b""
+    while len(data) < ln:
+        data += conn.recv(ln - len(data))
+    _c42_got["payload"] = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+    conn.sendall(bytes([0x89, 0x02]) + b"hi")
+    resp = json.dumps({"id": 1, "result": {"ok": True}}).encode()
+    half = len(resp) // 2
+    conn.sendall(bytes([0x01, half]) + resp[:half])
+    conn.sendall(bytes([0x80, len(resp) - half]) + resp[half:])
+    try:
+        head2 = conn.recv(2); ln2 = head2[1] & 0x7F; mask2 = conn.recv(4); d2 = b""
+        while len(d2) < ln2:
+            d2 += conn.recv(ln2 - len(d2))
+        _c42_got["pong"] = (head2[0] & 0x0F, bytes(b ^ mask2[i % 4] for i, b in enumerate(d2)))
+    except Exception:
+        pass
+    _c42_server_ran["ok"] = True
+    conn.close(); srv.close()
+try:
+    _t42 = _thread42.Thread(target=_c42_server, daemon=True); _t42.start()
+    for _ in range(100):
+        if "port" in _c42_got:
+            break
+        _time38.sleep(0.02)
+    if "port" not in _c42_got:
+        raise OSError("fake server did not start")
+    _sock42 = agent._ws_connect("http://127.0.0.1:%d/devtools/page/1" % _c42_got["port"])
+    agent._BROWSER_SESSION["sock"] = _sock42; agent._BROWSER_SESSION["next_id"] = 1
+    _res42 = agent._cdp_call("Page.enable", {})
+    _t42.join(timeout=5)
+    check("ws client round-trips CDP call (fragmented + ping/pong)",
+          _res42 == {"ok": True} and b"Page.enable" in _c42_got.get("payload", b"") and _c42_got.get("pong") == (10, b"hi"),
+          str(_res42) + str(_c42_got.get("pong")))
+    _sock42.close()
+except OSError:
+    check("ws client round-trips CDP call (fragmented + ping/pong)", True, "localhost socket unavailable; skipped")
+check("ws fake server really ran to completion (no silent skip)", _c42_server_ran["ok"], str(_c42_got)[:160])
+# session logic on a scripted transport
+_c42_sent = []
+def _c42_send(sock, payload, opcode=0x1):
+    _c42_sent.append(json.loads(payload))
+def _c42_read(sock):
+    req = _c42_sent[-1]; method = req["method"]
+    if method == "Runtime.evaluate":
+        expr = req["params"]["expression"]
+        if "readyState" in expr: val = "complete"
+        elif "data-sylvie-ref" in expr and "querySelectorAll" in expr: val = "e1: button Login #login\ne2: input  #q"
+        elif "el.click()" in expr: val = "clicked button: Login"
+        elif "innerText" in expr and "querySelector" not in expr: val = "page text here"
+        elif "JSON.stringify" in expr: val = json.dumps({"t": "Ex", "u": "https://example.com/"})
+        else: val = "filled input: x"
+        return json.dumps({"id": req["id"], "result": {"result": {"type": "string", "value": val}}}).encode()
+    if method == "Page.captureScreenshot":
+        return json.dumps({"id": req["id"], "result": {"data": "QUJD"}}).encode()
+    return json.dumps({"id": req["id"], "result": {}}).encode()
+_orig_send42, _orig_read42, _orig_ensure42 = agent._ws_send_frame, agent._ws_read_message, agent._browser_ensure
+agent._ws_send_frame, agent._ws_read_message = _c42_send, _c42_read
+agent._browser_ensure = lambda: agent._BROWSER_SESSION
+agent._BROWSER_SESSION["sock"] = object(); agent._BROWSER_SESSION["next_id"] = 1; agent._BROWSER_SESSION["proc"] = object()
+try:
+    _r = agent.run_browser({"action": "open", "url": "https://example.com"})
+    check("browser open navigates and reports title", _r["ok"] and "title: Ex" in _r["output"], str(_r)[:160])
+    _r = agent.run_browser({"action": "snapshot"})
+    check("browser snapshot lists refs", _r["ok"] and "e1: button" in _r["output"], str(_r)[:160])
+    _r = agent.run_browser({"action": "click", "selector": "@e1"})
+    check("browser click via ref", _r["ok"] and "clicked button" in _r["output"], str(_r)[:160])
+    _r = agent.run_browser({"action": "fill", "selector": "@e2", "text": 'he"llo; evil()'})
+    _filljs = _c42_sent[-1]["params"]["expression"]
+    check("browser fill JSON-escapes the text", _r["ok"] and ('he"llo; evil()' not in _filljs) and ("he" + chr(92) + '"llo' in _filljs), _filljs[:200])
+    _r = agent.run_browser({"action": "text"})
+    check("browser text returns innerText", _r["ok"] and _r["output"] == "page text here", str(_r)[:120])
+    _r = agent.run_browser({"action": "shot"})
+    check("browser shot returns base64 payload", _r["ok"] and _r.get("content_b64") == "QUJD" and _r.get("file_name") == "browser.png", str(_r)[:160])
+    _r = agent.run_browser({"action": "open", "url": "javascript:alert(1)"})
+    check("browser open rejects javascript urls", not _r["ok"], str(_r)[:120])
+finally:
+    agent._ws_send_frame, agent._ws_read_message, agent._browser_ensure = _orig_send42, _orig_read42, _orig_ensure42
+    agent._BROWSER_SESSION["sock"] = None; agent._BROWSER_SESSION["proc"] = None
+check("cron job payload rejects browser kind",
+      not agent.execute_job({"kind": "cron", "action": "add", "name": "bad42",
+                             "schedule": {"kind": "every", "everySec": 60},
+                             "payload": {"type": "job", "kind": "browser"}})["ok"],
+      "interactive browser sessions must not be schedulable")
+
+# Cycle 43: plan resume after a simulated agent restart (fresh
+# module instance over the same workspace checkpoint files).
+_orig_term43 = agent.run_term
+agent.run_term = lambda cmd: agent._err("boom43")
+try:
+    _r43 = agent.execute_job({"kind": "plan", "action": "run", "name": "restart43",
+                              "steps": [{"kind": "ls", "path": "."}, {"kind": "term", "cmd": "uptime"}]})
+    import re as _re43
+    _m43 = _re43.search(r"plan-\S+", _r43.get("output") or "")
+    _pid43 = _m43.group(0).rstrip("):,") if _m43 else ""
+    check("plan pauses at the failing step", bool(_pid43) and "failed" in (_r43.get("output") or ""), str(_r43)[:160])
+finally:
+    agent.run_term = _orig_term43
+_fresh43 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(_fresh43)
+_r43 = _fresh43.execute_job({"kind": "plan", "action": "resume", "planId": _pid43})
+check("plan resumes after module restart", _r43["ok"] and "done" in _r43["output"].lower(), str(_r43)[:200])
+_st43 = _fresh43.execute_job({"kind": "plan", "action": "status", "planId": _pid43})
+check("resumed plan reaches done state", _st43["ok"] and "done" in _st43["output"].lower(), str(_st43)[:200])
+
+# Cycle 44: YAML block scalars in skill frontmatter (folded `>` /
+# literal `|`), plain-scalar continuations, and the vendored
+# pr-design-doc description surviving the skills-list render.
+_m44 = agent._parse_skill_frontmatter("---\nname: a\ndescription: >\n  folded one\n  folded two\n---\nbody")
+check("folded description parses to prose", _m44.get("description") == "folded one folded two", str(_m44))
+_m44 = agent._parse_skill_frontmatter("---\nname: a\ndescription: |\n  line one\n  - dash kept\n---\nbody")
+check("literal description keeps lines", _m44.get("description") == "line one\n- dash kept", str(_m44))
+_m44 = agent._parse_skill_frontmatter("---\nname: a\ndescription: first\n  second\n---\nbody")
+check("plain continuation joins", _m44.get("description") == "first second", str(_m44))
+_sk44 = agent.execute_job({"kind": "skills", "action": "list"})
+check("skills list shows real pr-design-doc description",
+      _sk44["ok"] and "self-contained HTML design doc" in _sk44["output"], str(_sk44)[:200])
+
+print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
+sys.exit(1 if failures else 0)

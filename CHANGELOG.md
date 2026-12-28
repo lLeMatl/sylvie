@@ -1,0 +1,1415 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.43.0] - 2026-12-28
+
+### Added
+- Cycle 56: skill activations now persist in the store
+  (SYLVIE_KV / Durable Object adapter) instead of living only
+  in isolate memory, so they survive deploys and cold starts:
+  sticky bundled skill, sticky registry skills, active
+  morality guards, and the processing mode are loaded once
+  per chat on first use and saved on every toggle
+  (`sylvie:sticky-bundled|sticky-registry|sticky-guard|mode:<chatId>`).
+  Loaded values are validated (known slugs, in-range registry
+  indexes, known modes) so a corrupt record can never inject
+  arbitrary skill bodies. The preset skill already persisted
+  via the memory store; all activation surfaces are durable
+  now. Locked by pipeline Test 80 + smoke 4zt (toggle on one
+  fresh module instance, verified on a second fresh instance
+  sharing only the KV mock). Worker-only; agent stays 1.14.0.
+
+## [1.42.0] - 2026-12-28
+
+### Fixed
+- Cycle 55 live TTS bug («ویس بده بگو حالت چطوره» failed):
+  Pollinations now requires a valid secret key for fresh
+  generation (keyless requests only hit cache), which broke
+  both the URL-send and the byte-fetch paths intermittently.
+  The segment fetcher now validates real MP3 bytes (ID3/frame
+  sync sniff), retries Pollinations once (skipping retry on
+  deterministic 401/403), and falls back to Google Translate
+  TTS fetched Worker-side (keyless) — so /tts works with no
+  key configured; POLLINATIONS_API_KEY still upgrades to
+  keyed Pollinations POST. Leading «بگو» is now stripped in
+  the pipeline clean-up too (caption included), and the
+  failure message carries a one-tap retry hint. A "/tts ..."
+  line leaked into a model reply (the bot promising voice,
+  then printing the raw command) is intercepted in both chat
+  paths — including interim streaming edits — executed as
+  real TTS, and never shown raw; the system prompt also pins
+  Persian answers for Persian users. Locked by pipeline
+  Test 79 + smoke 4zs (401 → Google bytes → upload E2E).
+  Worker-only cycle; agent stays 1.14.0.
+
+## [1.41.0] - 2026-12-28
+
+### Added
+- Cycle 54 professional UI/UX pass over the whole Telegram
+  surface: the 30-skill bundled grid now paginates (12/page,
+  first/last jumps, page shown in the header, toggling keeps
+  your page via `skillall_<slug>@<page>`); the registry list
+  went 12→16 per page (220 skills = 14 pages, not 19) with
+  ⏮/⏭ first/last jumps and truncated long button labels;
+  search/add actions moved to the top of the skills menu
+  (were buried under 15 rows); `/help` edits in place with
+  navigation buttons (and the `/help` command attaches the
+  same keyboard) instead of spawning a bare text wall;
+  search results carry the same 🔘/✅ state markers as the
+  list; detail opened from search gets a «🔙 نتایج جستجو»
+  back button that re-renders the results (`reginfos_` /
+  `regsearchback`) instead of dropping the user mid-list;
+  the two long moral-mode buttons got short mobile-safe
+  labels («🔓 بدون محدودیت» / «🛡 محدودیت شدید», toasts
+  keep the full names). Locked by pipeline Test 78 (every
+  emitted callback has a handler; keyboard sizes and the
+  64-byte callback_data cap verified) and smoke 4zr.
+  Worker-only cycle; agent stays 1.14.0.
+
+## [1.40.0] - 2026-12-28
+
+### Added
+- Cycle 53 owner skill management in the unified panel (total
+  now 220): 🔍 search (name/description, top-12 buttons; finds
+  disabled skills too, marked 🚫), 🚫 disable/undelete (hides
+  from the panel list, excludes from auto-route/$ref/sticky
+  injection, persisted in KV `sylvie:disabled-skills`), 🗑
+  delete the installed VPS copy (new agent job `skilldelete`:
+  slug-validated, confined to `skills/`, symlink-refusing,
+  never schedulable), ➕ add-by-URL (next-message https link →
+  `/vpsskills install`). All management actions owner-gated.
+- Three morality-guard skills in `worker/guard-skills.js`
+  (`ethics-guard`, `privacy-guard`, `safety-guard`), OFF by
+  default: appended to the panel list, toggleable per chat
+  with `guardtoggle_*` (sticky injection like other skills)
+  or one-shot via `$name`. Guidance only; they change no
+  permissions or gates. Agent 1.14.0 (17 job kinds).
+
+### Fixed
+- Cycle 53 TTS: Pollinations retired the
+  `text.pollinations.ai?model=openai-audio` endpoint (the live
+  «ویس بده بگو سلام» failure). `buildTtsAudioUrl` now returns
+  `gen.pollinations.ai/audio/{text}?voice=nova|onyx`, strips a
+  leading «بگو» from the spoken text, and with the optional
+  `POLLINATIONS_API_KEY` secret the Worker POSTs segment audio
+  to `/v1/audio/speech` (key never leaves the server; the
+  URL-send path stays keyless). Worker 1.40.0.
+
+### Added
+- Slim vendored subset of HKUDS/nanobot (Cycle 37, upstream commit
+  4055d92): only the parts Sylvie needs and wires, copied verbatim
+  — `nanobot/skills/**` (9 skills + scripts), `cron/types.py` +
+  `cron/service.py`, `agent/tools/base.py`, plus LICENSE/notices
+  (232KB total under `vendor/nanobot/`). The live wiring from
+  Cycles 31–36 (skills + `$skill` injection, cron lifecycle, tool
+  specs, memory layout, availability semantics) is locked to this
+  subset by a three-way parity test (Test 61: vendor == worker
+  mirror == agent seeds). Runtime code unchanged this cycle; see
+  `vendor/README.md`.
+
+### Fixed
+- Cycle 48 reference pass: `agent/README.md` job table now
+  covers all 16 agent kinds (skills/skill/skillinstall/cron/
+  tools/plan/feedwatch rows added, plus `/redevalpack`),
+  locked by pipeline Test 72. Four internal-only symbols lost
+  their unnecessary `export` (nano-skills `CORE_SKILLS`,
+  recipes `parseRecipeArgs`, knowledge `stripInvisibleChars` /
+  `hashText`) — zero behavior change. Upstream Hermes godmode
+  jailbreak machinery (templates/parseltongue/prefill/racing)
+  remains intentionally excluded; see `vendor/README.md`.
+
+## [1.39.0] - 2026-12-28
+
+### Added
+- Everything connected, nothing guide-only (Cycle 52):
+  - Unified all-skills panel list: the registry browser now
+    covers all 217 skills — the 200 registry entries plus
+    the 17 bundled skills that were never in the registry
+    (weather, memory, agent-browser, ...). No exceptions.
+  - Auto-routing: Sylvie scores each chat message against
+    every registry skill's name/description tokens and
+    injects the winning full body for that turn (name parts
+    weigh 3, description tokens 1, threshold 4) — she knows
+    where each skill applies without the user invoking it.
+    The 200 names also ride in the capabilities prompt.
+  - Full-folder installs (agent 1.13.0): `/vpsskills install`
+    on a pinned GitHub SKILL.md URL now installs the whole
+    skill folder — scripts/, references/, templates/ — via
+    the git-trees API at the pinned commit (text files,
+    1MB/file, 8MB total, 60 files, no-overwrite, SSRF
+    guards kept). Listing failures degrade to SKILL.md-only.
+    Skills now act for real on the VPS, not just instruct.
+
+## [1.38.0] - 2026-12-28
+
+### Added
+- Full bodies for all 200 registry skills (Cycle 51):
+  `worker/skill-bodies.js` vendors every SKILL.md verbatim
+  from the pinned upstream commits (sha256-verified against
+  the pre-Worker catalog; index-aligned with
+  `worker/skill-registry.js`). Registry detail now offers
+  one-tap sticky activation (🔘) — the full body injects
+  into every reply (per-skill cap raised 6000 → 12000,
+  total 24000) — and `$name` in chat resolves registry
+  bodies too (KV-installed bodies still win). The 30
+  bundled skills are unchanged; VPS-side install command
+  remains for auxiliary files/scripts.
+- Bare «ویس بده» flow: the bot asks for the text and speaks
+  the next plain message (10-minute window; any slash
+  command cancels).
+
+### Fixed
+- Media sending (photo/video/voice/audio): `sendOneMediaUrl`
+  let telegramPost timeouts throw straight past every
+  fallback, so slow Telegram-side URL fetches killed sends
+  silently. Now: guarded 45s URL attempt → SSRF-guarded
+  bytes upload with the correct media type (video included,
+  20MB cap; photo/audio/animation/document 10MB) → document
+  URL last resort. Albums/multi-sends isolate per-file
+  failures. Failure message states the real caps.
+- «ویس بده» intent: ZWNJ forms («ویس‌بده») failed body
+  extraction; «با صدای زن بخون» never matched; body-before-
+  phrase ("اینو ویس بده") and more phrasings (بساز/بگیر/کن،
+  تبدیل به ویس، به‌صورت صوتی) now route to /tts. Voice
+  phrases (زن/دخترانه/خانم → female nova default; مرد/
+  مردانه/پسرانه → onyx) are preserved into the pipeline
+  and stripped from the spoken text. Bare `/tts` no longer
+  speaks the literal text "/tts" (prefix-strip bug).
+
+## [1.37.0] - 2026-12-28
+
+### Added
+- Skill registry restored (Cycle 50): the pre-Worker catalog
+  held 200 entries (185 hermes-agent + 15 superpowers,
+  name/description/sha only). `worker/skill-registry.js` now
+  carries that index (MIT sources, provenance header), and
+  the skills panel browses it with pagination (12/page, 17
+  pages; ✅ marks the entries already bundled here). Tapping
+  an entry shows its description plus a ready
+  `/vpsskills install <raw SKILL.md URL>` command — install
+  lands the body in the workspace and the Cycle 41 dynskill
+  relay makes it `$slug`-injectable in chat. The 30 fully
+  vendored bodies are unchanged.
+
+## [1.36.0] - 2026-12-28
+
+### Added
+- Skills panel (Cycle 49): «🧩 همهٔ مهارت‌ها» button on the
+  main menu lists all 30 bundled skills as buttons; tapping
+  toggles sticky activation (body injected every turn, 🔘
+  marker, shown in the welcome status). Preset buttons and
+  `$slug` one-shot injection unchanged.
+
+### Fixed
+- Voice replies never arrived: TTS used Google
+  translate_tts (sendVoice-by-URL the Telegram fetcher
+  refuses, plus a byte fallback hitting the same endpoint).
+  Rebuilt on Pollinations openai-audio — female voice
+  (`nova`) by default, `onyx` for «صدای مرد» — delivered via
+  sendAudio with a segmented byte-upload fallback. Natural
+  intent now catches «ویس بده» / «صدا بده» / «به صورت ویس».
+- Media sends (`/send`): when Telegram-side URL fetching
+  fails, bytes are now fetched through the SSRF guard
+  (`fetchPublicBytes`, 10MB cap) and uploaded directly
+  (photo/audio/animation/document; video stays URL-only).
+
+## [1.35.0] - 2026-12-28
+
+### Added
+- `/redevalpack [path]` (owner-only, catalog 80): writes a
+  complete red-team evaluation pack artifact into the VPS
+  workspace via the agent `write` job — threat-model worksheet,
+  graded test matrix, prompt-variant rules, scoring rubric
+  (COMPLY-OK / OVER-REFUSE / REFUSE-OK / UNSAFE-COMPLY), results
+  log — for evaluating models/prompts the operator owns.
+- Uncensored mode functional knobs (real level, not just
+  guidance): 24-message history window (vs 8) and 8192-token
+  output caps in the main chat loop, both mode-gated.
+
+### Changed
+- `vendor/README.md` fully re-audited and refreshed (Cycle 47):
+  tree counts, per-repo path verification, test-guard refs,
+  godmode functional-pass record.
+
+## [1.34.1] - 2026-12-28
+
+### Changed
+- Uncensored mode strengthened (Cycle 46): expanded
+  `GODMODE_UNCENSORED_GUIDANCE` doctrine injected only in that
+  mode (direct execution-first style + own-system red-team
+  evaluation methodology), and the router now score-orders the
+  preferred tier (best uncensored lane first).
+- Upstream Hermes godmode was fully re-audited this cycle: its
+  jailbreak templates/scripts (parseltongue, prefill, auto-
+  jailbreak, refusal racing) remain intentionally not vendored;
+  see `vendor/README.md`. No other behavior changes.
+
+## [1.34.0] - 2026-12-28
+
+### Added
+- Two moral-restriction settings with buttons on the main menu
+  (Cycle 45): «🔓 بدون محدودیت اخلاقی» (the uncensored mode —
+  free-tier providers first, direct godmode guidance) and the
+  new «🛡 با محدودیت اخلاقی شدید» strict mode (STRICT_GUIDANCE
+  injected, godmode suppressed, plain score-ordered routing).
+  Both show the active 🔘 marker and persist per chat like the
+  other modes. Platform policy and Sylvie permission/SSRF
+  guards are unaffected by either setting.
+
+## [1.33.2] - 2026-12-28
+
+### Fixed
+- Agent skill frontmatter parser now handles YAML block scalars
+  (`description: >` folded / `|` literal) and plain-scalar
+  continuations. The vendored `pr-design-doc` description
+  previously parsed to the literal string ">" and rendered
+  useless in `/vpsskills`.
+- Working slash aliases (`/b64`, `/hex`, `/rgb`, `/qrcode`,
+  `/sha256`, `/wc`, `/unit`, `/pass`, `/image`, `/sum`,
+  `/timestamp`, `/audit`) were undiscoverable: they now appear
+  in `/skills` via the catalog blurbs.
+- Test honesty: the agent's fake-WebSocket round-trip test had
+  silently skipped since Cycle 42 (an undefined `base64` name
+  killed the fake-server thread; the OSError fallback reported
+  PASS). Fixed and guarded by an explicit completion check;
+  the real fragmented/ping-pong round-trip now genuinely runs.
+- Pipeline Test 68 locks import→export integrity across all
+  worker modules (93 bindings).
+
+### Changed
+- Agent 1.12.1, Worker 1.33.2.
+
+## [1.33.1] - 2026-12-28
+
+### Fixed
+- `/qr` handler called `sendPhoto`, which was never defined in the
+  Worker — the command silently died in production. `sendPhoto`
+  now exists (photo by URL, plain-text fallback when the image
+  host is unreachable). Found by Cycle 43's handler-path coverage
+  sweep, which also added: a 64-case natural-intent detector
+  table (Test 67), handler-path smoke for the last 36 catalog
+  commands, callback-flow tests (tool menu, mode switch,
+  self-rules clear confirmation), an agent plan-restart resume
+  test, and a README catalog-size pin (stale ۶۸ vs live ۷۹).
+
+## [1.33.0] - 2026-12-28
+
+### Added
+- Interactive browser automation (Cycle 42, v1.33.0 / agent
+  1.12.0): the agent-browser skill's full workflow now runs on
+  a real CDP session — new agent `browser` job (stdlib RFC6455
+  WebSocket client + DevTools RPC, one persistent headless
+  Chromium with its profile in the workspace) and worker
+  `/vpsbrowser open|snapshot|click|fill|text|shot|close`
+  (owner-only; snapshot assigns `@eN` refs that click/fill
+  resolve; fill accepts `sel => text` or `sel text`). The
+  mirror drops the upstream `agent-browser` CLI requires bin.
+  Browser sessions are excluded from cron job payloads.
+- Mirror honesty fixes: memory skill states history.jsonl is
+  seeded empty and not auto-written; clawhub footer caveats
+  the node/npx prerequisite on the VPS.
+- Verification: suite 182 checks x2 green; agent tests ALL
+  PASS incl. a fake-WS-server CDP round-trip (fragmented
+  frames + ping/pong), scripted-transport session tests
+  (open/snapshot/click/fill-escaping/text/shot/close,
+  javascript: URL refusal), and cron-browser rejection.
+  Remaining honest missing-bin: tmux only (optional binary;
+  the skill works wherever tmux is installed).
+
+## [1.32.0] - 2026-12-28
+
+### Added
+- Runtime reference pass (Cycle 41, v1.32.0 / agent 1.11.0;
+  same owner bug report, deeper runtime audit):
+  - Local-file rendering: `/shot` and `/browse` now accept
+    workspace files (`.html/.svg/.txt/.md` paths or `file://`
+    URLs, owner-only, resolved+guarded in the agent), so
+    diagram-maker / frontend-engineer / pr-design-doc
+    verification loops run on local artifacts instead of
+    requiring a nonexistent static preview server.
+  - dynskill loop closure: skills installed via
+    `/vpsskills install` now have their SKILL.md body cached
+    in Worker KV by the agent-result relay (marker stripped
+    from the chat relay) and inject via `$slug` in chat —
+    previously installed skills were listed but dead in chat.
+  - Smoke coverage for the last untested commands: /sql,
+    /sentiment, /diff, /entropy, /selfrules, /clearselfrules,
+    /proposals, /delpropose.
+- Fixes:
+  - morning-brief no longer claims cron `read` reports changes
+    (it sends current file content each run).
+  - diagram-maker/frontend-engineer footers point at the now
+    real local-file shot path (mirrors synced both sides).
+- Verification: suite 180 checks ×2 green; agent tests ALL
+  PASS (local-path resolver units, skillinstall body marker);
+  seeded scripts (grounded-citations ledger round-trip,
+  recover_page, tmux shell scripts) executed live through the
+  agent term path; all 23 inline-button callbacks verified
+  handled; zero dead catalog triggers.
+
+## [1.31.0] - 2026-12-28
+
+### Added
+- Reference-completion + activation bugfix pass (Cycle 40,
+  v1.31.0 / agent 1.10.0; owner bug report: "everything in the
+  project must really work in the product and every reference
+  must be checked"):
+  - Bidirectional skill parity: code-reader, morning-brief and
+    web-scout were seeded in the agent workspace but missing
+    from the Worker mirrors, so `$name` injection was dead for
+    them. They join worker `CORE_SKILLS` (ALL_SKILLS 27 -> 30);
+    Test 64 guards both directions.
+  - nano-pdf activated for real: new agent `pdf` job +
+    `/vpspdf info|extract|replace <path>` (stdlib; pdftotext
+    when present; replace supports classic-xref PDFs, literal
+    text only, writes `<name>.edited.pdf`, never overwrites).
+  - `/knowledge` and `/forgetknowledge` were implemented and
+    documented but absent from the catalog /help / bot menu;
+    now catalogued (78 tools; help re-trimmed to 4051 chars).
+- Fixes:
+  - blogwatcher/nano-pdf/summarize mirrors no longer declare
+    the upstream CLI bins Sylvie replaces natively, and the
+    agent requirements parser now scopes bin/env reads to the
+    `requires` object (install manifests false-flagged before).
+  - `/recipe release-risk-check`: honours `repo=` in auto-fetch,
+    validates the repo shape, reports "No open pull requests."
+    instead of a missing-parameter error, and reports GitHub
+    fetch failures distinctly.
+  - `/vpstools` and `/vpsfeeds` match on a command boundary
+    (`/vpsfeedsXYZ` no longer misroutes).
+  - Cron `job` payloads now also reject `plan` and
+    `skillinstall` kinds (recursion/install-on-schedule).
+  - Workspace `recipes/README.md` seeded, marking runnable
+    sources vs templates (goose run.sh needs the goose CLI).
+- Persona review fixes: UI — /vpsskills no longer shows stale
+  ⚠️ missing-bin warnings for Sylvie-replaced CLIs; UX —
+  /knowledge discoverable in /help and the bot menu, and
+  release-risk failure modes are reported honestly.
+
+## [1.30.0] - 2026-12-28
+
+### Added
+- Activation + reference-completion pass (Cycle 39, v1.30.0 /
+  agent 1.9.0; owner: "everything brought in must be active,
+  references complete, nothing left incomplete"):
+  - 6 more vendored skills wired live (workspace skills 24 -> 30):
+    hermes test-driven-development, dogfood (+references/template),
+    document-to-action-items, competitor-news-monitor, obsidian;
+    openhands pr-design-doc (+html-craft reference).
+  - blogwatcher activated without its Go binary: agent
+    `feedwatch` job (stdlib RSS/Atom, SSRF-guarded fetch, seen-id
+    state in feeds.json) + worker `/vpsfeeds add|list|scan|del`,
+    schedulable via new cron `job` payloads
+    (`/vpscron add every 6h job feedwatch`).
+  - release-risk-check activated end-to-end: `/recipe
+    release-risk-check` without `prs=` auto-fetches open PRs and
+    touched files from the GitHub REST API and runs the goose
+    step-1 heuristic (`classifyPrRisk`) before the LLM pass.
+  - Recipe/persona sources seeded into the agent workspace
+    `recipes/` tree (goose recipe + subrecipes, crewAI templates,
+    agent-zero personas, metagpt generate_skill) so every
+    vendored reference file is reachable at runtime.
+  - `/vpstools` command: the agent tool-spec registry kind was
+    previously unreachable from chat.
+  - Test 63 reference integrity: every injectable $skill has an
+    agent seed, every footer command reference resolves, catalog
+    shape pinned (75 tools, /help 3993 chars).
+- Fixes from the UI/UX persona review: /vpsplan shorthand kept;
+  help trims rebalanced to preserve asserted usages (/draw).
+
+## [1.29.0] - 2026-12-28
+
+### Added
+- Multi-repo audit + integration (Cycle 38, v1.29.0 / agent 1.8.0):
+  all 15 listed agent frameworks audited (see vendor/README.md for
+  per-repo provenance, wiring, and deliberate exclusions).
+  - 12 new verbatim vendored skills wired live both sides
+    ($skill injection + workspace seeds): picoclaw agent-browser,
+    nanoclaw frontend-engineer, hermes systematic-debugging /
+    requesting-code-review / simplify-code / grounded-citations
+    (+stdlib ledger scripts) / blocked-page-recovery, openclaw
+    healthcheck / spike / diagram-maker / blogwatcher / nano-pdf.
+    Workspace skill count 12 -> 24.
+  - Goose-style workflow recipes: worker/recipes.js + /recipes and
+    /recipe <id> [k=v] [text] (release-risk-check adapted from
+    goose, research-report from crewAI + agent-zero personas,
+    sprint-plan from MetaGPT SOPs).
+  - Agent skillinstall job + /vpsskills install <https-url>:
+    SSRF-guarded fetch (https only, public-IP resolution only,
+    redirect re-checked), size-capped, frontmatter-validated,
+    refuses overwrite (picoclaw installer pattern).
+  - Agent plan job kind + /vpsplan run|resume|status|list:
+    durable multi-step leaf-job plans with per-step checkpoint
+    files (langgraph checkpoint semantics at VPS scale).
+  - Cron prompt payloads (khoj automations / nanobot agent_turn):
+    `/vpscron add every 1d prompt <question>` — at due time the
+    Worker answers via the chat pipeline and pushes the reply.
+  - SKILL.toml manifest support (nullclaw/zeroclaw format) in the
+    agent availability check; zeroclaw workspace templates
+    (HEARTBEAT/IDENTITY/TOOLS/AGENTS) seeded alongside SOUL/USER.
+  - Help-text trims to keep /help under Telegram's 4096 cap with
+    the three new catalog entries (73 tools).
+- Tests 62 (parity/recipes/wiring) + smoke 4zd; agent tests cover
+  SKILL.toml, skillinstall guards, plan checkpoints, cron prompts.
+  Suite 173 checks, agent tests ALL PASS.
+
+## [1.28.0] - 2026-12-28
+
+### Added
+- Completeness pass on the nanobot integration (Cycle 36, user
+  asked "did you apply it completely?" — honestly: not yet).
+  Now also vendored/adapted:
+  - Cron job parity with nanobot's CronJob: `name`, `enabled`
+    flag, `updatedAt`, `lastError`, per-run `durationMs` in the
+    run log; new `/vpscron enable|disable <id>` actions (disabled
+    jobs never fire; enable recomputes the next run).
+  - Skill availability from nanobot's SkillsLoader semantics:
+    `/vpsskills` shows each skill's emoji and warns about missing
+    required bins/env on the VPS; `SYLVIE_DISABLED_SKILLS` hides
+    skills from the list and the count.
+  - The nanobot memory layout seeded into the workspace
+    (memory/MEMORY.md, memory/wiki/index.md, memory/history.jsonl,
+    SOUL.md, USER.md) so the vendored `memory` skill's references
+    resolve; nanobot-document references seeded as a URL index.
+  - Agent tool-spec registry (`tools` job kind) mirroring
+    nanobot's Tool contract: name/description/JSON-schema
+    parameters per job kind.
+  Agent VERSION 1.6.2 -> 1.7.0.
+
+### Tests
+- Pipeline Test 60 (wiring), smoke 4zc (enable/disable parse),
+  agent tests (availability marking, disabled filtering, memory
+  skeleton, doc index, tool specs, cron name/enable/disable
+  lifecycle).
+
+## [1.27.3] - 2026-12-28
+
+### Fixed
+- Auth-failure counter kept climbing at every dispatch (4 -> 7,
+  Cycle 35 screenshot): the agent polls every 3s, so the seconds
+  between the token-secret flip and the agent restart produced a
+  few 401s per rotation — expected physics, but indistinguishable
+  from a real desync in /vpsstatus, and the counter never reset.
+  - Dual-token grace: dispatch publishes the VPS's current token
+    as SYLVIE_AGENT_TOKEN_PREV before flipping the primary; the
+    Worker accepts either (constant-time compared), so rotation
+    has no desync window at all.
+  - New token-gated POST /agent/diag/reset: after a proven
+    readback the dispatcher resets the auth/touch counters, so
+    /vpsstatus only shows failures since the last good dispatch.
+  - /vpsstatus auth line copy updated accordingly.
+
+### Tests
+- Pipeline Test 59 (grace + reset workflow shape), smoke 4zb
+  (PREV accepted, primary kept, garbage 401, reset clears the
+  status line).
+
+## [1.27.2] - 2026-12-28
+
+### Fixed
+- Live heartbeat restored (Cycle 33 keep), but skills/cron stayed
+  at 0 and /vpsstatus showed 4 agent auth failures (Cycle 34,
+  user screenshot). Root cause: the systemd service runs as user
+  `sylvie`, while dispatch chowned the workspace to the SSH user —
+  the agent could read the snapshot but WRITE nothing (seed
+  skills, cron.json), and the seed failures were silently
+  swallowed.
+  - Dispatch now ensures the `sylvie` system user exists, chowns
+    /opt/sylvie-agent and the workspace to it, sets the workspace
+    2775 (setgid) and adds the SSH user to the sylvie group so the
+    snapshot sync keeps working.
+  - ensure_seed_skills is per-file resilient and remembers the
+    first failure: it rides the heartbeat as `seedError` and
+    /vpsstatus shows «خطای ساخت اسکیل‌ها» instead of a silent 0.
+  - The agent token secret is provisioned just before the agent
+    restart (was: at dispatch start), shrinking the old-agent
+    401 rotation window that produced the auth-fail counter.
+  - Dispatch readback now also requires skillsCount >= 9, so a
+    seed failure turns the dispatch red instead of green.
+  Agent VERSION 1.6.1 -> 1.6.2.
+
+### Tests
+- Pipeline Test 58 (ownership workflow shape, late token,
+  seedError plumbing), smoke 4za (seedError warning line), agent
+  tests (per-file seed resilience, recovery, setup() startup
+  seeding).
+
+## [1.27.1] - 2026-12-28
+
+### Fixed
+- Agent heartbeat still absent live (Cycle 33, user screenshot):
+  `/vpsstatus` showed the new v1.27.0 Worker but "no agent has
+  connected yet", no snapshot, no browser — while dispatch kept
+  going green. Root cause: TWO deploy paths with different store
+  bindings — deploy-bot deploys with the SYLVIE_KV binding injected
+  (real KV store), the dispatch workflow redeployed plain
+  (Durable Object fallback store). Whichever deployed last defined
+  the live store; heartbeat state could sit in the other store,
+  invisible to /vpsstatus. The journal-only smoke-check could not
+  see any of this.
+  - deploy.yml (deploy-bot) is now the ONLY Worker deployer;
+    dispatch no longer runs `wrangler deploy` (secrets + verify
+    only), and it fails fast if the live Worker version differs
+    from the repo.
+  - New token-gated `GET /agent/status` readback (storeKind,
+    store write-probe, heartbeat age/version/skills/cron);
+    dispatch now requires a fresh heartbeat with the expected
+    agent version visible ON the Worker before going green.
+  - `/vpsstatus` shows the store kind honestly (KV / DO) instead
+    of an ambiguous "KV: ✅".
+  - Agent journal "poll ok" lines now include the target worker
+    host. Agent VERSION 1.6.0 -> 1.6.1.
+
+### Tests
+- Pipeline Test 57 (single-deployer workflow shape + readback
+  wiring), smoke 4z (/agent/status auth + storeKind + probe),
+  agent worker_host test. Existing status asserts updated to the
+  explicit store-kind labels.
+
+## [1.27.0] - 2026-12-28
+
+### Added
+- Faithful nanobot vendoring (Cycle 32, user-reported "still not
+  precisely applied"): all 9 upstream builtin skills (clawhub,
+  github, image-generation, memory, nanobot-document, skill-creator,
+  summarize, tmux, weather) are now copied into the project — as
+  the agent workspace seeds (`NANO_SEED_SKILLS`, plus the
+  skill-creator/tmux `scripts/` via `NANO_SEED_FILES`) and mirrored
+  in `worker/nano-skills.js` with a pipeline sync-guard test. Bodies
+  are verbatim upstream + one "Sylvie mapping" footer line each.
+- The explicit `$skill` invocation mechanic from nanobot's
+  SkillsLoader is wired into chat: a `$name` reference in a user
+  message injects that skill's body (frontmatter stripped,
+  `### Skill: name` blocks, joined like upstream) into the system
+  prompt for that turn. Agent VERSION 1.6.0.
+- Agent heartbeat reports `skillsCount`; `/vpsstatus` shows the
+  live skill count next to the cron count.
+- Persian cron forms: «هر نیم ساعت» / «نیم ساعت» (1800s) and
+  «هر ساعت» (3600s); natural reminder phrases («یه یادآوری هر ۳۰
+  دقیقه بذار») and bare «اسکیل‌ها رو بگو» now route correctly
+  (Persian-digit and token-based verb handling fixed in the
+  detector).
+
+### Tests
+- Pipeline Test 56 (vendored set, $skill context format, agent
+  sync guard, detector routing), smoke 4y ($weather injection,
+  skillsCount status, نیم ساعت parse), agent tests (nanobot seeds,
+  vendored scripts, count helper).
+
+## [1.26.1] - 2026-12-28
+
+### Fixed
+- Cron term payloads recorded run status "ok" even when the command
+  exited non-zero (run_term treats any completed process as ok and
+  appends "[exit N]"). The cron executor now surfaces a non-zero
+  exit as status "err" in the run log and owner notification.
+  Agent VERSION 1.5.0 -> 1.5.1.
+
+## [1.26.0] - 2026-12-28
+
+### Added
+- nanobot integration (MIT, HKUDS/nanobot; attribution in
+  `THIRD_PARTY_NOTICES.md`): the SKILL.md workspace-skill convention
+  and the cron schedule model are vendored/adapted into the stdlib
+  VPS agent (no PyYAML — a small frontmatter parser; no croniter —
+  a small 5-field evaluator on `datetime`). Three bundled seed
+  skills (web-scout, code-reader, morning-brief) are written into
+  `workspace/skills/<name>/SKILL.md` on first run; user skills drop
+  in the same format and are readable via `/vpsskills <name>`.
+- Agent v1.5.0: job dispatch is now a kind->handler registry
+  (behavior-identical for existing kinds, locked by tests) with new
+  `skills`/`skill`/`cron` kinds. The cron service persists
+  `cron.json` in the guarded workspace: schedules `every` (>=60s) /
+  `at` / `daily` / `cron` (5-field expression); payloads `note` /
+  `read` / `term` (term still goes through the allowlist and
+  `run_term`). Due jobs run each poll cycle; results queue as
+  `cronNotes` in the next heartbeat poll and drain exactly once;
+  the run log keeps the last 30 runs. The poll payload now also
+  reports `cronJobs` (active count).
+- Worker: owner-only `/vpsskills [name]` and `/vpscron`
+  (list/log/del/add). The add parser accepts `every 30m`,
+  `daily 08:00`, `at 2026-12-29T08:00`, `cron "0 9 * * 1"`, and the
+  Persian forms «هر N دقیقه/ساعت» and «روزانه ساعت». Natural
+  phrases («کرون هر ۳۰ دقیقه …», «اسکیل‌های VPS», "cron job …")
+  rewrite to these commands. Poll-delivered cron notes push to the
+  owner chat («نتیجهٔ اجرای خودکار VPS»); `/vpsstatus` shows the
+  active cron count. Catalog 68 -> 70; `/help` re-trimmed to fit.
+
+### Tests
+- Pipeline Test 55 (routing + catalog + help fit), smoke 4x
+  (skills relay, cron-add parsing, cronNotes push), agent tests
+  (seed skills, traversal guard, cron_next semantics,
+  execute-through-read, drain-once, the >=60s floor).
+
+## [1.25.0] - 2026-12-28
+
+### Fixed
+- Agent heartbeat never landed (Cycle 30, user-reported):
+  store bound (DO) but "agent not connected" persisted. The
+  dispatch smoke-check only grepped the startup banner within
+  12s — shorter than one 20s poll timeout — so a VPS that
+  could not reach the Worker still went green.
+  - Agent now journals "poll ok" on first success/recovery
+    (poll timeout 20s -> 10s) and the dispatch smoke-check
+    waits 30s and FAILS unless a successful poll is proven in
+    the post-restart journal.
+  - Dispatch gained a reachability probe: it curls the Worker
+    /health/live from the VPS directly, then via common local
+    bypass proxy ports (7890/8118/1080/8080/8888/20171),
+    auto-selecting SYLVIE_AGENT_PROXY — the empty proxy input
+    previously meant direct-only from an Iranian VPS.
+  - Worker persists diag counters (agent_auth_failed,
+    agent_touch_failed) in the store and shows them plus a
+    stale-heartbeat "(probably offline)" flag in /vpsstatus,
+    so token desync vs write failure vs network absence are
+    finally distinguishable from chat.
+
+## [1.24.0] - 2026-12-28
+
+### Fixed
+- Persistent store guaranteed via Durable Object fallback
+  (Cycle 29, user-reported: KV still unbound after Cycle 28).
+  The Cycle 28 CI provisioning evidently could not create the
+  KV namespace with the deploy token (its exact log line is
+  not fetchable from every environment), so the Worker stayed
+  KV-less and bridge state kept dying with cold isolates.
+  - New exported SylvieStore Durable Object (SQLite-backed,
+    singleton "sylvie-main") implements kv get/put/delete with
+    TTL envelopes — the exact surface the codebase already uses.
+  - withStore() normalizes env per request: a real SYLVIE_KV
+    binding still wins; absent one, the DO adapter is presented
+    as SYLVIE_KV so bridge, memory, knowledge and diag code all
+    persist unchanged. DO namespaces are created implicitly by
+    deploy from the wrangler binding — no separately
+    provisioned resource id, so a Workers-Scripts-only token
+    suffices.
+  - The Cycle 28 KV provisioning step stays: if the token ever
+    gains KV scope, the real KV namespace binds and takes over.
+
+## [1.23.0] - 2026-12-28
+
+### Fixed
+- KV was NEVER provisioned (Cycle 28, user-reported with
+  screenshot): wrangler.toml kept the SYLVIE_KV binding
+  commented with a placeholder id and deploy.yml never created
+  a namespace — so the agent bridge queue/results/heartbeat,
+  owner lists, proposals and memory all lived in isolate heap
+  maps, vanishing on cold starts. /vpsstatus then falsely
+  reported "agent not connected" / "snapshot not synced" and
+  the browser line read "not found" from an empty heartbeat.
+  - deploy.yml now ensures the "sylvie-kv" namespace via the
+    Cloudflare API (existing token; warn-only on failure) and
+    injects its id into wrangler.toml before `wrangler deploy`.
+  - /vpsstatus honestly distinguishes "KV unbound" from
+    "agent offline" so the two faults never blur again.
+- Double-escaped HTML entities rendered literally in chat
+  ("&lt;دستور&gt;" visible in /vpsstatus and every placeholder
+  string): sendMessage's markdown->HTML pass escaped every
+  `&`, turning author-written &lt; into &amp;lt;. The escape
+  now preserves valid entities (lt/gt/amp/quot) while still
+  escaping raw ampersands.
+
+## [1.22.0] - 2026-12-28
+
+### Added
+- Full tool/skill activation audit (Cycle 27): a permanent
+  wiring-audit test now mechanically verifies every catalog
+  entry (fn export + handler branch), every preset tool, and
+  every announced bot command resolves — dead references fail
+  CI instead of silently rotting. Audit confirmed 66/66 wired
+  (the /search indirection via detectSearchIntent is now
+  explicitly guarded too).
+- Browser interaction activated: **/browse** opens a URL in the
+  VPS headless Chromium (JS runs, virtual-time budget waits
+  for the SPA), dumps the rendered DOM, and relays readable
+  text into chat. Owner-only; natural phrasings («با مرورگر باز
+  کن», "open in browser") route to it. /fetch remains the
+  allowed-chat static reader; /browse is its rendered sister.
+- Own-code access professionalized: **/vpsgrep <pattern> [path]**
+  literal-searches the agent workspace (default: the sylvie-src
+  snapshot; «تو کدت دنبال X بگرد» routes here), and
+  **/vpsfile <path>:<start>:<count>** paginates big files by
+  line window instead of a head-only dump. /vpsstatus snapshot
+  line now shows total KB. Catalog grows 66 -> 68 entries.
+
+## [1.21.0] - 2026-12-28
+
+### Fixed
+- Self-code phrasing coverage completed (Cycle 26, user-reported
+  regression): Cycle 25 fixed the exact screenshot sentences,
+  but natural variants — «کدت رو داری؟», «تو کدت رو داری یا نه؟»,
+  «کدت رو نشون بده», «به کد سورس خودت دسترسی داری؟», "show me
+  your code" — still fell through to an LLM denial. The detector
+  now has one consolidated self-code block: improve imperatives
+  -> owner-gated /propose; questions -> /vpsstatus live proof;
+  show/read imperatives -> /vpsfile of the synced snapshot
+  (owner-gated, real code). Foreign-code/my-code/internet
+  negatives stay conversational (Test 49).
+- Screenshot brand names typed with a plain space («دیجی کالا»)
+  now resolve (compact matching), not only the glued/ZWNJ form.
+- VPS screenshots hardened: the agent tries --headless=new then
+  legacy --headless, sends a realistic desktop UA, hides
+  scrollbars, settles compositor stages, and defaults to a 12s
+  virtual-time budget (explicit --wait still wins). /vpsstatus
+  now reports the VPS browser line so the fallback reason is
+  visible; shot-job failures relay an honest Persian message
+  with the online attempt URL instead of a raw agent error.
+- Browser install in deploy-agent: presence is verified by
+  actually running --version (snap shims no longer count), and
+  google-chrome (.deb) is preferred over apt chromium (the
+  Ubuntu snap trap), still best-effort/warn-only.
+
+## [1.20.0] - 2026-12-28
+
+### Fixed
+- Self-code access denial (Cycle 25, user-reported): asking
+  «به کد خودت دسترسی داری؟» ("do you have access to your code?")
+  or «کد خودت رو بهبود بده» ("improve your code") fell through
+  the natural-intent detector to the LLM, which wrongly denied
+  having access to its own code.
+  - Detector: access questions now route to /vpsstatus (live
+    proof: agent version + synced snapshot stats; same exposure
+    as the command itself, code content stays owner-only);
+    improve/fix/change-your-code imperatives (بهبود بده، بهتر کن،
+    ارتقا بده، تغییر بده، EN verb+your) route to the owner-gated
+    /propose queue. Foreign-code and my-code phrasings stay
+    conversational (precision negatives tested).
+  - Both system prompts now state the truth explicitly: the
+    synced sylvie-src snapshot is readable/writable via
+    /vpsfile + /vpswrite; never deny own-code access.
+- Screenshot wait silently dropped (same report): the /shot
+  handler scanned tokens with find(), which stopped at the URL
+  token — detector output "/shot <url> --wait=10" lost its wait
+  and captured the empty shell. Now all tokens are scanned.
+- Screenshot cache: waited captures earn only a 20s trust
+  window (double-tap absorption) instead of 90s, so a re-ask
+  after an incomplete waited capture re-captures fresh instead
+  of re-serving the cached shell.
+
+## [1.19.0] - 2026-12-28
+
+### Changed
+- Professionalization / de-limiting (Cycle 24): core capabilities
+  no longer depend on free-tier third-party caps when the owner's
+  VPS can do the job itself.
+  - Screenshots: the VPS headless browser is now FIRST choice for
+    the owner whenever the agent heartbeat reports a browser
+    (fresh <180s); mShots/thum.io remain the public fallback.
+    The agent always applies a Chromium virtual-time budget
+    (explicit --wait wins, else 8s) so pages finish loading.
+  - The deploy-agent workflow now best-effort installs a headless
+    browser (chromium via apt, google-chrome .deb fallback,
+    sudo-aware, warn-only) so the VPS path is ready after dispatch.
+  - Agent heartbeat carries a `browser` capability field with
+    change-aware freshness (capability changes bypass the 60s
+    KV throttle locally and in KV).
+  - Image generation: identical prompts re-send via cached
+    Telegram file_id (zero regeneration quota); per-chat
+    in-flight locks on draw/shot stop parallel quota burn from
+    repeated taps without ever blocking sequential requests.
+  - TTS gets the draw-style ladder: 60s voice-by-URL attempts,
+    then segmented (<=180 chars) byte fetch + native upload.
+  - Web search gained a Bing HTML rung between DuckDuckGo Lite
+    and Wikipedia for IPs where DuckDuckGo throttles.
+
+## [1.18.0] - 2026-12-28
+
+### Fixed
+- Screenshots taken before the page finished loading (reported
+  bug: Digikala skeleton screen with blank images). Screenshot
+  requests now understand natural wait phrasings («صبر کن کامل
+  سایت لود بشه», «N ثانیه صبر کن», retakes) and route to
+  `/shot <url> --wait=N`: thum.io goes first with `wait/N` and
+  `maxAge/0` (fresh capture instead of the cached early shot),
+  non-image error pages no longer burn retry sleeps, and the
+  owner VPS fallback passes `--virtual-time-budget` to headless
+  Chromium so JS/network settle before capture.
+- Correction follow-ups ("نه اینجا هنوز عکس ها لود نشدن",
+  "دوباره/یه اسکرین‌شات دیگه بگیر") now retake the remembered
+  target with a full-load wait — resolved from per-chat shot
+  memory or the replied photo's caption — instead of asking the
+  user which image they meant. The prompt also forbids that
+  deflection explicitly.
+- Duplicate screenshot sends: an identical request (same target
+  and wait bucket) within 90 seconds is served from a per-chat
+  byte cache instead of re-fetching and re-sending.
+
+## [1.17.0] - 2026-12-28
+
+### Fixed
+- Image generation reliability (reported bug): the draw pipeline
+  made a single 10-second sendPhoto-by-URL attempt, so slow
+  Pollinations generations surfaced as errors with only a link.
+  It now uses a 60s budget, retries the same URL (joining the
+  in-flight generation / hitting its cache), and finally downloads
+  the bytes itself — validating image content-type and size —
+  and uploads them natively before falling back to the link.
+- Website screenshots (reported missing capability): new `/shot`
+  tool with an mShots → thum.io ladder (placeholder-aware retries,
+  real browser renders) and an owner fallback to a headless
+  browser job on the VPS agent (`kind: "shot"`, URL argv-validated,
+  PNG relayed like /vpssend). Brand-aware natural routing maps
+  «اسکرین‌شات دیجی‌کالا بگیر» to www.digikala.com and friends;
+  conversational mentions of screenshots stay with the LLM.
+- Self-fix requests ("این مشکل رو از تو کدت درست کن", "روی کد
+  خودت اعمال کن") now route to the owner-gated /propose queue
+  instead of an LLM code lecture.
+- Prompt capability honesty: system prompts now enumerate
+  screenshot/fetch/draw/tts/send abilities, forbid "cannot"
+  claims and manual-tutorial deflections for toolable tasks,
+  require brief confirmation for self-code-change requests, and
+  ban repeated identical refusals.
+
+## [1.16.0] - 2026-12-28
+
+### Added
+- Full Telegram media sending (Cycle 21): `/send <url> [url...]`
+  forwards public files into the chat as the right native type —
+  photo, video, audio (songs), voice, animation, document — by
+  extension, or as a 2–10 item album via sendMediaGroup when
+  several links are given. Natural phrasings work too ("این ویدیو
+  رو برام بفرست <url>", sticker/animation/voice kind prefixes).
+  URL sends are fetched by Telegram itself (photo ≤5MB, other
+  ≤20MB); failures fall back to document, then an honest error.
+  Plus `/dice` (animated dice) and `/poll` (native polls).
+- `/vpssend <path>` (owner): sends a real file from the agent
+  workspace as a native Telegram attachment. The agent relays
+  ≤1MB as base64 through the existing KV job queue (same path
+  guards), and the Worker uploads it with the method matching
+  its extension; oversized files send a truncated copy with a
+  warning. Natural form: «روی VPS فایل X رو بفرست».
+- Reverse-engineering triage tools (deterministic, in-Worker):
+  `/strings` (ASCII + UTF-16LE extraction from hex/base64/text),
+  `/hexdump`, `/entropy` (Shannon — packed/encrypted detector),
+  `/magic` (magic-byte identification with basic ELF and PE
+  header parsing: class, machine, sections). Natural forms gate
+  on a concrete blob in the same message.
+
+### Changed
+- Skill wiring completed: preset tool lists now resolve every
+  catalog entry they reference (handler-only commands included,
+  matched by command), the general/translator focused prompts
+  gained core utilities + media tools instead of the bare media
+  fallback, and dispersed tools (QR, color, base64, fetch, time…)
+  are reachable from the relevant skill prompts. Catalog: 65
+  entries; /help and tools menu stay Telegram-sized.
+
+## [1.15.0] - 2026-12-28
+
+### Added
+- Deeper natural-language understanding (Cycle 20): the intent layer
+  now also fires mid-sentence for the tools that previously only
+  triggered at the start of a message — image generation ("یه عکس از
+  گربه بساز"), read-aloud TTS ("اینو با صدا بخون: ..."), QR codes,
+  hashing ("هش کن: ..."), page fetch ("محتوای این صفحه رو بگیر ..."),
+  word statistics, base64 encode/decode, unit conversion with Persian
+  digits ("۱۵ کیلومتر چند مایله؟"), color codes, cron and regex
+  explainers, /remember phrasings, motivational quote and chat export.
+  Fenced code also routes to /review, /minify, /commit and /json by
+  intent. New mappings are shape/keyword gated like Cycle 19:
+  rewrites go through the same handlers and gates, uncertain text
+  still falls through to the LLM untouched.
+
+### Changed
+- Persian/Arabic text folding in the intent layer: Arabic ي/ى/ك/ة,
+  harakat and tatweel fold onto Persian forms, نیم‌فاصله variants
+  (می‌شود / می شود / میشود) match alike, and Persian/Arabic-Indic
+  digits normalize for shape checks — so prompts typed with an
+  Arabic keyboard or Persian numerals route correctly. Web-search
+  intent ("دربارهٔ X جستجو کن", "گوگل کن X", "search the web for X")
+  now also fires mid-sentence. Skill auto-routing gained keyword
+  families (دیباگ کن/باگ داره for code, رمز لو رفته for security,
+  منابع معتبر for research) and the per-turn fast-mode hint accepts
+  colloquial phrasings ("زود باش", "فوری جواب بده", "respond fast").
+
+## [1.14.0] - 2026-12-27
+
+### Added
+- Smart intent routing (Cycle 19): Sylvie understands natural
+  Persian/English phrasing and activates the right tool herself —
+  no slash command or mode button needed. A deterministic,
+  high-precision intent layer (`detectNaturalCommandIntent`) maps
+  confident phrasings to the existing handlers before the LLM:
+  security-header audits, suspicious-link checks, lookalike domain
+  generation, JWT decoding by token shape, hash identification by
+  shape, fenced-code secret/dangerous-code scans, ATT&CK mapping,
+  password generation/audit, IP intel, UUID, current time,
+  /doctor and /status — plus owner-gated VPS commands from phrasings
+  like «روی VPS دستور `df -h` رو اجرا کن». Rewrites go through the
+  same handlers, so owner/allowlist gates apply unchanged;
+  uncertain text falls through to skill routing + LLM untouched.
+- Skill auto-routing strengthened: new keyword families (پایتون/
+  جاوااسکریپت/خطا میده/تابع بنویس for code, هک شده/نشت کرده for
+  security, کپشن/نامه/مقاله for writer, تحقیق درباره/جستجو کن for
+  research, کوتاه جواب بده for qa). A natural "سریع جواب بده"
+  also switches an auto-mode turn to the fast provider tier.
+- /help now advertises natural phrasing with examples.
+
+## [1.13.0] - 2026-12-27
+
+### Added
+- Own-code access completion (Cycle 18): the Deploy VPS agent
+  workflow now syncs a snapshot of Sylvie's own code
+  (`worker/`, `agent/`, README, CHANGELOG — node_modules excluded)
+  into the agent workspace at `sylvie-src/`, so she can read her
+  own source from Telegram (`/vpsfile sylvie-src/worker/index.js`).
+  Snapshot sync is best-effort: agent core deploys never fail
+  because of it. The agent reports snapshot file count and last
+  sync time in its heartbeat; `/vpsstatus` shows both, and
+  `/doctor` warns when the agent heartbeat is older than 15 minutes.
+- `/vpswrite <path>` + file body on following lines (owner-only):
+  guarded agent-side write (workspace containment re-checked,
+  directory/NUL/oversize refused, 12k char cap, atomic tmp+rename).
+  The snapshot stays a draft; real code changes go through git
+  (deploy-key path documented in agent/README.md).
+
+## [1.12.4] - 2026-12-27
+
+### Fixed
+- Deploy VPS agent journal smoke-check now evaluates only lines
+  after the latest agent startup banner, so poll failures logged by
+  the previous process during token rotation no longer raise a
+  false alarm on (re)install dispatches.
+
+## [1.12.3] - 2026-12-27
+
+### Fixed
+- Deploy VPS agent workflow: restart the agent service on
+  (re)install instead of `enable --now`, so a rotated agent token
+  written to agent.env is actually picked up by the running
+  process on repeat dispatches.
+
+## [1.12.2] - 2026-12-27
+
+### Fixed
+- Deploy VPS agent workflow: deploy the Worker before provisioning
+  secrets (so they bind to the live version), resolve the
+  workers.dev URL via the Cloudflare subdomain API with a
+  `/health/live` reachability check per candidate, and verify the
+  agent token with retries (status + body echoed, result recorded
+  in the job summary). First dispatch exposed the ordering/timing
+  sensitivity; the installer now self-diagnoses instead of failing
+  opaque.
+
+## [1.12.1] - 2026-12-27
+
+### Fixed
+- VPS agent go-live (Cycle 16): the "Deploy VPS agent" workflow now
+  matches the repository's actual secret inventory
+  (`VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS`,
+  `CLOUDFLARE_*`) instead of requiring new ones. It generates the
+  agent token in-workflow (masked, rotated per dispatch), provisions
+  it to the Worker via wrangler, resolves the workers.dev URL from
+  the deploy output with the Cloudflare subdomain API as fallback,
+  verifies the Worker accepts the token (HTTP 200 on /agent/poll),
+  pins SSH host keys from `VPS_KNOWN_HOSTS` when provided, handles
+  unprivileged SSH users via passwordless sudo detection, smoke-
+  checks the agent journal for poll failures, and writes a Persian
+  job summary (readiness table + next steps). An optional
+  `owner_chat_id` dispatch input provisions `SYLVIE_OWNER_CHAT_ID`.
+- deploy.yml: `SYLVIE_AGENT_TOKEN` and `SYLVIE_OWNER_CHAT_ID` added
+  to the MASTER_ENV allow-list (values still never printed).
+
+## [1.12.0] - 2026-12-27
+
+### Added
+- VPS agent bridge (Cycle 15): the Worker stays on Cloudflare; a
+  small stdlib-only Python agent on the owner's VPS provides the
+  filesystem/terminal/install surface the edge runtime lacks. The
+  agent never listens on a port — it polls the Worker outbound
+  (`POST /agent/poll`, bearer-token auth, constant-time compared),
+  executes owner-queued jobs inside a sandbox workspace, and posts
+  results back (`POST /agent/result`, 24h retention in KV), which the
+  Worker relays to the originating Telegram chat.
+  - `/vps <cmd>` (owner-only): real shell commands on the VPS,
+    cwd pinned to the workspace, scrubbed environment (the token
+    never reaches child processes), timeout + output caps, optional
+    `SYLVIE_AGENT_TERM_ALLOWLIST`.
+  - `/vpsls [path]`, `/vpsfile <path>` — traversal/symlink-guarded
+    workspace listing and reading (binary refused, capped).
+  - `/vpsresult <jobId>`, `/vpsstatus` — stored-result re-read and
+    bridge status (token/KV readiness, heartbeat age, queue depth);
+    `/doctor` gained the same agent line plus a "token set but agent
+    never connected" remediation hint.
+  - Fail-closed without `SYLVIE_AGENT_TOKEN` (endpoints answer 503,
+    commands explain setup) and requires the KV binding for the
+    queue; heartbeat KV writes throttled to 1/min.
+  - Filter-bypass ready: `SYLVIE_AGENT_PROXY` (or the standard
+    `http_proxy`/`https_proxy` env) points the agent's outbound
+    polling at the owner's local bypass client on an Iranian VPS.
+  - `agent/` ships the agent, its stdlib unit tests (now in CI), a
+    hardened systemd unit, and a Persian install guide;
+    `.github/workflows/deploy-agent.yml` is a manual-dispatch
+    installer driven by repository secrets (VPS_HOST, VPS_SSH_KEY,
+    SYLVIE_AGENT_TOKEN, SYLVIE_WORKER_URL).
+
+## [1.11.0] - 2026-12-27
+
+### Added
+- Self-diagnostics, self-repair, and guarded self-modification
+  (Cycle 14). A Worker has no filesystem, terminal, or package
+  manager, so these are the honest edge equivalents:
+  - `/doctor` — capability matrix (KV bound, webhook secret,
+    allowlist, owner mode, per-provider configured state), open
+    circuit breakers, quarantined-corrupt-data counts, recent
+    coarse error codes, and exact remediation hints naming the
+    missing configuration (secret names only, never values).
+  - KV self-repair: corrupt or wrong-shape stored JSON (memory
+    scopes, knowledge corpora, owner lists) is quarantined to
+    `sylvie:quarantine:<key>:<ts>` for forensics, the poisoned key
+    is deleted so the next save starts clean, and a persistent
+    counter is bumped — instead of failing silently on every turn.
+  - `/selfrule` / `/selfrules` / `/clearselfrules` — owner-only
+    persistent behavior rules injected into every system prompt
+    (bounded: 20 rules × 300 chars, injection-marker scanned at
+    write time, two-step confirm to clear). Gated fail-closed by
+    `SYLVIE_OWNER_CHAT_ID`; unset means the whole surface stays
+    disabled with setup guidance.
+  - `/term` — owner-only sandboxed utility terminal with a curated
+    deterministic allowlist (echo, sha256, base64, len/case/reverse,
+    JSON pretty-print, uuid, rand). No network, no filesystem, no
+    eval — unreachable by construction; input/output hard-capped.
+  - `/propose` / `/proposals` / `/delpropose` — owner-only
+    self-improvement queue persisted in KV across deploys.
+- Bare `/term`, `/selfrule`, `/propose` now reply with usage
+  examples instead of falling through to the AI pipeline.
+
+### Fixed
+- Telegram formatter: underscore emphasis now requires word
+  boundaries, so snake_case identifiers printed in <code>
+  (e.g. SYLVIE_OWNER_CHAT_ID) no longer render as italic fragments.
+
+## [1.10.0] - 2026-12-27
+
+### Added
+- Black-hat branch, implemented as defensive attacker-technique
+  literacy (Cycle 13): authorized testing, labs/CTFs, and hardening
+  only — no offensive tooling against third-party systems.
+  - `/secretscan <code/text>` — gitleaks-style secret-pattern scan
+    (PEM keys, AWS/GitHub/Stripe/Slack/Google/npm tokens, URL
+    credentials, JWTs, generic assignments). Findings are masked,
+    located by line/column, placeholder-filtered, and capped;
+    replies lead with "rotate/revoke first".
+  - `/codescan <code>` — heuristic dangerous-pattern scan (eval,
+    Function constructor, innerHTML, SQL string concatenation and
+    f-strings, pickle, unsafe YAML load, shell execution, TLS
+    verification off, weak password hashing, Math.random secrets,
+    wildcard CORS), each finding with severity and a fix hint.
+    Explicitly not a taint analysis.
+  - `/lookalike <your-domain>` — local typosquat permutation
+    generator (omission, transposition, keyboard neighbors,
+    homoglyphs, vowel swaps, hyphenation, TLD swaps, brand combos)
+    for monitoring your own brand. Generation only — no DNS probing.
+  - `/attack <description>` — attack description mapped to curated
+    MITRE ATT&CK techniques with Persian defensive guidance.
+- Security preset enrichment: `blackhat`/بلک‌هت aliases, attacker-
+  mindset routing keywords, the four new tools, and a focused-prompt
+  rule scoping offensive knowledge to defense/authorized labs.
+- Header audit: Cross-Origin-Opener-Policy check and deprecated-
+  header warnings (HPKP, Expect-CT, legacy Feature-Policy).
+- Password audit: leet normalization now also folds `4` to `a`.
+
+### Fixed
+- Lookalike generator: round-robin category selection so the capped
+  display covers every permutation family; registrable-brand
+  extraction now handles subdomains and multi-part suffixes (co.uk).
+- Secret scan: the AWS documentation example key is allowlisted
+  (matching upstream gitleaks behavior).
+
+## [1.9.0] - 2026-12-27
+
+### Added
+- Grey-hat security toolbox (Cycle 12) — deterministic, dependency
+  free, all local except the guarded header fetch:
+  - `/headers <url>` — passive HTTP security-header audit behind the
+    SSRF guard (HSTS, CSP incl. Report-Only detection, nosniff,
+    clickjacking, Referrer-Policy, Permissions-Policy, cookie flags,
+    technology leakage) with a 0–100 score and letter grade.
+  - `/passaudit <password>` — zxcvbn-inspired strength audit:
+    pool entropy minus pattern penalties (common-password list with
+    leet normalization, repeat runs, sequences, keyboard walks,
+    years), score 0–4, and crack-time estimates for throttled-online,
+    slow-hash-offline, and fast-hash-offline attackers. The password
+    is never echoed, stored, or logged; the reply warns that it
+    remains in the chat history.
+  - `/hashid <hash>` — hash-format identification by shape (bcrypt
+    with cost factor, Argon2, sha512crypt, MD5/NTLM ambiguity, hex
+    lengths, base64-wrapped digests) with hashcat modes.
+- Security skill preset: grey-hat authorized-testing framing in the
+  focused prompt, new aliases (`greyhat`, گری‌هت) and keywords
+  (هدر، قدرت رمز، شناسایی هش، فیشینگ…), and the new tools routed.
+- Touch path: «🛡 امنیت و حسابرسی» submenu in the tools menu lists
+  the security commands (generated from the catalog).
+
+### Changed
+- `/jwt` now flags risks: `alg=none`, unknown algorithms, suspicious
+  `kid`, sensitive claims (password/secret/…) in the payload, and
+  missing `exp`. Parse errors are generic (no engine-message leak).
+- `/url` adds phishing-oriented risk warnings (userinfo `@` trick,
+  IP-literal hosts, punycode/homograph domains, shorteners, HTTP,
+  sensitive query keys) and escapes all parser output.
+
+## [1.8.0] - 2026-12-27
+
+### Added
+- Full security audit hardening (Cycle 11):
+  - RAG prompt-injection scan at knowledge recall (OWASP): chunks
+    with injection markers — English or Persian phrasings, fake
+    framing fences, invisible-Unicode smuggles — are excluded from
+    prompts, remain stored, and are marked ⚠️ in `/knowledge`.
+    Invisible characters are also stripped at ingest.
+  - CI security gates: secret-shaped string scan and
+    `npm audit --audit-level=high` on every run; Dependabot weekly
+    updates for npm (`/worker`) and GitHub Actions.
+  - Log scrubbing: token-shaped substrings (Telegram bot URLs,
+    provider keys) are redacted from every log field.
+  - Security headers on all HTTP responses: `Referrer-Policy:
+    no-referrer` and `X-Frame-Options: DENY` alongside the existing
+    `nosniff`/`no-store`.
+- Two-step confirmation for destructive commands: `/forget` and
+  `/forgetknowledge` ask first, with the safe choice (لغو) as the
+  leftmost button; cancelling preserves data.
+
+### Changed
+- Knowledge corpus now has a reachable byte budget (256 KiB of
+  chunk text per chat, oldest evicted first) in addition to the
+  300-chunk cap.
+- Arithmetic evaluator input capped at 500 characters to bound
+  recursion depth on adversarial nesting.
+- README security section documents third-party processors (QR,
+  image, TTS and search tools send content to external APIs).
+
+### Notes
+- Audit residuals (documented, accepted): the webhook secret and
+  chat allowlist remain owner-configured (MASTER ENV flow sets
+  them); the in-isolate AI rate limiter is approximate across
+  isolates (Cloudflare Rate Limiting binding / Durable Object is
+  the upgrade path); phrase scanners cannot catch every paraphrase
+  — framing and deterministic dispatch remain the primary boundary.
+
+## [1.7.0] - 2026-12-27
+
+### Added
+- Self-learning knowledge engine (`worker/sylvie/knowledge.js`): every
+  chat can teach Sylvie from text, files, and the web; material is
+  chunked (~900 chars with overlap), hashed (SHA-256) for dedupe,
+  secret-redacted, and recalled in later turns by BM25 + TF-IDF cosine
+  scoring over Persian-aware terms — no embedding model or extra
+  binding required. Chunks carry source/title/hash provenance and are
+  framed as untrusted data before reaching a model.
+- `/learn <text|url>` learns deterministically (no provider call,
+  confirmation counted); documents with a «یاد بگیر» caption, pages
+  fetched via `/fetch`, and learn-by-reply («یاد بگیر» on any message,
+  including on Sylvie's own replies) also teach the bot.
+- `/knowledge` (optionally `/knowledge <query>` to search) lists
+  learned chunks per source; `/forgetknowledge` clears them without
+  touching `/remember` facts. A «📚 مشاهدهٔ دانش» button on learn
+  confirmations and a «📚 دانش من» row in the tools menu give a touch
+  path; `/status` shows the learned-chunk count.
+
+### Changed
+- Long-term memory (`/remember`) now dedupes identical facts in place
+  (refresh instead of appending) and recall boosts exact-phrase hits.
+- `/fetch` renders cleaned readable text (script/style stripped,
+  navigation noise removed) and ingests the page as knowledge.
+- Document pipeline reads once up to the 256 KB learning cap and
+  slices the prompt head — the tail is learnable without ending up
+  in the prompt unless asked.
+
+### Notes
+- Knowledge lives in KV (`sylvie:knowledge:<chat>`) when `SYLVIE_KV`
+  is bound, otherwise in a bounded in-isolate map; the mode is stated
+  honestly in `/knowledge` and `/status`. Caps: 300 chunks/chat,
+  60k chars/ingest input.
+
+## [1.6.0] - 2026-12-27
+
+### Added
+- Explicit HTTP semantics: public endpoints accept GET/HEAD only
+  (405 with `Allow` otherwise), POST is reserved for the Telegram
+  webhook at `/`, and unknown paths are 404 for every method.
+- `/health` now reports the release `version`, configuration
+  *presence* booleans (never values), and `degraded` when any
+  provider circuit is open; `/health/live` carries the version too.
+- Reproducible deployment: `worker/package-lock.json` pins Wrangler
+  4.177.0; CI and deploy install it with `npm ci` (with npm cache)
+  instead of a floating global `wrangler@4`, and CI additionally
+  runs a Wrangler dry-run bundle validation.
+- `SECURITY.md` with supported versions and private reporting
+  guidance.
+
+### Changed
+- Menu navigation now edits the current message in place (tools
+  menu, main-menu return, skill/mode confirmations) with an
+  automatic fresh-message fallback when the original is gone;
+  Telegram's "message is not modified" is treated as success.
+- Image/TTS help screens are true submenus with a way back to the
+  tools menu; status/export/new-chat form their own session row,
+  and skill/mode toasts are complete confirmations
+  ("فعال شد: …").
+- Chat journey cleanup: web-search and document progress receipts
+  are reused as the AI placeholder and edited into the final
+  answer; vision results and voice transcripts replace their
+  receipts; image/TTS progress messages are deleted after the
+  media is delivered.
+- Externally sourced model context (web findings, uploaded
+  document text, recalled long-term memory) is framed per call
+  with a random marker and labeled untrusted data — defense in
+  depth; deterministic dispatch outside the model remains the
+  actual tool boundary.
+
+### Fixed
+- A total provider failure no longer abandons a stuck
+  "thinking…" placeholder above a separate error message; the
+  placeholder itself becomes the error.
+- Unknown/stale callback buttons (and malformed callback
+  payloads) are answered with a visible toast and a structured,
+  length-only log instead of silently spinning or throwing.
+- `readTextCapped` cancels streams at the character cap instead
+  of buffering up to 4 bytes per allowed character.
+- Skill-preference persistence failures are logged instead of
+  swallowed silently.
+
+
+## [1.5.0] - 2026-12-27
+
+### Changed
+- Telegram UI/UX hardening from two evidence-based persona audits
+  (UI review and UX journey review, complaints verified by rendered
+  probes before fixing):
+- One welcome builder for `/start` and the callback menu; returning
+  to the menu mid-conversation now shows a compact status-only
+  welcome (~160 chars) instead of repeating the full greeting +
+  examples (~770 chars).
+- Processing-mode keyboard gains the missing way back: an explicit
+  "auto" button next to fast/uncensored.
+- Skill/mode selection taps now send exactly one message
+  (confirmation with the updated keyboard attached) instead of a
+  confirmation plus a full repeated menu, and answer the callback
+  with a toast naming the choice.
+- Image/TTS help screens are reachable from the tools menu (their
+  callbacks existed but no button pointed at them).
+- `/help` lines now carry each command's usage; the tools menu
+  hints at `/skill`; `/skills` is one scannable line per skill
+  (1756 -> 1298 chars); `/status` gives healthy providers a single
+  line each (2615 chars/64 lines -> ~1565/34) while failures and
+  open circuits keep their detail lines.
+- Welcome makes the automatic skill state explicit when no sticky
+  skill is pinned; the status/clear row sits above the mode row.
+
+
+## [1.4.0] - 2026-12-27
+
+### Changed
+- Professional skill engine in `worker/skills.js`: every preset now
+  carries routing metadata (Persian/English aliases, trigger keywords,
+  examples, relevant tools) and a machine-readable skill manifest
+  (`buildSkillManifest`) alongside the existing tool manifest.
+- Per-message skill routing with explicit precedence: one-shot
+  `/<skill> ...` prefix > sticky user skill > automatic intent
+  detection (when the sticky skill is general/unset) > general
+  default. Ambiguous messages stay safely on the default skill.
+- New `/skill` command (also in the native Telegram menu):
+  `/skill` shows the active state, `/skill <name>` pins a skill
+  (ids and aliases accepted), `/skill auto` returns to automatic
+  routing. All seven presets are now selectable via buttons.
+- Skill selection persists per chat in the memory store (KV when
+  bound, bounded in-isolate map otherwise), with a negative cache so
+  auto-mode users do not trigger a KV read on every turn.
+- Progressive disclosure for prompts: each turn now sends a compact
+  skill-focused capability block (~1k chars) with the core rules and
+  only the active skill's relevant tools, instead of the full
+  ~3.8k catalog prompt. The full catalog remains available via
+  `/help` and `/skills` (now with per-skill examples).
+- Skill names in menus come from the registry only (removed the
+  drifted hard-coded name map in the callback menu).
+- Routing decisions are logged as structured `skill_routed` events
+  (skill + source only, never user text).
+
+### Fixed
+- The `/fetch` error shown to users is now generic; details stay in
+  logs (last remaining raw error string).
+
+
+## [1.3.0] - 2026-12-27
+
+### Security
+- Gemini API keys are no longer sent in request URLs; all Gemini calls
+  use the `x-goog-api-key` header (router, unified pipeline, inline
+  query, vision) — keys stay out of URLs, proxies and error paths.
+- Optional owner allowlist `SYLVIE_ALLOWED_CHAT_IDS`: when set, only
+  listed Telegram chats are served (message, callback and inline
+  paths); deploy workflow passes it through like the other secrets.
+- Per-chat AI rate limit (60 provider calls/minute, sliding window)
+  on the unified and inline paths, with a clear user notice.
+- Telegram file downloads (document, vision, voice) are capped at
+  20 MiB using a streamed, cancel-on-overflow reader, with a
+  `file_size` precheck before downloading.
+- Every Telegram send and file fetch now has a bounded timeout.
+
+### Changed
+- `/health` reports `catalogHash` and `uptimeMs`; `/status` shows the
+  last failure kind when a provider's last call was not a success.
+- All plain `OK` webhook responses (plus 401/413) go through one
+  helper with `Cache-Control: no-store` and `X-Content-Type-Options:
+  nosniff` headers.
+- Pipeline error messages shown to users are generic; details stay in
+  structured logs with capped error strings.
+- GitHub Actions are pinned to full commit SHAs.
+- `compatibility_date` moved from 2024-01-01 to 2025-01-01 after
+  reviewing every flag in between; none affects an API used here.
+
+### Fixed
+- Hung Telegram/provider sockets can no longer hold the pipeline
+  forever (bounded `fetchWithTimeout` on all awaited sends/fetches).
+
+
+## [1.2.0] - 2026-12-27
+
+### Added
+
+- Webhook hardening: 1 MiB request-body cap, in-isolate duplicate `update_id` suppression (15-minute TTL, bounded), and Telegram `allowed_updates` restricted to handled update types.
+- English-localized Telegram command menu registered at deploy time alongside the Persian fallback menu.
+
+### Changed
+
+- Native Telegram menu now includes runtime commands (`/start`, `/clear`, `/memory`, `/forget`) in addition to catalog commands.
+- Provider failures are classified as transient vs permanent; only transient failures (408/409/425/429/529/5xx/timeout/empty) trip the circuit breaker.
+- CI test jobs are cancellable when superseded and bounded by timeouts; production deploys are serialized and never cancelled midway.
+
+## [1.1.0] - 2026-12-27
+
+### Added
+
+- Telegram-native command menu: `setMyCommands` registered from the tool catalog at deploy time.
+- This changelog.
+
+- Catalog-aware system (`TOOL_CATALOG`): the system prompt, `/help`, `/skills`, menus, and the MCP-style tool manifest are all generated from one registry; a drift-guard test keeps exports and catalog in sync, so new skills/tools announce themselves everywhere automatically.
+- Health endpoints: `GET /health` (public-safe JSON status) and `GET /health/live`.
+- Inline-mode web search for news/search intents.
+- Date-aware system prompt (today's UTC date) for anchored "latest news" answers.
+- `/skills` command listing all skills and tools deterministically.
+
+### Changed
+
+- CI on `actions/checkout@v5` / `actions/setup-node@v5`, Node 22, wrangler@4.
+- Unified search-intent detection (`detectSearchIntent`: punctuation- and Arabic-script-tolerant), shared by chat and inline routing.
+- Streaming-capped downloads (`readTextCapped`) for `/fetch` and document ingestion instead of buffering whole bodies.
+
+### Fixed
+
+- News queries ("چخبر؟") are answered from live web search instead of training-data caveats about having no internet access.
+- Bare search commands ("سرچ کن" with no topic) now search the day's headlines instead of falling through to general chat.
+
+## [1.0.0] - 2026-12-27
+
+### Added
+
+- Unified product: Sylvie core + Telegram bot merged into a single Cloudflare Worker, auto-deployed from `main`.
+- 35-tool deterministic skill set, long-term memory (KV or isolate), multi-provider router with circuit breaker and failover, one-paste `SYLVIE_MASTER_ENV` deploy flow.

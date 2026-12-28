@@ -1,0 +1,203 @@
+name: deploy-bot
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Production deploys are serialized, never cancelled midway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy Sylvie (Telegram Bot + AI Core) to Cloudflare Worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - name: Install locked Wrangler (package-lock.json)
+        run: npm --prefix worker ci --no-audit --no-fund
+      - name: Run test suites (deploy gate)
+        run: |
+          node test/test_pipeline.mjs
+          node test/test_sylvie_core.mjs
+          node test/test_handler_smoke.mjs
+          for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
+      - name: Deploy Worker and Register Webhook
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          SYLVIE_ALLOWED_CHAT_IDS: ${{ secrets.SYLVIE_ALLOWED_CHAT_IDS }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CROWLLM_API_KEY: ${{ secrets.CROWLLM_API_KEY }}
+          KITANI_API_KEY: ${{ secrets.KITANI_API_KEY }}
+          INFERCOM_API_KEY: ${{ secrets.INFERCOM_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+          OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
+          SYLVIE_MASTER_ENV: ${{ secrets.SYLVIE_MASTER_ENV }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          CROWLLM_API_KEY_2: ${{ secrets.CROWLLM_API_KEY_2 }}
+          CROWLLM_API_KEY_3: ${{ secrets.CROWLLM_API_KEY_3 }}
+          CROWLLM_API_KEY_4: ${{ secrets.CROWLLM_API_KEY_4 }}
+        run: |
+          cd worker
+          # Locked local Wrangler (package-lock.json), never a floating
+          # global install: the deployed bundle must be reproducible.
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          wrangler --version
+
+          # Inject secrets into the Cloudflare Worker (only when set, so
+          # forks without optional AI keys still deploy with keyless
+          # backup providers and the local skill set).
+          echo "$TELEGRAM_BOT_TOKEN" | wrangler secret put TELEGRAM_BOT_TOKEN
+          # Optional single-secret path: paste the whole MASTER ENV text
+          # into the SYLVIE_MASTER_ENV GitHub secret. Only allow-listed
+          # KEY=VALUE lines are extracted and bulk-uploaded; values are
+          # never printed. Individual secrets above/below take precedence
+          # when both are set (the loop after this block re-puts them).
+          if [ -n "${SYLVIE_MASTER_ENV:-}" ]; then
+            python3 - <<'PYEOF'
+          import json
+          import os
+          allow = {
+              "GROQ_API_KEY", "GROQ_BASE_URL", "GROQ_MODEL",
+              "GEMINI_API_KEY", "GEMINI_MODEL",
+              "CROWLLM_API_KEY", "CROWLLM_API_KEY_2", "CROWLLM_API_KEY_3", "CROWLLM_API_KEY_4",
+              "CROWLLM_BASE_URL", "CROWLLM_MODEL", "CROWLLM_MODEL_2", "CROWLLM_MODEL_3",
+              "KITANI_API_KEY", "KITANI_BASE_URL", "KITANI_MODEL", "KITANI_MODEL_2", "KITANI_MODEL_3",
+              "INFERCOM_API_KEY", "INFERCOM_BASE_URL", "INFERCOM_MODEL",
+              "AI_API_KEY", "AI_BASE_URL", "AI_MODEL",
+              "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL",
+              "OVH_BASE_URL", "OVH_MODEL",
+              "LLM7_BASE_URL", "LLM7_MODEL", "LLM7_API_KEY",
+              "AIHORDE_BASE_URL", "AIHORDE_MODEL", "AIHORDE_API_KEY",
+              "POLLINATIONS_BASE_URL", "POLLINATIONS_MODEL",
+              "KILO_BASE_URL", "KILO_MODEL",
+              "SYLVIE_GODMODE", "SYLVIE_ALLOWED_CHAT_IDS",
+              "SYLVIE_AGENT_TOKEN", "SYLVIE_OWNER_CHAT_ID",
+          }
+          parsed = {}
+          for raw_line in os.environ.get("SYLVIE_MASTER_ENV", "").splitlines():
+              line = raw_line.strip()
+              if not line or line.startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              key = key.strip()
+              value = value.strip().rstrip("\r").strip('"').strip("'")
+              if key in allow and value:
+                  parsed[key] = value
+          with open("secrets.json", "w", encoding="utf-8") as fh:
+              json.dump(parsed, fh)
+          print(f"SYLVIE_MASTER_ENV: {len(parsed)} allow-listed keys parsed")
+          PYEOF
+            if [ -s secrets.json ] && [ "$(cat secrets.json)" != "{}" ]; then
+              wrangler secret bulk secrets.json
+            fi
+            rm -f secrets.json
+          fi
+          for secret_name in TELEGRAM_WEBHOOK_SECRET SYLVIE_ALLOWED_CHAT_IDS GROQ_API_KEY GEMINI_API_KEY CROWLLM_API_KEY CROWLLM_API_KEY_2 CROWLLM_API_KEY_3 CROWLLM_API_KEY_4 KITANI_API_KEY INFERCOM_API_KEY AI_API_KEY AI_BASE_URL AI_MODEL OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL; do
+            if [ -n "${!secret_name:-}" ]; then
+              echo "${!secret_name}" | wrangler secret put "$secret_name"
+            fi
+          done
+
+          # Ensure the SYLVIE_KV namespace exists and inject its id
+          # into wrangler.toml for this deploy. The repo keeps the
+          # binding commented (placeholder id) for local dev; without
+          # this step the Worker ran KV-less for its whole history:
+          # bridge queue/results/heartbeat and owner lists lived in
+          # isolate heap maps and vanished on cold starts.
+          python3 - <<'PYEOF'
+          import json, os, urllib.request
+          acct = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+          tok = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+          title = "sylvie-kv"
+          ns_id = ""
+          def cf(method, path, body=None):
+              req = urllib.request.Request(
+                  "https://api.cloudflare.com/client/v4" + path,
+                  method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+                  headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.load(resp)
+          if acct and tok:
+              try:
+                  listed = cf("GET", "/accounts/%s/storage/kv/namespaces?page=1&per_page=100" % acct)
+                  for ns in listed.get("result") or []:
+                      if ns.get("title") == title:
+                          ns_id = ns.get("id") or ""
+                          break
+                  if not ns_id:
+                      created = cf("POST", "/accounts/%s/storage/kv/namespaces" % acct, {"title": title})
+                      ns_id = (created.get("result") or {}).get("id") or ""
+                  print("KV namespace ready" if ns_id else "KV namespace: provisioning returned no id (continuing KV-less)")
+              except Exception as exc:
+                  print("KV namespace ensure failed (continuing KV-less): %s" % exc)
+          else:
+              print("KV namespace: Cloudflare credentials missing (continuing KV-less)")
+          if ns_id:
+              with open("wrangler.toml", encoding="utf-8") as fh:
+                  src = fh.read()
+              if "<namespace-id>" in src:
+                  src = src.replace(
+                      '# [[kv_namespaces]]\n# binding = "SYLVIE_KV"\n# id = "<namespace-id>"',
+                      '[[kv_namespaces]]\nbinding = "SYLVIE_KV"\nid = "%s"' % ns_id)
+                  with open("wrangler.toml", "w", encoding="utf-8") as fh:
+                      fh.write(src)
+                  print("KV binding injected into wrangler.toml for this deploy")
+              else:
+                  print("KV binding already configured in wrangler.toml")
+          PYEOF
+
+          # Deploy worker
+          DEPLOY_OUTPUT=$(wrangler deploy)
+          echo "$DEPLOY_OUTPUT"
+
+          # Extract worker domain
+          WORKER_URL=$(echo "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.[a-zA-Z0-9-]+\.workers\.dev|https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)
+          if [ -z "$WORKER_URL" ]; then
+            WORKER_URL="https://telegram-bot.${CLOUDFLARE_ACCOUNT_ID}.workers.dev"
+          fi
+          echo "Worker URL: $WORKER_URL"
+
+          # Set Telegram Webhook (with secret_token when configured, so
+          # the Worker can verify the X-Telegram-Bot-Api-Secret-Token
+          # header; the value itself is never printed)
+          if [ -n "${TELEGRAM_WEBHOOK_SECRET:-}" ]; then
+            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"allowed_updates\": [\"message\", \"edited_message\", \"callback_query\", \"inline_query\"], \"secret_token\": \"${TELEGRAM_WEBHOOK_SECRET}\"}"
+          else
+            WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"allowed_updates\": [\"message\", \"edited_message\", \"callback_query\", \"inline_query\"]}"
+          fi
+          curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+            -H "Content-Type: application/json" \
+            -d "$WEBHOOK_BODY"
+
+          # Register the Telegram-native command menu from the catalog
+          # (cwd is worker/ at this point in the run block)
+          BOT_COMMANDS=$(node --input-type=module -e "import('./skills.js').then((m) => process.stdout.write(JSON.stringify({ commands: m.buildBotCommands() })))")
+          curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setMyCommands" \
+            -H "Content-Type: application/json" \
+            -d "$BOT_COMMANDS" || echo "⚠️ setMyCommands registration failed (non-fatal; /help remains available)"
+
+          # English-localized menu for clients set to English; command
+          # names stay identical, only descriptions are translated.
+          BOT_COMMANDS_EN=$(node --input-type=module -e "import('./skills.js').then((m) => process.stdout.write(JSON.stringify({ commands: m.buildBotCommands('en'), language_code: 'en' })))")
+          curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setMyCommands" \
+            -H "Content-Type: application/json" \
+            -d "$BOT_COMMANDS_EN" || echo "⚠️ English setMyCommands registration failed (non-fatal; fallback menu remains available)"

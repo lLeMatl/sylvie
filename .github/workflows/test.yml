@@ -1,0 +1,45 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+
+# A newer push/PR run supersedes older test runs for the same ref.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - name: Bot skill tests
+        run: node test/test_pipeline.mjs
+      - name: Sylvie core (merged Worker) tests
+        run: node test/test_sylvie_core.mjs
+      - name: Handler smoke tests (mocked Telegram + providers)
+        run: node test/test_handler_smoke.mjs
+      - name: Syntax check (Worker entry and Sylvie modules)
+        run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
+      - name: VPS agent unit tests (stdlib python, no network)
+        run: python3 agent/test_agent.py
+      - name: Secret-shaped string scan (no live credentials in tree)
+        run: |
+          set -e
+          if grep -rInE "(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|bot[0-9]{6,}:[A-Za-z0-9_-]{30,}" --exclude-dir=node_modules --exclude-dir=.git . ; then
+            echo "::error::secret-shaped string found in tree (see matches above)"
+            exit 1
+          fi
+          echo "secret scan clean"
+      - name: Dependency vulnerability gate (npm audit, high+)
+        run: npm --prefix worker audit --audit-level=high
+      - name: Install locked Wrangler (package-lock.json)
+        run: npm --prefix worker ci --no-audit --no-fund
+      - name: Wrangler dry run (bundle validation)
+        run: cd worker && ./node_modules/.bin/wrangler deploy --dry-run --outdir /tmp/sylvie-dry-run

@@ -1,0 +1,144 @@
+# ایجنت VPS سیلوی (پل ترمینال و سندباکس)
+
+سیلوی روی Cloudflare Worker اجرا می‌شود؛ Worker فایل‌سیستم، ترمینال و نصب پکیج ندارد. این ایجنت کوچک
+(فقط پایتون استاندارد، بدون هیچ وابستگی) روی VPS شما اجرا می‌شود و «دست‌های» سیلوی می‌شود:
+ترمینال واقعی، پوشهٔ سندباکس برای فایل‌ها، و خواندن/نوشتن در آن — در حالی که «مغز» روی کلودفلر می‌ماند.
+
+ایجنت **هیچ پورتی باز نمی‌کند**؛ هر چند ثانیه با HTTPS به Worker وصل می‌شود (poll)، کارها را می‌گیرد،
+داخل پوشهٔ سندباکس اجرا می‌کند و نتیجه را برمی‌گرداند. پس روی VPS ایرانی هم، با یک پراکسی عبور از
+فیلتر که خودتان تعیین می‌کنید، کار می‌کند.
+
+## معماری در یک نگاه
+
+```
+تلگرام ←→ Worker (Cloudflare) ←→ KV صف کارها ←→ ایجنت روی VPS (outbound poll)
+            /vps <دستور>            /agent/poll        اجرای واقعی در ~/sylvie-workspace
+```
+
+## نصب
+
+### روش ۱ — ورک‌فلو گیت‌هاب (پیشنهادی)
+
+۱. سکرت‌های زیر باید در ریپو باشند (Settings ← Secrets and variables ← Actions):
+   - `VPS_HOST` — آی‌پی یا هاست VPS
+   - `VPS_USER` — کاربر SSH (ورودی dispatch می‌تواند override کند)
+   - `VPS_SSH_KEY` — کلید خصوصی SSH
+   - `VPS_KNOWN_HOSTS` — (اختیاری) خطوط known_hosts برای بررسی سخت‌گیرانهٔ هویت میزبان
+   - `CLOUDFLARE_API_TOKEN` و `CLOUDFLARE_ACCOUNT_ID` — همان‌هایی که deploy-bot استفاده می‌کند
+۲. توکن ایجنت را ورک‌فلو **خودش تولید** می‌کند و با `wrangler secret put` در Worker ست می‌کند؛
+   آدرس Worker هم از خروجی deploy/API خوانده می‌شود. پس نیازی به ساخت دستی `SYLVIE_AGENT_TOKEN`
+   یا `SYLVIE_WORKER_URL` نیست. هر dispatch توکن تازه می‌سازد و هر دو طرف را هم‌گام می‌کند.
+۳. برای KV (لازم): مطمئن شوید بایندینگ `SYLVIE_KV` در Worker فعال است؛ بدون آن صف کارها بین isolateها نمی‌ماند.
+۴. از تب Actions، ورک‌فلو **Deploy VPS agent** را با «Run workflow» اجرا کنید؛
+   پورت SSH، مسیر سندباکس، پراکسی عبور از فیلتر (در صورت نیاز) و آیدی چت مالک
+   (`owner_chat_id`، برای فعال‌شدن دستورهای `/vps`) را همان‌جا می‌دهید.
+   خلاصهٔ نتیجهٔ نصب در Job Summary نوشته می‌شود.
+
+### روش ۲ — دستی روی VPS
+
+```bash
+sudo useradd -m -s /bin/bash sylvie        # کاربر کم‌اختیار جدا بسازید (توصیه‌شده)
+sudo mkdir -p /opt/sylvie-agent /opt/sylvie-workspace
+sudo cp sylvie_agent.py sylvie-agent.service /opt/sylvie-agent/
+sudo chown -R sylvie:sylvie /opt/sylvie-agent /opt/sylvie-workspace
+sudo tee /opt/sylvie-agent/agent.env >/dev/null <<'EOF'
+SYLVIE_WORKER_URL=https://sylvie.<your-subdomain>.workers.dev
+SYLVIE_AGENT_TOKEN=<همان توکن Worker>
+SYLVIE_AGENT_WORKSPACE=/opt/sylvie-workspace
+EOF
+sudo cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now sylvie-agent
+journalctl -u sylvie-agent -f   # لاگ زنده
+```
+
+## عبور از فیلتر (VPS ایرانی)
+
+ایجنت برای رسیدن به کلودفلر/گیت‌هاب از پراکسی استفاده می‌کند؛ دو راه:
+
+- اگر روی VPS یک کلاینت عبور از فیلتر (xray/v2ray/… ) دارید که روی پورت لوکال HTTP می‌دهد،
+  در `agent.env` بگذارید:
+  `SYLVIE_AGENT_PROXY=http://127.0.0.1:8118`
+- یا متغیرهای استاندارد `http_proxy`/`https_proxy` را در محیط سرویس ست کنید
+  (در یونیت: `Environment=http_proxy=http://127.0.0.1:8118`).
+
+برای `git` هم اگر روی VPS ریپو کلون می‌کنید:
+`git config --global http.proxy http://127.0.0.1:8118` (و `https.proxy`).
+
+## متغیرهای محیطی ایجنت
+
+| متغیر | پیش‌فرض | توضیح |
+|---|---|---|
+| `SYLVIE_WORKER_URL` | — (اجباری) | آدرس Worker |
+| `SYLVIE_AGENT_TOKEN` | — (اجباری) | دقیقاً برابر سکرت Worker |
+| `SYLVIE_AGENT_WORKSPACE` | `~/sylvie-workspace` | پوشهٔ سندباکس؛ همهٔ فایل‌ها و دستورها اینجاست |
+| `SYLVIE_AGENT_PROXY` | خالی | پراکسی HTTP لوکال برای عبور از فیلتر |
+| `SYLVIE_AGENT_POLL_INTERVAL` | `3` ثانیه | فاصلهٔ poll |
+| `SYLVIE_AGENT_TERM_TIMEOUT` | `15` ثانیه | سقف اجرای هر دستور ترمینال |
+| `SYLVIE_AGENT_TERM_ALLOWLIST` | خالی = آزاد (برای مالک) | مثل `echo,pwd,ls,uptime,git` — فقط این پیشوندها اجرا می‌شوند |
+
+## امنیت — مهم
+
+- توکن یعنی **دسترسی کامل به اجرای دستور** با کاربر ایجنت روی VPS. مثل کلید SSH از آن نگه‌داری کنید؛
+  اگر لو رفت، عوضش کنید (هر دو طرف: Worker secret و `agent.env`) و سرویس را ری‌استارت کنید.
+- ایجنت را با کاربر کم‌اختیار جدا (`sylvie`) اجرا کنید، نه root.
+- دستورهای ترمینال شل واقعی‌اند اما cwd همیشه سندباکس است، خروجی بریده می‌شود، دستور طولانی kill می‌شود،
+  و توکن هرگز به محیط پروسه‌های فرزند نمی‌رسد. برای VPS دائمی، `SYLVIE_AGENT_TERM_ALLOWLIST` را حتماً ست کنید.
+- سمت تلگرام فقط چتِ برابر با `SYLVIE_OWNER_CHAT_ID` می‌تواند کار ثبت کند (fail-closed).
+
+## دستورهای تلگرامی
+
+| دستور | کار |
+|---|---|
+| `/vps <دستور>` | اجرای واقعی دستور در سندباکس VPS؛ نتیجه در همان چت می‌آید |
+| `/vpsls [مسیر]` | فهرست فایل‌های سندباکس |
+| `/vpsfile <مسیر>` | خواندن فایل متنی (سقف‌دار، ضد traversal) |
+| `/vpswrite <مسیر>` + متن در خط‌های بعد | نوشتن فایل متنی در سندباکس (محافظت‌شده، اتمیک، سقف ۱۲۰۰۰ نویسه) |
+| `/vpssend <مسیر>` | ارسال فایل واقعی (باینری) به چت به‌صورت پیوست تلگرام — عکس/فیلم/آهنگ/سند بر اساس پسوند؛ سقف ۱MB، رلهٔ base64 از همان صف KV |
+| job نوع `grep` (از `/vpsgrep` در ورکر) | جستجوی متن ثابت (بدون regex) در فایل‌های فضای کاری — سقف ۵۰ نتیجه/۴۰۰ فایل، رد کردن باینری‌ها و پوشه‌های سنگین |
+| job نوع `browse` (از `/browse` در ورکر) | بازکردن URL در مرورگر هدلس VPS با اجرای JS و بودجهٔ زمانی مجازی، برگرداندن DOM رندرشده به‌صورت متن (URL فقط http(s) یا مسیر فایل Workspace با پسوند `.html/.svg/.txt/.md` — گارد مسیر و argv-only) |
+| job نوع `shot` (از `/shot` در ورکر) | اسکرین‌شات مرورگر هدلس روی VPS (chromium/chrome/firefox اگر نصب باشد؛ URL فقط http(s) یا مسیر فایل Workspace و بدون شل) و برگشت PNG با همان رلهٔ base64 | — دیسپچ ایجنت مرورگر را خودکار (best-effort) نصب می‌کند و ایجنت وجودش را در heartbeat گزارش می‌دهد تا ورکر اول از VPS بگیرد
+| job نوع `browser` (از `/vpsbrowser` در ورکر) | نشست تعاملی مرورگر روی CDP: `open` با URL یا مسیر فایل Workspace، `snapshot` با ارجاع‌های `@eN`، `click`/`fill` با سلکتور یا رفرنس، `text` و `shot` (برگشت base64) و `close` — یک Chromium ماندگار با پروفایل داخل Workspace؛ فقط مالک و غیرقابل زمان‌بندی با کرون |
+| job نوع `pdf` (از `/vpspdf` در ورکر) | `info`/`extract`/`replace` روی PDFهای Workspace با stdlib (یا `pdftotext` اگر باشد)؛ جایگزینی فقط Classic-Xref و خروجی همیشه `<name>.edited.pdf` |
+| `/redevalpack [مسیر]` (از job نوع `write`) | ساخت بستهٔ کامل ارزیابی ردتیم برای مدل‌های خودتان و نوشتنش در Workspace (کاربرگ مدل تهدید، ماتریس تست، روبریک امتیازدهی)؛ مالکانه و ضد بازنویسی |
+| job نوع `skills` (از `/vpsskills` در ورکر) | فهرست اسکیل‌های فضای کاری با ایموجی، توضیح و هشدار باینری/محیطِ غایب |
+| job نوع `skill` (از `/vpsskills <نام>` در ورکر) | خواندن بدنهٔ یک اسکیل (با گارد traversal) |
+| job نوع `skillinstall` (از `/vpsskills install <url>` در ورکر) | نصب اسکیل از URL ‏HTTPS (SSRF-guarded، بدون بازنویسی) با اعتبارسنجی فرانت‌متر؛ برای URL پین‌شدهٔ گیت‌هاب کل پوشهٔ اسکیل (اسکریپت‌ها/رفرنس‌ها) هم نصب می‌شود |
+| job نوع `skilldelete` (از پنل ربات، مالک) | حذف پوشهٔ نصب‌شدهٔ یک اسکیل از ورک‌اسپیس (slug-validated، محدود به `skills/`، رد symlink) |
+| job نوع `cron` (از `/vpscron` در ورکر) | زمان‌بند ماندگار: `add` با payloadهای `term`/`read`/`prompt`/`note`/`job`، فهرست، فعال/غیرفعال، حذف و لاگ اجرا |
+| job نوع `tools` (از `/vpstools` در ورکر) | رجیستری مشخصات ابزارها (`JOB_SPECS`) برای ورکر |
+| job نوع `plan` (از `/vpsplan` در ورکر) | پلن چندمرحله‌ای ماندگار با چک‌پوینت per-step و ادامه بعد از رستارت |
+| job نوع `feedwatch` (از `/vpsfeeds` در ورکر) | پایش RSS/Atom: افزودن، فهرست، اسکن تغییرات و حذف (جایگزین باینری blogwatcher) |
+| `/vpsresult <jobId>` | دوباره‌خوانی نتیجهٔ ذخیره‌شده (نگهداری ۲۴ ساعت) |
+| `/vpsstatus` | وضعیت پل: توکن، آخرین تپش ایجنت، طول صف |
+
+## اسنپ‌شات کد خودِ سیلوی
+
+هر dispatch ورک‌فلو، یک کپی از کد فعلی (`worker/`, `agent/`, README و CHANGELOG — بدون `node_modules`)
+را در `sylvie-src/` داخل سندباکس همگام می‌کند؛ پس سیلوی می‌تواند کد خودش را بخواند:
+
+`/vpsfile sylvie-src/worker/index.js` · `/vpsls sylvie-src/worker`
+
+وضعیت همگام‌سازی (تعداد فایل و آخرین زمان) در `/vpsstatus` و تپش قلب ایجنت دیده می‌شود.
+این اسنپ‌شات **پیش‌نویس** است؛ تغییر واقعی کد از مسیر گیت انجام می‌شود (بخش بعدی).
+
+## مسیر واقعی تغییر کد: گیت روی VPS (اختیاری، مالک)
+
+```bash
+# روی VPS، یک‌بار: کلید SSH فقط‌خواندنی برای همین ریپو بسازید
+ssh-keygen -t ed25519 -f ~/.ssh/sylvie-deploy -C sylvie-vps -N ""
+cat ~/.ssh/sylvie-deploy.pub
+# کلید عمومی را در GitHub › Settings › Deploy keys اضافه کنید.
+# پیش‌فرض read-only است؛ فقط اگر سیلوی اجازهٔ push می‌خواهید تیک Allow write access را بزنید.
+mkdir -p ~/sylvie-workspace/repo && cd ~/sylvie-workspace/repo
+GIT_SSH_COMMAND="ssh -i ~/.ssh/sylvie-deploy" git clone git@github.com:lLeMatl/sylvie.git .
+```
+
+بعد از آن از تلگرام با `/vps` می‌توانید روی همین کلون کار کنید (`git status`, `git diff`, ویرایش، تست، commit و push)؛
+دیپلوی نهایی همچنان از مسیر PR/CI خودکار انجام می‌شود. کلید write یعنی دسترسی کامل نوشتن به ریپو — مثل توکن از آن نگه‌داری کنید.
+
+## تست
+
+```bash
+python3 agent/test_agent.py        # واحد، بدون شبکه، روی پوشهٔ موقت
+python3 agent/sylvie_agent.py --once   # یک چرخهٔ واقعی poll/execute/post
+```
