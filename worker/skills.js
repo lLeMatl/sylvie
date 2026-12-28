@@ -3148,7 +3148,7 @@ export function detectNaturalCommandIntent(raw) {
     const questionish = /(چیه|چی هست|یعنی چی|معنی|توضیح|what is)/i.test(m);
     const wordCount = m.split(/\s+/).filter(Boolean).length;
     if (proxyWord && !questionish && (askish || wordCount <= 2)) {
-      return hit("/proxy", "");
+      return hit("/proxy", /(تازه|جدید|همین الان|new|fresh|refresh)/i.test(m) ? "fresh" : "");
     }
   }
 

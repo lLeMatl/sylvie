@@ -7,6 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.55.0] - 2026-12-28
+
+### Added (Self-hosted Voice Stack: Piper TTS + whisper.cpp STT, Worker 1.55.0; agent 1.19.0)
+- Self-hosted VPS Piper neural TTS (`agent/voice_engine.py`, `worker/sylvie/voice.js`) producing native OGG/Opus voice bubbles (`sendVoice`) for Persian (`fa_IR-mana-medium`, `fa_IR-gyro-medium`, `fa_IR-amir-medium`, `fa_IR-ganji_adabi-medium`) and English (`en_US-hfc_female-medium`, `en_US-ryan-medium`) plus ffmpeg pitch-shifted `gyro-female`.
+- Self-hosted VPS `whisper.cpp` / `pywhispercpp` (`ggml-small-q5_1.bin` default) transcription for incoming Telegram `voice`, `audio`, and `video_note` messages, with chunked SHA-256-verified `/agent/blob/<id>?chunk=N` relay for payloads >350 KB base64.
+- `/voice` inline control panel (`auto` / `on` / `off` reply modes, speaker & speed selector, VPS readiness status, owner-gated `/voice download`), plus natural-language «با ویس جواب بده …» spoken AI replies and `/tts` with automatic Pollinations/Google/Groq cloud fallbacks when the VPS speech stack is offline.
+- `deploy-agent.yml` proxy-aware, RAM/disk-guarded installer for `ffmpeg`, `espeak-ng`, `/opt/sylvie-agent/venv` (`piper-tts` + `pywhispercpp` / optional `whisper-cli`), and default voice/STT models.
+
+## [1.54.0] - 2026-12-28
+
+### MTProto proxy harvest v3 — buttons, diversity, deadlines memory
+- Inline connect buttons (tg://proxy deep links) replace link-soup text; graceful HTML fallback when buttons fail.
+- Fake-TLS fronting domains surface in replies (🛡SNI from the ee… secret suffix).
+- Display diversification: at most 2 per server and 2 per /24-or-domain group so one dead subnet can't wipe the list.
+- Ping smoothing across harvests (EWMA with the previous cache) for stabler ranking; dead candidates remembered 6h (KV) and skipped on later harvests.
+- Two-wave probing (48 → up to 96) when the first wave finds <12 live proxies; single-flight harvest sharing; 60s/chat forced-refresh cooldown.
+- Reply stats line (checked / alive / handshake-verified) and cache key v4.
+
+## [1.53.0] - 2026-12-29
+
+### Added
+- Cycle 68: professionalized /proxy validation and ranking
+  (Worker 1.53.0; agent unchanged). Stage-2 deep verification:
+  plain-secret candidates now run a real MTProto obfuscated2
+  handshake probe (core.telegram.org transport-obfuscation spec;
+  algorithm cross-checked against 9seconds/mtg and its snapshot
+  vector) — the client hello is constructed so a compliant
+  server derives its recv cipher from the wire key region, and
+  the dddddddd marker must verify in BOTH directions before an
+  item earns the ✅MTProto badge. fake-TLS (dd…/ee…) secrets keep
+  the TCP-ping verdict (verified=null, never penalized), and a
+  failed handshake never hides an item by itself. Ranking is now
+  scored: measured ping + freshness penalty per harvest slot
+  (channel newest-first) − bonus for handshake-verified items.
+  Replies gain country flags (one batch ip-api lookup, skipped
+  in privacy mode, graceful on failure), Persian speed labels
+  (⚡عالی/خوب/متوسط/کند), the verified badge, and a cache-age
+  footer (🕒). `/proxy fresh` (and «پروکسی تازه بده») bypasses
+  the 10-minute cache; `/proxy <N>` shows N results (4..15).
+  Covered by pipeline crypto round-trip tests through WebCrypto
+  (server decrypt + reply decrypt + wrong-secret rejection),
+  secret-classification units, scoring/label/flag units, and
+  handler-smoke updates (flags, age footer, fresh re-harvest);
+  all suites green, wrangler dry-run OK.
+
+## [1.52.0] - 2026-12-29
+
+### Added
+- Cycle 67: /proxy now harvests the ProxyMTProto channel first
+  (Worker 1.52.0; agent unchanged). The channel's public preview
+  (t.me/s/ProxyMTProto, posts every ~30 minutes) is fetched via
+  the SSRF-guarded netguard, entity-unescaped (&amp; in hrefs),
+  and every tg:// / t.me/proxy Connect link is extracted —
+  links are authoritative (post text fields sometimes say
+  "Unknown" or a different server). Up to 3 preview pages are
+  walked newest-first via the ?before= post-id cursor; then the
+  Cycle-66 GitHub lists fill any remaining probe budget, so the
+  feature degrades gracefully if the preview is ever blocked.
+  Parser hardening from real channel data: trailing-dot
+  hostnames normalized (web.my-miner.info. -> web.my-miner.info),
+  base64url secrets kept byte-exact (case-sensitive; JdCQ !=
+  jdCQ), fragment/trailing-punctuation stripped before strict
+  field validation. The reply credits the channel
+  (📣 t.me/ProxyMTProto) when channel items are shown. Cache
+  key bumped to v2. Covered by pipeline parser unit tests
+  (entities, trailing dot, secret case, pagination cursor) and
+  a handler-smoke block (channel pages + fallback lists +
+  cache no-refetch); all suites green.
+
 ## [1.51.0] - 2026-12-29
 
 ### Added
