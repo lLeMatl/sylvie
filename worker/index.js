@@ -735,7 +735,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.56.0";
+const RELEASE_VERSION = "1.57.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1851,10 +1851,10 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
       plainLine: `${rank} ${flag ? flag + " " : ""}${meta}`,
     };
   });
-  const fromChannel = items.some((c) => c.src === "ch");
-  const sourceNote = fromChannel
-    ? "\u{1F4E3} تازه‌ترین پروکسی‌ها از کانال t.me/ProxyMTProto گرفته شده‌اند. "
-    : "منبع: لیست‌های متن‌باز پروکسی. ";
+  // No source credit in the reply (owner directive): besides the
+  // clutter, naming the channel URL made Telegram attach a full
+  // channel preview card to every /proxy message.
+  const sourceNote = "\u{1F4E3} تازه‌ترین پروکسی‌ها از منابع عمومی گرفته و همین الان تست شده‌اند. ";
   const ageMin = ts ? Math.max(0, Math.round((Date.now() - ts) / 60000)) : 0;
   const ageText = ageMin <= 0 ? "همین الان" : `${ageMin} دقیقه پیش`;
   const statsNote = stats && stats.checked ? `🔎 بررسی: ${stats.checked} پروکسی · ${stats.alive} زنده · ${stats.verified} تأییدشده با هندشیک. ` : "";

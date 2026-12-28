@@ -2255,7 +2255,7 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(body67.includes("بررسی:"), "harvest stats line rendered");
   assert.ok(body67.includes("tg://proxy?server=oldchan.example.org"), "paginated page-2 proxy must be included");
   assert.ok(body67.includes("tg://proxy?server=list1.example.com"), "fallback list proxy fills the set");
-  assert.ok(body67.includes("ProxyMTProto"), "reply must credit the channel source");
+  assert.ok(!body67.includes("ProxyMTProto") && !body67.includes("t.me/"), "reply carries no source credit (owner directive)");
   assert.ok(body67.includes("\u{1F1F3}\u{1F1F1}"), "country flag enriched from the batch lookup");
   assert.ok(body67.includes("به‌روزرسانی لیست"), "cache age shown in the footer");
   assert.ok(!body67.includes("bad host"), "malformed channel links dropped");
