@@ -116,6 +116,55 @@ jobs:
             fi
           done
 
+          # Ensure the SYLVIE_KV namespace exists and inject its id
+          # into wrangler.toml for this deploy. The repo keeps the
+          # binding commented (placeholder id) for local dev; without
+          # this step the Worker ran KV-less for its whole history:
+          # bridge queue/results/heartbeat and owner lists lived in
+          # isolate heap maps and vanished on cold starts.
+          python3 - <<'PYEOF'
+          import json, os, urllib.request
+          acct = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+          tok = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+          title = "sylvie-kv"
+          ns_id = ""
+          def cf(method, path, body=None):
+              req = urllib.request.Request(
+                  "https://api.cloudflare.com/client/v4" + path,
+                  method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+                  headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.load(resp)
+          if acct and tok:
+              try:
+                  listed = cf("GET", "/accounts/%s/storage/kv/namespaces?page=1&per_page=100" % acct)
+                  for ns in listed.get("result") or []:
+                      if ns.get("title") == title:
+                          ns_id = ns.get("id") or ""
+                          break
+                  if not ns_id:
+                      created = cf("POST", "/accounts/%s/storage/kv/namespaces" % acct, {"title": title})
+                      ns_id = (created.get("result") or {}).get("id") or ""
+                  print("KV namespace ready" if ns_id else "KV namespace: provisioning returned no id (continuing KV-less)")
+              except Exception as exc:
+                  print("KV namespace ensure failed (continuing KV-less): %s" % exc)
+          else:
+              print("KV namespace: Cloudflare credentials missing (continuing KV-less)")
+          if ns_id:
+              with open("wrangler.toml", encoding="utf-8") as fh:
+                  src = fh.read()
+              if "<namespace-id>" in src:
+                  src = src.replace(
+                      '# [[kv_namespaces]]\n# binding = "SYLVIE_KV"\n# id = "<namespace-id>"',
+                      '[[kv_namespaces]]\nbinding = "SYLVIE_KV"\nid = "%s"' % ns_id)
+                  with open("wrangler.toml", "w", encoding="utf-8") as fh:
+                      fh.write(src)
+                  print("KV binding injected into wrangler.toml for this deploy")
+              else:
+                  print("KV binding already configured in wrangler.toml")
+          PYEOF
+
           # Deploy worker
           DEPLOY_OUTPUT=$(wrangler deploy)
           echo "$DEPLOY_OUTPUT"

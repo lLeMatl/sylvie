@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.0] - 2026-12-28
+
+### Fixed
+- KV was NEVER provisioned (Cycle 28, user-reported with
+  screenshot): wrangler.toml kept the SYLVIE_KV binding
+  commented with a placeholder id and deploy.yml never created
+  a namespace — so the agent bridge queue/results/heartbeat,
+  owner lists, proposals and memory all lived in isolate heap
+  maps, vanishing on cold starts. /vpsstatus then falsely
+  reported "agent not connected" / "snapshot not synced" and
+  the browser line read "not found" from an empty heartbeat.
+  - deploy.yml now ensures the "sylvie-kv" namespace via the
+    Cloudflare API (existing token; warn-only on failure) and
+    injects its id into wrangler.toml before `wrangler deploy`.
+  - /vpsstatus honestly distinguishes "KV unbound" from
+    "agent offline" so the two faults never blur again.
+- Double-escaped HTML entities rendered literally in chat
+  ("&lt;دستور&gt;" visible in /vpsstatus and every placeholder
+  string): sendMessage's markdown->HTML pass escaped every
+  `&`, turning author-written &lt; into &amp;lt;. The escape
+  now preserves valid entities (lt/gt/amp/quot) while still
+  escaping raw ampersands.
+
 ## [1.22.0] - 2026-12-28
 
 ### Added

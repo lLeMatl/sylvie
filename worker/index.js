@@ -411,7 +411,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.22.0";
+const RELEASE_VERSION = "1.23.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -860,7 +860,7 @@ export default {
           const hbText = !agentTokenConfigured(env)
             ? "پل غیرفعال است (توکن ست نشده)"
             : !hb
-              ? "توکن ست است ولی ایجنتی هنوز وصل نشده"
+              ? (env.SYLVIE_KV ? "توکن ست است ولی ایجنتی هنوز وصل نشده" : "توکن ست است؛ KV وصل نیست پس تپش ایجنت بین isolateها دیده نمی‌شود (حافظهٔ موقت)")
               : `آخرین تپش ${Math.max(0, Math.round((Date.now() - (hb.ts || 0)) / 60000))} دقیقه پیش · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}`;
           ctx.waitUntil(sendMessage(token, chatId,
             `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -3213,8 +3213,11 @@ function markdownToTelegramHtml(md) {
     return placeholder;
   });
 
-  // Step 3: Escape raw HTML entities (&, <, >) that are not protected tags
-  text = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Step 3: Escape raw HTML entities (&, <, >) that are not protected
+  // tags. Valid entities already present (&lt; etc. written by handler
+  // strings) are preserved — escaping their & again double-escapes
+  // them into literal "&lt;" text in chat (user-reported rendering bug).
+  text = text.replace(/&(?!(?:lt|gt|amp|quot);)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
   // Step 3b: Markdown tables -> Telegram-friendly titled lines
   text = convertMarkdownTables(text);

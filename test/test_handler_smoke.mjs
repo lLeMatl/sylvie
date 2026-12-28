@@ -710,6 +710,29 @@ assert.strictEqual((await d27e.json()).job, null, "non-owner browse must not enq
 assert.strictEqual(providerBodies.length, 0, "Cycle 27 tool paths must not call providers");
 console.log("✓ /vpsgrep + windowed /vpsfile + /browse job flows (owner-gated)!");
 
+// 4u. Cycle 28: handler placeholders (&lt;) must survive the
+//     markdown->HTML pass single-escaped (Telegram decodes them
+//     to < >), never double-escaped to literal "&lt;" text; and
+//     /vpsstatus must honestly report a missing KV binding.
+providerBodies.length = 0; calls.length = 0;
+await sendAgent("/vpsstatus");
+const statusBodies28 = calls.filter((c) => c.url.includes("/sendMessage")).map((c) => String(c.init?.body || ""));
+assert.ok(statusBodies28.some((b) => b.includes("&lt;دستور&gt;")), "status footer placeholders must be single-escaped entities");
+assert.ok(!statusBodies28.some((b) => b.includes("&amp;lt;")), "status footer must not double-escape entities");
+assert.ok(statusBodies28.some((b) => b.includes("KV: ✅") || b.includes("KV: ✔")), "status must report KV bound when present");
+const savedKv28 = agentEnv.SYLVIE_KV;
+delete agentEnv.SYLVIE_KV;
+try {
+  calls.length = 0;
+  await sendAgent("/vpsstatus");
+} finally {
+  agentEnv.SYLVIE_KV = savedKv28;
+}
+const noKvBodies28 = calls.filter((c) => c.url.includes("/sendMessage")).map((c) => String(c.init?.body || "")).join("\n");
+assert.ok(noKvBodies28.includes("KV: ➖"), "status must honestly show KV missing when unbound");
+assert.strictEqual(providerBodies.length, 0, "status paths must not call providers");
+console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");
