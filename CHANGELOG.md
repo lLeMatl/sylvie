@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-28
+
+### Changed
+- Professionalization / de-limiting (Cycle 24): core capabilities
+  no longer depend on free-tier third-party caps when the owner's
+  VPS can do the job itself.
+  - Screenshots: the VPS headless browser is now FIRST choice for
+    the owner whenever the agent heartbeat reports a browser
+    (fresh <180s); mShots/thum.io remain the public fallback.
+    The agent always applies a Chromium virtual-time budget
+    (explicit --wait wins, else 8s) so pages finish loading.
+  - The deploy-agent workflow now best-effort installs a headless
+    browser (chromium via apt, google-chrome .deb fallback,
+    sudo-aware, warn-only) so the VPS path is ready after dispatch.
+  - Agent heartbeat carries a `browser` capability field with
+    change-aware freshness (capability changes bypass the 60s
+    KV throttle locally and in KV).
+  - Image generation: identical prompts re-send via cached
+    Telegram file_id (zero regeneration quota); per-chat
+    in-flight locks on draw/shot stop parallel quota burn from
+    repeated taps without ever blocking sequential requests.
+  - TTS gets the draw-style ladder: 60s voice-by-URL attempts,
+    then segmented (<=180 chars) byte fetch + native upload.
+  - Web search gained a Bing HTML rung between DuckDuckGo Lite
+    and Wikipedia for IPs where DuckDuckGo throttles.
+
 ## [1.18.0] - 2026-12-28
 
 ### Fixed

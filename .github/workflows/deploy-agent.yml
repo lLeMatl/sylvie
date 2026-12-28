@@ -214,6 +214,41 @@ jobs:
             "$SUDO rm -rf '$WORKSPACE/sylvie-src' && $SUDO mkdir -p '$WORKSPACE/sylvie-src' && $SUDO tar -xzf '$WORKSPACE/.sylvie-src.tgz' -C '$WORKSPACE/sylvie-src' && $SUDO rm -f '$WORKSPACE/.sylvie-src.tgz' && $SUDO chown -R $VPS_USER:$VPS_USER '$WORKSPACE/sylvie-src'" \
             || echo "::warning::own-code snapshot extract failed (agent core unaffected; re-dispatch to retry)"
 
+      - name: Ensure headless browser on VPS for screenshots (best-effort)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+        run: |
+          set -euo pipefail
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" bash -s <<'EOS' || echo "::warning::browser ensure step failed (non-fatal; online screenshot ladder still works)"
+          set +e
+          for b in chromium chromium-browser google-chrome google-chrome-stable firefox; do
+            if command -v "$b" >/dev/null 2>&1; then echo "browser already present: $b"; exit 0; fi
+          done
+          SUDO=""
+          sudo -n true 2>/dev/null && SUDO="sudo -n"
+          if [ -z "$SUDO" ]; then
+            echo "::warning::no passwordless sudo on VPS; browser install skipped (online screenshot ladder still works)"
+            exit 0
+          fi
+          if command -v apt-get >/dev/null 2>&1; then
+            $SUDO timeout 120 apt-get update -qq >/dev/null 2>&1 || true
+            if ! $SUDO timeout 300 apt-get install -y -qq chromium >/dev/null 2>&1; then
+              echo "::warning::chromium apt install failed; trying official google-chrome .deb"
+              cd /tmp && timeout 120 wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && $SUDO timeout 300 apt-get install -y -qq ./google-chrome-stable_current_amd64.deb >/dev/null 2>&1 || true
+            fi
+          elif command -v dnf >/dev/null 2>&1; then
+            $SUDO timeout 300 dnf install -y -q chromium >/dev/null 2>&1 || true
+          fi
+          for b in chromium chromium-browser google-chrome google-chrome-stable firefox; do
+            if command -v "$b" >/dev/null 2>&1; then echo "browser ready: $b"; exit 0; fi
+          done
+          echo "::warning::no headless browser after install attempt (online screenshot ladder still works)"
+          EOS
+
       - name: Write agent env, install and start the service
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}

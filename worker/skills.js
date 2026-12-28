@@ -697,6 +697,29 @@ export function detectSearchIntent(rawText) {
   return /[\u0600-\u06FF]/.test(text) ? "آخرین اخبار ایران و جهان" : "top news today";
 }
 
+// Bing HTML results parser (fallback rung when DuckDuckGo
+// throttles cloud IPs): title + snippet per organic result.
+export function parseBingResults(html) {
+  const clean = (t) => String(t || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#x27;/gi, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ").trim();
+  const blocks = [...String(html || "").matchAll(/<li class="b_algo"[\s\S]*?<\/li>/g)].map((m) => m[0]);
+  const lines = [];
+  for (const block of blocks) {
+    if (lines.length >= 5) break;
+    const head = block.match(/<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!head) continue;
+    const title = clean(head[2]);
+    const url = head[1].replace(/^\/url\?q=/, "").split("&")[0];
+    const snip = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i) || block.match(/class="b_caption"[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i);
+    const snippet = snip ? clean(snip[1]) : "";
+    if (title) lines.push(snippet ? `${title} — ${snippet}\n${url}` : `${title}\n${url}`);
+  }
+  return lines.length ? lines.join("\n\n") : null;
+}
+
 export async function searchWeb(query) {
   const cacheKey = String(query || "").trim().toLowerCase();
   const cachedHit = cacheKey ? searchCache.get(cacheKey) : null;
@@ -758,7 +781,16 @@ export async function searchWeb(query) {
     }
   } catch {}
 
-  // 3. Wikipedia Summary Fallback (Try Persian first, then English)
+  // 3. Bing HTML — backup when DuckDuckGo throttles this IP range.
+  try {
+    const bingRes = await fetchWithTimeout(`https://www.bing.com/search?q=${encodeURIComponent(query)}&count=5`);
+    if (bingRes.ok) {
+      const bingResults = parseBingResults(await bingRes.text());
+      if (bingResults) return rememberResult(bingResults);
+    }
+  } catch {}
+
+  // 4. Wikipedia Summary Fallback (Try Persian first, then English)
   try {
     const wikiLang = /[\u0600-\u06FF]/.test(query) ? "fa" : "en";
     const wikiRes = await fetchWithTimeout(`https://${wikiLang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`);

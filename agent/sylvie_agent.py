@@ -44,7 +44,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -256,6 +256,14 @@ def snapshot_stats():
         return {}
 
 
+def find_browser():
+    for cand in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "firefox"):
+        found = shutil.which(cand)
+        if found:
+            return found
+    return ""
+
+
 def run_shot(url, wait_sec=0):
     """Headless-browser screenshot via the VPS relay (Cycle 22).
 
@@ -268,11 +276,7 @@ def run_shot(url, wait_sec=0):
     url = str(url or "").strip()
     if not re.match(r"^https?://[^\s\"'<>]+$", url):
         return _err("shot needs a clean http(s) url")
-    browser = None
-    for cand in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "firefox"):
-        browser = shutil.which(cand)
-        if browser:
-            break
+    browser = find_browser()
     if not browser:
         return _err("no headless browser installed on VPS (chromium/google-chrome/firefox)")
     out = WORKSPACE / (".shot-%d.png" % os.getpid())
@@ -282,10 +286,11 @@ def run_shot(url, wait_sec=0):
         else:
             argv = [browser, "--headless=new", "--no-sandbox", "--disable-gpu",
                     "--disable-dev-shm-usage", "--window-size=1280,900"]
-            if wait_sec > 0:
-                # Let the page finish loading (JS/network) before
-                # the capture instead of shooting the skeleton.
-                argv.append("--virtual-time-budget=%d" % (wait_sec * 1000))
+            # Always let the page finish loading (JS/network)
+            # before the capture instead of shooting the skeleton:
+            # explicit wait wins, otherwise an 8s budget.
+            budget_ms = (wait_sec * 1000) if wait_sec > 0 else 8000
+            argv.append("--virtual-time-budget=%d" % budget_ms)
             argv += ["--screenshot=" + str(out), url]
         proc = subprocess.run(argv, cwd=str(WORKSPACE), capture_output=True,
                               text=True, timeout=45)
@@ -330,7 +335,9 @@ def execute_job(job):
 
 
 def poll_once():
-    payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED)}
+    _b = find_browser()
+    payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED),
+               "browser": os.path.basename(_b) if _b else ""}
     payload.update(snapshot_stats())
     resp = http_json("POST", "/agent/poll", payload)
     return resp.get("job")
