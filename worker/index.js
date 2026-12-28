@@ -393,7 +393,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.14.0";
+const RELEASE_VERSION = "1.15.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -2227,7 +2227,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   let mode = userModes[chatId] || "auto";
   // Natural fast-mode hint: an explicit "answer fast" phrasing on an
   // auto-mode turn switches this turn only (sticky choice untouched).
-  if (mode === "auto" && /(سریع جواب بده|فقط سریع|زود جواب بده|عجله دارم|answer fast|quick answer)/i.test(turnText)) {
+  if (mode === "auto" && /(سریع جواب بده|سریع بگو|فقط سریع|زود جواب بده|زود باش|فوری جواب بده|هرچه سریعتر|هر چه سریعتر|عجله دارم|answer fast|quick answer|respond fast|in a hurry)/i.test(turnText)) {
     mode = "fast";
   }
   const providers = getOrderedProviders(env, mode);

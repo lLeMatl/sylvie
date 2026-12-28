@@ -11,7 +11,7 @@ export const SKILL_PRESETS = {
     buttonLabel: "⚡ پاسخ سریع",
     description: "پاسخ‌های فشرده، صریح و بدون مقدمه‌چینی برای پرسش‌های فوری و آموزشی",
     aliases: ["qa", "quick", "fast", "سریع", "پاسخ سریع"],
-    keywords: ["سریع جواب بده", "مختصر جواب بده", "بدون مقدمه", "در یک جمله", "quick answer", "be brief", "short answer", "کوتاه جواب بده", "مختصر بگو"],
+    keywords: ["سریع جواب بده", "مختصر جواب بده", "بدون مقدمه", "در یک جمله", "quick answer", "be brief", "short answer", "کوتاه جواب بده", "مختصر بگو", "مختصر جواب بده", "فوری جواب بده"],
     examples: ["چرا آسمان آبی است؟ در یک جمله بگو"],
     tools: ["trySolveCalculation", "searchWeb"],
     systemPrompt: `You are Sylvie acting as a Fast Reasoning and Direct Q&A Engine.
@@ -35,7 +35,7 @@ Organize your response with bullet points, numbered lists, or key takeaways when
     buttonLabel: "💻 کدنویسی",
     description: "توسعه، ریفکتور، دیباگ و بررسی امنیت و بهینگی کدهای برنامه‌نویسی",
     aliases: ["code", "coding", "programming", "dev", "developer", "کد", "کدنویسی", "برنامه‌نویسی", "برنامه نویسی"],
-    keywords: ["debug", "bug", "function", "javascript", "typescript", "python", "rust", "golang", "stack trace", "exception", "refactor", "regex", "cron", "commit", "sql query", "دیباگ", "خطای کد", "ریفکتور", "رگکس", "کرون", "کوئری", "کامیت", "پایتون", "جاوااسکریپت", "خطا میده", "ارور میده", "تابع بنویس", "اسکریپت بنویس", "کد بنویس", "برنامه بنویس", "پیاده‌سازی کن", "syntax error", "runtime error"],
+    keywords: ["debug", "bug", "function", "javascript", "typescript", "python", "rust", "golang", "stack trace", "exception", "refactor", "regex", "cron", "commit", "sql query", "دیباگ", "خطای کد", "ریفکتور", "رگکس", "کرون", "کوئری", "کامیت", "پایتون", "جاوااسکریپت", "خطا میده", "ارور میده", "تابع بنویس", "اسکریپت بنویس", "کد بنویس", "برنامه بنویس", "پیاده‌سازی کن", "syntax error", "runtime error", "دیباگ کن", "باگ داره", "درست اجرا نمیشه", "کرش میکنه"],
     examples: ["این خطای JavaScript را دیباگ کن: ..."],
     tools: ["buildCodeReviewPrompt", "buildSqlOptimizerPrompt", "explainRegexPattern", "generateCommitMessagePrompt", "processJsonFormatting", "formatOrMinifyCode", "compareTextDiff", "explainCronExpression"],
     systemPrompt: `You are Sylvie acting as a Principal Software Engineer and Architect.
@@ -51,7 +51,7 @@ When analyzing or writing code:
     buttonLabel: "✍️ نویسندگی",
     description: "تولید محتوا، سناریونویسی، بازنویسی متون و مقالات با لحن جذاب",
     aliases: ["writer", "writing", "copywriter", "نویسندگی", "نویسنده", "کپی‌رایتر"],
-    keywords: ["داستان", "داستان بنویس", "شعر بنویس", "سناریو بنویس", "متن تبلیغاتی", "کپی‌رایتینگ", "بازنویسی کن", "write a story", "write a poem", "copywriting", "draft a", "کپشن بنویس", "نامه بنویس", "مقاله بنویس"],
+    keywords: ["داستان", "داستان بنویس", "شعر بنویس", "سناریو بنویس", "متن تبلیغاتی", "کپی‌رایتینگ", "بازنویسی کن", "write a story", "write a poem", "copywriting", "draft a", "کپشن بنویس", "نامه بنویس", "مقاله بنویس", "تبلیغ بنویس"],
     examples: ["برای یک کافه، متن تبلیغاتی بنویس"],
     tools: ["buildSummarizerPrompt", "optimizeUserPrompt", "analyzeSentimentAndTone"],
     systemPrompt: `You are Sylvie acting as an award-winning creative writer, copywriter, and editor.
@@ -64,7 +64,7 @@ Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clich
     buttonLabel: "🔬 پژوهش و تحلیل",
     description: "استدلال منطقی مرحله‌به‌مرحله، ارزیابی داده‌ها و مرور نقادانه مفاهیم",
     aliases: ["research", "analyst", "analysis", "پژوهش", "تحقیق", "تحلیل", "علمی"],
-    keywords: ["مقایسه کن", "مزایا و معایب", "تحقیق کن", "پژوهش کن", "شواهد بیاور", "compare", "pros and cons", "evidence", "research", "تحقیق درباره", "جستجو کن"],
+    keywords: ["مقایسه کن", "مزایا و معایب", "تحقیق کن", "پژوهش کن", "شواهد بیاور", "compare", "pros and cons", "evidence", "research", "تحقیق درباره", "جستجو کن", "منابع معتبر"],
     examples: ["مزایا و معایب انرژی خورشیدی را مقایسه کن"],
     tools: ["searchWeb", "parseAndAnalyzeUrl", "analyzeTextStatistics"],
     systemPrompt: `You are Sylvie acting as a Senior Research Analyst and Critical Thinker.
@@ -79,7 +79,7 @@ Approach every query with structured analytical rigor:
     buttonLabel: "🛡 امنیت سایبری",
     description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
     aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "امنیت", "سایبری", "گری‌هت", "بلک‌هت"],
-    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده"],
+    keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده", "رمز لو رفته", "حساب دزدیده شده"],
     examples: ["این کد را از نظر امنیتی ممیزی کن"],
     tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques"],
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
@@ -127,6 +127,9 @@ function normalizeSkillText(value) {
     .replace(/[\u200c\u200d]/g, "")
     .replace(/\u064a/g, "\u06cc")
     .replace(/\u0643/g, "\u06a9")
+    .replace(/\u0649/g, "\u06cc")
+    .replace(/\u0629/g, "\u0647")
+    .replace(/[\u064B-\u0652\u0640]/g, "")
     .toLowerCase()
     .replace(/[_\-]+/g, " ")
     .replace(/\s+/g, " ")
@@ -387,7 +390,7 @@ export function buildHelpText() {
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
     `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n${tools}\n\n` +
-    `<i>💡 لازم نیست دستور را با / بنویسید؛ طبیعی بنویسید (مثل «هدرهای این سایت رو چک کن»، «یه رمز قوی بساز»، «روی VPS دستور \`uptime\` رو بزن») و سیلوی خودش تشخیص می‌دهد.\nهمچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
+    `<i>💡 لازم نیست دستور را با / بنویسید؛ طبیعی بنویسید (مثل «هدرهای این سایت رو چک کن»، «یه رمز قوی بساز»، «یه عکس از یک گربه بساز»، «این متن رو خلاصه کن»، «روی VPS دستور \`uptime\` رو بزن») و سیلوی خودش تشخیص می‌دهد.\nهمچنین بدون دستورات بالا، می‌توانید مستقیماً سوال، متن، عکس یا ویس بفرستید.</i>`;
   return helpCache;
 }
 
@@ -663,13 +666,21 @@ function parseDuckDuckGoLite(html) {
 export function detectSearchIntent(rawText) {
   const text = String(rawText || "")
     .replace(/[\u200c\u200d]/g, "")
-    .replace(/\u064a/g, "\u06cc")
+    .replace(/[\u064a\u0649]/g, "\u06cc")
     .replace(/\u0643/g, "\u06a9")
+    .replace(/\u0629/g, "\u0647")
     .replace(/[؟?!.,:؛،\s]+$/g, "");
-  const match = text.match(/^\/?(?:search|سرچ کن|جستجو کن|سرچ|جستجو)(?:\s+(.*))?$/i);
+  const topicClean = (t) => String(t || "").trim().replace(/[؟?.!]+$/g, "").trim();
+  // Mid-sentence: "دربارهٔ X جستجو کن" / "در مورد X سرچ کن".
+  const mid = text.match(/(?:درباره|در مورد)\s+(.+?)\s+(?:جستجو|سرچ|گوگل)\s*کن\s*$/i);
+  if (mid) {
+    const topic = topicClean(mid[1]);
+    if (topic) return topic;
+  }
+  const match = text.match(/^\/?(?:search(?:\s+the\s+web)?(?:\s+for)?|look up|google|سرچ کن|جستجو کن|گوگل کن|سرچ|جستجو|گوگل)(?:\s+(.*))?$/i);
   const news = /^(چخبر|چه خبر|آخرین خبرها|آخرین اخبار|اخبار امروز|خبرهای امروز|خبر تازه|تازهترین خبرها|خبرها چیه|latest news|top news today)$/i.test(text);
   if (!match && !news) return null;
-  const topic = (match?.[1] || "").trim();
+  const topic = topicClean(match?.[1] || "");
   if (topic) return topic;
   return /[\u0600-\u06FF]/.test(text) ? "آخرین اخبار ایران و جهان" : "top news today";
 }
@@ -2329,34 +2340,74 @@ export async function runTermCommand(raw, ctx = {}) {
 export function detectNaturalCommandIntent(raw) {
   const text = String(raw ?? "").trim();
   if (!text || text.startsWith("/")) return null;
-  const lower = text.toLowerCase();
-  const has = (...needles) => needles.some((n) => lower.includes(n.toLowerCase()));
+
+  // Persian/Arabic normalization for MATCHING (args stay close to the
+  // user's original wording): fold Arabic ي/ى->ی, ك->ک, ة->ه, drop
+  // harakat/tatweel and ZWNJ/ZWJ, collapse whitespace. Needles get the
+  // same folding inside has(), and a space-stripped compact copy lets
+  // نیم‌فاصله variants (می‌شود / می شود / میشود) all match.
+  const normFa = (s) => String(s ?? "")
+    .replace(/[\u064A\u0649]/g, "\u06CC")
+    .replace(/\u0643/g, "\u06A9")
+    .replace(/\u0629/g, "\u0647")
+    .replace(/[\u064B-\u0652\u0640]/g, "")
+    .replace(/[\u200C\u200D]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const m = normFa(text);
+  const lower = m.toLowerCase();
+  const compact = lower.replace(/ /g, "");
+  const has = (...needles) => needles.some((n) => {
+    const nn = normFa(n).toLowerCase();
+    return lower.includes(nn) || compact.includes(nn.replace(/ /g, ""));
+  });
+  const digitNorm = (s) => s
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+  const dm = digitNorm(m);
   const hit = (command, args = "", confidence = "high") => ({
     command,
     args,
     confidence,
     rewritten: args ? `${command} ${args}` : command,
   });
+  const tailAfterSep = (src) => {
+    const parts = String(src).split(/[:؛]\s*/);
+    return parts.length > 1 ? parts.slice(1).join(": ").trim() : "";
+  };
+  const cleanTailVerbs = (s) => String(s || "")
+    .replace(/\s*(?:برام|لطفا|لطفاً)?\s*(?:بساز|درست\s*کن|تولید\s*کن)\s*$/i, "")
+    .replace(/\?\s*$/, "")
+    .trim();
 
   // JWT by shape — distinctive enough on its own.
   const jwt = text.match(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/);
   if (jwt) return hit("/jwt", jwt[0]);
+
+  // Hash *computation* ("هش کن: hello") must precede identification,
+  // whose gate also contains the bare word هش.
+  if (/(?:هش|hash|md5|sha-?256|sha-?1)\s*(?:کن|بگیر|بساز|محاسبه\s*کن)/i.test(m)) {
+    let cand = tailAfterSep(text);
+    if (!cand) {
+      const mm = m.match(/(?:هش|hash|md5|sha-?256|sha-?1)\s*(?:کن|بگیر|بساز|محاسبه\s*کن)\s*[:؛]?\s*(.+)$/i);
+      cand = mm ? mm[1].trim() : "";
+    }
+    cand = cand.split(/\s+/)[0] || "";
+    if (cand && cand.length >= 1 && cand.length <= 500) return hit("/hash", cand);
+  }
 
   // Hash by shape, gated on asking about it.
   const hash = text.match(/\$2[aby]\$\d{2}\$[\w./+]{53}|\$argon2(?:id|i)\$[\w$+/=.-]+|\$6\$[\w./]+|\b[0-9a-fA-F]{32}\b|\b[0-9a-fA-F]{40}\b|\b[0-9a-fA-F]{56}\b|\b[0-9a-fA-F]{64}\b|\b[0-9a-fA-F]{96}\b|\b[0-9a-fA-F]{128}\b/);
   if (hash && has("هش", "hash", "این چیه", "شناسایی کن", "چی هست")) return hit("/hashid", hash[0]);
 
   // VPS work (the /vps handler re-checks the owner gate downstream).
-  if (/(روی\s*(وی\s*پی\s*اس|vps|سرورم|سرور)|توی\s+سرور|داخل\s+سرور)/i.test(text)) {
+  if (/(روی\s*(وی\s*پی\s*اس|vps|سرورم|سرور)|توی\s+سرور|داخل\s+سرور)/i.test(m)) {
     let cmd = "";
     const tick = text.match(/`([^`\n]+)`/);
     if (tick) cmd = tick[1].trim();
+    if (!cmd) cmd = tailAfterSep(text);
     if (!cmd) {
-      const parts = text.split(/[:؛]\s*/);
-      if (parts.length > 1) cmd = parts.pop().trim();
-    }
-    if (!cmd) {
-      cmd = text
+      cmd = m
         .replace(/.*?(?:روی\s*(?:وی\s*پی\s*اس|vps|سرورم|سرور)|توی\s+سرور|داخل\s+سرور)/i, "")
         .replace(/^\s*(دستور\s*)?/, "")
         .replace(/\s+(رو\s+)?(اجرا|بزن)\s*(کن)?\s*$/i, "")
@@ -2376,31 +2427,191 @@ export function detectNaturalCommandIntent(raw) {
   if (siteArg && has("هدر", "header", "امنیت سایت", "بررسی امنیتی", "security header")) {
     return hit("/headers", siteArg);
   }
+  if (siteArg && has("محتوای صفحه", "متن صفحه", "صفحه رو بگیر", "صفحه رو بیار", "صفحه رو بخون", "fetch the page", "fetch this page", "get the page")) {
+    return hit("/fetch", siteArg);
+  }
   if (siteArg && has("مشکوک", "فیشینگ", "phishing", "suspicious", "امن هست", "امن است", "لینک امنه", "چک کن این لینک", "این لینک رو چک")) {
     return hit("/url", siteArg);
   }
 
-  // Code scans require a fenced block (precision over recall).
+  // Code tools require a fenced block (precision over recall).
   const fence = text.match(/```(?:[a-zA-Z0-9_-]*)\n?([\s\S]*?)```/);
   const codeBody = fence ? fence[1].trim() : "";
   if (codeBody) {
     if (has("راز", "secret", "کلید لورفته", "رمز لورفته", "leaked", "نشتی داده", "credential")) return hit("/secretscan", codeBody);
     if (has("اسکن کد", "اشکال امنیتی", "آسیب‌پذیری", "کد رو اسکن", "codescan", "امنیت کد", "مشکل امنیتی")) return hit("/codescan", codeBody);
+    if (has("ریویو", "review", "بازبینی کن")) return hit("/review", codeBody);
+    if (has("فشرده کن", "minify", "فشرده‌سازی کن")) return hit("/minify", codeBody);
+    if (has("کامیت", "commit")) return hit("/commit", codeBody);
+    if ((codeBody.startsWith("{") || codeBody.startsWith("[")) && has("json", "جیسون", "فرمت کن", "مرتب کن", "format")) return hit("/json", codeBody);
+  }
+  // Unfenced JSON blob + format intent.
+  if (has("json", "جیسون") && has("فرمت کن", "مرتب کن", "format", "درست کن")) {
+    const jb = text.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
+    if (jb && jb[0].includes(":") && jb[0].length >= 8) return hit("/json", jb[0].trim());
   }
 
   if (has("تحلیل حمله", "نقشه حمله", "mitre", "چه تکنیکی", "تکنیک حمله")) return hit("/attack", text);
 
   // Password-strength audit: explicit phrase + candidate after a separator.
   if (has("قدرت رمز", "قدرت پسورد", "بررسی رمز", "چک کردن رمز", "password strength")) {
-    const parts = text.split(/[:؛]\s*/);
-    if (parts.length > 1) {
-      const cand = parts.pop().trim().split(/\s+/)[0] || "";
-      if (cand.length >= 4 && (/\d/.test(cand) || cand.length >= 8)) return hit("/passaudit", cand);
+    const cand = tailAfterSep(text).split(/\s+/)[0] || "";
+    if (cand.length >= 4 && (/\d/.test(cand) || cand.length >= 8)) return hit("/passaudit", cand);
+  }
+
+  const ip = dm.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+  if (ip && has("آی‌پی", "آی پی", "ip address", "this ip", "این آی‌پی")) return hit("/ip", ip[0]);
+
+  // --- Cycle 20: mid-sentence natural triggers for the prefix-only
+  // tools (draw/tts/qr/summarize/stats/hash/base64/convert/color/
+  // cron/regex/remember/quote/export). Handlers expect the canonical
+  // "/cmd args" shape, which hit() produces. ---
+
+  // Image generation: "یه عکس از گربه بساز", "عکس بساز از X", "draw a cat".
+  {
+    const faDraw = [
+      /(?:عکس|تصویر|نقاشی)\s*(?:بساز|درست\s*کن|بکش|تولید\s*کن)(?:\s+از|\s+درباره)?\s+(.+)$/,
+      /(?:بساز|درست\s*کن|بکش)\s*(?:یه\s+|یک\s+)?(?:عکس|تصویر|نقاشی)(?:\s+از)?\s+(.+)$/,
+      /(?:یه|یک)\s+(?:عکس|تصویر|نقاشی)(?:\s+از)?\s+(.+?)\s*(?:بساز|درست\s*کن|بکش)\s*(?:برام)?\s*$/,
+      /(?:عکس|تصویر|نقاشی)\s+(.+?)\s*(?:بساز|درست\s*کن|بکش)\s*(?:برام)?\s*$/,
+    ];
+    const drawStop = new Set(["رو", "را", "این", "اون", "آن", "من", "چی"]);
+    for (const pat of faDraw) {
+      const mm = m.match(pat);
+      if (mm) {
+        const prompt = cleanTailVerbs(mm[1]);
+        if (prompt.length >= 3 && !drawStop.has(prompt)) return hit("/draw", prompt);
+      }
+    }
+    const enDraw = text.match(/(?:can you\s+|please\s+)?(?:draw|generate|make|create)\s+(?:an?\s+)?(?:image|picture|photo)(?:\s+of)?\s+(.+)$/i);
+    if (enDraw) {
+      const prompt = enDraw[1].replace(/\s*(?:for me|please)\s*$/i, "").replace(/\?\s*$/, "").trim();
+      if (prompt.length >= 2) return hit("/draw", prompt);
     }
   }
 
-  const ip = text.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
-  if (ip && has("آی‌پی", "آی پی", "ip address", "this ip", "این آی‌پی")) return hit("/ip", ip[0]);
+  // Text-to-speech: "اینو با صدا بخون: ...", "read it aloud: ...".
+  // A concrete body after a separator/aloud is required — a bare
+  // "بخون" stays with the LLM (it usually means "explain this").
+  {
+    const ttsHit = /(?:با\s*صدا|بلند)\s*(?:بخون|بگو|تلفظ\s*کن)|(?:بخون|بگو|تلفظ\s*کن)[^:؛]{0,24}با\s*صدا|read\s+(?:it\s+)?aloud/i.test(m);
+    if (ttsHit) {
+      let body = tailAfterSep(text);
+      if (!body) {
+        const mm = text.match(/read\s+(?:it\s+)?aloud\s*[:؛]?\s*(.+)$/i);
+        body = mm ? mm[1].trim() : "";
+      }
+      if (body && body.length >= 2) return hit("/tts", body.slice(0, 600));
+    }
+  }
+
+  // Summarize: needs a real body in the same message (>=60 chars);
+  // a bare follow-up "خلاصه‌ش کن" stays with the LLM, which has the
+  // chat context the /summarize handler does not.
+  if (has("خلاصه کن", "خلاصهاش کن", "چکیده بساز", "summarize")) {
+    let body = tailAfterSep(text);
+    if (!body || body.length < 60) {
+      const stripped = m
+        .replace(/\s*(?:رو\s+|را\s+)?(?:خلاصه\s*کن|خلاصهاش\s*کن|چکیده\s*بساز|summarize)\s*(?:کن\s*)?(?:برام\s*)?$/i, "")
+        .replace(/^(?:لطفا\s+|می(?:تونی|شه)\s+)?(?:این\s+متن\s+رو\s+|اینو\s+رو\s+|این\s+متن\s+|اینو\s+|متن\s+رو\s+)?(?:خلاصه\s*کن|خلاصهاش\s*کن|چکیده\s*بساز|summarize)\s*(?:این\s+متن\s+رو\s+|اینو\s+رو\s+|این\s+متن\s+|اینو\s+)?[:؛]?\s*/i, "")
+        .trim();
+      if (stripped.length >= 80) body = stripped;
+    }
+    if (body && body.length >= 60) return hit("/summarize", body.slice(0, 4000));
+  }
+
+  // QR code: "برای این لینک کیوآر بساز", "make a QR code for X".
+  if (has("کیوآر", "کیو آر", "qr code", "qrcode") && has("بساز", "درست کن", "تولید کن", "make", "create", "generate")) {
+    let args = (urlTok && urlTok[0]) || tailAfterSep(text);
+    if (!args) {
+      const mm = m.match(/(?:برای|for)\s+(.+?)(?:\s+(?:بساز|درست\s*کن|تولید\s*کن|make|create|generate))?\s*(?:برام)?\s*$/i);
+      if (mm) args = cleanTailVerbs(mm[1]);
+    }
+    args = args ? cleanTailVerbs(args).split(/\s+/).join(" ").slice(0, 300) : "";
+    if (args) return hit("/qr", args);
+  }
+
+  // Word statistics: "تعداد کلمه‌های این متن: ...".
+  if (has("تعداد کلمه", "شمار کلمات", "شمارش کلمات", "آمار متن", "word count")) {
+    const body = tailAfterSep(text);
+    if (body.length >= 10) return hit("/stats", body);
+  }
+
+  // Base64 encode/decode (the handler auto-detects direction).
+  {
+    const dmLower = dm.toLowerCase();
+    const b64Trigger = dmLower.includes("base64") || /(?:^|\s)b64(?:\s|:|؛|$)/.test(dmLower) || dmLower.includes("بیس 64") || dmLower.replace(/ /g, "").includes("بیس64") || /(?:دیکود|decode)\s*کن/i.test(m);
+    if (b64Trigger) {
+      let body = tailAfterSep(text);
+      if (!body) {
+        const mm = dm.match(/(?:بیس\s*64|base64|b64)\s*(?:کن|بگیر|بساز|decode|encode)?\s*[:؛]?\s*(.+)$/i);
+        body = mm ? mm[1].trim() : "";
+      }
+      body = (body || "").split(/\s+/)[0] || "";
+      if (body.length >= 2) return hit("/base64", body);
+    }
+  }
+
+  // Unit conversion: "۱۵ کیلومتر چند مایله؟" -> "/convert 15 کیلومتر به مایل".
+  {
+    const groups = [
+      new Set(["متر", "کیلومتر", "سانتیمتر", "میلیمتر", "مایل", "فوت", "اینچ", "یارد", "m", "km", "cm", "mm", "mi", "mile", "miles", "ft", "in", "yd", "meter", "meters", "kilometer", "kilometers", "centimeter", "millimeter", "foot", "feet", "inch", "inches", "yard", "yards"]),
+      new Set(["گرم", "کیلوگرم", "میلیگرم", "پوند", "اونس", "تن", "g", "kg", "mg", "lb", "lbs", "oz", "ton", "gram", "grams", "kilogram", "kilograms", "milligram", "pound", "pounds", "ounce", "ounces"]),
+      new Set(["بایت", "کیلوبایت", "مگابایت", "گیگابایت", "ترابایت", "b", "kb", "mb", "gb", "tb", "byte", "bytes", "kilobyte", "megabyte", "gigabyte", "terabyte"]),
+      new Set(["سلسیوس", "سانتیگراد", "فارنهایت", "کلوین", "c", "f", "k", "celsius", "fahrenheit", "kelvin"]),
+    ];
+    const cv = dm.match(/(\d+(?:\.\d+)?)\s*([a-zA-Zآ-ی°]+)\s*(?:به|چند|to)\s*([a-zA-Zآ-ی°]+)/i);
+    if (cv) {
+      const cleanU = (u) => u.toLowerCase().replace(/(ه|است)$/, "");
+      const from = cleanU(cv[2]);
+      const to = cleanU(cv[3]);
+      if (groups.some((g) => g.has(from) && g.has(to))) return hit("/convert", `${cv[1]} ${from} به ${to}`);
+    }
+  }
+
+  // Color code: "این رنگ #FF5733 چیه؟".
+  {
+    const hexTok = text.match(/#[0-9a-fA-F]{6}\b|\brgb\s*\([^)]+\)/i) || (has("رنگ", "color") ? text.match(/\b[0-9a-fA-F]{6}\b/) : null);
+    if (hexTok && has("رنگ", "color", "hex", "کد رنگ")) return hit("/color", hexTok[0]);
+  }
+
+  // Cron expression: five cron fields + a cron/meaning gate.
+  if (has("کرون", "cron", "زمانبندی", "زمان‌بندی", "schedule", "یعنی چی")) {
+    const toks = dm.split(/\s+/).map((t) => t.replace(/[؟?.,]+$/, ""));
+    for (let i = 0; i + 4 < toks.length; i++) {
+      const cand = toks.slice(i, i + 5);
+      if (cand.every((t) => /^[\d\*\/,-]+$/.test(t)) && cand.filter((t) => t.includes("*")).length >= 2) {
+        return hit("/cron", cand.join(" "));
+      }
+    }
+  }
+
+  // Regex explainer: "این ریجکس یعنی چی: ^\d+$" or backticked pattern.
+  if (has("ریجکس", "regex")) {
+    let pat = "";
+    const tick = text.match(/`([^`\n]+)`/);
+    if (tick) pat = tick[1].trim();
+    if (!pat) pat = tailAfterSep(text);
+    if (!pat) {
+      const mm = m.match(/(?:ریجکس|regex)\s*(?:یعنی\s*چی)?\s*[:؛]?\s*(.+)$/i);
+      pat = mm ? mm[1].trim() : "";
+    }
+    if (pat && pat.length >= 1 && pat.length <= 300) return hit("/regex", pat);
+  }
+
+  // Memory: "به خاطر بسپار: ...", "یادت باشه که ...".
+  {
+    const rem1 = m.match(/(?:به\s*خاطر\s*بسپار|به\s*حافظهات\s*بسپار)[:؛]?\s*(.+)$/);
+    const rem2 = m.match(/یادت\s*باشه\s*که\s+(.+)$/);
+    let body = (rem1 || rem2) ? (tailAfterSep(text) || (rem1 && rem1[1]) || (rem2 && rem2[1]) || "") : "";
+    body = body.replace(/^که\s+/, "").trim();
+    body = body.replace(/\s*(?:رو\s+)?(?:به\s*خاطر\s*بسپار)\s*$/i, "").trim();
+    if (body.length >= 3) return hit("/remember", body);
+  }
+
+  if (has("جمله انگیزشی", "جملهٔ انگیزشی", "سخن انگیزشی", "انگیزشی بگو", "motivational quote")) return hit("/quote");
+
+  if (has("خروجی چت", "دانلود چت") || /(?:چت|گفتگو|مکالمه).{0,20}(?:خروجی\s*بگیر|دانلود\s*کن|اکسپورت\s*کن)/.test(m)) return hit("/export");
 
   if (has("رمز قوی بساز", "یه رمز قوی", "یک رمز قوی", "پسورد قوی تولید", "رمز امن بساز", "رمز تصادفی بساز", "strong password")) return hit("/password");
   if (has("uuid بساز", "شناسه یکتا بساز", "generate uuid", "یه uuid")) return hit("/uuid");
