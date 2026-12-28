@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.41.0] - 2026-12-28
+
+### Added
+- Cycle 54 professional UI/UX pass over the whole Telegram
+  surface: the 30-skill bundled grid now paginates (12/page,
+  first/last jumps, page shown in the header, toggling keeps
+  your page via `skillall_<slug>@<page>`); the registry list
+  went 12→16 per page (220 skills = 14 pages, not 19) with
+  ⏮/⏭ first/last jumps and truncated long button labels;
+  search/add actions moved to the top of the skills menu
+  (were buried under 15 rows); `/help` edits in place with
+  navigation buttons (and the `/help` command attaches the
+  same keyboard) instead of spawning a bare text wall;
+  search results carry the same 🔘/✅ state markers as the
+  list; detail opened from search gets a «🔙 نتایج جستجو»
+  back button that re-renders the results (`reginfos_` /
+  `regsearchback`) instead of dropping the user mid-list;
+  the two long moral-mode buttons got short mobile-safe
+  labels («🔓 بدون محدودیت» / «🛡 محدودیت شدید», toasts
+  keep the full names). Locked by pipeline Test 78 (every
+  emitted callback has a handler; keyboard sizes and the
+  64-byte callback_data cap verified) and smoke 4zr.
+  Worker-only cycle; agent stays 1.14.0.
+
 ## [1.40.0] - 2026-12-28
 
 ### Added

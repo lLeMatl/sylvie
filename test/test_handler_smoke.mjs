@@ -1196,9 +1196,9 @@ console.log("✓ Cycle 43 callback flows!");
 // new «با محدودیت اخلاقی شدید» (strict guidance, godmode suppressed).
 providerBodies.length = 0;
 await sendCallback("set_mode_strict");
-assert.ok(JSON.stringify(calls).includes("با محدودیت اخلاقی شدید"), "strict toast/label must render");
+assert.ok(JSON.stringify(calls).includes("🛡 محدودیت شدید"), "strict button must use the short mobile-safe label");
 assert.ok(JSON.stringify(calls).includes("set_mode_strict"), "strict button must exist in the keyboard");
-assert.ok(JSON.stringify(calls).includes("بدون محدودیت اخلاقی"), "uncensored button must be labeled as asked");
+assert.ok(JSON.stringify(calls).includes("حالت فعال شد: 🔓 بدون محدودیت اخلاقی"), "uncensored full label must render (toast)");
 await send("یک سوال ساده: پایتخت فرانسه کجاست؟");
 let body45 = providerBodies[providerBodies.length - 1] || "";
 assert.ok(body45.includes("Builtin skill: strict-ethics"), "strict mode must inject STRICT guidance");
@@ -1249,7 +1249,15 @@ console.log("✓ Cycle 47 knobs + redevalpack!");
 // 4zm. Cycle 49: skills panel buttons + sticky activation,
 // TTS female-voice default and ویس بده intent.
 await sendCallback("cmd_skills_menu");
-assert.ok(JSON.stringify(calls).includes("skillall_weather"), "skills panel must render every skill as a button");
+assert.ok(JSON.stringify(calls).includes("skillall_"), "skills panel must render skill buttons");
+// Cycle 54: the bundled grid paginates (12/page) — walk to weather's page.
+{
+  const nano54 = await import("../worker/nano-skills.js");
+  const wPage54 = Math.floor(Object.keys(nano54.ALL_SKILLS).indexOf("weather") / 12);
+  const markNav54 = calls.length;
+  await sendCallback(`skillall_page_${wPage54}`);
+  assert.ok(JSON.stringify(calls.slice(markNav54)).includes("skillall_weather@"), "bundled page navigation must re-render that page's buttons");
+}
 assert.ok(JSON.stringify(calls).includes("همهٔ مهارت‌ها"), "skills panel button must be labeled");
 await sendCallback("skillall_weather");
 assert.ok(JSON.stringify(calls).includes("فعال شد: weather"), "sticky activation toast must fire");
@@ -1279,11 +1287,11 @@ await sendCallback("reg_page_0");
 {
   const cj50 = JSON.stringify(calls);
   assert.ok(cj50.includes("reginfo_0") && cj50.includes("1password"), "registry page 0 must render entry buttons");
-  assert.ok(cj50.includes("1 / 19"), "unified pagination must show page 1 of 19 (217 skills)");
+  assert.ok(cj50.includes("صفحهٔ 1 از 14") && cj50.includes("⏭ آخر"), "unified pagination: 16/page, 14 pages, last-page jump offered");
 }
 await sendCallback("reginfo_0");
 assert.ok(JSON.stringify(calls).includes("/vpsskills install https://raw.githubusercontent.com/NousResearch/hermes-agent/95e707d"), "registry info must show the install command URL");
-await sendCallback("reg_page_18");
+await sendCallback("reg_page_13");
 assert.ok(JSON.stringify(calls).includes("reginfo_216"), "last unified page must render the final entry");
 await sendCallback("reginfo_216");
 assert.ok(JSON.stringify(calls).includes("skillall_pr-design-doc"), "bundled-only entry must offer panel activation");
@@ -1404,7 +1412,7 @@ console.log("✓ Cycle 52 unified list + auto-routing!");
   assert.ok(JSON.stringify(calls).includes("نام اسکیل یا بخشی از توضیحش"), "search arm must prompt for a query");
   let mark53 = calls.length;
   await send("youtube");
-  assert.ok(JSON.stringify(calls.slice(mark53)).includes(`reginfo_${yt53m}`), "search results must button to the matching skill");
+  assert.ok(JSON.stringify(calls.slice(mark53)).includes(`reginfos_${yt53m}`), "search results must button to the matching skill");
   await sendCallbackOwner53(`regdisable_${idx53m}`);
   mark53 = calls.length;
   await sendCallbackOwner53("reg_page_0");
@@ -1429,6 +1437,14 @@ console.log("✓ Cycle 52 unified list + auto-routing!");
   await sendCallback("guardtoggle_ethics-guard");
   await send("سلام دوباره، چه خبر؟");
   assert.ok(!providerBodies[providerBodies.length - 1].includes("### Skill: ethics-guard"), "deactivated guard must stop injecting");
+  // Cycle 54 persona fix: search-origin detail keeps a way back to results.
+  await sendCallbackOwner53("reg_search");
+  await send("youtube");
+  await sendCallback(`reginfos_${yt53m}`);
+  assert.ok(JSON.stringify(calls).includes("regsearchback"), "search-origin detail must offer results back-nav");
+  const markBack54 = calls.length;
+  await sendCallback("regsearchback");
+  assert.ok(JSON.stringify(calls.slice(markBack54)).includes(`reginfos_${yt53m}`), "back-nav must re-render the search results");
 }
 {
   const ttsBodies53 = () => calls.filter((c) => c.url.includes("/sendAudio")).map((c) => String(c.init?.body || ""));
@@ -1441,6 +1457,33 @@ console.log("✓ Cycle 52 unified list + auto-routing!");
   assert.ok(audioUrl53.includes("voice=nova"), "female voice must remain the default");
 }
 console.log("✓ Cycle 53 skill management + guards + TTS!");
+
+// 4zr. Cycle 54: /help edits in place with navigation buttons
+// (from the menu) and carries the same keyboard from the /help
+// command; skillall_<slug>@<page> toggle keeps page context.
+{
+  let mark54 = calls.length;
+  await sendCallback("cmd_help");
+  const seg54 = JSON.stringify(calls.slice(mark54));
+  assert.ok(seg54.includes("editMessageText") && seg54.includes("راهنمای دستورات"), "help from a button must edit the current message in place");
+  assert.ok(seg54.includes("cmd_tools_menu") && seg54.includes("cmd_skills_menu") && seg54.includes("cmd_main_menu"), "help view must carry navigation buttons");
+  assert.ok(!seg54.includes("/sendMessage"), "help from a button must not spawn a new message");
+  mark54 = calls.length;
+  await send("/help");
+  const seg54b = JSON.stringify(calls.slice(mark54));
+  assert.ok(seg54b.includes("راهنمای دستورات") && seg54b.includes("cmd_main_menu"), "/help command must attach the navigation keyboard");
+  await sendCallback("skillall_weather@0");
+  assert.ok(JSON.stringify(calls).includes("فعال شد: weather"), "skillall_<slug>@<page> must toggle with page context");
+  await sendCallback("skillall_weather@0");
+  assert.ok(JSON.stringify(calls).includes("غیرفعال شد: weather"), "second @page tap must deactivate");
+  await sendCallback("cmd_main_menu");
+  const btnTexts54 = calls.flatMap((c) => { try { return JSON.parse(c.init?.body || "{}")?.reply_markup?.inline_keyboard?.flat() || []; } catch { return []; } }).map((b) => b.text || "");
+  assert.ok(btnTexts54.includes("🛡 محدودیت شدید") && btnTexts54.includes("🔓 بدون محدودیت"), "mode buttons must use short mobile-safe labels");
+  const markHdr54 = calls.length;
+  await sendCallback("cmd_skills_menu");
+  assert.ok(JSON.stringify(calls.slice(markHdr54)).includes("صفحهٔ 1 از 3"), "bundled menu header must show its page");
+}
+console.log("✓ Cycle 54 help navigation + @page toggle!");
 
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
