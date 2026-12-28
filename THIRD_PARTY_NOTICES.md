@@ -145,3 +145,12 @@ idiom (plain fetch against the Bot API, no dependencies). The
 split follows the December 2026 Smolevich/alta-bankruptcy incident
 report (public PR #313). Access-policy decisions themselves are
 Sylvie's own.
+
+## Self-Hosted Voice & Speech Stack (Optional Runtime Tools on VPS)
+
+No third-party speech binaries or model weights are vendored into this repository. `agent/voice_engine.py` and `.github/workflows/deploy-agent.yml` optionally invoke external open-source tools on the operator's VPS via subprocesses:
+
+- **OHF-Voice/piper1-gpl** (GPL-3.0) — optional neural TTS CLI/runtime invoked via subprocess for self-hosted voice synthesis.
+- **ggml-org/whisper.cpp** (MIT) — optional local `whisper-cli` / `pywhispercpp` runtime invoked via subprocess for self-hosted STT transcription.
+- **FFmpeg** (LGPL-2.1+ / GPL) — optional system media utility invoked via subprocess for 16 kHz mono WAV decoding and OGG/Opus voice-bubble encoding.
+- **Model weights downloaded on the VPS at operator option:** `MahtaFetrat/Mana-Persian-Piper` (MIT / Mana-TTS CC0), `rhasspy/piper-voices` & `gyroing/Persian-Piper-Model-gyro` (MIT / upstream model licenses), `ggerganov/whisper.cpp` GGML models (MIT), and `ferkapola/whisper-large-v3-turbo-persian-v6-ggml`.

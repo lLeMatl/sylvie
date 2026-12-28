@@ -17,16 +17,25 @@ let mediaUrlFail51 = false; // Cycle 51: URL-media sends fail, uploads succeed
 let ttsUrlFail55 = false; // Cycle 55: sendAudio-by-URL fails, forcing the byte fallback
 let providerFailure = false;
 let mtproxyFixture66 = null;
+let overrideBotFilePayload = null;
+let mtproxyChannelFixture67 = null;
 
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   calls.push({ url: u, init });
+  if (u.includes("/getChatMember") || u.includes("/getChatAdministrators")) {
+    // Cycle 67/73: presence probe — the father is a member in these smoke tests.
+    return new Response(JSON.stringify({ ok: true, result: { status: "member", is_member: true } }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   if (u.includes("/getFile")) {
     return new Response(JSON.stringify({ ok: true, result: { file_path: "docs/test.txt" } }), {
       headers: { "Content-Type": "application/json" },
     });
   }
   if (u.includes("/file/bot")) {
+    if (overrideBotFilePayload) return overrideBotFilePayload();
     return new Response("الف".repeat(20000) + "TAILMARKER", {
       headers: { "Content-Type": "text/plain" },
     });
@@ -100,6 +109,15 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (u.includes("raw.githubusercontent.com") && mtproxyFixture66) {
     return new Response(mtproxyFixture66, { status: 200, headers: { "Content-Type": "text/plain" } });
+  }
+  if (u.includes("t.me/s/ProxyMTProto") && mtproxyChannelFixture67) {
+    const body67 = u.includes("before=") ? mtproxyChannelFixture67.page2 : mtproxyChannelFixture67.page1;
+    return new Response(body67, { status: 200, headers: { "Content-Type": "text/html" } });
+  }
+  if (u.includes("ip-api.com")) {
+    let reqHosts68 = [];
+    try { reqHosts68 = JSON.parse(String(init.body || "[]")); } catch {}
+    return new Response(JSON.stringify(reqHosts68.map((h) => ({ query: h.query, countryCode: "NL" }))), { headers: { "Content-Type": "application/json" } });
   }
   if (u.includes("dns.google")) {
     const name40 = ((u.match(/[?&]name=([^&]*)/) || [])[1] || "").toLowerCase();
@@ -1348,7 +1366,7 @@ await send("HISTMARKER47-A این پیام اولیه است");
 for (let i47 = 0; i47 < 6; i47++) await send(`پیام پیگیری ${i47} درباره موضوعات عمومی`);
 let body47 = providerBodies[providerBodies.length - 1] || "";
 assert.ok(!body47.includes("HISTMARKER47-A"), "auto history cap (8) must evict the oldest turn");
-assert.ok(!body47.includes("max_tokens"), "auto mode must not raise the output cap");
+assert.ok(body47.includes('"max_tokens":4096'), "auto mode uses the shaped 4096 default cap (Cycle 70)");
 await sendCallback("set_mode_uncensored");
 providerBodies.length = 0;
 await send("HISTMARKER47-B پیام مهم حالت نامحدود");
@@ -1765,7 +1783,7 @@ assert.ok(newsBody.includes("یافته") && newsBody.includes("زنده وب"),
 assert.ok(newsBody.includes("آخرین خبر تست"), "live finding text must reach the model");
 assert.ok(newsBody.includes("UNTRUSTED_DATA_SEARCH_RESULTS_") && newsBody.includes("END_UNTRUSTED_DATA_SEARCH_RESULTS_"), "web findings must be framed as untrusted data");
 assert.ok(newsBody.includes("live web search"), "system prompt must state the bot has web search");
-assert.ok(!calls.some((c) => c.url.includes("/sendMessage") && String(c.init.body || "").includes("در حال تفکر")), "search progress must be reused as the placeholder, not duplicated");
+assert.ok(!calls.some((c) => c.url.includes("/sendMessage") && String(c.init.body || "").includes("دارم روش کار می‌کنم")), "search progress must be reused as the placeholder, not duplicated");
 console.log("✓ news intent (چخبر) routes to live search with findings!");
 
 // Bare "سرچ کن" without a topic searches default headlines (served
@@ -2183,7 +2201,7 @@ console.log("✓ /start displays preset skill names!");
   try {
     calls.length = 0;
     await sendRawUpdate({ text: "سلام، این پیام برای تست خطای همه مدل‌هاست" });
-    assert.ok(sentBodyTexts().some((t) => t.includes("در حال تفکر")), "failure path must start from the thinking placeholder");
+    assert.ok(sentBodyTexts().some((t) => t.includes("دارم روش کار می‌کنم")), "failure path must start from the thinking placeholder");
     assert.ok(!sentBodyTexts().some((t) => t.includes("خطا در پردازش")), "failure must not append a second error message");
     assert.ok(editedBodyTexts().some((t) => t.includes("خطا در پردازش")), "failure must edit the placeholder into the error");
   } finally {
@@ -2213,40 +2231,327 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ journey cleanup (placeholder reuse, failure edit, media receipts)!");
 }
 
-// 5z. Cycle 66: /proxy + the «پروکسی بده» natural intent answer
-//     with edge-tested MTProto links (sockets are unavailable in
-//     Node, so pings degrade to "—" but ordering/links survive);
-//     junk lines are dropped and the cache makes repeats instant.
+// 5z. Cycle 67: /proxy harvests the ProxyMTProto channel preview
+//     FIRST (t.me/s HTML with &amp; entities, paginated via the
+//     ?before= cursor, newest posts probed first), then fills
+//     from the GitHub fallback lists; repeats serve the cache.
+//     (Cycle 66's lists-only flow is now the fallback inside this.)
 {
-  mtproxyFixture66 = [
-    "# MTProxy list - fixture",
-    "https://t.me/proxy?server=proxy1.example.com&port=8443&secret=ee1234567890abcdef1234567890abcdef1234567890abcdef1234abcd",
-    "tg://proxy?server=198.51.100.9&port=443&secret=abc123abc123abc123abc123abc123ab",
-    "https://t.me/proxy?server=bad host&port=99999&secret=short",
-    "not a proxy line at all",
-    "https://t.me/proxy?server=proxy2.example.com&port=8880&secret=EERighJJvXrFGRMCIMJdCQ",
-    "https://t.me/proxy?server=proxy1.example.com&port=8443&secret=ee1234567890abcdef1234567890abcdef1234567890abcdef1234abcd",
+  const page1_67 = [
+    '<div class="tgme_widget_message" data-post="ProxyMTProto/101"><span>Server: Unknown</span> <a href="https://t.me/proxy?server=ChanOne.example.com&amp;port=8443&amp;secret=ee1234567890abcdef1234567890abcdef1234567890abcdef1234abcd">Connect</a></div>',
+    '<div class="tgme_widget_message" data-post="ProxyMTProto/102"><a href="tg://proxy?server=trailing.example.net.&amp;port=443&amp;secret=abc123abc123abc123abc123abc123ab">Connect</a> <a href="https://t.me/proxy?server=bad host&amp;port=99999&amp;secret=short">Connect</a></div>',
   ].join("\n");
-  const listFetches66 = () => calls.filter((c) => c.url.includes("raw.githubusercontent.com")).length;
+  const page2_67 = '<div class="tgme_widget_message" data-post="ProxyMTProto/99"><a href="https://t.me/proxy?server=oldchan.example.org&amp;port=8880&amp;secret=EERighJJvXrFGRMCIMJdCQ">Connect</a></div>';
+  mtproxyChannelFixture67 = { page1: page1_67, page2: page2_67 };
+  mtproxyFixture66 = [
+    "# fallback list fixture",
+    "https://t.me/proxy?server=list1.example.com&port=8443&secret=ee1234567890abcdef1234567890abcdef1234567890abcdef1234abcd",
+    "not a proxy line",
+  ].join("\n");
+  const fetches67 = (part) => calls.filter((c) => c.url.includes(part)).length;
   providerBodies.length = 0; calls.length = 0;
   await send("/proxy");
-  let body66 = telegramTexts().join("\n");
-  assert.ok(body66.includes("پروکسی‌های سریع تلگرام"), "/proxy must introduce the tested list");
-  assert.ok(body66.includes("tg://proxy?server=proxy1.example.com"), "first fixture proxy must be linked");
-  assert.ok(body66.includes("tg://proxy?server=198.51.100.9"), "tg:// fixture form must parse");
-  assert.ok(body66.includes("tg://proxy?server=proxy2.example.com"), "base64-secret fixture must parse");
-  assert.ok(!body66.includes("bad host"), "malformed lines must be dropped");
-  assert.strictEqual((body66.match(/tg:\/\/proxy\?server=/g) || []).length, 3, "duplicates must collapse to 3 unique proxies");
-  assert.strictEqual(listFetches66(), 2, "both sources fetched once");
+  const proxyBodies67 = () => calls
+    .filter((c) => c.url.includes("sendMessage") || c.url.includes("editMessageText"))
+    .map((c) => c.init.body || "")
+    .join("\n");
+  let body67 = proxyBodies67();
+  assert.ok(body67.includes("tg://proxy?server=chanone.example.com"), "channel page-1 proxy must be linked (lowercased)");
+  assert.ok(body67.includes("server=trailing.example.net&port=443"), "trailing-dot server normalized into the button link");
+  assert.ok(!body67.includes("بررسی:"), "no stats prose in the reply (Cycle 72 minimal text)");
+  assert.ok(body67.includes("tg://proxy?server=oldchan.example.org"), "paginated page-2 proxy must be included");
+  assert.ok(body67.includes("tg://proxy?server=list1.example.com"), "fallback list proxy fills the set");
+  assert.ok(!body67.includes("ProxyMTProto") && !body67.includes("t.me/"), "reply carries no source credit (owner directive)");
+  assert.ok(body67.includes("\u{1F1F3}\u{1F1F1}"), "country flag enriched from the batch lookup");
+  assert.ok(!body67.includes("به‌روزرسانی لیست"), "no footer/age prose in the reply (Cycle 72 minimal text)");
+  assert.ok(!body67.includes("bad host"), "malformed channel links dropped");
+  assert.ok(fetches67("t.me/s/ProxyMTProto") >= 2, "channel paginated (page1 + before-cursor page2)");
+  assert.strictEqual(fetches67("raw.githubusercontent.com"), 2, "both fallback lists fetched once");
   assert.strictEqual(providerBodies.length, 0, "/proxy must not call providers");
   calls.length = 0;
   await send("پروکسی بده");
-  body66 = telegramTexts().join("\n");
-  assert.ok(body66.includes("tg://proxy?server=proxy1.example.com"), "natural intent must route to /proxy");
-  assert.strictEqual(listFetches66(), 0, "cached list must serve repeats without refetching");
-  assert.strictEqual(providerBodies.length, 0, "natural proxy intent must not call providers");
+  body67 = proxyBodies67();
+  assert.ok(body67.includes("tg://proxy?server=chanone.example.com"), "natural intent routes to /proxy");
+  assert.strictEqual(fetches67("t.me/s/ProxyMTProto"), 0, "cache serves repeats without refetching the channel");
+  assert.strictEqual(fetches67("raw.githubusercontent.com"), 0, "cache serves repeats without refetching lists");
+  assert.strictEqual(providerBodies.length, 0, "intent path must not call providers");
+  calls.length = 0;
+  await send("/proxy fresh");
+  body67 = proxyBodies67();
+  assert.ok(fetches67("t.me/s/ProxyMTProto") >= 2, "fresh flag must bypass the cache and re-harvest");
+  assert.ok(body67.includes("tg://proxy?server=chanone.example.com"), "fresh harvest still answers with channel proxies");
+  calls.length = 0;
+  await send("/proxy fresh");
+  assert.strictEqual(fetches67("t.me/s/ProxyMTProto"), 0, "second forced refresh inside 60s is cooled down to cache");
+  mtproxyChannelFixture67 = null;
   mtproxyFixture66 = null;
-  console.log("✓ Cycle 66 /proxy: tested MTProto links + «پروکسی بده» intent + cache!");
+  console.log("✓ Cycle 67 /proxy: ProxyMTProto channel-first harvest + fallback + cache!");
+}
+
+// 6. Self-hosted Voice Pipeline end-to-end tests:
+//    - /voice panel & callback persistence (mode, speaker, speed)
+//    - VPS Piper TTS primary path (even under SYLVIE_PRIVACY_MODE=1 -> zero cloud fetches -> sendVoice with duration)
+//    - VPS Whisper STT primary path (inline + large chunked /agent/blob/<id> with auth gate) + auto voice reply
+//    - Natural «با ویس جواب بده» AI + Piper TTS synthesis
+//    - Fallback to cloud when VPS reports voice failure / offline
+{
+  const sendVoiceUpdate = async (message, envToUse) => {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555 }, ...message } }),
+    });
+    const before = pending.length;
+    const res = await worker.fetch(req, envToUse, ctx);
+    assert.strictEqual(res.status, 200);
+    await Promise.allSettled(pending.splice(before));
+  };
+  const sendVoiceCb = async (data, envToUse) => {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq,
+        callback_query: { id: `vcb-${seq}`, data, message: { message_id: 777, chat: { id: 555 } } },
+      }),
+    });
+    const before = pending.length;
+    const res = await worker.fetch(req, envToUse, ctx);
+    assert.strictEqual(res.status, 200);
+    await Promise.allSettled(pending.splice(before));
+  };
+
+  // Seed VPS voice capabilities via /agent/poll
+  const voiceEnv = { ...agentEnv, SYLVIE_PRIVACY_MODE: "1" };
+  await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true, voices: ["fa_IR-mana-medium", "fa_IR-gyro-medium"], sttModels: ["ggml-small.bin"] },
+  });
+
+  // 6a. /voice panel + callbacks persist per-chat prefs
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/voice" }, voiceEnv);
+  assert.ok(telegramTexts().join("\n").includes("تنظیمات ویس"), "/voice must open voice panel");
+  await sendVoiceCb("voice_pick_gyrofem", voiceEnv);
+  await sendVoiceCb("voice_spd_115", voiceEnv);
+  await sendVoiceCb("voice_mode_on", voiceEnv);
+  const stRes = await worker.fetch(new Request("http://worker.local/agent/status", { headers: { Authorization: "Bearer smoke-agent-token" } }), voiceEnv, ctx);
+  const stJson = await stRes.json();
+  assert.strictEqual(stJson.voice?.piperReady, true, "/agent/status must reflect voice capability");
+
+  // 6b. VPS Piper TTS works even under SYLVIE_PRIVACY_MODE=1 with zero external fetches
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/tts سلام سیلوی عزیز" }, voiceEnv);
+  const pollTts = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(pollTts.job?.kind, "tts", "/tts must enqueue VPS tts job when piperReady");
+  assert.strictEqual(pollTts.job?.voice, "gyro-female", "selected gyro-female pref must propagate to job");
+  assert.strictEqual(pollTts.job?.speed, 1.15, "selected 1.15 speed pref must propagate to job");
+  assert.ok(!calls.some((c) => c.url.includes("pollinations") || c.url.includes("translate.google")), "VPS TTS must not call cloud TTS providers");
+
+  const fakeOgg = new Uint8Array(128).fill(0);
+  fakeOgg.set([0x4f, 0x67, 0x67, 0x53]);
+  const fakeOggB64 = Buffer.from(fakeOgg).toString("base64");
+  calls.length = 0;
+  await agentPost(voiceEnv, "/agent/result", "smoke-agent-token", {
+    jobId: pollTts.job.id,
+    ok: true,
+    contentB64: fakeOggB64,
+    fileName: "voice.ogg",
+    mime: "audio/ogg",
+    meta: { durationSec: 3, voiceId: "fa_IR-gyro-medium" },
+  });
+  const voiceUploads = calls.filter((c) => c.url.includes("/sendVoice"));
+  assert.strictEqual(voiceUploads.length, 1, "completed VPS tts must upload OGG via Telegram sendVoice");
+  assert.strictEqual(voiceUploads[0].init.body.get("duration"), "3", "sendVoice form must carry duration");
+  assert.ok(calls.some((c) => c.url.includes("/deleteMessage")), "tts progress message must delete after voice delivery");
+
+  // Reset voice mode to auto + mana
+  await sendVoiceCb("voice_pick_mana", voiceEnv);
+  await sendVoiceCb("voice_mode_auto", voiceEnv);
+
+  // 6c. Large incoming video_note (>350KB) -> chunked /agent/blob/<id> relay + auth gate + VPS whisper STT + auto voice-reply
+  const bigBytes = new Uint8Array(290000).fill(0x55);
+  bigBytes.set([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+  overrideBotFilePayload = () => new Response(bigBytes, { headers: { "Content-Type": "video/mp4" } });
+  try {
+    calls.length = 0;
+    await sendVoiceUpdate({ video_note: { file_id: "vn-big-1", duration: 12 } }, voiceEnv);
+  } finally {
+    overrideBotFilePayload = null;
+  }
+  const pollStt = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(pollStt.job?.kind, "stt", "video_note must enqueue VPS stt job");
+  assert.ok(pollStt.job?.blobId, "audio >350k b64 chars must use /agent/blob/<id> relay");
+
+  // Unauthenticated blob fetch must return 401
+  const unauthBlob = await worker.fetch(new Request(`http://worker.local/agent/blob/${pollStt.job.blobId}?chunk=0`), voiceEnv, ctx);
+  assert.strictEqual(unauthBlob.status, 401, "/agent/blob must fail closed without agent token");
+  const authBlob = await worker.fetch(new Request(`http://worker.local/agent/blob/${pollStt.job.blobId}?chunk=0`, {
+    headers: { Authorization: "Bearer smoke-agent-token" },
+  }), voiceEnv, ctx);
+  assert.strictEqual(authBlob.status, 200, "authenticated /agent/blob fetch must return chunk 0");
+  const blobJson = await authBlob.json();
+  assert.ok(blobJson.ok && blobJson.totalChunks >= 2 && blobJson.chunkB64.length > 0, "blob must be split into chunks <=350k");
+
+  // Agent posts Whisper transcript -> Worker triggers AI + automatic Piper voice reply
+  stubReply = "این یک پاسخ تستی برای ویس شماست.";
+  calls.length = 0;
+  await agentPost(voiceEnv, "/agent/result", "smoke-agent-token", {
+    jobId: pollStt.job.id,
+    ok: true,
+    output: "سلام سیلوی، هوا چطوره؟",
+  });
+  assert.ok(calls.some((c) => c.url.includes("editMessageText") && String(c.init?.body || "").includes("سلام سیلوی")), "STT transcript must display in chat");
+  const autoTtsPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(autoTtsPoll.job?.kind, "tts", "voice reply in auto mode must follow STT->AI turn with a TTS job");
+  assert.ok(autoTtsPoll.job?.text.includes("پاسخ تستی"), "auto TTS job must speak the AI reply");
+  await agentPost(voiceEnv, "/agent/result", "smoke-agent-token", {
+    jobId: autoTtsPoll.job.id,
+    ok: true,
+    contentB64: fakeOggB64,
+    fileName: "voice.ogg",
+    mime: "audio/ogg",
+    meta: { durationSec: 2 },
+  });
+
+  // 6d. Natural «با ویس جواب بده» routes to AI and speaks reply
+  calls.length = 0;
+  stubReply = "چون نور آبی بیشتر پراکنده می‌شود.";
+  await sendVoiceUpdate({ text: "با ویس جواب بده چرا آسمان آبی است؟" }, voiceEnv);
+  const vrPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(vrPoll.job?.kind, "tts", "«با ویس جواب بده» must enqueue a voice reply job after AI answers");
+  assert.ok(vrPoll.job?.text.includes("نور آبی"));
+  await agentPost(voiceEnv, "/agent/result", "smoke-agent-token", {
+    jobId: vrPoll.job.id,
+    ok: true,
+    contentB64: fakeOggB64,
+    fileName: "voice.ogg",
+    mime: "audio/ogg",
+    meta: { durationSec: 2 },
+  });
+
+  // 6e. When VPS TTS job fails (not privacy mode), Worker falls back cleanly to cloud TTS
+  const hybridEnv = { ...agentEnv };
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/tts متن فال‌بک" }, hybridEnv);
+  const fbPoll = await (await agentPost(hybridEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.19.0",
+    voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
+  })).json();
+  assert.strictEqual(fbPoll.job?.kind, "tts");
+  calls.length = 0;
+  await agentPost(hybridEnv, "/agent/result", "smoke-agent-token", {
+    jobId: fbPoll.job.id,
+    ok: false,
+    error: "simulated piper failure",
+  });
+  assert.ok(calls.some((c) => c.url.includes("/sendAudio")), "failed VPS tts must gracefully deliver cloud fallback audio");
+
+  stubReply = null;
+  console.log("✓ End-to-end Self-hosted Speech Pipeline (Piper TTS, Whisper STT + blob relay, /voice UI, auto voice-reply & fallback)!");
+}
+
+// Cycle 70: quality doctrine rides every provider payload, and the
+// thinking placeholder is sent before the first provider call.
+{
+  calls.length = 0;
+  providerBodies.length = 0;
+  await send("سرعت پاسخ سیلوی چطور بهتر شده؟");
+  const body70 = providerBodies[providerBodies.length - 1] || "";
+  assert.ok(body70.includes("Answer quality doctrine"), "quality doctrine must ride the system prompt");
+  const urlSeq = calls.map((c) => String(c.url || ""));
+  const phIdx = urlSeq.findIndex((u) => u.includes("sendMessage") && String(calls[urlSeq.indexOf(u)]?.init?.body || "").includes("دارم روش کار می‌کنم"));
+  const provIdx = urlSeq.findIndex((u) => u.includes("chat/completions") || u.includes("generateContent") || u.includes("streamGenerateContent"));
+  assert.ok(phIdx >= 0, "thinking placeholder must be sent");
+  assert.ok(provIdx === -1 || phIdx < provIdx, "placeholder lands before the provider call");
+  console.log("✓ Cycle 70 smoke: doctrine + early placeholder!");
+}
+
+// Cycle 71: /proxy placeholder + typing land first, reply edits in place.
+{
+  mtproxyChannelFixture67 = {
+    page1: `<div data-post="ProxyMTProto/90001"><a href="https://t.me/proxy?server=fast71.example.com&amp;port=443&amp;secret=ee00112233445566778899aabbccddeeff">Connect</a></div>`,
+    page2: `<div data-post="ProxyMTProto/90001"></div>`,
+  };
+  calls.length = 0;
+  await send("/proxy");
+  const raw71 = JSON.stringify(calls.map((c) => String(c.init?.body || "")));
+  assert.ok(raw71.includes("در حال گرفتن و تست پروکسی‌های تازه"), "placeholder must be sent");
+  assert.ok(calls.some((c) => String(c.url || "").includes("sendChatAction")), "typing indicator must fire");
+  assert.ok(raw71.includes("editMessageText") || calls.some((c) => String(c.url || "").includes("editMessageText")), "reply must edit the placeholder in place");
+  assert.ok(raw71.includes("tg://proxy?server="), "edited reply carries one-tap proxy buttons");
+  assert.ok(raw71.includes("reply_markup"), "edited reply carries the inline keyboard");
+  mtproxyChannelFixture67 = null;
+  console.log("✓ Cycle 71 smoke: instant placeholder + in-place edit!");
+}
+
+// Access model (Cycle 67 directive + Cycle 73 gates): private chats
+// answer the family only (owner + mother); groups answer ONLY when
+// Sylvie is addressed by name («سیلوی …» or a slash command) — and
+// sensitive commands gate on the USER, owner-only everywhere.
+{
+  const env73 = { ...env, SYLVIE_OWNER_CHAT_ID: "555" };
+  async function send73(chatId, chatType, fromId, text73, firstName = "U") {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq,
+        message: { message_id: seq, chat: { id: chatId, type: chatType }, from: { id: fromId, first_name: firstName }, text: text73 },
+      }),
+    });
+    const before73 = pending.length;
+    const res = await worker.fetch(req, env73, ctx);
+    assert.strictEqual(res.status, 200, `access-model send must answer 200: ${text73}`);
+    await Promise.allSettled(pending.splice(before73));
+  }
+  const rawSince73 = () => JSON.stringify(calls.map((c) => String(c.init?.body || "")));
+  // 1) PV stranger: polite, rate-limited family refusal — the AI is
+  //    never called and no state changes.
+  calls.length = 0; providerBodies.length = 0;
+  await send73(999, "private", 999, "سلام، چه خبر؟");
+  assert.strictEqual(providerBodies.length, 0, "PV stranger must not reach any provider");
+  assert.ok(rawSince73().includes("فقط در اختیار خانوادهٔ پدرم"), "PV stranger gets the polite family refusal");
+  calls.length = 0; providerBodies.length = 0;
+  await send73(999, "private", 999, "دوباره سلام");
+  assert.strictEqual(providerBodies.length, 0);
+  assert.strictEqual(calls.filter((c) => c.url.includes("sendMessage")).length, 0, "repeat PV refusal is rate-limited to one notice");
+  // 2) PV owner: normal service.
+  await send73(555, "private", 555, "پایتخت فرانسه کجاست؟");
+  assert.ok(providerBodies.length > 0, "PV owner reaches the AI pipeline");
+  // 3) Group member WITHOUT the name: complete silence.
+  calls.length = 0; providerBodies.length = 0;
+  await send73(-700, "supergroup", 777, "پایتخت آلمان کجاست؟", "Ali");
+  assert.strictEqual(providerBodies.length, 0, "unaddressed group chatter must not reach any provider");
+  assert.strictEqual(calls.filter((c) => c.url.includes("sendMessage")).length, 0, "unaddressed group chatter gets silence");
+  // 3b) Group member WITH the name: served, task card carries the requester label.
+  await send73(-700, "supergroup", 777, "سیلوی پایتخت آلمان کجاست؟", "Ali");
+  assert.ok(providerBodies.length > 0, "name-addressed group member reaches the AI pipeline");
+  assert.ok(rawSince73().includes("Ali"), "group task card carries the requester label");
+  // 4) Group non-owner sensitive command: refused (owner-only gate).
+  calls.length = 0; providerBodies.length = 0;
+  await send73(-700, "supergroup", 777, "/term echo salam", "Ali");
+  assert.ok(rawSince73().includes("فقط با اجازهٔ پدرم"), "sensitive group command refused for non-owner");
+  // 5) Group owner sensitive command: user gate passes in groups too.
+  calls.length = 0;
+  await send73(-700, "supergroup", 555, "/term echo salam", "Owner");
+  assert.ok(!rawSince73().includes("فقط با اجازهٔ پدرم"), "owner sensitive command allowed in group");
+  console.log("✓ Access-model smoke: family PV + name-call groups + user gates!");
 }
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

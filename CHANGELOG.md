@@ -7,9 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.53.0] - 2026-12-28
+## [1.61.0] - 2026-12-29
 
-### Changed
+### Merged (Cycle 67 refinements × Cycles 68–73)
+- This release merges the «سیاست پدر» refinement branch (name-call
+  groups, «مادر» role, privileged natural-intent interception,
+  polite-notice bugfix) with the parallel main-line work
+  (Cycles 68–73: /proxy harvest v2/v3 + staging/deep handshake
+  verification, answer-quality doctrine and TTFT budgets, the
+  self-hosted Piper/whisper voice stack, professional task cards
+  with a stop button, and the Cycle 73 user-gated sensitive
+  commands). Where the two lines diverged on policy, this tag
+  documents the resolved behavior:
+  - **Private chats: family only** — owner
+    (SYLVIE_OWNER_CHAT_ID) and the wife (SYLVIE_MOTHER_CHAT_ID,
+    «مادر») get the private chat; everyone else gets the
+    polite rate-limited refusal. (Cycle 73's silent drop for
+    non-owners would have also dropped the mother; the family
+    model is kept per the owner's 2026-12-29 directive.)
+  - **Groups: Sylvie answers ONLY when addressed by name** —
+    text/caption containing «سیلوی» (Persian/Arabic ی/ي and
+    ک/ك normalized, Latin Sylvie/Sylvi/Sylvia) or an explicit
+    slash command — AND the father is present (presence ledger +
+    probe, unchanged from Cycle 67). Unaddressed chatter,
+    including the father's, gets complete silence; the rule runs
+    before presence probing. Replies to the bot are deliberately
+    NOT addresses (name-call only, per the directive). (Cycle 73
+    briefly made groups fully open; superseded by the directive.)
+  - **Sensitive matters: owner-only on the USER id** — typed and
+    natural-intent commands (/clear, /export, /skill godmode),
+    the godmode persona, owner-only callbacks, and the
+    deterministic text/voice gate all defer everyone except the
+    owner — including the mother (family ≠ owner) — with the
+    father-only notice; the owner may run them from his groups too
+    (Cycle 73 user-gate, kept).
+  - **Voice (STT) transcripts pass the same sensitive gate** before
+    the provider — a spoken sensitive request from a non-owner is
+    deferred just like a typed one, on both the VPS Whisper and the
+    cloud fallback paths.
+  - **Task cards (Cycle 73) are kept**: unified progress cards for
+    long-running operations with a live stop button (requester or
+    owner), per-user AI rate keys in groups; media pipelines,
+    STT/TTS and the voice control panel (Cycle 71–73) are unchanged.
+  - Version collision resolved: the Cycle 67 refinement branch had
+    claimed 1.53.0, which the main line already used for the
+    Cycle 68 /proxy work; this merged tag is 1.61.0.
+- Version bumped to 1.61.0.
+
+### Contents of the merged Cycle 67 refinement branch (originally drafted as 1.53.0)
+
+#### Changed
 - Cycle 67 refinements requested by the owner after review:
   - **Groups: Sylvie now answers ONLY when she is addressed by
     name.** A group message is answered iff the text/caption
@@ -51,7 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of line breaks — the notices now render as real
   multi-line messages.
 
-### Added
+#### Added
 - `SYLVIE_MOTHER_CHAT_ID` wiring end-to-end: worker gate
   (family private access + «مادر» addressing everywhere),
   deploy workflow passes it (and SYLVIE_OWNER_CHAT_ID, which was
@@ -63,6 +110,135 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - /doctor shows the mother-addressing state and the name-call
   group rule.
 - README/CHANGELOG updated; version bumped to 1.53.0.
+
+## [1.60.0] - 2026-12-29
+
+### Professional task cards + access model (Cycle 73)
+- Unified task-card UI for every long-running operation (AI thinking, screenshots, web search, image/TTS/vision/STT/document pipelines): bold title, blockquoted request, requester label in groups, segmented progress bar with Persian digits/duration, checklist steps and an expandable «جزئیات فنی» blockquote. Final completion swaps the card for the clean result.
+- AI pipeline placeholder becomes the thinking card with a live ⏹ توقف button: requester (or owner) can cancel mid-stream; the card settles into a «متوقف شد» state and no provider failover/billing continues.
+- Access model (owner directive): in private chats only the owner may talk to the bot (others silently ignored, callbacks included); in groups everyone may chat, with per-user AI rate budgets, while sensitive commands gate on the USER — owner-only everywhere, including groups.
+
+## [1.59.0] - 2026-12-29
+
+### /proxy reply minimalism (Cycle 72)
+- Primary reply text is now a single short general line; the per-item text wall, stats line and footer prose are gone (owner directive). Only the glass inline connect buttons (with flags/pings) carry the list.
+- Detailed lines remain only in the emergency fallback text used if buttons fail to send.
+
+## [1.58.0] - 2026-12-29
+
+### /proxy sends instantly (Cycle 71)
+- Immediate feedback: typing indicator + a clear «در حال گرفتن و تست» placeholder land the moment /proxy is asked; the final reply edits that same message in place (with clean fallbacks, no orphan messages).
+- Stale-while-revalidate: a cache younger than 1h is served instantly while a background harvest refreshes it — no more full upstream wait on cache expiry. Cold cache and explicit `fresh` still harvest behind the placeholder.
+- Harvest concurrency: fallback list sources fetch in parallel and run concurrently with the channel pagination, cutting cold-harvest wall time.
+
+## [1.57.0] - 2026-12-29
+
+### /proxy reply: no source credit
+- Removed the channel/source credit line from the proxy reply entirely (owner directive). It also removes the giant Telegram channel preview card that the t.me URL used to attach to every /proxy message.
+
+## [1.56.0] - 2026-12-28
+
+### Added (Self-hosted Voice Stack: Piper TTS + whisper.cpp STT, Worker 1.56.0; agent 1.19.0)
+- Self-hosted VPS Piper neural TTS (`agent/voice_engine.py`, `worker/sylvie/voice.js`) producing native OGG/Opus voice bubbles (`sendVoice`) for Persian (`fa_IR-mana-medium`, `fa_IR-gyro-medium`, `fa_IR-amir-medium`, `fa_IR-ganji_adabi-medium`) and English (`en_US-hfc_female-medium`, `en_US-ryan-medium`) plus ffmpeg pitch-shifted `gyro-female`.
+- Self-hosted VPS `whisper.cpp` / `pywhispercpp` (`ggml-small-q5_1.bin` default) transcription for incoming Telegram `voice`, `audio`, and `video_note` messages, with chunked SHA-256-verified `/agent/blob/<id>?chunk=N` relay for payloads >350 KB base64.
+- `/voice` inline control panel (`auto` / `on` / `off` reply modes, speaker & speed selector, VPS readiness status, owner-gated `/voice download`), plus natural-language «با ویس جواب بده …» spoken AI replies and `/tts` with automatic Pollinations/Google/Groq cloud fallbacks when the VPS speech stack is offline.
+- `deploy-agent.yml` proxy-aware, RAM/disk-guarded installer for `ffmpeg`, `espeak-ng`, `/opt/sylvie-agent/venv` (`piper-tts` + `pywhispercpp` / optional `whisper-cli`), and default voice/STT models.
+
+## [1.55.0] - 2026-12-28
+
+### Response velocity + answer quality (Cycle 70)
+- Adaptive provider budgets: per-lane connect/first-token timeouts derived from an observed TTFT EWMA (was a fixed 11s connect) — hung primaries now fail over in seconds, and the stream has a first-token watchdog.
+- Gemini lane streams over SSE like every other provider (was: placeholder until the full generation landed). Unified stream consumer with shared edit throttling, TTFT recording and /tts-leak handling.
+- Parallel preflight: memory recall, learned-knowledge recall and owner rules now load concurrently; the thinking placeholder is sent at pipeline entry; storing the user turn no longer blocks the first token.
+- Generation shaping by mode+skill: temperature/max_tokens (fast 0.5/2048, qa 0.45, default 4096, long-form skills + uncensored 8192) — tighter, quicker answers without truncating deep work.
+- Prompt diet: auto-routed registry skill bodies capped at 6k chars (explicit/sticky keep 12k).
+- Answer quality doctrine on every turn: answer-first structure, length matched to the ask, honesty over fluency (never invent sources), natural Persian without translationese, clean endings.
+
+## [1.54.0] - 2026-12-28
+
+### MTProto proxy harvest v3 — buttons, diversity, deadlines memory
+- Inline connect buttons (tg://proxy deep links) replace link-soup text; graceful HTML fallback when buttons fail.
+- Fake-TLS fronting domains surface in replies (🛡SNI from the ee… secret suffix).
+- Display diversification: at most 2 per server and 2 per /24-or-domain group so one dead subnet can't wipe the list.
+- Ping smoothing across harvests (EWMA with the previous cache) for stabler ranking; dead candidates remembered 6h (KV) and skipped on later harvests.
+- Two-wave probing (48 → up to 96) when the first wave finds <12 live proxies; single-flight harvest sharing; 60s/chat forced-refresh cooldown.
+- Reply stats line (checked / alive / handshake-verified) and cache key v4.
+
+## [1.53.0] - 2026-12-29
+
+### Added
+- Cycle 68: professionalized /proxy validation and ranking
+  (Worker 1.53.0; agent unchanged). Stage-2 deep verification:
+  plain-secret candidates now run a real MTProto obfuscated2
+  handshake probe (core.telegram.org transport-obfuscation spec;
+  algorithm cross-checked against 9seconds/mtg and its snapshot
+  vector) — the client hello is constructed so a compliant
+  server derives its recv cipher from the wire key region, and
+  the dddddddd marker must verify in BOTH directions before an
+  item earns the ✅MTProto badge. fake-TLS (dd…/ee…) secrets keep
+  the TCP-ping verdict (verified=null, never penalized), and a
+  failed handshake never hides an item by itself. Ranking is now
+  scored: measured ping + freshness penalty per harvest slot
+  (channel newest-first) − bonus for handshake-verified items.
+  Replies gain country flags (one batch ip-api lookup, skipped
+  in privacy mode, graceful on failure), Persian speed labels
+  (⚡عالی/خوب/متوسط/کند), the verified badge, and a cache-age
+  footer (🕒). `/proxy fresh` (and «پروکسی تازه بده») bypasses
+  the 10-minute cache; `/proxy <N>` shows N results (4..15).
+  Covered by pipeline crypto round-trip tests through WebCrypto
+  (server decrypt + reply decrypt + wrong-secret rejection),
+  secret-classification units, scoring/label/flag units, and
+  handler-smoke updates (flags, age footer, fresh re-harvest);
+  all suites green, wrangler dry-run OK.
+
+## [1.52.0] - 2026-12-29
+
+### Added
+- Cycle 67: /proxy now harvests the ProxyMTProto channel first
+  (Worker 1.52.0; agent unchanged). The channel's public preview
+  (t.me/s/ProxyMTProto, posts every ~30 minutes) is fetched via
+  the SSRF-guarded netguard, entity-unescaped (&amp; in hrefs),
+  and every tg:// / t.me/proxy Connect link is extracted —
+  links are authoritative (post text fields sometimes say
+  "Unknown" or a different server). Up to 3 preview pages are
+  walked newest-first via the ?before= post-id cursor; then the
+  Cycle-66 GitHub lists fill any remaining probe budget, so the
+  feature degrades gracefully if the preview is ever blocked.
+  Parser hardening from real channel data: trailing-dot
+  hostnames normalized (web.my-miner.info. -> web.my-miner.info),
+  base64url secrets kept byte-exact (case-sensitive; JdCQ !=
+  jdCQ), fragment/trailing-punctuation stripped before strict
+  field validation. The reply credits the channel
+  (📣 t.me/ProxyMTProto) when channel items are shown. Cache
+  key bumped to v2. Covered by pipeline parser unit tests
+  (entities, trailing dot, secret case, pagination cursor) and
+  a handler-smoke block (channel pages + fallback lists +
+  cache no-refetch); all suites green.
+
+## [1.51.0] - 2026-12-29
+
+### Added
+- Cycle 66: one-tap Telegram MTProto proxies (Worker 1.51.0;
+  agent unchanged). Saying «پروکسی بده» (and similar Persian/
+  Arabic/English phrasings: پراکسی بده، پروکسی تلگرام خفن بده،
+  «پروکسی سریع میخوام», "telegram proxy", "give me a fast
+  proxy"…) now routes through the natural-intent layer to the
+  new `/proxy` command, which harvests the community-maintained
+  tgmtproxy + kort0881-verified MTProto lists, strictly parses
+  and dedupes tg:// links (hostnames/IPs, valid ports, hex or
+  base64url secrets; junk lines dropped), TCP-pings up to 48
+  candidates from the edge via cloudflare:sockets (2s timeout,
+  graceful degradation where sockets are unavailable), and
+  replies with the fastest alive proxies as one-tap
+  `tg://proxy` links ranked by measured ping. Results cache in
+  KV + isolate memo for 10 minutes so repeat asks are instant.
+  Honesty notes in the reply: ping is measured edge->proxy (not
+  the user's last mile) and free proxies expire quickly — ask
+  again any time. List fetches carry no user data, so privacy
+  mode does not refuse them. Bot menu 88/100. Covered by
+  intent-routing tests (10 phrasings + conversational
+  exclusions) and a handler-smoke block (fixture lists with
+  junk/dupes, cache no-refetch assertion, zero provider calls).
 
 ## [1.52.0] - 2026-12-28
 
@@ -156,31 +332,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a one-shot («/godmode …») or keyword auto-route — their
   turns degrade to «general» and their content question is
   still answered normally (test 13g).
-
-## [1.51.0] - 2026-12-29
-
-### Added
-- Cycle 66: one-tap Telegram MTProto proxies (Worker 1.51.0;
-  agent unchanged). Saying «پروکسی بده» (and similar Persian/
-  Arabic/English phrasings: پراکسی بده، پروکسی تلگرام خفن بده،
-  «پروکسی سریع میخوام», "telegram proxy", "give me a fast
-  proxy"…) now routes through the natural-intent layer to the
-  new `/proxy` command, which harvests the community-maintained
-  tgmtproxy + kort0881-verified MTProto lists, strictly parses
-  and dedupes tg:// links (hostnames/IPs, valid ports, hex or
-  base64url secrets; junk lines dropped), TCP-pings up to 48
-  candidates from the edge via cloudflare:sockets (2s timeout,
-  graceful degradation where sockets are unavailable), and
-  replies with the fastest alive proxies as one-tap
-  `tg://proxy` links ranked by measured ping. Results cache in
-  KV + isolate memo for 10 minutes so repeat asks are instant.
-  Honesty notes in the reply: ping is measured edge->proxy (not
-  the user's last mile) and free proxies expire quickly — ask
-  again any time. List fetches carry no user data, so privacy
-  mode does not refuse them. Bot menu 88/100. Covered by
-  intent-routing tests (10 phrasings + conversational
-  exclusions) and a handler-smoke block (fixture lists with
-  junk/dupes, cache no-refetch assertion, zero provider calls).
 
 ## [1.50.0] - 2026-12-28
 

@@ -1399,7 +1399,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.18.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1465,7 +1465,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.18.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1526,10 +1526,9 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.53.0"']) {
-    assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.61.0"']) {    assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.18.0"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1542,10 +1541,9 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.53.0"']) {
-    assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.61.0"']) {    assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.18.0"']) {
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.19.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -1730,8 +1728,11 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.ok(idx71.includes('text === "/redevalpack"'), "redevalpack handler must exist");
   assert.ok(idx71.includes("Threat model worksheet") && idx71.includes("Scoring rubric"), "pack must carry matrix + rubric");
   assert.ok(idx71.includes('=== "uncensored" ? 24 : 8'), "history knob must be mode-gated 24 vs 8");
-  assert.ok(idx71.includes('mode === "uncensored" ? { maxOutputTokens: 8192 }'), "gemini output cap knob must exist");
-  assert.ok(idx71.includes('mode === "uncensored" ? { max_tokens: 8192 }'), "openai output cap knob must exist");
+  // Cycle 70: caps are now mode/skill-shaped via genMaxTokens70
+  // (8192 uncensored/long-form, 4096 default, 2048 fast-short).
+  assert.ok(idx71.includes('mode === "uncensored" ? 8192'), "uncensored 8192 knob must exist");
+  assert.ok(idx71.includes("maxOutputTokens: genMaxTokens70"), "gemini output cap wired to shaped cap");
+  assert.ok(idx71.includes("max_tokens: genMaxTokens70"), "openai output cap wired to shaped cap");
   assert.ok(sk71.buildHelpText().length <= 4096, "help must fit Telegram cap");
   console.log("✓ Cycle 47 redevalpack + knobs wired!");
 }
@@ -2219,6 +2220,252 @@ console.log("✓ Edge cases and security tests passed!");
   assert.strictEqual(cmd66("اینترنت چیه"), null, "no proxy word stays conversational");
   assert.strictEqual(cmd66("پروکسی یعنی چی"), null, "meaning questions stay conversational");
   console.log("✓ Cycle 66 proxy intent (پروکسی بده)!");
+}
+
+// Self-hosted Piper TTS + whisper.cpp STT helper suite (worker/sylvie/voice.js + skills.js)
+{
+  const voiceMod = await import("../worker/sylvie/voice.js");
+  const skillsMod = await import("../worker/skills.js");
+  const idxSrc = (await import("node:fs")).readFileSync(new URL("../worker/index.js", import.meta.url), "utf8");
+
+  // Clean text normalization & Persian stripping
+  assert.strictEqual(voiceMod.cleanTextForSpeech("<b>سلام</b> [دنیا](https://x.com) `code`"), "سلام دنیا code");
+  assert.ok(!voiceMod.cleanTextForSpeech("```js\nconst a = 1;\n```\nمتن اصلی").includes("const a"));
+
+  // Default voice & user override resolution
+  const cDef = voiceMod.resolveVoiceChoice("سلام خوبی", voiceMod.DEFAULT_VOICE_PREF);
+  assert.strictEqual(cDef.piperVoice, "fa_IR-mana-medium");
+  assert.strictEqual(cDef.cloudVoice, "nova");
+  const cMale = voiceMod.resolveVoiceChoice("با صدای مرد بگو سلام", voiceMod.DEFAULT_VOICE_PREF);
+  assert.strictEqual(cMale.piperVoice, "fa_IR-gyro-medium");
+  assert.strictEqual(cMale.cloudVoice, "onyx");
+  assert.strictEqual(cMale.cleanedText, "سلام");
+  const cEn = voiceMod.resolveVoiceChoice("Hello world today", voiceMod.DEFAULT_VOICE_PREF);
+  assert.strictEqual(cEn.piperVoice, "en_US-hfc_female-medium");
+
+  // /voice command parsing & pref normalization
+  assert.strictEqual(voiceMod.parseVoiceCommand("on", voiceMod.DEFAULT_VOICE_PREF).pref.replyMode, "on");
+  assert.strictEqual(voiceMod.parseVoiceCommand("off", voiceMod.DEFAULT_VOICE_PREF).pref.replyMode, "off");
+  assert.strictEqual(voiceMod.parseVoiceCommand("auto", voiceMod.DEFAULT_VOICE_PREF).pref.replyMode, "auto");
+  assert.strictEqual(voiceMod.parseVoiceCommand("speed 1.25", voiceMod.DEFAULT_VOICE_PREF).pref.speed, 1.25);
+  assert.strictEqual(voiceMod.parseVoiceCommand("gyro-female", voiceMod.DEFAULT_VOICE_PREF).pref.voice, "gyro-female");
+  assert.strictEqual(voiceMod.parseVoiceCommand("download stt", voiceMod.DEFAULT_VOICE_PREF).action, "download");
+
+  // Voice reply intent detection + /tts bypass
+  const vr1 = voiceMod.detectVoiceReplyIntent("با ویس جواب بده چرا آسمان آبی است؟");
+  assert.ok(vr1 && vr1.wantsVoice && vr1.cleanPrompt.includes("آسمان آبی"));
+  assert.strictEqual(voiceMod.detectVoiceReplyIntent("ویس بده بگو سلام"), null, "literal read must stay /tts");
+  assert.strictEqual(skillsMod.detectNaturalCommandIntent("با ویس جواب بده چرا آسمان آبی است؟"), null, "voice-reply AI prompt must bypass literal /tts intent");
+  assert.strictEqual(skillsMod.detectNaturalCommandIntent("تنظیمات صدا").command, "/voice");
+  assert.strictEqual(skillsMod.detectNaturalCommandIntent("ویس بده بگو سلام").command, "/tts");
+
+  // MP3 ID3v2 concatenation & OGG/WAV validation
+  const mkId3Mp3 = (payloadByte) => {
+    const out = new Uint8Array(12);
+    out.set([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]); // ID3 header (size=0 -> 10 bytes)
+    out[10] = 0xff;
+    out[11] = payloadByte;
+    return out;
+  };
+  const merged = voiceMod.concatMp3Chunks([mkId3Mp3(0xfb), mkId3Mp3(0xf3)]);
+  assert.strictEqual(merged.length, 14, "second chunk's 10-byte ID3 tag must be stripped");
+  assert.ok(voiceMod.isOggAudioBytes(new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 0, 0, 0])));
+  assert.ok(voiceMod.isWavAudioBytes(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])));
+  assert.ok(!voiceMod.isAudioPayloadBytes(new TextEncoder().encode("<html>error</html>")));
+
+  // Every voice_* callback data defined cleanly in worker/index.js
+  for (const cb of ["voice_menu", "voice_refresh", "voice_mode_auto", "voice_mode_on", "voice_mode_off", "voice_pick_mana", "voice_pick_gyrofem", "voice_spd_115"]) {
+    assert.ok(idxSrc.includes(`data === "${cb}"`), `worker/index.js must handle ${cb}`);
+  }
+  console.log("✓ Self-hosted Piper TTS + Whisper STT helper & wiring suite!");
+}
+
+// Test 67: Cycle 67 — ProxyMTProto channel (t.me/s) HTML parsing.
+{
+  const idx67 = await import("../worker/index.js");
+  const html67 = `<div class="tgme_widget_message" data-post="ProxyMTProto/54490"><span>Server: Unknown</span><a href="https://t.me/proxy?server=FreeConnect.LOL&amp;port=443&amp;secret=eeec15a78c3842e866c302c8526175a68c7975672d6c696e6b2e7275">Connect</a></div>
+<div class="tgme_widget_message" data-post="ProxyMTProto/54497"><a href="tg://proxy?server=web.my-miner.info.&amp;port=8443&amp;secret=EERighJJvXrFGRMCIMjdCQ">Connect</a>, <a href="https://t.me/proxy?server=85.133.219.112&amp;port=8443&amp;secret=EERighJJvXrFGRMCIMJdCQ">Connect</a></div>
+<div data-post="ProxyMTProto/54497"><a href="https://t.me/proxy?server=85.133.219.112&amp;port=8443&amp;secret=EERighJJvXrFGRMCIMJdCQ">dup</a></div>`;
+  const items67 = idx67.parseMtProxyHtml(html67);
+  assert.strictEqual(items67.length, 3, "channel HTML must yield 3 unique proxies");
+  assert.strictEqual(items67[0].server, "freeconnect.lol", "server lowercased");
+  assert.strictEqual(items67[0].src, "ch", "channel items tagged src=ch");
+  assert.strictEqual(items67[1].server, "web.my-miner.info", "trailing dot stripped");
+  assert.strictEqual(items67[1].secret, "EERighJJvXrFGRMCIMjdCQ", "base64 secret case preserved exactly");
+  assert.strictEqual(items67[2].secret, "EERighJJvXrFGRMCIMJdCQ", "case-distinct secrets stay distinct");
+  assert.strictEqual(idx67.mtProxyChannelBefore(html67), 54490, "pagination cursor = oldest post id");
+  assert.strictEqual(idx67.mtProxyChannelBefore("<p>none</p>"), null, "no posts -> null cursor");
+  assert.strictEqual(idx67.parseMtProxyHtml("<p>no links</p>").length, 0, "linkless HTML yields nothing");
+  assert.strictEqual(idx67.parseMtProxyHtml('<a href="https://t.me/proxy?server=ok.example&amp;port=443&amp;secret=abc123abc123abc123abc123abc123ab">x</a>')[0].server, "ok.example", "entity-escaped href parses via the HTML path");
+  console.log("✓ Cycle 67 channel HTML parsing (t.me/s)!");
+}
+
+// Test 68: Cycle 68 — deep MTProto validation primitives.
+{
+  const idx68 = await import("../worker/index.js");
+  assert.strictEqual(idx68.mtProxySecretBytes("ee" + "ab".repeat(27)), null, "fakeTLS ee-hex is not plain-testable");
+  assert.strictEqual(idx68.mtProxySecretBytes("dd" + "cd".repeat(15)), null, "fakeTLS dd-hex is not plain-testable");
+  const hexBytes68 = idx68.mtProxySecretBytes("00112233445566778899aabbccddeeff");
+  assert.ok(hexBytes68 && hexBytes68.length === 16 && hexBytes68[0] === 0x00 && hexBytes68[15] === 0xff, "plain hex secret decodes");
+  const b64Bytes68 = idx68.mtProxySecretBytes("EERighJJvXrFGRMCIMJdCQ");
+  assert.ok(b64Bytes68 && b64Bytes68.length >= 16 && b64Bytes68[0] === 0x10, "base64url secret decodes byte-exact");
+  assert.strictEqual(idx68.mtProxySecretBytes("short"), null, "too-short secret rejected");
+  assert.strictEqual(idx68.mtProxySecretBytes("!!!notb64!!!"), null, "garbage secret rejected");
+
+  const secret68 = idx68.mtProxySecretBytes("EERighJJvXrFGRMCIMJdCQ");
+  const hello68 = await idx68.mtprotoClientHello(secret68);
+  const sha68 = async (buf) => new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
+  const ctr68 = async (data, key, iv) => {
+    const k = await crypto.subtle.importKey("raw", key, { name: "AES-CTR" }, false, ["encrypt", "decrypt"]);
+    return new Uint8Array(await crypto.subtle.encrypt({ name: "AES-CTR", counter: iv, length: 64 }, k, data));
+  };
+  const concat68 = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a, 0); o.set(b, a.length); return o; };
+  const srvKey68 = await sha68(concat68(hello68.hello.subarray(8, 40), secret68));
+  const dec68 = await ctr68(hello68.hello, srvKey68, hello68.hello.subarray(40, 56));
+  assert.ok(dec68[56] === 0xdd && dec68[57] === 0xdd && dec68[58] === 0xdd && dec68[59] === 0xdd, "server derivation decrypts our hello marker");
+  assert.strictEqual(dec68[60] + (dec68[61] << 8), 2, "server reads DC=2");
+  const replyPlain68 = crypto.getRandomValues(new Uint8Array(64));
+  replyPlain68.fill(0xdd, 56, 60); replyPlain68[60] = 2; replyPlain68[61] = 0;
+  const rev68 = Uint8Array.from(hello68.hello.subarray(8, 56)).reverse();
+  const srvSendKey68 = await sha68(concat68(rev68.subarray(0, 32), secret68));
+  const replyCipher68 = await ctr68(replyPlain68, srvSendKey68, rev68.subarray(32, 48));
+  const replyDec68 = await ctr68(replyCipher68, hello68.recvKey, hello68.recvIv);
+  assert.ok(replyDec68[56] === 0xdd && replyDec68[59] === 0xdd, "client derivation decrypts the server reply marker");
+  const badKey68 = await sha68(concat68(hello68.hello.subarray(8, 40), new Uint8Array(16)));
+  const badDec68 = await ctr68(hello68.hello, badKey68, hello68.hello.subarray(40, 56));
+  assert.ok(!(badDec68[56] === 0xdd && badDec68[57] === 0xdd && badDec68[58] === 0xdd && badDec68[59] === 0xdd), "wrong secret is rejected");
+
+  const sA68 = { ping: 100, ord: 0, verified: false };
+  const sB68 = { ping: 90, ord: 5, verified: false };
+  const sC68 = { ping: 140, ord: 0, verified: true };
+  const ordered68 = [sA68, sB68, sC68].sort((x, y) => idx68.mtProxyScore(x) - idx68.mtProxyScore(y));
+  assert.ok(ordered68[0] === sC68 && ordered68[1] === sA68 && ordered68[2] === sB68, "verified+fresh outranks raw ping");
+  assert.ok(idx68.mtProxySpeedLabel(50).includes("عالی"), "sub-80ms is عالی");
+  assert.strictEqual(idx68.mtProxySpeedLabel(150), "خوب");
+  assert.strictEqual(idx68.mtProxySpeedLabel(300), "متوسط");
+  assert.strictEqual(idx68.mtProxySpeedLabel(900), "کند");
+  assert.strictEqual(idx68.mtProxySpeedLabel(null), "", "unknown ping unlabeled");
+  assert.strictEqual(idx68.mtProxyFlagEmoji("NL"), "\u{1F1F3}\u{1F1F1}");
+  assert.strictEqual(idx68.mtProxyFlagEmoji("NLD"), "", "3-letter code rejected");
+  console.log("✓ Cycle 68 deep MTProto validation primitives!");
+}
+
+// Test 69: Cycle 69 — front-domain surfacing, diversity, smoothing, buttons.
+{
+  const idx69 = await import("../worker/index.js");
+  const frontHex69 = Buffer.from("tvoi.click", "utf8").toString("hex");
+  const fakeTlsSecret69 = "ee" + "00".repeat(16) + frontHex69;
+  assert.strictEqual(idx69.mtProxyFrontDomain(fakeTlsSecret69), "tvoi.click", "fakeTLS fronting SNI extracted from secret");
+  assert.strictEqual(idx69.mtProxyFrontDomain("EERighJJvXrFGRMCIMJdCQ"), "", "plain secrets have no front domain");
+  assert.strictEqual(idx69.mtProxyFrontDomain("ee" + "ab".repeat(16) + "ZZ"), "", "non-hex tail rejected");
+  const link69 = idx69.parseMtProxyLink(`https://t.me/proxy?server=cdn.example.org&port=8443&secret=${fakeTlsSecret69}`);
+  assert.strictEqual(link69.front, "tvoi.click", "parsed links carry the front domain");
+  assert.strictEqual(idx69.mtProxyGroupKey("1.2.3.4"), "1.2.3", "IP group is /24");
+  assert.strictEqual(idx69.mtProxyGroupKey("a.b.example.com"), "example.com", "host group is registrable-ish");
+  assert.strictEqual(idx69.mtProxyGroupKey("localhost"), "localhost", "single label passes through");
+
+  const mk69 = (server, port) => ({ server, port, secret: "x".repeat(20) });
+  const pool69 = [mk69("a.test", 443), mk69("a.test", 8443), mk69("a.test", 8880), mk69("1.2.3.4", 443), mk69("1.2.3.5", 443), mk69("1.2.3.6", 443), mk69("b.test", 443)];
+  const div69 = idx69.mtProxyDiversify(pool69, 4);
+  assert.deepStrictEqual(div69.map((c) => `${c.server}:${c.port}`), ["a.test:443", "a.test:8443", "1.2.3.4:443", "1.2.3.5:443"], "diversity caps host/group at 2");
+  assert.strictEqual(idx69.mtProxyDiversify(pool69, 7).length, 7, "backfill restores skipped items when needed");
+
+  assert.ok(idx69.mtProxyScore({ ping: 100, pingSmooth: 60, ord: 0 }) < idx69.mtProxyScore({ ping: 80, ord: 0 }), "smoothed ping drives the score");
+
+  const rendered69 = idx69.renderMtProxyReply(
+    [{ server: "a.example.com", port: 443, secret: fakeTlsSecret69, ping: 42, cc: "NL", verified: true, front: "tvoi.click", src: "ch" }],
+    Date.now(), 8, { checked: 40, alive: 31, verified: 5 });
+  assert.ok(rendered69.replyMarkup.inline_keyboard[0][0].url.startsWith("tg://proxy?server=a.example.com"), "button carries the one-tap link");
+  assert.ok(rendered69.fallbackText.includes("&amp;port=443"), "fallback text link survives HTML escaping");
+  assert.ok(rendered69.fallbackText.includes("tvoi.click"), "front domain kept in fallback lines");
+  assert.ok(rendered69.fallbackText.includes("✅MTProto"), "verified badge kept in fallback lines");
+  // Cycle 72: primary text is ONE short general line — no item wall,
+  // no stats/footer prose (owner directive from chat screenshot).
+  assert.ok(rendered69.text.length < 220, "primary text stays one short general line");
+  assert.ok(!rendered69.text.includes("a.example.com") && !rendered69.text.includes("بررسی:"), "primary text carries no per-item lines");
+  console.log("✓ Cycle 69 front-domain/diversity/smoothing/buttons!");
+}
+
+// Test 70: Cycle 70 — adaptive timeouts from TTFT, Gemini SSE
+// streaming, generation shaping, quality doctrine, parallel preflight.
+{
+  const { readFileSync: rf70 } = await import("node:fs");
+  const idx70 = rf70(new URL("../worker/index.js", import.meta.url), "utf8");
+  const router70 = await import("../worker/sylvie/router.js");
+  assert.ok(idx70.includes("streamGenerateContent?alt=sse"), "Gemini lane must stream via SSE");
+  assert.ok(idx70.includes("ANSWER_QUALITY_GUIDANCE"), "quality doctrine must be wired into every turn");
+  assert.ok(idx70.includes("recalledP") && idx70.includes("learnedP") && idx70.includes("ownerRulesP"), "preflight reads must run in parallel");
+  assert.ok(idx70.includes("providerTimeoutProfile(provider.id)"), "pipeline must use adaptive budgets");
+  assert.ok(idx70.includes("genMaxTokens70") && idx70.includes("genTemp70"), "generation shaping must exist");
+
+  const prof0 = router70.providerTimeoutProfile("groq-gptoss");
+  assert.strictEqual(prof0.connectMs, 2640, "connect budget seeds from static latency (3*380+1500)");
+  assert.strictEqual(prof0.firstTokenMs, 4500, "first-token budget clamps at the 4.5s floor");
+  const profSlow = router70.providerTimeoutProfile("aihorde");
+  assert.strictEqual(profSlow.connectMs, 9000, "slow lane keeps a wide connect budget (3*2500+1500)");
+  assert.strictEqual(profSlow.firstTokenMs, 12500, "slow lane first-token budget 4*2500+2500");
+  for (let i = 0; i < 8; i++) router70.recordStats("aihorde", 400, true, null, { ttftMs: 120 });
+  const profFast = router70.providerTimeoutProfile("aihorde");
+  assert.ok(profFast.ttftMs < 700, "TTFT EWMA must converge toward observed first-token times");
+  assert.ok(profFast.connectMs < profSlow.connectMs, "faster lane earns a tighter connect budget");
+  assert.ok(profFast.connectMs >= 2500 && profFast.firstTokenMs >= 4500, "budgets never drop below floors");
+  console.log("✓ Cycle 70 speed/quality shaping!");
+}
+
+// Test 71: Cycle 71 — stale-while-revalidate serving + wiring.
+{
+  const idx71s = await import("../worker/index.js");
+  const { readFileSync: rf71s } = await import("node:fs");
+  const idxSrc71 = rf71s(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(idxSrc71.includes("loadMtProxiesFast"), "fast loader must exist");
+  assert.ok(idxSrc71.includes("MTPROXY_STALE_GRACE_MS"), "stale grace window must exist");
+  assert.ok(idxSrc71.includes("در حال گرفتن و تست پروکسی‌های تازه"), "handler must show instant placeholder");
+  assert.ok(idxSrc71.includes("Promise.all(MTPROXY_SOURCES.map"), "list sources must fetch concurrently");
+  const kv71 = new Map();
+  const env71s = { SYLVIE_KV: { get: async (k) => kv71.get(k) ?? null, put: async (k, v) => { kv71.set(k, v); } } };
+  kv71.set("sylvie:mtproxy:cache:v4", JSON.stringify({
+    ts: Date.now() - 30 * 60 * 1000,
+    items: [{ server: "stale.example.com", port: 443, secret: "abc123abc123abc123ab" }],
+    stats: { checked: 1, alive: 1, verified: 0 },
+  }));
+  const t0_71 = Date.now();
+  const fast71 = await idx71s.loadMtProxiesFast(env71s, false);
+  const dt71 = Date.now() - t0_71;
+  assert.strictEqual(fast71.record.items[0].server, "stale.example.com", "stale record served instantly");
+  assert.ok(fast71.refreshP, "background refresh must be running");
+  assert.ok(dt71 < 3000, "stale serving must not wait on upstream harvest");
+  await Promise.race([Promise.resolve(fast71.refreshP).catch(() => {}), new Promise((r) => setTimeout(r, 25000))]);
+  console.log("✓ Cycle 71 stale-while-revalidate!");
+}
+
+// Test 73: Cycle 73 — task card rendering + user-based owner gates.
+{
+  const idx73c = await import("../worker/index.js");
+  assert.strictEqual(idx73c.faDigits73(123), "۱۲۳", "digits render Persian");
+  assert.strictEqual(idx73c.faDuration73(5), "۵ ثانیه");
+  assert.strictEqual(idx73c.faDuration73(65), "۱ دقیقه و ۵ ثانیه");
+  assert.strictEqual(idx73c.faDuration73(120), "۲ دقیقه");
+  assert.strictEqual(idx73c.taskProgressBar73(1, 4, 8), "▰▰▱▱▱▱▱▱", "bar fills proportionally");
+  const card73 = idx73c.taskCardHtml73({
+    icon: "✨", title: "دارم روش کار می‌کنم…", request: "سلام <b>دنیا</b>",
+    steps: [{ label: "فهم سوال", state: "done" }, { label: "پاسخ", state: "active" }, { label: "ارسال", state: "todo" }],
+    elapsedSec: 2, detail: "provider=x"
+  });
+  assert.ok(card73.includes("<b>دارم روش کار می‌کنم…</b>"), "card title bold");
+  assert.ok(card73.includes("&lt;b&gt;دنیا&lt;/b&gt;"), "request escaped inside blockquote");
+  assert.ok(card73.includes("۱ از ۳"), "step counter in Persian digits");
+  assert.ok(card73.includes("expandable"), "technical details expandable");
+  assert.ok(card73.includes("✅ فهم سوال") && card73.includes("⏳ پاسخ"), "step marks render");
+  const think73 = idx73c.taskCardHtml73({ title: "<script>x</script>" });
+  assert.ok(!think73.includes("<script>"), "title escaped");
+  // User-based gates.
+  assert.strictEqual(idx73c.ownerGateUser({}, 5), "not-configured");
+  assert.strictEqual(idx73c.ownerGateUser({ SYLVIE_OWNER_CHAT_ID: "555" }, 555), "ok");
+  assert.strictEqual(idx73c.ownerGateUser({ SYLVIE_OWNER_CHAT_ID: "555" }, 777), "not-owner");
+  assert.strictEqual(idx73c.ownerGateUser({ SYLVIE_OWNER_CHAT_ID: "555" }, undefined), "not-owner");
+  assert.ok(idx73c.isOwnerUser({ SYLVIE_OWNER_CHAT_ID: "555" }, "555"));
+  assert.ok(!idx73c.isOwnerUser({ SYLVIE_OWNER_CHAT_ID: "555" }, 556));
+  console.log("✓ Cycle 73 task card + user gates!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
