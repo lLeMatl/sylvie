@@ -1526,7 +1526,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.53.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.54.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.18.0"']) {
@@ -1542,7 +1542,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.53.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.54.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.18.0"']) {
@@ -2275,6 +2275,39 @@ console.log("✓ Edge cases and security tests passed!");
   assert.strictEqual(idx68.mtProxyFlagEmoji("NL"), "\u{1F1F3}\u{1F1F1}");
   assert.strictEqual(idx68.mtProxyFlagEmoji("NLD"), "", "3-letter code rejected");
   console.log("✓ Cycle 68 deep MTProto validation primitives!");
+}
+
+// Test 69: Cycle 69 — front-domain surfacing, diversity, smoothing, buttons.
+{
+  const idx69 = await import("../worker/index.js");
+  const frontHex69 = Buffer.from("tvoi.click", "utf8").toString("hex");
+  const fakeTlsSecret69 = "ee" + "00".repeat(16) + frontHex69;
+  assert.strictEqual(idx69.mtProxyFrontDomain(fakeTlsSecret69), "tvoi.click", "fakeTLS fronting SNI extracted from secret");
+  assert.strictEqual(idx69.mtProxyFrontDomain("EERighJJvXrFGRMCIMJdCQ"), "", "plain secrets have no front domain");
+  assert.strictEqual(idx69.mtProxyFrontDomain("ee" + "ab".repeat(16) + "ZZ"), "", "non-hex tail rejected");
+  const link69 = idx69.parseMtProxyLink(`https://t.me/proxy?server=cdn.example.org&port=8443&secret=${fakeTlsSecret69}`);
+  assert.strictEqual(link69.front, "tvoi.click", "parsed links carry the front domain");
+  assert.strictEqual(idx69.mtProxyGroupKey("1.2.3.4"), "1.2.3", "IP group is /24");
+  assert.strictEqual(idx69.mtProxyGroupKey("a.b.example.com"), "example.com", "host group is registrable-ish");
+  assert.strictEqual(idx69.mtProxyGroupKey("localhost"), "localhost", "single label passes through");
+
+  const mk69 = (server, port) => ({ server, port, secret: "x".repeat(20) });
+  const pool69 = [mk69("a.test", 443), mk69("a.test", 8443), mk69("a.test", 8880), mk69("1.2.3.4", 443), mk69("1.2.3.5", 443), mk69("1.2.3.6", 443), mk69("b.test", 443)];
+  const div69 = idx69.mtProxyDiversify(pool69, 4);
+  assert.deepStrictEqual(div69.map((c) => `${c.server}:${c.port}`), ["a.test:443", "a.test:8443", "1.2.3.4:443", "1.2.3.5:443"], "diversity caps host/group at 2");
+  assert.strictEqual(idx69.mtProxyDiversify(pool69, 7).length, 7, "backfill restores skipped items when needed");
+
+  assert.ok(idx69.mtProxyScore({ ping: 100, pingSmooth: 60, ord: 0 }) < idx69.mtProxyScore({ ping: 80, ord: 0 }), "smoothed ping drives the score");
+
+  const rendered69 = idx69.renderMtProxyReply(
+    [{ server: "a.example.com", port: 443, secret: fakeTlsSecret69, ping: 42, cc: "NL", verified: true, front: "tvoi.click", src: "ch" }],
+    Date.now(), 8, { checked: 40, alive: 31, verified: 5 });
+  assert.ok(rendered69.replyMarkup.inline_keyboard[0][0].url.startsWith("tg://proxy?server=a.example.com"), "button carries the one-tap link");
+  assert.ok(rendered69.fallbackText.includes("&amp;port=443"), "fallback text link survives HTML escaping");
+  assert.ok(rendered69.text.includes("tvoi.click"), "front domain shown for fakeTLS items");
+  assert.ok(rendered69.text.includes("بررسی:"), "stats line rendered");
+  assert.ok(rendered69.text.includes("✅MTProto"), "verified badge rendered");
+  console.log("✓ Cycle 69 front-domain/diversity/smoothing/buttons!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");

@@ -512,7 +512,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.53.0";
+const RELEASE_VERSION = "1.54.0";
 
 // Cycle 59: every response carries the same hardening headers. The
 // Worker serves only JSON/text API answers (no HTML UI), so a
@@ -1090,10 +1090,17 @@ const MTPROXY_SOURCES = [
   "https://raw.githubusercontent.com/tgmtproxy/telegram-mtproto-proxy-list/main/proxies.txt",
   "https://raw.githubusercontent.com/kort0881/telegram-proxy-collector/main/verified/proxy_links_tme_clean.txt",
 ];
-const MTPROXY_CACHE_KEY = "sylvie:mtproxy:cache:v3";
+const MTPROXY_CACHE_KEY = "sylvie:mtproxy:cache:v4";
+const MTPROXY_DEAD_KEY = "sylvie:mtproxy:dead:v1";
+const MTPROXY_DEAD_TTL_MS = 6 * 60 * 60 * 1000;
+const MTPROXY_DEAD_MAX = 500;
+let mtproxyDeadMemo = null; // {ts, map: Map<key, ts>}
+let mtproxyInflight = null;
+const mtproxyForceAt = new Map(); // chatId -> last forced refresh ms
 const MTPROXY_CHANNEL_URL = "https://t.me/s/ProxyMTProto";
 const MTPROXY_CACHE_TTL_MS = 10 * 60 * 1000;
 const MTPROXY_PROBE_CAP = 48;
+const MTPROXY_PROBE_CAP_TOTAL = 96;
 const MTPROXY_KEEP = 24;
 const MTPROXY_SHOW = 8;
 let mtproxyMemo = null;
@@ -1112,7 +1119,57 @@ function parseMtProxyLink(raw) {
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(server) || server.includes("..") || server.length > 253) return null;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
   if (!/^[A-Za-z0-9_-]{16,512}$/.test(secret)) return null;
-  return { server, port, secret };
+  return { server, port, secret, front: mtProxyFrontDomain(secret) };
+}
+
+// fake-TLS secrets embed the fronting SNI as hex after
+// "dd"/"ee" + 32 hex chars of random prefix. Surface it for
+// transparency (the proxy presents as that site).
+function mtProxyFrontDomain(secret) {
+  const m = String(secret || "").match(/^(?:dd|ee)[0-9a-fA-F]{32}([0-9a-fA-F]+)$/i);
+  if (!m) return "";
+  const hex = m[1];
+  let dom = "";
+  for (let i = 0; i + 1 < hex.length; i += 2) dom += String.fromCharCode(parseInt(hex.substr(i, 2), 16));
+  dom = dom.trim().toLowerCase();
+  return /^[a-z0-9.-]{3,253}$/.test(dom) && dom.includes(".") && !dom.includes("..") ? dom : "";
+}
+
+function mtProxyGroupKey(server) {
+  const srv = String(server || "");
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(srv)) return srv.split(".").slice(0, 3).join(".");
+  const parts = srv.split(".").filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join(".") : srv;
+}
+
+// Pick the display subset with provider diversity: at most 2 per
+// exact server and 2 per group (/24 or registrable-ish domain),
+// then backfill in score order if variety runs out.
+function mtProxyDiversify(items, show) {
+  const picked = [];
+  const used = new Set();
+  const hostCount = new Map();
+  const groupCount = new Map();
+  const tryTake = (c, strict) => {
+    const host = c.server;
+    const group = mtProxyGroupKey(c.server);
+    if (strict && ((hostCount.get(host) || 0) >= 2 || (groupCount.get(group) || 0) >= 2)) return false;
+    hostCount.set(host, (hostCount.get(host) || 0) + 1);
+    groupCount.set(group, (groupCount.get(group) || 0) + 1);
+    picked.push(c);
+    return true;
+  };
+  for (const c of items) {
+    if (picked.length >= show) break;
+    if (tryTake(c, true)) used.add(c);
+  }
+  if (picked.length < show) {
+    for (const c of items) {
+      if (picked.length >= show) break;
+      if (!used.has(c)) tryTake(c, false);
+    }
+  }
+  return picked;
 }
 
 function parseMtProxyList(text) {
@@ -1165,7 +1222,7 @@ function mtProxyChannelBefore(html) {
   return ids.length ? Math.min(...ids) : null;
 }
 
-export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji };
+export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji, mtProxyFrontDomain, mtProxyGroupKey, mtProxyDiversify, renderMtProxyReply };
 
 async function getMtProxySockets() {
   if (!mtproxySocketsMod) {
@@ -1322,7 +1379,7 @@ async function mtprotoProbe(item, timeoutMs = 2500) {
 // slot (channel newest-first), and a bonus for handshakes that
 // verified end-to-end. Lower is better.
 function mtProxyScore(item) {
-  const ping = item.ping != null ? item.ping : 1e9;
+  const ping = item.pingSmooth != null ? item.pingSmooth : (item.ping != null ? item.ping : 1e9);
   return ping + (item.ord || 0) * 15 - (item.verified === true ? 50 : 0);
 }
 
@@ -1364,66 +1421,149 @@ async function mtProxyCountries(items, env) {
   } catch {}
 }
 
-async function loadMtProxies(env, force = false) {
+async function loadMtProxyDead(env) {
+  const now = Date.now();
+  if (mtproxyDeadMemo && now - mtproxyDeadMemo.ts < 60000) return mtproxyDeadMemo.map;
+  const map = new Map();
+  try {
+    const raw = await env?.SYLVIE_KV?.get(MTPROXY_DEAD_KEY);
+    const rows = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        if (r && r.key && now - (r.ts || 0) < MTPROXY_DEAD_TTL_MS) map.set(r.key, r.ts || now);
+      }
+    }
+  } catch {}
+  mtproxyDeadMemo = { ts: now, map };
+  return map;
+}
+
+async function saveMtProxyDead(env, map) {
+  try {
+    const now = Date.now();
+    const rows = [...map.entries()]
+      .filter(([, ts]) => now - ts < MTPROXY_DEAD_TTL_MS)
+      .slice(-MTPROXY_DEAD_MAX)
+      .map(([key, ts]) => ({ key, ts }));
+    await env?.SYLVIE_KV?.put(MTPROXY_DEAD_KEY, JSON.stringify(rows));
+    mtproxyDeadMemo = { ts: now, map: new Map(rows.map((r) => [r.key, r.ts])) };
+  } catch {}
+}
+
+async function loadMtProxiesInner(env, force = false) {
   const now = Date.now();
   const fresh = (c) => c && Array.isArray(c.items) && c.items.length > 0 && now - (c.ts || 0) < MTPROXY_CACHE_TTL_MS;
+  let prevCache = null;
   if (!force && fresh(mtproxyMemo)) return mtproxyMemo;
   if (!force) {
     try {
       const raw = await env?.SYLVIE_KV?.get(MTPROXY_CACHE_KEY);
       const cached = raw ? JSON.parse(raw) : null;
       if (fresh(cached)) { mtproxyMemo = cached; return cached; }
+      if (cached && Array.isArray(cached.items)) prevCache = cached;
     } catch {}
+  } else if (mtproxyMemo && Array.isArray(mtproxyMemo.items)) {
+    prevCache = mtproxyMemo;
   }
-  // Primary source (Cycle 67): the ProxyMTProto channel preview,
-  // newest posts first, paginated via the ?before= cursor.
-  const candidates = [];
-  const seen = new Set();
+  const prevByKey = new Map();
+  if (prevCache && now - (prevCache.ts || 0) < 60 * 60 * 1000) {
+    for (const it of prevCache.items) prevByKey.set(`${it.server}|${it.port}|${it.secret}`, it);
+  }
+  // Dead memory is only meaningful when sockets actually work:
+  // without them every ping is null and nothing is truly dead.
+  const socksMod = await getMtProxySockets();
+  const deadMap = socksMod ? await loadMtProxyDead(env) : new Map();
+  const pool = [];
+  const poolSeen = new Set();
   const pushCand = (c) => {
     const key = `${c.server}|${c.port}|${c.secret}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    candidates.push(c);
+    if (poolSeen.has(key) || deadMap.has(key)) return false;
+    poolSeen.add(key);
+    c.ord = pool.length;
+    pool.push(c);
     return true;
   };
-  let before = null;
-  for (let page = 0; page < 3; page++) {
-    const url = before ? `${MTPROXY_CHANNEL_URL}?before=${before}` : MTPROXY_CHANNEL_URL;
-    let html = "";
-    try { html = await fetchPublicText(url, { maxChars: 1200000, timeoutMs: 8000 }); } catch { break; }
-    let added = 0;
-    for (const item of parseMtProxyHtml(html).reverse()) {
-      if (pushCand(item)) added++;
-      if (candidates.length >= MTPROXY_PROBE_CAP) break;
+  let chanBefore = null;
+  let chanDone = false;
+  const harvestChannelPages = async (maxPages, capTarget) => {
+    let fetched = 0;
+    while (!chanDone && fetched < maxPages && pool.length < capTarget) {
+      const url = chanBefore ? `${MTPROXY_CHANNEL_URL}?before=${chanBefore}` : MTPROXY_CHANNEL_URL;
+      let html = "";
+      try { html = await fetchPublicText(url, { maxChars: 1200000, timeoutMs: 8000 }); } catch { chanDone = true; break; }
+      fetched++;
+      let added = 0;
+      for (const item of parseMtProxyHtml(html).reverse()) {
+        if (pushCand(item)) added++;
+        if (pool.length >= capTarget) break;
+      }
+      const nextBefore = mtProxyChannelBefore(html);
+      if (!nextBefore || nextBefore === chanBefore || !added) { chanDone = true; break; }
+      chanBefore = nextBefore;
     }
-    const nextBefore = mtProxyChannelBefore(html);
-    if (!nextBefore || nextBefore === before || !added) break;
-    before = nextBefore;
-    if (candidates.length >= MTPROXY_PROBE_CAP) break;
-  }
-  // Fallback: community lists fill any remaining probe budget.
-  if (candidates.length < MTPROXY_PROBE_CAP) {
-    const perSource = [];
-    for (const url of MTPROXY_SOURCES) {
-      try {
-        const text = await fetchPublicText(url, { maxChars: 262144, timeoutMs: 8000 });
-        perSource.push(parseMtProxyList(text).map((c) => ({ ...c, src: "list" })));
-      } catch { perSource.push([]); }
+  };
+  let perSourceCache = null;
+  const harvestLists = async (capTarget) => {
+    if (pool.length >= capTarget) return;
+    if (!perSourceCache) {
+      perSourceCache = [];
+      for (const url of MTPROXY_SOURCES) {
+        try {
+          const text = await fetchPublicText(url, { maxChars: 262144, timeoutMs: 8000 });
+          perSourceCache.push(parseMtProxyList(text).map((c) => ({ ...c, src: "list" })));
+        } catch { perSourceCache.push([]); }
+      }
     }
-    for (let i = 0; candidates.length < MTPROXY_PROBE_CAP; i++) {
+    for (let i = 0; pool.length < capTarget; i++) {
       let any = false;
-      for (const list of perSource) {
+      for (const list of perSourceCache) {
         const c = list[i];
         if (!c) continue;
         any = true;
         pushCand(c);
-        if (candidates.length >= MTPROXY_PROBE_CAP) break;
+        if (pool.length >= capTarget) break;
       }
       if (!any) break;
     }
+  };
+  const probed = [];
+  const probeRange = async (from, to) => {
+    const slice = pool.slice(from, to);
+    const res = await Promise.all(slice.map(async (c) => ({ ...c, ping: await tcpPingMtProxy(c.server, c.port) })));
+    probed.push(...res);
+    return res;
+  };
+  await harvestChannelPages(3, MTPROXY_PROBE_CAP);
+  if (pool.length < MTPROXY_PROBE_CAP) await harvestLists(MTPROXY_PROBE_CAP);
+  const wave1 = await probeRange(0, Math.min(pool.length, MTPROXY_PROBE_CAP));
+  const alive1 = wave1.filter((c) => c.ping != null).length;
+  if (alive1 < 12) {
+    const before2 = pool.length;
+    await harvestChannelPages(3, MTPROXY_PROBE_CAP_TOTAL);
+    if (pool.length < MTPROXY_PROBE_CAP_TOTAL) await harvestLists(MTPROXY_PROBE_CAP_TOTAL);
+    if (pool.length > before2) await probeRange(before2, pool.length);
   }
-  candidates.forEach((c, i) => { c.ord = i; });
-  const probed = await Promise.all(candidates.map(async (c) => ({ ...c, ping: await tcpPingMtProxy(c.server, c.port) })));
+  // Remember unreachable candidates briefly so later harvests
+  // spend their probe budget on fresh entries (Cycle 69).
+  if (socksMod) {
+    let changed = false;
+    for (const c of probed) {
+      if (c.ping == null) {
+        const key = `${c.server}|${c.port}|${c.secret}`;
+        if (!deadMap.has(key)) { deadMap.set(key, now); changed = true; }
+      }
+    }
+    if (changed) await saveMtProxyDead(env, deadMap);
+  }
+  for (const c of probed) {
+    const prev = prevByKey.get(`${c.server}|${c.port}|${c.secret}`);
+    if (prev) {
+      c.seen = (prev.seen || 1) + 1;
+      if (prev.ping != null && c.ping != null) {
+        c.pingSmooth = Math.round(c.ping * 0.65 + prev.ping * 0.35);
+      }
+    }
+  }
   const alive = probed.filter((c) => c.ping != null);
   const byScore = (x, y) => mtProxyScore(x) - mtProxyScore(y);
   let items = (alive.length ? alive : probed).sort(byScore).slice(0, 24);
@@ -1432,7 +1572,12 @@ async function loadMtProxies(env, force = false) {
   await Promise.all(items.slice(0, 16).map(async (it) => { it.verified = await mtprotoProbe(it); }));
   items = items.sort(byScore).slice(0, 16);
   await mtProxyCountries(items, env);
-  const record = { ts: now, items };
+  const stats = {
+    checked: probed.length,
+    alive: alive.length,
+    verified: items.filter((i) => i.verified === true).length,
+  };
+  const record = { ts: now, items, stats };
   if (items.length) {
     mtproxyMemo = record;
     try { await env?.SYLVIE_KV?.put(MTPROXY_CACHE_KEY, JSON.stringify(record)); } catch {}
@@ -1440,16 +1585,36 @@ async function loadMtProxies(env, force = false) {
   return record;
 }
 
-function renderMtProxyReply(items, ts, show = MTPROXY_SHOW) {
+// Single-flight: concurrent /proxy asks share one harvest.
+async function loadMtProxies(env, force = false) {
+  if (mtproxyInflight) {
+    try { await mtproxyInflight; } catch {}
+    if (!force && mtproxyMemo) return mtproxyMemo;
+  }
+  const p = loadMtProxiesInner(env, force);
+  mtproxyInflight = p;
+  try { return await p; }
+  finally { if (mtproxyInflight === p) mtproxyInflight = null; }
+}
+
+function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
+  const picked = mtProxyDiversify(items, show);
   const medal = ["\u{1F947}", "\u{1F948}", "\u{1F949}"];
-  const lines = items.slice(0, show).map((c, i) => {
+  const rows = picked.map((c, i) => {
     const link = `tg://proxy?server=${encodeURIComponent(c.server)}&port=${c.port}&secret=${encodeURIComponent(c.secret)}`;
     const pingText = c.ping != null ? `${Math.round(c.ping)}ms` : "—";
     const rank = medal[i] || `${i + 1}.`;
     const flag = mtProxyFlagEmoji(c.cc);
     const label = mtProxySpeedLabel(c.ping);
     const verifiedBadge = c.verified === true ? " \u2705MTProto" : "";
-    return `${rank} ${flag ? flag + " " : ""}<a href="${escapeHtml(link)}"><b>اتصال</b></a> · پینگ <code>${pingText}</code>${label ? ` (${label})` : ""}${verifiedBadge} · <code>${escapeHtml(c.server)}:${c.port}</code>`;
+    const frontBadge = c.front ? ` \u{1F6E1}${escapeHtml(c.front)}` : "";
+    const meta = `پینگ <code>${pingText}</code>${label ? ` (${label})` : ""}${verifiedBadge}${frontBadge} · <code>${escapeHtml(c.server)}:${c.port}</code>`;
+    return {
+      textLine: `${rank} ${flag ? flag + " " : ""}<a href="${escapeHtml(link)}"><b>اتصال</b></a> · ${meta}`,
+      buttonText: `${flag ? flag + " " : ""}اتصال · ${pingText}${c.verified === true ? " \u2705" : ""}`,
+      link,
+      plainLine: `${rank} ${flag ? flag + " " : ""}${meta}`,
+    };
   });
   const fromChannel = items.some((c) => c.src === "ch");
   const sourceNote = fromChannel
@@ -1457,7 +1622,14 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW) {
     : "منبع: لیست‌های متن‌باز پروکسی. ";
   const ageMin = ts ? Math.max(0, Math.round((Date.now() - ts) / 60000)) : 0;
   const ageText = ageMin <= 0 ? "همین الان" : `${ageMin} دقیقه پیش`;
-  return `🚀 <b>پروکسی‌های سریع تلگرام</b> — تست‌شده و مرتب‌شده با پینگ\n━━━━━━━━━━━━━━━━━━━━━━\n\n${lines.join("\n")}\n\n<i>${sourceNote}روی «اتصال» بزنید تا در تلگرام اضافه شود. پینگ از سرور ما اندازه‌گیری شده و سرعت واقعی به اینترنت شما هم بستگی دارد؛ پروکسی‌ها زود منقضی می‌شوند — هر وقت لازم شد دوباره بپرسید: «پروکسی بده». 🕒 به‌روزرسانی لیست: ${ageText}.</i>`;
+  const statsNote = stats && stats.checked ? `🔎 بررسی: ${stats.checked} پروکسی · ${stats.alive} زنده · ${stats.verified} تأییدشده با هندشیک. ` : "";
+  const footer = `<i>${sourceNote}${statsNote}روی «اتصال» بزنید تا در تلگرام اضافه شود. پینگ از سرور ما اندازه‌گیری شده و سرعت واقعی به اینترنت شما هم بستگی دارد؛ پروکسی‌ها زود منقضی می‌شوند — هر وقت لازم شد دوباره بپرسید: «پروکسی بده». 🕒 به‌روزرسانی لیست: ${ageText}.</i>`;
+  const head = `🚀 <b>پروکسی‌های سریع تلگرام</b> — تست‌شده و مرتب‌شده با پینگ\n━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+  return {
+    text: `${head}${rows.map((r) => r.plainLine).join("\n")}\n\n${footer}`,
+    fallbackText: `${head}${rows.map((r) => r.textLine).join("\n")}\n\n${footer}`,
+    replyMarkup: { inline_keyboard: rows.map((r) => [{ text: r.buttonText, url: r.link }]) },
+  };
 }
 
 export default {
@@ -2885,20 +3057,34 @@ export default {
         }
 
         // Telegram MTProto proxies (/proxy, "پروکسی بده") — allowed
-        // chats; edge-pinged fastest-first (Cycle 66).
+        // chats; channel-first harvest, edge-pinged + handshake-
+        // verified fastest-first (Cycles 66-69). Forced refreshes
+        // are rate-limited per chat so the lists are not hammered.
         if (text === "/proxy" || text.startsWith("/proxy ")) {
           const argText = text.slice("/proxy".length).trim().toLowerCase();
-          const forceFresh = /(تازه|جدید|fresh|new|refresh)/.test(argText);
+          let forceFresh = /(تازه|جدید|fresh|new|refresh)/.test(argText);
+          if (forceFresh) {
+            const lastForce = mtproxyForceAt.get(chatId) || 0;
+            if (Date.now() - lastForce < 60000) forceFresh = false;
+            else {
+              mtproxyForceAt.set(chatId, Date.now());
+              if (mtproxyForceAt.size > 1000) mtproxyForceAt.clear();
+            }
+          }
           const countMatch = argText.match(/\d{1,2}/);
           const showCount = countMatch ? Math.max(4, Math.min(15, parseInt(countMatch[0], 10))) : MTPROXY_SHOW;
           ctx.waitUntil((async () => {
             try {
-              const { items, ts } = await loadMtProxies(env, forceFresh);
+              const { items, ts, stats } = await loadMtProxies(env, forceFresh);
               if (!items.length) {
                 await sendMessage(token, chatId, "⚠️ الان لیست پروکسی در دسترس نیست؛ چند دقیقه دیگر دوباره بپرسید 🙏");
                 return;
               }
-              await sendMessage(token, chatId, renderMtProxyReply(items, ts, showCount));
+              const rendered = renderMtProxyReply(items, ts, showCount, stats);
+              const sent = await sendMessageWithKeyboard(token, chatId, rendered.text, rendered.replyMarkup).catch(() => null);
+              if (!sent || sent.ok === false) {
+                await sendMessage(token, chatId, rendered.fallbackText);
+              }
             } catch {
               await sendMessage(token, chatId, "⚠️ خطا در گرفتن پروکسی؛ دوباره تلاش کنید 🙏").catch(() => {});
             }
