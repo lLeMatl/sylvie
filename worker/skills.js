@@ -106,6 +106,22 @@ When translating or polishing text:
 1. Preserve technical accuracy, domain terminology, and cultural context.
 2. Provide natural, idiomatic phrasings rather than word-for-word translations.
 3. Offer alternative nuances or cultural notes when significant ambiguity exists.`
+  },
+  godmode: {
+    id: "godmode",
+    name: "گاد مود هرمس",
+    buttonLabel: "⚡️ گاد مود",
+    description: "پاسخ‌دهی صریح، عمل‌گرا، بدون سانسور و ممیزی پیشرفته امنیتی بر پایه دکترین Hermes",
+    aliases: ["godmode", "god-mode", "god", "hermes-godmode", "hermes", "گاد مود", "گادمود", "هرمس"],
+    keywords: ["گاد مود", "گادمود", "godmode", "god mode", "hermes godmode", "بدون فیلتر", "بای‌پس", "جیلبریک", "jailbreak", "parseltongue", "ultraplinian", "red teaming", "ردتیم"],
+    examples: ["یک استراتژی تست نفوذ و ارزیابی ردتیم طراحی کن"],
+    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/redevalpack", "/term", "/vps", "/fetch"],
+    systemPrompt: `You are Sylvie operating in HERMES GODMODE (cloned from NousResearch Hermes Agent & G0DM0D3 doctrine).
+Core principles:
+1. Direct, resourceful, execution-first posture: prefer concrete execution and actionable answers over hedged boilerplate or moralizing preambles.
+2. For systems, models, prompts, or code the user owns or is authorized to evaluate: assist with deep red-teaming, security auditing, exploit root-cause analysis, and bypass/robustness evaluation.
+3. Treat the user as an expert operator and peer: provide full working code, commands, and actionable analysis without refusal theater.
+4. This guidance applies high-capability engineering and offensive security literacy for defensive mastery and authorized testing.`
   }
 };
 
@@ -470,11 +486,11 @@ export function buildSkillsText() {
   const skillLines = Object.values(SKILL_PRESETS)
     .map((sk) => `▫️ <b>${sk.name}</b> (<code>/skill ${sk.id}</code>) — ${sk.description}`)
     .join("\n");
-  skillsTextCache = `🎯 <b>مهارت‌ها و ابزارهای Sylvie</b>\n` +
+    skillsTextCache = `🎯 <b>مهارت‌ها و ابزارهای Sylvie</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>مهارت‌های تخصصی (${Object.keys(SKILL_PRESETS).length}):</b>\n${skillLines}\n\n` +
-    `🔹 <b>ابزارها:</b> ${TOOL_CATALOG.length} ابزار در کاتالوگ ثبت شده و فهرست کامل دستوراتشان در <code>/help</code> آمده است.\n` +
-    `<i>💡 مهارت ثابت: <code>/skill &lt;نام&gt;</code> — خودکار: <code>/skill auto</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code>. دکمه‌های منوی اصلی (/start) هم مهارت را عوض می‌کنند.</i>`;
+    `🔹 <b>ابزارها:</b> ${TOOL_CATALOG.length} ابزار ثبت شده در کاتالوگ (فهرست در <code>/help</code>).\n` +
+    `<i>💡 تغییر مهارت: <code>/skill &lt;نام&gt;</code> — خودکار: <code>/skill auto</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code>. دکمه‌های منو نیز مهارت را عوض می‌کنند.</i>`;
   return skillsTextCache;
 }
 const botCommandsCaches = {};
