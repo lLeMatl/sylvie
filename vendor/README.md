@@ -7,6 +7,15 @@ completely"). Everything else stays upstream; deliberate
 exclusions are recorded per repo below so nothing is silently
 missing. Pipeline Tests 61–62 lock the vendored skills to the live
 mirrors (vendor == worker == agent seeds) — drift fails CI.
+Cycle 39 activation pass: everything vendored is reachable at
+runtime — recipe/persona sources are seeded into the agent
+workspace `recipes/` tree, the blogwatcher skill is active via
+the agent `feedwatch` job (no Go binary needed), and
+`release-risk-check` without `prs=` auto-fetches open PRs from
+the GitHub API and classifies them before the LLM pass. Test 63
+guards reference integrity: every injectable `$skill` has an
+agent seed, and every command referenced in a skill footer
+resolves to a real command.
 
 ## HKUDS/nanobot @ 4055d92 (MIT) — Cycle 37, wired Cycles 31–36
 
@@ -49,12 +58,14 @@ developers).
 ## NousResearch/hermes-agent @ eb19134 (MIT) — Cycle 38 (+ godmode earlier)
 
 Vendored: `skills/software-development/{systematic-debugging,
-requesting-code-review,simplify-code}`, `skills/research/
-grounded-citations/**` (incl. stdlib ledger scripts),
-`skills/web/blocked-page-recovery/**` (incl. `recover_page.py`),
-LICENSE.
-Wired: five methodology skills in worker `EXTRA_SKILLS` + agent
-seeds (scripts seeded, run only via the term allowlist).
+requesting-code-review,simplify-code,test-driven-development,
+dogfood/**}`, `skills/research/{grounded-citations/**,
+competitor-news-monitor}`, `skills/web/blocked-page-recovery/**`
+(incl. `recover_page.py`), `skills/productivity/
+document-to-action-items`, `skills/note-taking/obsidian`, LICENSE.
+Wired: ten methodology skills in worker `EXTRA_SKILLS` + agent
+seeds (scripts seeded, run only via the term allowlist; dogfood's
+references/templates seeded too).
 Not taken: the rest of `skills/` + `optional-skills/` (apple/
 social/creative tooling has no Sylvie runtime; several skills need
 binaries the VPS lacks — availability warnings would be noise);
@@ -66,9 +77,13 @@ only the defensive operational summary ported in an earlier cycle).
 
 Vendored: `skills/{healthcheck,spike,diagram-maker,blogwatcher,
 nano-pdf}/**`, LICENSE.
-Wired: five skills in worker `EXTRA_SKILLS` + agent seeds
-(blogwatcher/nano-pdf honestly show ⚠️ missing-bin until
-installed). Overlap skills (clawhub/github/weather/tmux/summarize/
+Wired: five skills in worker `EXTRA_SKILLS` + agent seeds.
+blogwatcher is active without its Go binary via the agent
+`feedwatch` job (`/vpsfeeds add|list|scan|del`, scheduled with
+`/vpscron add every 6h job feedwatch`) — the skill footer maps
+there; nano-pdf honestly shows ⚠️ missing-bin until the pip
+package is installed (reading PDFs works via `/summarize`).
+Overlap skills (clawhub/github/weather/tmux/summarize/
 skill-creator) already wired via the nanobot set.
 Not taken: platform skills (apple-*, bear-notes, things-mac,
 sonoscli, spotify-player, peekaboo, blucli, eightctl, openhue,
@@ -83,7 +98,9 @@ the gateway/extensions monorepo (Sylvie has its own Worker brain).
 Vendored: `agents/researcher/prompts/agent.system.main.specifics.md`,
 `agents/developer/prompts/agent.system.main.specifics.md`, LICENSE.
 Wired: persona discipline condensed into the `research-report`
-recipe (`worker/recipes.js`); the prompt files are the reference.
+recipe (`worker/recipes.js`); the prompt files are the reference
+and are also seeded into the agent workspace at
+`recipes/personas/` so they are reachable at runtime.
 Not taken: browser/form/document-query skills (overlap
 agent-browser + frontend-engineer + grounded-citations);
 `_orchestrator` skill (external-CLI delegation pattern — same
@@ -99,6 +116,12 @@ prompt/parameters) → `worker/recipes.js` + `/recipe(s)` commands;
 `release-risk-check` ships as a Sylvie-adapted recipe (sensitive
 paths re-pointed at this repo; output format de-tabled for
 Telegram — the vendored original keeps goose's pipe table).
+Cycle 39: the vendored recipe files (recipe.yaml, run.sh,
+release_risk_report.py, subrecipe examples) are seeded into the
+agent workspace `recipes/` tree, and `/recipe release-risk-check`
+without `prs=` auto-fetches open PRs + touched files from the
+GitHub REST API and classifies them (`classifyPrRisk`) before
+the LLM pass — goose step 1, activated.
 Not taken: the Rust runtime, MCP extension manager, and the
 `release_risk_report.py` heuristic scorer (hardcoded to the goose
 repo; Sylvie's recipe does the heuristic pass in-prompt).
@@ -108,7 +131,9 @@ repo; Sylvie's recipe does the heuristic pass in-prompt).
 Vendored: `lib/cli/src/crewai_cli/templates/crew/config/
 {agents.yaml,tasks.yaml}` (canonical researcher → reporting_analyst
 example), LICENSE.
-Wired: that sequential process is the `research-report` recipe.
+Wired: that sequential process is the `research-report` recipe;
+the template YAMLs are also seeded into the agent workspace at
+`recipes/crew-research/`.
 Not taken: the Python crew runtime (Sylvie runs one LLM turn per
 recipe; the two roles execute as labelled sections — documented
 in the recipe itself).
@@ -118,7 +143,8 @@ in the recipe itself).
 Vendored: `metagpt/prompts/generate_skill.md`, LICENSE.
 Wired: SOP role structure (PM → Architect → Engineer → QA) is the
 `sprint-plan` recipe; `generate_skill.md` is reference for future
-skill drafting via `/propose`.
+skill drafting via `/propose`, and is seeded into the agent
+workspace at `recipes/generate_skill.md`.
 Not taken: the Python multi-agent company runtime and role classes.
 
 ## zeroclaw-labs/zeroclaw @ 6c6bc65 (MIT OR Apache-2.0) — Cycle 38
@@ -171,14 +197,19 @@ pipeline and pushes the reply (this is also nanobot's
 agents informed the persona recipes.
 Not taken: all code, by license.
 
-## All-Hands-AI/OpenHands @ 9e2b451 (MIT) — Cycle 38 (audit only)
+## All-Hands-AI/OpenHands @ 9e2b451 (MIT) — Cycle 39
 
-Vendored: nothing. This repo is now the TypeScript frontend app;
-the Python agent backend lives in a separate SDK repo. Its
-`.agents/skills/` are contributor-workflow skills for its own
-React app (Canvas conventions, e2e layers) with no Sylvie runtime
-counterpart — documented here so the exclusion is explicit, not
-an oversight.
+Vendored: `skills/pr-design-doc/**` (upstream path
+`.agents/skills/pr-design-doc/`, incl. `references/html-craft.md`),
+LICENSE.
+Wired: `pr-design-doc` skill in worker `EXTRA_SKILLS` + agent
+seeds (footer maps the `.pr/` HTML artifact workflow onto
+`/vpswrite` + `/vpsfile` verification).
+Not taken: the remaining `.agents/skills/` (Canvas React
+conventions, e2e layers, telemetry — contributor workflow for
+this repo's own frontend app, no Sylvie runtime counterpart) and
+the TS application itself (the Python agent backend now lives in
+a separate SDK repo).
 
 ## Updating the vendor tree
 

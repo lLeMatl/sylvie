@@ -5,7 +5,7 @@ import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { fetchPublicText, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
 import { buildExplicitSkillContext } from "./nano-skills.js";
-import { buildRecipePrompt, buildRecipesListText } from "./recipes.js";
+import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 
 // Constant-time secret comparison: hash both values with SHA-256 and
 // XOR-fold the digests, so neither length nor content leaks via timing.
@@ -459,7 +459,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.29.0";
+const RELEASE_VERSION = "1.30.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -1170,6 +1170,18 @@ export default {
           return okResponse();
         }
 
+        // Agent tool-spec registry (/vpstools) — owner-only.
+        if (text.startsWith("/vpstools")) {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const jobId = await enqueueAgentJob(env, { kind: "tools", chatId }).catch(() => null);
+          const ack = jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
+          return okResponse();
+        }
+
         // Scheduled jobs on the VPS agent (nanobot cron model) — owner-only.
         // /vpscron | log | del <id> | add every 30m|2h <action> |
         // add daily HH:MM <action> | add at YYYY-MM-DDTHH:MM <action> |
@@ -1180,7 +1192,7 @@ export default {
           const enDigits = (s) => String(s).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
           let rest = enDigits(text.slice("/vpscron".length).trim());
           let job = null;
-          const usage = "⏰ <b>زمان‌بند VPS</b> — مثال‌ها:\n<code>/vpscron</code> فهرست · <code>/vpscron log</code> اجراهای اخیر · <code>/vpscron del cron-1</code> · <code>enable/disable cron-1</code>\n<code>/vpscron add every 30m note یادآوری</code>\n<code>/vpscron add daily 08:00 read notes/status.txt</code>\n<code>/vpscron add cron \"0 9 * * 1\" uptime</code>\n<code>/vpscron add every 1d prompt خلاصهٔ اخبار امروز را بگو</code>\nعملیات: note متن · read مسیر · prompt سؤال زمان‌بندی‌شده (پاسخ خودکار) · یا دستور شل (allowlist ایجنت).";
+          const usage = "⏰ <b>زمان‌بند VPS</b> — مثال‌ها:\n<code>/vpscron</code> فهرست · <code>/vpscron log</code> اجراهای اخیر · <code>/vpscron del cron-1</code> · <code>enable/disable cron-1</code>\n<code>/vpscron add every 30m note یادآوری</code>\n<code>/vpscron add daily 08:00 read notes/status.txt</code>\n<code>/vpscron add cron \"0 9 * * 1\" uptime</code>\n<code>/vpscron add every 1d prompt خلاصهٔ اخبار امروز را بگو</code>\nعملیات: note متن · read مسیر · prompt سؤال زمان‌بندی‌شده (پاسخ خودکار) · job نام job (مثل feedwatch) · یا دستور شل (allowlist ایجنت).";
           if (!rest) job = { kind: "cron", action: "list", chatId };
           else if (rest === "log") job = { kind: "cron", action: "log", chatId };
           else if (rest.startsWith("del ")) job = { kind: "cron", action: "del", cronId: rest.slice(4).trim().split(/\s+/)[0], chatId };
@@ -1225,8 +1237,9 @@ export default {
               if (tail.startsWith("note ")) payload = { type: "note", text: tail.slice(5).trim().slice(0, 300) };
               else if (tail.startsWith("read ")) payload = { type: "read", path: tail.slice(5).trim().split(/\s+/)[0].slice(0, 200) };
               else if (tail.startsWith("prompt ")) payload = { type: "prompt", text: tail.slice(7).trim().slice(0, 300) };
+              else if (tail.startsWith("job ")) payload = { type: "job", kind: tail.slice(4).trim().split(/\s+/)[0].slice(0, 40) };
               else payload = { type: "term", cmd: tail.slice(0, 500) };
-              if ((payload.type !== "note" || payload.text) && (payload.type !== "prompt" || payload.text) && (payload.type !== "read" || payload.path) && (payload.type !== "term" || payload.cmd)) {
+              if ((payload.type !== "note" || payload.text) && (payload.type !== "prompt" || payload.text) && (payload.type !== "job" || payload.kind) && (payload.type !== "read" || payload.path) && (payload.type !== "term" || payload.cmd)) {
                 job = { kind: "cron", action: "add", schedule, payload, chatId };
               }
             }
@@ -1284,6 +1297,27 @@ export default {
             }
           }
           if (!job) { ctx.waitUntil(sendMessage(token, chatId, planUsage)); return okResponse(); }
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          const ack = jobId
+            ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
+          return okResponse();
+        }
+
+        // RSS/Atom feeds on the VPS agent (blogwatcher activation) — owner-only.
+        // /vpsfeeds [list] | scan | add <url> | del <url|index>
+        if (text.startsWith("/vpsfeeds") || text === "/vpsfeeds") {
+          const gateMsg = agentGateReply(env, chatId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const feedsUsage = "📰 <b>فیدهای RSS در VPS</b> — مثال‌ها:\n<code>/vpsfeeds</code> فهرست · <code>/vpsfeeds scan</code> بررسی تازگی‌ها · <code>/vpsfeeds add https://example.com/feed.xml</code> · <code>/vpsfeeds del 1</code>\nاسکن زمان‌بندی‌شده: ‏<code>/vpscron add every 6h job feedwatch</code>";
+          const tokens = text.slice("/vpsfeeds".length).trim().split(/\s+/).filter(Boolean);
+          let job = null;
+          if (!tokens.length || tokens[0] === "list") job = { kind: "feedwatch", action: "list", chatId };
+          else if (tokens[0] === "scan") job = { kind: "feedwatch", action: "scan", chatId };
+          else if (tokens[0] === "add" && tokens[1]) job = { kind: "feedwatch", action: "add", url: tokens[1].slice(0, 500), chatId };
+          else if (tokens[0] === "del" && tokens[1]) job = { kind: "feedwatch", action: "del", url: tokens[1].slice(0, 500), index: tokens[1].slice(0, 20), chatId };
+          if (!job) { ctx.waitUntil(sendMessage(token, chatId, feedsUsage)); return okResponse(); }
           const jobId = await enqueueAgentJob(env, job).catch(() => null);
           const ack = jobId
             ? `🖥 ارسال شد به VPS · job: <code>${escapeHtml(jobId)}</code>\nنتیجه همین‌جا می‌آید (اگر ایجنت آنلاین باشد، معمولاً چند ثانیه). وضعیت: ‏<code>/vpsstatus</code>`
@@ -1487,7 +1521,16 @@ export default {
           return okResponse();
         }
         if (text.startsWith("/recipe ")) {
-          const built = buildRecipePrompt(text.slice("/recipe ".length));
+          const rawRecipe = text.slice("/recipe ".length);
+          let built = buildRecipePrompt(rawRecipe);
+          if (built.error && built.recipeId === "release-risk-check") {
+            // Goose step 1, activated: pull open PRs + touched files
+            // from GitHub and feed the heuristic lines into the recipe.
+            try {
+              const prsText = await fetchOpenPrRiskText();
+              if (prsText) built = buildRecipePrompt(rawRecipe, { prs: prsText });
+            } catch { /* fall through to the helpful missing-param error */ }
+          }
           if (built.error) ctx.waitUntil(sendMessage(token, chatId, built.error));
           else ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, built.prompt, env));
           return okResponse();

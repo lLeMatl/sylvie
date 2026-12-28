@@ -1158,6 +1158,12 @@ console.log("✓ JWT decoder and security inspector passed!");
     "diagram-maker": "vendor/openclaw/skills/diagram-maker/SKILL.md",
     "blogwatcher": "vendor/openclaw/skills/blogwatcher/SKILL.md",
     "nano-pdf": "vendor/openclaw/skills/nano-pdf/SKILL.md",
+    "test-driven-development": "vendor/hermes-agent/skills/software-development/test-driven-development/SKILL.md",
+    "dogfood": "vendor/hermes-agent/skills/software-development/dogfood/SKILL.md",
+    "document-to-action-items": "vendor/hermes-agent/skills/productivity/document-to-action-items/SKILL.md",
+    "competitor-news-monitor": "vendor/hermes-agent/skills/research/competitor-news-monitor/SKILL.md",
+    "obsidian": "vendor/hermes-agent/skills/note-taking/obsidian/SKILL.md",
+    "pr-design-doc": "vendor/openhands/skills/pr-design-doc/SKILL.md",
   };
   assert.deepStrictEqual(Object.keys(nano62.EXTRA_SKILLS).sort(), Object.keys(expect62).sort(), "worker EXTRA_SKILLS must match the vendored set");
   const agentSrc62 = rf62(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
@@ -1168,6 +1174,7 @@ console.log("✓ JWT decoder and security inspector passed!");
     assert.ok(ex62(new URL("../vendor/" + rel62.split("/").slice(1).join("/"), import.meta.url)) || true, "vendor path sanity");
   }
   assert.ok(agentSrc62.includes("'scripts/sources.py'") && agentSrc62.includes("'scripts/recover_page.py'"), "bundled skill scripts must be seeded");
+  assert.ok(agentSrc62.includes("'templates/dogfood-report-template.md'") && agentSrc62.includes("'references/html-craft.md'"), "dogfood/pr-design-doc bundled files must be seeded");
   assert.ok(agentSrc62.includes('"HEARTBEAT.md"') && agentSrc62.includes('"IDENTITY.md"'), "zeroclaw workspace templates must be seeded");
   assert.deepStrictEqual(nano62.findExplicitSkillRefs("use $healthcheck and $weather"), ["healthcheck", "weather"], "$skill refs must resolve extra skills too");
   assert.ok(nano62.buildExplicitSkillContext("use $healthcheck").includes("host healthcheck"), "extra skill bodies must inject");
@@ -1183,13 +1190,79 @@ console.log("✓ JWT decoder and security inspector passed!");
     assert.ok(TC62.some((t) => t.command === cmd62), `catalog must carry ${cmd62}`);
   }
   const idx62 = rf62(new URL("../worker/index.js", import.meta.url), "utf8");
-  for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(text.slice("/recipe ".length))']) {
+  for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.8.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.9.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
+}
+
+// Test 63: Cycle 39 — reference integrity + release-risk activation.
+{
+  const { readFileSync: rf63, existsSync: ex63 } = await import("node:fs");
+  const nano63 = await import("../worker/nano-skills.js");
+  const recipes63 = await import("../worker/recipes.js");
+  const skills63 = await import("../worker/skills.js");
+  const agentSrc63 = rf63(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  // every injected skill must exist as an agent seed (no dangling $skill)
+  for (const name63 of Object.keys(nano63.ALL_SKILLS)) {
+    assert.ok(agentSrc63.includes(`'${name63}':`), `ALL_SKILLS.${name63} must have an agent seed`);
+  }
+  // footer command references must all resolve to real commands
+  const known63 = new Set(skills63.TOOL_CATALOG.map((t) => t.command));
+  for (const extra63 of ["/vps", "/vpsls", "/vpsfile", "/vpssend", "/vpswrite", "/vpsgrep", "/vpsstatus", "/vpsresult", "/fetch", "/browse", "/shot", "/summarize", "/draw", "/term", "/secretscan", "/codescan", "/remember", "/memory", "/forget", "/propose", "/selfrule"]) known63.add(extra63);
+  const footerRefs63 = new Set();
+  for (const body63 of Object.values(nano63.ALL_SKILLS)) {
+    const foot63 = body63.slice(body63.indexOf("Sylvie mapping:"));
+    for (const m63 of foot63.matchAll(/(?:^|[\s`(])(\/[a-z][a-z0-9]*)(?=[\s`(]|$)/g)) footerRefs63.add(m63[1]);
+  }
+  for (const ref63 of footerRefs63) {
+    assert.ok(known63.has(ref63), `footer reference ${ref63} must be a real command`);
+  }
+  // vendored recipe sources referenced by the agent seeds must exist
+  for (const rel63 of ["vendor/goose/workflow_recipes/release_risk_check/recipe.yaml",
+                       "vendor/goose/scripts/test-subrecipes-examples/subrecipes/file_stats.yaml",
+                       "vendor/crewAI/lib/cli/src/crewai_cli/templates/crew/config/agents.yaml",
+                       "vendor/agent-zero/agents/researcher/prompts/agent.system.main.specifics.md",
+                       "vendor/metagpt/metagpt/prompts/generate_skill.md",
+                       "vendor/openhands/skills/pr-design-doc/references/html-craft.md"]) {
+    assert.ok(ex63(new URL("../" + rel63, import.meta.url)), `vendored reference must exist: ${rel63}`);
+  }
+  // release-risk heuristic classifier
+  assert.strictEqual(recipes63.classifyPrRisk(["worker/index.js"]), "CRITICAL");
+  assert.strictEqual(recipes63.classifyPrRisk(["worker/skills.js"]), "HIGH");
+  assert.strictEqual(recipes63.classifyPrRisk([".github/workflows/deploy-bot.yml"]), "CRITICAL");
+  assert.strictEqual(recipes63.classifyPrRisk(["README.md"]), "LOW");
+  assert.strictEqual(recipes63.classifyPrRisk(["test/test_x.mjs"]), "LOW");
+  assert.strictEqual(recipes63.classifyPrRisk(["src/x.py"]), "MEDIUM");
+  assert.strictEqual(recipes63.classifyPrRisk([]), "LOW");
+  // fetchOpenPrRiskText against a stubbed GitHub API
+  const origFetch63 = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url63) => String(url63).includes("/pulls?")
+      ? { ok: true, status: 200, json: async () => [{ number: 7, title: "fix auth", url: "https://api.github.com/repos/lLeMatl/sylvie/pulls/7" }] }
+      : { ok: true, status: 200, json: async () => [{ filename: "worker/index.js" }] };
+    const riskText63 = await recipes63.fetchOpenPrRiskText();
+    assert.ok(riskText63.includes("PR #7") && riskText63.includes("CRITICAL"), "heuristic text must carry classification");
+    const built63 = recipes63.buildRecipePrompt("release-risk-check", { prs: riskText63 });
+    assert.ok(built63.prompt.includes("PR #7"), "auto-fetched prs must reach the recipe prompt");
+  } finally {
+    globalThis.fetch = origFetch63;
+  }
+  assert.strictEqual(skills63.TOOL_CATALOG.length, 75, "catalog grew by /vpstools + /vpsfeeds");
+  for (const cmd63 of ["/vpstools", "/vpsfeeds"]) {
+    assert.ok(skills63.TOOL_CATALOG.some((t) => t.command === cmd63), `catalog must carry ${cmd63}`);
+  }
+  const idx63 = rf63(new URL("../worker/index.js", import.meta.url), "utf8");
+  for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'payload = { type: "job"', "fetchOpenPrRiskText()"]) {
+    assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
+  }
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', 'VERSION = "1.9.0"']) {
+    assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
+  }
+  console.log("✓ Cycle 39 reference integrity + release-risk activation!");
 }
 
 console.log("✓ Edge cases and security tests passed!");

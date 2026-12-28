@@ -127,8 +127,16 @@ export function parseRecipeArgs(input) {
   return { recipe, id, params, freeText };
 }
 
-export function buildRecipePrompt(input) {
-  const { recipe, id, params } = parseRecipeArgs(input);
+export function buildRecipePrompt(input, overrides) {
+  const parsed = parseRecipeArgs(input);
+  const recipe = parsed.recipe;
+  const id = parsed.id;
+  const params = { ...parsed.params };
+  if (overrides && typeof overrides === "object") {
+    for (const [k, v] of Object.entries(overrides)) {
+      if (v !== undefined && v !== null && String(v).trim()) params[k] = String(v).slice(0, PARAM_VALUE_CAP);
+    }
+  }
   if (!recipe) {
     return { error: `⚠️ رسپی «${id || "?"}» پیدا نشد.\nرسپی‌های موجود: ${RECIPES.map((r) => r.id).join(" · ")}\nفهرست کامل: ‏<code>/recipes</code>` };
   }
@@ -137,10 +145,10 @@ export function buildRecipePrompt(input) {
     const usage = recipe.parameters
       .map((p) => (p.required ? `${p.key}=&lt;${p.key}&gt;` : `${p.key}=&lt;${p.key}&gt;?`))
       .join(" ");
-    return { error: `⚠️ پارامتر لازم «${missing.map((p) => p.key).join("، ")}» داده نشده است.\nمثال: ‏<code>/recipe ${recipe.id} ${usage}</code>\n${recipe.description}` };
+    return { error: `⚠️ پارامتر لازم «${missing.map((p) => p.key).join("، ")}» داده نشده است.\nمثال: ‏<code>/recipe ${recipe.id} ${usage}</code>\n${recipe.description}`, recipeId: recipe.id };
   }
   const prompt = substitute(recipe.instructions + "\n\n---\n" + recipe.prompt, params).slice(0, PROMPT_TOTAL_CAP);
-  return { prompt, recipe };
+  return { prompt, recipe, recipeId: recipe.id, params };
 }
 
 export function buildRecipesListText() {
@@ -149,4 +157,48 @@ export function buildRecipesListText() {
     return `▫️ <code>/recipe ${r.id}</code> — <b>${r.title}</b>\n${r.description}\n<i>پارامترها: ${params}</i>`;
   });
   return `🍳 <b>رسپی‌ها — قالب‌های آمادهٔ گردش‌کار (goose-style)</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${lines.join("\n\n")}\n\nنحوهٔ اجرا: ‏<code>/recipe &lt;id&gt; [key=value …] [متن آزاد]</code>\nمتن آزاد، اولین پارامتر لازم را پر می‌کند؛ مثال: ‏<code>/recipe research-report هوش مصنوعی در ایران</code>`;
+}
+
+// Goose step-1 heuristic (Cycle 39 activation): classify a PR by the
+// paths it touches, mirroring release_risk_check's CRITICAL/HIGH/
+// MEDIUM/LOW ladder re-pointed at Sylvie's sensitive areas.
+export function classifyPrRisk(files) {
+  let level = "LOW";
+  for (const f of files || []) {
+    const path = String(f || "");
+    if (path === "worker/index.js" || path === "worker/wrangler.toml" ||
+        path === "agent/sylvie_agent.py" || path.startsWith(".github/workflows/deploy")) {
+      return "CRITICAL";
+    }
+    if (path.startsWith("worker/") || path.startsWith("agent/") || path.startsWith(".github/workflows/")) {
+      level = "HIGH";
+    } else if (level === "LOW" && !/\.md$/.test(path) && !path.includes("test")) {
+      level = "MEDIUM";
+    }
+  }
+  return level;
+}
+
+// Fetch open PRs + touched files from the GitHub REST API and render
+// the heuristic lines the release-risk-check recipe consumes.
+export async function fetchOpenPrRiskText(repo = "lLeMatl/sylvie") {
+  const headers = { "User-Agent": "sylvie-bot", Accept: "application/vnd.github+json" };
+  const prRes = await fetch(`https://api.github.com/repos/${repo}/pulls?state=open&per_page=20`, {
+    headers, signal: AbortSignal.timeout(8000),
+  });
+  if (!prRes.ok) throw new Error("github pulls HTTP " + prRes.status);
+  const prs = await prRes.json();
+  if (!Array.isArray(prs) || !prs.length) return "";
+  const lines = [];
+  for (const pr of prs.slice(0, 10)) {
+    let files = [];
+    try {
+      const fRes = await fetch(`${pr.url}/files?per_page=100`, {
+        headers, signal: AbortSignal.timeout(8000),
+      });
+      if (fRes.ok) files = (((await fRes.json()) || [])).map((f) => f.filename);
+    } catch { files = []; }
+    lines.push(`PR #${pr.number}: ${pr.title} — HEURISTIC: ${classifyPrRisk(files)} — files: ${files.slice(0, 8).join(", ") || "(unknown)"}`);
+  }
+  return lines.join("\n");
 }

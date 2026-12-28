@@ -12,9 +12,11 @@ deliberate exclusions in `vendor/README.md`):
 - **qwibitai/nanoclaw** (MIT) — `container/skills/frontend-engineer`.
 - **NousResearch/hermes-agent** (MIT, Nous Research) —
   `skills/software-development/{systematic-debugging,
-  requesting-code-review,simplify-code}`,
-  `skills/research/grounded-citations/**`,
-  `skills/web/blocked-page-recovery/**`.
+  requesting-code-review,simplify-code,test-driven-development,
+  dogfood/**}`, `skills/research/{grounded-citations/**,
+  competitor-news-monitor}`, `skills/web/blocked-page-recovery/**`,
+  `skills/productivity/document-to-action-items`,
+  `skills/note-taking/obsidian`.
 - **openclaw/openclaw** (MIT, OpenClaw Foundation) —
   `skills/{healthcheck,spike,diagram-maker,blogwatcher,nano-pdf}`.
 - **agent0ai/agent-zero** (MIT, Agent Zero s.r.o) — researcher and
@@ -34,9 +36,9 @@ deliberate exclusions in `vendor/README.md`):
 - **khoj-ai/khoj** (AGPL-3.0) — nothing vendored; the scheduled-
   query automation idea is reimplemented as cron `prompt`
   payloads in Sylvie's own words/code.
-- **All-Hands-AI/OpenHands** (MIT) — audited, nothing vendored
-  (this repo is the TS frontend; its skills target its own
-  contributor workflow).
+- **All-Hands-AI/OpenHands** (MIT) — `skills/pr-design-doc/**`
+  vendored (Cycle 39); the rest of this repo is a TS frontend app
+  whose remaining skills target its own contributor workflow.
 
 Each vendored skill body carries a one-line "Sylvie mapping"
 footer adapting upstream tool names to Sylvie commands, exactly
