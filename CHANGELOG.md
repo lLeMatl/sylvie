@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-28
+
+### Fixed
+- Image generation reliability (reported bug): the draw pipeline
+  made a single 10-second sendPhoto-by-URL attempt, so slow
+  Pollinations generations surfaced as errors with only a link.
+  It now uses a 60s budget, retries the same URL (joining the
+  in-flight generation / hitting its cache), and finally downloads
+  the bytes itself — validating image content-type and size —
+  and uploads them natively before falling back to the link.
+- Website screenshots (reported missing capability): new `/shot`
+  tool with an mShots → thum.io ladder (placeholder-aware retries,
+  real browser renders) and an owner fallback to a headless
+  browser job on the VPS agent (`kind: "shot"`, URL argv-validated,
+  PNG relayed like /vpssend). Brand-aware natural routing maps
+  «اسکرین‌شات دیجی‌کالا بگیر» to www.digikala.com and friends;
+  conversational mentions of screenshots stay with the LLM.
+- Self-fix requests ("این مشکل رو از تو کدت درست کن", "روی کد
+  خودت اعمال کن") now route to the owner-gated /propose queue
+  instead of an LLM code lecture.
+- Prompt capability honesty: system prompts now enumerate
+  screenshot/fetch/draw/tts/send abilities, forbid "cannot"
+  claims and manual-tutorial deflections for toolable tasks,
+  require brief confirmation for self-code-change requests, and
+  ban repeated identical refusals.
+
 ## [1.16.0] - 2026-12-28
 
 ### Added

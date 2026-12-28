@@ -33,6 +33,8 @@ Stdlib only — no pip installs anywhere. Python >= 3.8.
 
 import base64
 import json
+import re
+import shutil
 import os
 import signal
 import subprocess
@@ -254,6 +256,55 @@ def snapshot_stats():
         return {}
 
 
+def run_shot(url):
+    """Headless-browser screenshot via the VPS relay (Cycle 22).
+
+    Uses whatever real browser is installed (chromium/chrome/
+    firefox); the PNG travels back through the same base64 job
+    result as /vpssend. The URL is validated to http(s) and passed
+    as a single argv entry (never through a shell), so a hostile
+    URL cannot become a flag or a second command.
+    """
+    url = str(url or "").strip()
+    if not re.match(r"^https?://[^\s\"'<>]+$", url):
+        return _err("shot needs a clean http(s) url")
+    browser = None
+    for cand in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "firefox"):
+        browser = shutil.which(cand)
+        if browser:
+            break
+    if not browser:
+        return _err("no headless browser installed on VPS (chromium/google-chrome/firefox)")
+    out = WORKSPACE / (".shot-%d.png" % os.getpid())
+    try:
+        if os.path.basename(browser).startswith("firefox"):
+            argv = [browser, "--headless", "--screenshot", str(out), "--window-size=1280,900", url]
+        else:
+            argv = [browser, "--headless=new", "--no-sandbox", "--disable-gpu",
+                    "--disable-dev-shm-usage", "--window-size=1280,900",
+                    "--screenshot=" + str(out), url]
+        proc = subprocess.run(argv, cwd=str(WORKSPACE), capture_output=True,
+                              text=True, timeout=45)
+        if not out.is_file() or out.stat().st_size == 0:
+            tail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            return _err("browser produced no screenshot: %s" % (tail[-1][:200] if tail else "empty"))
+        data = out.read_bytes()
+        truncated = len(data) > B64_CAP
+        if truncated:
+            data = data[:B64_CAP]
+        result = _ok("screenshot %s (%d bytes)" % (url, len(data)), truncated)
+        result["content_b64"] = base64.b64encode(data).decode("ascii")
+        result["file_name"] = "screenshot.png"
+        return result
+    except subprocess.TimeoutExpired:
+        return _err("browser screenshot timed out (45s)")
+    finally:
+        try:
+            out.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
 def execute_job(job):
     kind = (job or {}).get("kind")
     try:
@@ -265,6 +316,8 @@ def execute_job(job):
             return run_read(job.get("path") or "", job.get("encoding"))
         if kind == "write":
             return run_write(job.get("path") or "", job.get("content"))
+        if kind == "shot":
+            return run_shot(job.get("url") or "")
         return _err("unknown job kind: %s" % kind)
     except ValueError as exc:
         return _err(str(exc))
