@@ -33,6 +33,20 @@ Worker surface (`worker/index.js`, `worker/skills.js`):
   prompt in `worker/index.js`.
 - (Cycle 31 items above remain: SKILL.md convention, cron schedule
   model, `JOB_HANDLERS` registry.)
+- CronJob parity fields and lifecycle from `nanobot/cron/types.py`
+  (name, enabled, state/run-history semantics) and skill
+  availability/requirements semantics from
+  `nanobot/agent/skills.py` (`get_skill_availability`,
+  disabled-skill exclusion), adapted in Cycle 36.
+- The file-memory layout described by the vendored `memory` skill
+  (MEMORY.md / SOUL.md / USER.md / wiki / history.jsonl), seeded as
+  empty skeletons in the agent workspace.
+- The `nanobot-document` skill's `references/` are seeded as a URL
+  index to the upstream docs (the upstream doc files themselves,
+  ~238KB, are not vendored).
+- Deliberately NOT vendored (Sylvie has its own equivalents):
+  nanobot's agent loop, channels, providers, web UI/TUI/desktop,
+  and the CLI-app skill-alias machinery.
 
 Sylvie does not include nanobot's agent loop, channels, web UI, or
 third-party Python dependencies. Tool names, commands, and guard rails

@@ -283,6 +283,57 @@ agent.TOKEN = "test-token"
 check("setup() seeds skills at startup",
       agent.setup() is True and agent._skills_count() >= 12,
       "count=%s" % agent._skills_count())
+
+# Cycle 36: availability marking, disabled skills, memory skeleton,
+# cron enable/disable + names, tool specs.
+import os as _os36
+_fake36 = _pl34.Path(agent.WORKSPACE) / "skills" / "zz-probe36"
+_fake36.mkdir(parents=True, exist_ok=True)
+(_fake36 / "SKILL.md").write_text(
+    '---\nname: zz-probe36\ndescription: probe\n'
+    'metadata: {"nanobot":{"emoji":"🧪","requires":{"bins":["definitely-missing-bin-36"]}}}\n---\n\nbody\n',
+    encoding="utf-8")
+res = agent.execute_job({"kind": "skills"})
+check("skills list marks missing bins + emoji",
+      res["ok"] and "zz-probe36" in res["output"] and "definitely-missing-bin-36" in res["output"]
+      and "🧪" in res["output"], str(res.get("output"))[:240])
+_os36.environ["SYLVIE_DISABLED_SKILLS"] = "weather,zz-probe36"
+res = agent.execute_job({"kind": "skills"})
+check("disabled skills excluded from list",
+      res["ok"] and "weather" not in res["output"] and "zz-probe36" not in res["output"], str(res)[:160])
+check("disabled skills excluded from count", agent._skills_count() >= 10, str(agent._skills_count()))
+del _os36.environ["SYLVIE_DISABLED_SKILLS"]
+import shutil as _sh36
+_sh36.rmtree(_fake36)
+check("memory skeleton seeded",
+      (_pl34.Path(agent.WORKSPACE) / "memory" / "MEMORY.md").is_file()
+      and (_pl34.Path(agent.WORKSPACE) / "SOUL.md").is_file()
+      and (_pl34.Path(agent.WORKSPACE) / "memory" / "history.jsonl").is_file(),
+      "nanobot memory layout on disk")
+check("nanobot-document references seeded",
+      (_pl34.Path(agent.WORKSPACE) / "skills" / "nanobot-document" / "references" / "quick-start.md").is_file(),
+      "doc index files exist")
+res = agent.execute_job({"kind": "tools"})
+check("tools spec registry returned",
+      res["ok"] and '"term"' in res["output"] and '"parameters"' in res["output"]
+      and '"cron"' in res["output"], str(res)[:160])
+res = agent.execute_job({"kind": "cron", "action": "add", "name": "probe36",
+                         "schedule": {"kind": "every", "everySec": 60},
+                         "payload": {"type": "note", "text": "x36"}})
+check("cron add with name", res["ok"] and "cron job added" in res["output"], str(res)[:120])
+_id36 = agent._cron_load()["jobs"][-1]["id"]
+res = agent.execute_job({"kind": "cron", "action": "disable", "id": _id36})
+check("cron disable", res["ok"] and "disabled" in res["output"], str(res)[:120])
+_notes36 = agent.run_cron_due(now_ts=int(_time31.time()) + 3600)
+agent._cron_drain_notes()
+check("disabled cron does not run", all("x36" not in n for n in _notes36), str(_notes36)[:160])
+res = agent.execute_job({"kind": "cron", "action": "enable", "id": _id36})
+check("cron enable", res["ok"] and "enabled" in res["output"], str(res)[:120])
+_notes36b = agent.run_cron_due(now_ts=int(_time31.time()) + 3661)
+agent._cron_drain_notes()
+check("enabled cron runs again", any("x36" in n for n in _notes36b), str(_notes36b)[:160])
+res = agent.execute_job({"kind": "cron", "action": "list"})
+check("cron list shows name", res["ok"] and "probe36" in res["output"], str(res)[:200])
 check("cron term nonzero exit is err",
       any("(err)" in n and "ls" not in n.split(":")[0] for n in _notes31b)
       and any("(err)" in n for n in _notes31b), str(_notes31b)[:220])
