@@ -58,14 +58,22 @@ export function scrubLogValue(value) {
 // Constant-time comparison (hash both sides, XOR-fold the digests so
 // neither length nor content leaks through timing).
 // ---------------------------------------------------------------------------
+const digestCache = new Map();
+
+async function sha256Bytes(str) {
+  const hit = digestCache.get(str);
+  if (hit) return hit;
+  const out = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str)));
+  if (digestCache.size >= 64) digestCache.clear();
+  digestCache.set(str, out);
+  return out;
+}
+
 export async function timingSafeEqualStr(a, b) {
-  const enc = new TextEncoder();
-  const [da, db] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(String(a ?? ""))),
-    crypto.subtle.digest("SHA-256", enc.encode(String(b ?? ""))),
-  ]);
-  const ua = new Uint8Array(da);
-  const ub = new Uint8Array(db);
+  // Cycle 61: digests of the presented/expected secrets are cached
+  // (isolate-local, bounded) — the agent polls every few seconds and
+  // re-hashing the same token pairs dominated auth CPU.
+  const [ua, ub] = await Promise.all([sha256Bytes(String(a ?? "")), sha256Bytes(String(b ?? ""))]);
   let diff = 0;
   for (let i = 0; i < ua.length; i++) diff |= ua[i] ^ ub[i];
   return diff === 0;
@@ -90,19 +98,25 @@ const keyCache = new Map();
 async function dataKey(env) {
   const secret = String(env?.SYLVIE_DATA_KEY ?? "").trim();
   if (!secret) return null;
-  const enc = new TextEncoder();
-  const digest = await crypto.subtle.digest("SHA-256", enc.encode(secret));
-  const cacheId = [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  let key = keyCache.get(cacheId);
+  // Cycle 61: cache by the secret string (isolate-local only, never
+  // persisted or logged) instead of re-hashing it on every KV op.
+  let key = keyCache.get(secret);
   if (key) return key;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
   key = await crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
-  keyCache.set(cacheId, key);
+  if (keyCache.size >= 16) keyCache.clear();
+  keyCache.set(secret, key);
   return key;
 }
 
 function bytesToB64(bytes) {
+  // Chunked conversion: String.fromCharCode on 16K slices is ~10x
+  // faster than per-byte concatenation for large sealed payloads.
   let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
+  const CHUNK = 16384;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
   return btoa(bin);
 }
 
@@ -226,10 +240,10 @@ const sealKeyCache = new Map();
 
 async function deriveSealKeys(secret, domain) {
   const enc = new TextEncoder();
-  const master = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(secret)));
-  const cacheId = [...master.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("") + ":" + domain;
+  const cacheId = secret + "\0" + domain;
   let hit = sealKeyCache.get(cacheId);
   if (hit) return hit;
+  const master = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(secret)));
   const hmac = async (keyBytes, label) => {
     const k = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     return new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(label)));
@@ -238,6 +252,7 @@ async function deriveSealKeys(secret, domain) {
   const macKeyBytes = await hmac(master, `${domain}-mac-v1`);
   const macKey = await crypto.subtle.importKey("raw", macKeyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   hit = { encKey, macKey };
+  if (sealKeyCache.size >= 32) sealKeyCache.clear();
   sealKeyCache.set(cacheId, hit);
   return hit;
 }
@@ -293,10 +308,24 @@ export function e2eEnabled(env) {
   return Boolean(String(env?.SYLVIE_E2E_KEY ?? "").trim());
 }
 
+// Length-hiding buckets (Cycle 61): sealed JSON is padded with
+// trailing spaces (valid JSON whitespace) up to the next power-of-two
+// size, so ciphertext length reveals only the bucket — not the exact
+// command/output size — to anyone watching the channel. Mirrored in
+// agent/sylvie_agent.py seal_json.
+export function sealedPadBucket(n) {
+  let s = 256;
+  while (s < n) s *= 2;
+  return s;
+}
+
 // Seal a JSON value for the agent bridge; null when E2E is off.
 export async function sealE2E(env, value) {
   if (!e2eEnabled(env)) return null;
-  return sealWithSecret(env.SYLVIE_E2E_KEY, JSON.stringify(value));
+  const json = JSON.stringify(value);
+  const blen = new TextEncoder().encode(json).length;
+  const padded = json + " ".repeat(Math.max(0, sealedPadBucket(blen) - blen));
+  return sealWithSecret(env.SYLVIE_E2E_KEY, padded);
 }
 
 // Unseal a bridge payload back to its JSON value; null on any failure.

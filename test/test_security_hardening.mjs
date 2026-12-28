@@ -301,4 +301,47 @@ console.log("✓ response hardening headers (CSP, Permissions-Policy, HSTS) on A
   console.log("✓ Cycle 60 integration: sealed poll/job/result end-to-end, tamper rejected, legacy grace counted!");
 }
 
-console.log("🎉 ALL SECURITY HARDENING (CYCLES 59+60) TESTS COMPLETED AND FULLY VERIFIED!");
+
+// --- Cycle 61: speed (caching, fast b64) + length padding + privacy search gate ---
+{
+  const sec61 = await import("../worker/sylvie/security.js");
+  assert.strictEqual(sec61.sealedPadBucket(7), 256);
+  assert.strictEqual(sec61.sealedPadBucket(256), 256);
+  assert.strictEqual(sec61.sealedPadBucket(257), 512);
+  assert.strictEqual(sec61.sealedPadBucket(2000), 2048);
+
+  const envPad = { SYLVIE_E2E_KEY: "pad-test-secret-61-0123456789" };
+  const smallA = await sec61.sealE2E(envPad, { a: 1 });
+  const smallB = await sec61.sealE2E(envPad, { b: 22 });
+  const ctLen = (s) => Buffer.from(s.split(":").at(-1), "base64").length;
+  assert.strictEqual(ctLen(smallA), 256, "small sealed payload padded to the 256 bucket");
+  assert.strictEqual(ctLen(smallB), 256, "different small payloads share one ct size (length hidden)");
+  const big61 = await sec61.sealE2E(envPad, { d: "x".repeat(300) });
+  assert.strictEqual(ctLen(big61), 512, "300-char payload padded to the 512 bucket");
+  assert.deepStrictEqual(await sec61.unsealE2E(envPad, smallA), { a: 1 }, "padded payload still unseals (JSON ignores trailing spaces)");
+  assert.strictEqual((await sec61.unsealE2E(envPad, big61)).d.length, 300);
+  console.log("✓ Cycle 61 padding: ciphertext sizes land on power-of-two buckets!");
+}
+
+// Privacy mode now also refuses live web search (query would leave to
+// search engines). envSecure already runs with SYLVIE_PRIVACY_MODE=1.
+{
+  telegramCalls.length = 0;
+  const before = pending.length;
+  const res = await worker.fetch(new Request("http://worker.local/", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: 61001,
+      message: { message_id: 61001, chat: { id: 555 }, text: "چخبر بیت کوین" },
+    }),
+  }), envSecure, ctx);
+  assert.strictEqual(res.status, 200);
+  await Promise.allSettled(pending.splice(before));
+  const urls = telegramCalls.map((c) => c.url).join("\n");
+  assert.ok(!urls.includes("duckduckgo.com"), "privacy mode: no DuckDuckGo query leaves the Worker");
+  assert.ok(!urls.includes("bing.com"), "privacy mode: no Bing query leaves the Worker");
+  assert.ok(!urls.includes("wikipedia.org"), "privacy mode: no Wikipedia query leaves the Worker");
+  console.log("✓ Cycle 61 privacy: live search is refused in privacy mode (no query leaves)!");
+}
+
+console.log("🎉 ALL SECURITY HARDENING (CYCLES 59+60+61) TESTS COMPLETED AND FULLY VERIFIED!");

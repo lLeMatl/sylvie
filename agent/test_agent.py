@@ -897,5 +897,26 @@ finally:
 agent._cron_save({"jobs": [], "log": [], "pendingNotes": [], "counter": 3})
 check("legacy plaintext state loads", agent._cron_load()["counter"] == 3)
 
+# Cycle 61: pure-Python ChaCha20 must match the vector even when the
+# native accelerator is present (fallback correctness), padding
+# buckets hide exact sizes, and poll jitter stays in bounds.
+check("pure fallback chacha20 matches openssl vector",
+      agent._chacha20_crypt_pure(bytes(range(32)), bytes.fromhex("000000000000004a00000000"),
+          b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.").hex()
+      == "e3647a29ded31528ef56bac70f7a7ac3b735c7444da42d99823ef9938c8ebfdcf05bb71a822c62981aa1ea608f47933f2ed755b62d9312ae72037674f3e93e244c2328d32f75bcc15bb7574fde0c6fcdf87b7aa25b5972970c2ae6cced86a10be9496fc61c407dfdc01510ed8f4eb35d0d62")
+import base64 as _b64_61
+_s61a = agent.seal_json("pad-secret-61", {"a": 1})
+_s61b = agent.seal_json("pad-secret-61", {"b": 22})
+_ct_len61 = lambda s: len(_b64_61.b64decode(s.split(":")[-1]))
+check("seal_json pads small payloads to the 256 bucket",
+      _ct_len61(_s61a) == 256 and _ct_len61(_s61b) == 256)
+check("seal_json 300-char payload pads to 512",
+      _ct_len61(agent.seal_json("pad-secret-61", {"d": "x" * 300})) == 512)
+check("padded seal_json roundtrips",
+      agent.unseal_json("pad-secret-61", _s61a) == {"a": 1})
+_lo61, _hi61 = agent.POLL_INTERVAL * 0.75, agent.POLL_INTERVAL * 1.25
+check("poll jitter stays within +/-25% bounds",
+      all(_lo61 - 1e-9 <= agent._poll_sleep() <= _hi61 + 1e-9 for _ in range(60)))
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

@@ -202,6 +202,22 @@ jobs:
             agent/sylvie_agent.py agent/sylvie-agent.service agent/README.md \
             "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/"
 
+      - name: Install optional crypto accelerator on VPS (best-effort, Cycle 61)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+        run: |
+          set -uo pipefail
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          # The agent feature-detects the cryptography package for a
+          # C-speed ChaCha20 (sealing large results is then ~100x
+          # faster than the pure-Python fallback, which stays fully
+          # functional). Best-effort only: never fail the dispatch.
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
+            "python3 -c 'import cryptography' 2>/dev/null && echo 'cryptography already present' || { command -v pip3 >/dev/null 2>&1 && timeout 180 pip3 install -q --break-system-packages cryptography && echo 'cryptography installed (native ChaCha20 on)' || echo '::warning::cryptography unavailable - pure-Python ChaCha20 fallback will be used'; }" || echo "::warning::crypto accelerator step skipped (agent fallback unaffected)"
+
       - name: Sync own-code snapshot into the agent workspace (best-effort)
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
