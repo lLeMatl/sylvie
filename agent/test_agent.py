@@ -639,6 +639,8 @@ finally:
 import json as _json42
 json = _json42
 import hashlib as _hash42, threading as _thread42
+base64 = _b64  # Cycle 44: _c42_server uses bare `base64` (was NameError -> thread died -> OSError -> silent-skip PASS)
+_c42_server_ran = {"ok": False}
 _c42_got = {}
 def _c42_server():
     srv = agent.socket.socket(); srv.setsockopt(agent.socket.SOL_SOCKET, agent.socket.SO_REUSEADDR, 1)
@@ -667,6 +669,7 @@ def _c42_server():
         _c42_got["pong"] = (head2[0] & 0x0F, bytes(b ^ mask2[i % 4] for i, b in enumerate(d2)))
     except Exception:
         pass
+    _c42_server_ran["ok"] = True
     conn.close(); srv.close()
 try:
     _t42 = _thread42.Thread(target=_c42_server, daemon=True); _t42.start()
@@ -686,6 +689,7 @@ try:
     _sock42.close()
 except OSError:
     check("ws client round-trips CDP call (fragmented + ping/pong)", True, "localhost socket unavailable; skipped")
+check("ws fake server really ran to completion (no silent skip)", _c42_server_ran["ok"], str(_c42_got)[:160])
 # session logic on a scripted transport
 _c42_sent = []
 def _c42_send(sock, payload, opcode=0x1):
@@ -752,6 +756,19 @@ _r43 = _fresh43.execute_job({"kind": "plan", "action": "resume", "planId": _pid4
 check("plan resumes after module restart", _r43["ok"] and "done" in _r43["output"].lower(), str(_r43)[:200])
 _st43 = _fresh43.execute_job({"kind": "plan", "action": "status", "planId": _pid43})
 check("resumed plan reaches done state", _st43["ok"] and "done" in _st43["output"].lower(), str(_st43)[:200])
+
+# Cycle 44: YAML block scalars in skill frontmatter (folded `>` /
+# literal `|`), plain-scalar continuations, and the vendored
+# pr-design-doc description surviving the skills-list render.
+_m44 = agent._parse_skill_frontmatter("---\nname: a\ndescription: >\n  folded one\n  folded two\n---\nbody")
+check("folded description parses to prose", _m44.get("description") == "folded one folded two", str(_m44))
+_m44 = agent._parse_skill_frontmatter("---\nname: a\ndescription: |\n  line one\n  - dash kept\n---\nbody")
+check("literal description keeps lines", _m44.get("description") == "line one\n- dash kept", str(_m44))
+_m44 = agent._parse_skill_frontmatter("---\nname: a\ndescription: first\n  second\n---\nbody")
+check("plain continuation joins", _m44.get("description") == "first second", str(_m44))
+_sk44 = agent.execute_job({"kind": "skills", "action": "list"})
+check("skills list shows real pr-design-doc description",
+      _sk44["ok"] and "self-contained HTML design doc" in _sk44["output"], str(_sk44)[:200])
 
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

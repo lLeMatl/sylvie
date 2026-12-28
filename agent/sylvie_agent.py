@@ -50,7 +50,7 @@ import ipaddress
 import socket
 from pathlib import Path
 
-VERSION = "1.12.0"
+VERSION = "1.12.1"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -796,14 +796,43 @@ def _parse_skill_frontmatter(text):
     if text.startswith("---"):
         end = text.find("\n---", 3)
         if end > 0:
-            for line in text[3:end].splitlines():
+            lines = text[3:end].splitlines()
+            i = 0
+            while i < len(lines):
+                line = lines[i]
+                i += 1
                 stripped = line.strip()
                 if not stripped or stripped.startswith(("-", "#")) or ":" not in line:
                     continue
                 if line[:1] in (" ", "\t"):
                     continue
                 key, value = line.split(":", 1)
-                meta[key.strip()] = value.strip().strip('"').strip("'")
+                key = key.strip()
+                value = value.strip()
+                if re.fullmatch(r"[>|][+-]?\d*", value):
+                    # YAML block scalar (folded/literal): gather the
+                    # indented block that follows (Cycle 44 fix — the
+                    # vendored pr-design-doc uses `description: >` and
+                    # previously parsed to the useless string ">").
+                    folded = value[0] == ">"
+                    parts = []
+                    while i < len(lines):
+                        nxt = lines[i]
+                        if nxt.strip() and nxt[:1] not in (" ", "\t"):
+                            break
+                        parts.append(nxt.strip())
+                        i += 1
+                    while parts and not parts[-1]:
+                        parts.pop()
+                    joined = (" " if folded else "\n").join(x for x in parts if x or not folded)
+                    meta[key] = re.sub(r"\s+", " ", joined).strip() if folded else joined.strip()
+                    continue
+                # plain-scalar continuation lines (indented, not list items)
+                while i < len(lines) and lines[i][:1] in (" ", "\t") and lines[i].strip() and not lines[i].strip().startswith("-"):
+                    if value:
+                        value = value + " " + lines[i].strip()
+                    i += 1
+                meta[key] = value.strip('"').strip("'") if value[:1] in ("'", '"') and value[-1:] == value[:1] else value
     return meta
 
 

@@ -19,6 +19,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mirror == agent seeds). Runtime code unchanged this cycle; see
   `vendor/README.md`.
 
+## [1.33.2] - 2026-12-28
+
+### Fixed
+- Agent skill frontmatter parser now handles YAML block scalars
+  (`description: >` folded / `|` literal) and plain-scalar
+  continuations. The vendored `pr-design-doc` description
+  previously parsed to the literal string ">" and rendered
+  useless in `/vpsskills`.
+- Working slash aliases (`/b64`, `/hex`, `/rgb`, `/qrcode`,
+  `/sha256`, `/wc`, `/unit`, `/pass`, `/image`, `/sum`,
+  `/timestamp`, `/audit`) were undiscoverable: they now appear
+  in `/skills` via the catalog blurbs.
+- Test honesty: the agent's fake-WebSocket round-trip test had
+  silently skipped since Cycle 42 (an undefined `base64` name
+  killed the fake-server thread; the OSError fallback reported
+  PASS). Fixed and guarded by an explicit completion check;
+  the real fragmented/ping-pong round-trip now genuinely runs.
+- Pipeline Test 68 locks import→export integrity across all
+  worker modules (93 bindings).
+
+### Changed
+- Agent 1.12.1, Worker 1.33.2.
+
 ## [1.33.1] - 2026-12-28
 
 ### Fixed
