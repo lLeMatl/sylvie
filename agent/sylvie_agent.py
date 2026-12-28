@@ -44,7 +44,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -281,19 +281,34 @@ def run_shot(url, wait_sec=0):
         return _err("no headless browser installed on VPS (chromium/google-chrome/firefox)")
     out = WORKSPACE / (".shot-%d.png" % os.getpid())
     try:
+        # Let the page finish loading (JS/network) before the
+        # capture instead of shooting the skeleton: explicit wait
+        # wins, otherwise a 12s virtual-time budget.
+        try:
+            ws = int(wait_sec)
+        except Exception:
+            ws = 0
+        budget_ms = (min(max(ws, 0), 30) * 1000) if ws > 0 else 12000
         if os.path.basename(browser).startswith("firefox"):
-            argv = [browser, "--headless", "--screenshot", str(out), "--window-size=1280,900", url]
+            argv_variants = [[browser, "--headless", "--screenshot", str(out),
+                              "--window-size=1280,900", url]]
         else:
-            argv = [browser, "--headless=new", "--no-sandbox", "--disable-gpu",
-                    "--disable-dev-shm-usage", "--window-size=1280,900"]
-            # Always let the page finish loading (JS/network)
-            # before the capture instead of shooting the skeleton:
-            # explicit wait wins, otherwise an 8s budget.
-            budget_ms = (wait_sec * 1000) if wait_sec > 0 else 8000
-            argv.append("--virtual-time-budget=%d" % budget_ms)
-            argv += ["--screenshot=" + str(out), url]
-        proc = subprocess.run(argv, cwd=str(WORKSPACE), capture_output=True,
-                              text=True, timeout=45)
+            tail = ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+                    "--window-size=1280,900", "--hide-scrollbars",
+                    "--run-all-compositor-stages-before-draw",
+                    "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+                    "--virtual-time-budget=%d" % budget_ms,
+                    "--screenshot=" + str(out), url]
+            # --headless=new needs Chromium >= 132; older builds
+            # need the legacy --headless. Try both, in order.
+            argv_variants = [[browser, "--headless=new"] + tail,
+                             [browser, "--headless"] + tail]
+        proc = None
+        for argv in argv_variants:
+            proc = subprocess.run(argv, cwd=str(WORKSPACE), capture_output=True,
+                                  text=True, timeout=45)
+            if out.is_file() and out.stat().st_size > 0:
+                break
         if not out.is_file() or out.stat().st_size == 0:
             tail = (proc.stderr or proc.stdout or "").strip().splitlines()
             return _err("browser produced no screenshot: %s" % (tail[-1][:200] if tail else "empty"))

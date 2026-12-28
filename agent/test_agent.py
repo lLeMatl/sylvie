@@ -96,6 +96,38 @@ check("shot works or explains missing browser", _shot_ok or _shot_nobrowser, str
 res = agent.execute_job({"kind": "shot", "url": "https://example.com", "waitSec": "abc"})
 check("shot invalid waitSec handled", not res["ok"] and "invalid literal" in (res["error"] or ""), str(res))
 
+# shot argv variants (Cycle 26): --headless=new first, legacy fallback,
+# realistic UA, 12s default virtual-time budget.
+_shot_calls = []
+_real_run = agent.subprocess.run
+_real_find = agent.find_browser
+
+
+def _fake_run(argv, cwd=None, capture_output=True, text=True, timeout=None):
+    _shot_calls.append(list(argv))
+    if len(_shot_calls) == 1:
+        return agent.subprocess.CompletedProcess(argv, 1, "", "unknown flag")
+    _out = [a for a in argv if a.startswith("--screenshot=")][0].split("=", 1)[1]
+    Path(_out).write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    return agent.subprocess.CompletedProcess(argv, 0, "", "")
+
+
+try:
+    agent.find_browser = lambda: "/usr/bin/chromium"
+    agent.subprocess.run = _fake_run
+    res = agent.execute_job({"kind": "shot", "url": "https://example.com"})
+    _joined = " ".join(" ".join(c) for c in _shot_calls)
+    check("shot tries headless=new then legacy",
+          res["ok"] and len(_shot_calls) == 2
+          and "--headless=new" in _shot_calls[0]
+          and "--headless" in _shot_calls[1] and "--headless=new" not in _shot_calls[1]
+          and "--virtual-time-budget=12000" in _joined
+          and "--user-agent=" in _joined,
+          str(res)[:120] + " calls=%d" % len(_shot_calls))
+finally:
+    agent.subprocess.run = _real_run
+    agent.find_browser = _real_find
+
 # term
 res = agent.execute_job({"kind": "term", "cmd": "echo hello-from-term"})
 check("term echo", res["ok"] and "hello-from-term" in res["output"], str(res))

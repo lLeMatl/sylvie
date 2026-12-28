@@ -221,7 +221,7 @@ async function enqueueAgentJob(env, job) {
   queue.push(job);
   await saveAgentQueue(env, queue);
   const pending = await loadAgentPending(env);
-  pending[job.id] = { chatId: job.chatId, ts: Date.now(), kind: job.kind, encoding: job.encoding || null };
+  pending[job.id] = { chatId: job.chatId, ts: Date.now(), kind: job.kind, encoding: job.encoding || null, url: job.kind === "shot" ? String(job.url || "").slice(0, 300) : null };
   await saveAgentPending(env, pending);
   return job.id;
 }
@@ -410,7 +410,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.20.0";
+const RELEASE_VERSION = "1.21.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -580,9 +580,13 @@ export default {
         if (meta.encoding === "base64" && record.ok && record.contentB64) {
           const bin = atob(record.contentB64);
           const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-          const sent = await sendTelegramFileBytes(env.TELEGRAM_BOT_TOKEN, meta.chatId, bytes, record.fileName || "file").catch(() => false);
+          const shotCaption = meta.kind === "shot" && meta.url ? `📸 اسکرین‌شات: ${escapeHtml(meta.url)}` : "";
+          const sent = await sendTelegramFileBytes(env.TELEGRAM_BOT_TOKEN, meta.chatId, bytes, record.fileName || "file", shotCaption).catch(() => false);
           if (!sent) await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, "⚠️ فایل از VPS رسید ولی ارسال آن به تلگرام ناموفق بود (حجم یا قالب پشتیبانی نمی‌شود).").catch(() => {});
           else if (record.truncated) await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, "⚠️ این فایل از سقف ۱ مگابایتی ارسال VPS بزرگ‌تر بود و نسخهٔ ناقص فرستاده شد.").catch(() => {});
+        } else if (meta.kind === "shot" && meta.url && !record.ok) {
+          const attempt = buildScreenshotUrls(meta.url, 0)[0] || meta.url;
+          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست اسکرین‌شات بگیرد (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 160))}). تلاش آنلاین: ${escapeHtml(attempt)}`).catch(() => {});
         } else {
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
         }
@@ -855,6 +859,7 @@ export default {
             `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · KV: ${env.SYLVIE_KV ? "✅" : "➖"}\n` +
             `▫️ ${escapeHtml(hbText)}\n` +
             `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
+            `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +
             `▫️ کارهای در صف: ${qLen}\n\n` +
             `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));
           return okResponse();
