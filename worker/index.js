@@ -659,6 +659,47 @@ function skillsMenuHeaderText54(page = 0) {
     `همچنین در متن پیام با ‎$نام‌مهارت‎ همان مهارت برای آن پیام فراخوانی می‌شود.`;
 }
 
+// Cycle 57: bilingual natural-concept expansion for precision routing.
+// Maps high-intent Persian technical cues into standard skill vocabulary,
+// ensuring users writing in fluent Persian get exact skill auto-dispatch
+// while casual conversation ("سلام چه خبر امروز هوا چطور است") remains cleanly unrouted.
+const FA_SKILL_EXPANSIONS = {
+  "هواشناسی": ["weather", "forecast"],
+  "پیش‌بینی هوا": ["weather", "forecast"],
+  "فرانت‌اند": ["frontend", "component", "react"],
+  "فرانت": ["frontend", "component"],
+  "دیاگرام": ["diagram", "architecture", "diagram-maker"],
+  "فلوچارت": ["diagram", "flowchart"],
+  "دیباگ": ["debugging", "debug", "systematic-debugging"],
+  "خطایابی": ["debugging", "debug"],
+  "اشکال‌زدایی": ["debugging", "debug"],
+  "پی‌دی‌اف": ["pdf", "nano-pdf"],
+  "گیت‌هاب": ["github", "pr", "issue", "commit"],
+  "خلاصه‌سازی": ["summarize", "transcript"],
+  "یوتیوب": ["youtube", "transcript", "summarize"],
+  "آبسیدین": ["obsidian", "notes", "vault"],
+  "ترمینال": ["tmux", "terminal", "session"],
+  "هاردنینگ": ["healthcheck", "security", "hardening"],
+  "پایتورچ": ["pytorch", "torch", "accelerate"],
+  "داکر": ["docker", "container"],
+  "کوبرنتیز": ["kubernetes", "k8s"],
+};
+
+export function extractSkillRoutingTokens(text) {
+  const str = String(text || "").toLowerCase();
+  const enToks = str.match(/[a-z0-9][a-z0-9-]*/g) || [];
+  const toks = new Set(enToks);
+  const normFa = str.replace(/[\u200c\u200b\-\_\.]/g, " ");
+  for (const [faPhrase, enWords] of Object.entries(FA_SKILL_EXPANSIONS)) {
+    const faPhraseNorm = faPhrase.replace(/[\u200c\u200b\-\_\.]/g, " ").toLowerCase();
+    if (normFa.includes(faPhraseNorm)) {
+      for (const w of enWords) toks.add(w);
+    }
+  }
+  for (const t of [...toks]) if (t.includes("-")) t.split("-").forEach((p) => toks.add(p));
+  return toks;
+}
+
 // Cycle 56: auto-routed bundled skills token index. Matches user intent
 // to the 30 bundled nanobot skills so all bundled skills are active by
 // default without requiring manual toggling.
@@ -684,9 +725,8 @@ for (let i56 = 0; i56 < BUNDLED_NAMES56.length; i56++) {
   }
 }
 export function pickBundledSkill56(text) {
-  const toks56 = new Set(String(text || "").toLowerCase().match(/[a-z0-9][a-z0-9-]*/g) || []);
+  const toks56 = extractSkillRoutingTokens(text);
   if (!toks56.size) return null;
-  for (const t56 of [...toks56]) if (t56.includes("-")) t56.split("-").forEach((part) => toks56.add(part));
   const scores56 = new Map();
   for (const t56 of toks56) {
     const hits56 = BUNDLED_TOKEN_MAP56.get(t56);
@@ -809,9 +849,8 @@ for (let i52 = 0; i52 < SKILL_REGISTRY.length; i52++) {
   }
 }
 export function pickRegistrySkill52(text) {
-  const toks52 = new Set(String(text || "").toLowerCase().match(/[a-z0-9][a-z0-9-]*/g) || []);
+  const toks52 = extractSkillRoutingTokens(text);
   if (!toks52.size) return -1;
-  for (const t52 of [...toks52]) if (t52.includes("-")) t52.split("-").forEach((part) => toks52.add(part));
   const scores52 = new Map();
   for (const t52 of toks52) {
     const hits52 = REG_TOKEN_MAP52.get(t52);
