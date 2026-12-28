@@ -43,6 +43,58 @@ export function findExplicitSkillRefs(text) {
 
 // nanobot load_skills_for_context format: "### Skill: name" blocks
 // joined by "\n\n---\n\n". Returns "" when nothing is invoked.
+// Single-skill body block (Cycle 49): same cap/format as the
+// $name injection, for the sticky panel activation.
+export function buildSkillBodyBlock(name) {
+  if (!ALL_SKILLS[name]) return "";
+  return `### Skill: ${name}\n\n${stripSkillFrontmatter(ALL_SKILLS[name]).slice(0, _PER_SKILL_CAP)}`;
+}
+
+// Frontmatter description + emoji for panel display: handles
+// folded (>) / literal (|) block scalars and plain continuations,
+// mirroring the agent parser (Cycle 44). Falls back to the first
+// body line so every button label stays informative.
+export function getSkillDescription(name) {
+  const body = ALL_SKILLS[name] || "";
+  const meta = { description: "", emoji: "" };
+  if (body.startsWith("---")) {
+    const end = body.indexOf("\n---", 3);
+    if (end > 0) {
+      const lines = body.slice(3, end).split("\n");
+      let i = 0;
+      while (i < lines.length) {
+        const line = lines[i]; i += 1;
+        const stripped = line.trim();
+        if (!stripped || stripped.startsWith("-") || stripped.startsWith("#") || !line.includes(":") || line.startsWith(" ") || line.startsWith("\t")) continue;
+        const colon = stripped.indexOf(":");
+        const k = stripped.slice(0, colon).trim();
+        let v = stripped.slice(colon + 1).trim();
+        if (/^[>|][+-]?\d*$/.test(v)) {
+          const folded = v[0] === ">";
+          const parts = [];
+          while (i < lines.length && (lines[i].trim() === "" || lines[i].startsWith(" ") || lines[i].startsWith("\t"))) {
+            parts.push(lines[i].trim()); i += 1;
+          }
+          while (parts.length && !parts[parts.length - 1]) parts.pop();
+          v = folded ? parts.filter(Boolean).join(" ") : parts.join("\n");
+        } else {
+          while (i < lines.length && (lines[i].startsWith(" ") || lines[i].startsWith("\t")) && lines[i].trim() && !lines[i].trim().startsWith("-")) {
+            v = `${v} ${lines[i].trim()}`; i += 1;
+          }
+        }
+        if (k === "description") meta.description = v.replace(/\s+/g, " ").trim().replace(/^["']|["']$/g, "");
+      }
+      const em = body.slice(0, end).match(/"emoji"\s*:\s*"([^"]+)"/);
+      if (em) meta.emoji = em[1];
+    }
+  }
+  if (!meta.description) {
+    const head = stripSkillFrontmatter(body).split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#") && !l.startsWith("---"));
+    meta.description = head || "";
+  }
+  return meta;
+}
+
 export function buildExplicitSkillContext(text) {
   const names = findExplicitSkillRefs(text);
   if (!names.length) return "";

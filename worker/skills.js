@@ -829,11 +829,16 @@ export function buildImageGenerationUrl(prompt) {
 /**
  * Generative Text-to-Speech (TTS) Audio Synthesis URL Constructor
  */
-export function buildTtsAudioUrl(text, lang = "fa") {
-  const cleanText = text.replace(/^(بخوان|تلفظ کن|صدا بساز|speak|say|tts)\s*[:=]?\s*/i, "").trim().slice(0, 300);
-  const detectedLang = /[a-zA-Z]{3,}/.test(cleanText) && !/[\u0600-\u06FF]/.test(cleanText) ? "en" : lang;
+export function buildTtsAudioUrl(text, lang = "fa", voice = "nova") {
+  // Cycle 49: Pollinations openai-audio (the Google translate_tts
+  // endpoint silently fails from Telegram/Worker fetchers).
+  // Default voice "nova" (female) per operator request; "onyx"
+  // for the male voice. `lang` kept for signature compatibility —
+  // the openai-audio model auto-detects language from the text.
+  const cleanText = String(text || "").replace(/^(بخوان|تلفظ کن|صدا بساز|speak|say|tts)\s*[:=]?\s*/i, "").trim().slice(0, 300);
   const encoded = encodeURIComponent(cleanText);
-  return `https://translate.google.com/translate_tts?ie=UTF-8&tl=${detectedLang}&client=tw-ob&q=${encoded}`;
+  const v = ["nova", "onyx", "alloy", "echo", "fable", "shimmer"].includes(voice) ? voice : "nova";
+  return `https://text.pollinations.ai/${encoded}?model=openai-audio&voice=${v}`;
 }
 
 /**
@@ -2763,12 +2768,16 @@ export function detectNaturalCommandIntent(raw) {
   // A concrete body after a separator/aloud is required — a bare
   // "بخون" stays with the LLM (it usually means "explain this").
   {
-    const ttsHit = /(?:با\s*صدا|بلند)\s*(?:بخون|بگو|تلفظ\s*کن)|(?:بخون|بگو|تلفظ\s*کن)[^:؛]{0,24}با\s*صدا|read\s+(?:it\s+)?aloud/i.test(m);
+    const ttsHit = /(?:با\s*صدا|بلند)\s*(?:بخون|بگو|تلفظ\s*کن)|(?:بخون|بگو|تلفظ\s*کن)[^:؛]{0,24}با\s*صدا|read\s+(?:it\s+)?aloud|ویس\s*(?:بده|بفرست)|به\s*صورت\s*ویس|صدا\s*بده/i.test(m);
     if (ttsHit) {
       let body = tailAfterSep(text);
       if (!body) {
         const mm = text.match(/read\s+(?:it\s+)?aloud\s*[:؛]?\s*(.+)$/i);
         body = mm ? mm[1].trim() : "";
+      }
+      if (!body) {
+        const vm = text.match(/(?:ویس\s*(?:بده|بفرست)|صدا\s*بده)\s*[:؛]?\s*(.+)$/i);
+        body = vm ? vm[1].trim() : "";
       }
       if (body && body.length >= 2) return hit("/tts", body.slice(0, 600));
     }

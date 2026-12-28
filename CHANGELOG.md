@@ -30,6 +30,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   jailbreak machinery (templates/parseltongue/prefill/racing)
   remains intentionally excluded; see `vendor/README.md`.
 
+## [1.36.0] - 2026-12-28
+
+### Added
+- Skills panel (Cycle 49): «🧩 همهٔ مهارت‌ها» button on the
+  main menu lists all 30 bundled skills as buttons; tapping
+  toggles sticky activation (body injected every turn, 🔘
+  marker, shown in the welcome status). Preset buttons and
+  `$slug` one-shot injection unchanged.
+
+### Fixed
+- Voice replies never arrived: TTS used Google
+  translate_tts (sendVoice-by-URL the Telegram fetcher
+  refuses, plus a byte fallback hitting the same endpoint).
+  Rebuilt on Pollinations openai-audio — female voice
+  (`nova`) by default, `onyx` for «صدای مرد» — delivered via
+  sendAudio with a segmented byte-upload fallback. Natural
+  intent now catches «ویس بده» / «صدا بده» / «به صورت ویس».
+- Media sends (`/send`): when Telegram-side URL fetching
+  fails, bytes are now fetched through the SSRF guard
+  (`fetchPublicBytes`, 10MB cap) and uploaded directly
+  (photo/audio/animation/document; video stays URL-only).
+
 ## [1.35.0] - 2026-12-28
 
 ### Added

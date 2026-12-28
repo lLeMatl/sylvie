@@ -39,12 +39,12 @@ console.log("✓ Image generation URL builder passed!");
 // Test 4: TTS URL Builder
 import { buildTtsAudioUrl } from "../worker/skills.js";
 const ttsUrl = buildTtsAudioUrl("سلام به هوش مصنوعی خوش آمدید");
-assert(ttsUrl.includes("translate.google.com/translate_tts"), "TTS URL generation failed");
-assert(ttsUrl.includes("tl=fa"), "Persian language detection failed");
+assert(ttsUrl.includes("text.pollinations.ai") && ttsUrl.includes("voice=nova"), "TTS URL generation failed (Cycle 49: pollinations female default)");
+assert(buildTtsAudioUrl("hello world", "en").includes("hello%20world"), "English text must pass through the TTS URL builder (Cycle 49: language auto-detected by the model)");
 
 const ttsUrlEn = buildTtsAudioUrl("Hello world and welcome to Sylvie AI");
-assert(ttsUrlEn.includes("tl=en"), "English language detection failed");
-console.log("✓ TTS URL builder passed with auto-language detection!");
+assert(ttsUrlEn.includes("Hello%20world") && ttsUrlEn.includes("voice=nova"), "English text must build a valid TTS URL (Cycle 49)");
+console.log("✓ TTS URL builder passed (pollinations, female default)!");
 
 // Test 5: Chat Export Markdown Builder
 import { exportChatHistoryAsMarkdown } from "../worker/skills.js";
@@ -1328,7 +1328,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.35.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.36.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.12.1"']) {
@@ -1344,7 +1344,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.35.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.36.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.12.1"']) {
@@ -1538,6 +1538,35 @@ console.log("✓ JWT decoder and security inspector passed!");
     assert.ok(agentReadme72.includes(k72), `agent/README.md must document kind '${k72}'`);
   }
   console.log("✓ Cycle 48 agent kinds documented!");
+}
+
+// Test 73: Cycle 49 — skills panel sticky activation, TTS
+// pollinations backend with female default, media bytes fallback.
+{
+  const { readFileSync: rf73 } = await import("node:fs");
+  const sk73 = await import("../worker/skills.js");
+  const idx73 = rf73(new URL("../worker/index.js", import.meta.url), "utf8");
+  const nano73 = await import("../worker/nano-skills.js");
+  const guard73 = rf73(new URL("../worker/sylvie/netguard.js", import.meta.url), "utf8");
+  // TTS builder: pollinations openai-audio, female default.
+  assert.ok(sk73.buildTtsAudioUrl("سلام دنیا").includes("text.pollinations.ai"), "TTS must use pollinations");
+  assert.ok(sk73.buildTtsAudioUrl("سلام دنیا").includes("voice=nova"), "TTS default voice must be female (nova)");
+  assert.ok(sk73.buildTtsAudioUrl("hello", "en", "onyx").includes("voice=onyx"), "male voice must be selectable");
+  // Detector: «ویس بده» routes to /tts; bare read-aloud stays LLM.
+  assert.strictEqual(sk73.detectNaturalCommandIntent("ویس بده: سلام دنیا")?.command, "/tts");
+  assert.strictEqual(sk73.detectNaturalCommandIntent("صدا بده: جمله من این است")?.command, "/tts");
+  assert.strictEqual(sk73.detectNaturalCommandIntent("اینو بخون و توضیح بده"), null);
+  // Panel + sticky wiring.
+  assert.ok(idx73.includes("cmd_skills_menu") && idx73.includes("skillall_"), "skills panel callbacks must exist");
+  assert.ok(idx73.includes("stickyBundledSkills"), "sticky bundled map must exist");
+  assert.ok(idx73.includes("buildSkillBodyBlock"), "sticky injection must use the body block builder");
+  assert.ok(nano73.buildSkillBodyBlock("weather").startsWith("### Skill: weather"), "body block format");
+  assert.ok(nano73.getSkillDescription("weather").description.includes("weather"), "description parse");
+  assert.ok(nano73.getSkillDescription("pr-design-doc").description.includes("self-contained HTML design doc"), "folded description parse (JS side)");
+  // Media fallback wiring.
+  assert.ok(guard73.includes("export async function fetchPublicBytes"), "SSRF-safe bytes fetcher must exist");
+  assert.ok(idx73.includes("fetchPublicBytes(url"), "send fallback must use the guarded fetcher");
+  console.log("✓ Cycle 49 panel/TTS/media wiring!");
 }
 
 console.log("✓ Edge cases and security tests passed!");
