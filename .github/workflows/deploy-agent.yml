@@ -3,8 +3,13 @@ name: Deploy VPS agent
 # Manual-dispatch installer for the Sylvie VPS agent (agent/).
 # The agent token is GENERATED here and provisioned to both sides
 # (Worker secret + agent.env), so no SYLVIE_AGENT_TOKEN repo secret
-# is needed; the Worker URL is resolved from the wrangler deploy
-# output with a Cloudflare API subdomain fallback.
+# is needed; the Worker URL is resolved via the Cloudflare API
+# subdomain, and the live Worker VERSION is verified against the
+# repo. deploy.yml (deploy-bot) is the only Worker deployer — this
+# workflow never deploys the Worker itself (Cycle 33: competing
+# deploys with different KV bindings split the heartbeat store).
+# Connectivity is proven Worker-side by a heartbeat readback
+# (/agent/status), not by journal text alone.
 #
 # Required repository secrets:
 #   VPS_HOST              VPS hostname or IP
@@ -89,7 +94,7 @@ jobs:
       - name: Install locked Wrangler (package-lock.json)
         run: npm --prefix worker ci --no-audit --no-fund
 
-      - name: Deploy Worker, resolve its URL, provision agent token
+      - name: Resolve Worker URL, verify live version, provision agent token
         id: prov
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -102,12 +107,13 @@ jobs:
           printf '%s' "$TOKEN" > /tmp/agent-token.txt
           cd worker
           export PATH="$PWD/node_modules/.bin:$PATH"
-          # Deploy first so the live version exists, then put secrets
-          # (they bind to the deployed version), then resolve the URL
-          # from the Cloudflare API and health-check it; fall back to
-          # the deploy-output URL when the API route shape differs.
-          DEPLOY_OUTPUT="$(wrangler deploy 2>&1)"
-          echo "$DEPLOY_OUTPUT"
+          # deploy.yml (deploy-bot) is the ONLY deployer: it injects
+          # the SYLVIE_KV binding, so its version carries a different
+          # store than a plain deploy here would. Redeploying from
+          # dispatch flipped the live binding set and split the
+          # heartbeat store between KV and the DO fallback (Cycle 33).
+          # Dispatch only provisions secrets and verifies; secrets
+          # bind to the latest deployed version automatically.
           printf '%s' "$TOKEN" | wrangler secret put SYLVIE_AGENT_TOKEN
           if [ -n "$OWNER_CHAT_ID" ]; then
             printf '%s' "$OWNER_CHAT_ID" | wrangler secret put SYLVIE_OWNER_CHAT_ID
@@ -118,8 +124,6 @@ jobs:
           CANDIDATES=""
           SUB="$(curl -s --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])' 2>/dev/null || true)"
           if [ -n "$SUB" ]; then CANDIDATES="https://telegram-bot.${SUB}.workers.dev"; fi
-          GREPPED="$(printf '%s' "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)"
-          if [ -n "$GREPPED" ] && [ "$GREPPED" != "$CANDIDATES" ]; then CANDIDATES="$CANDIDATES $GREPPED"; fi
           WORKER_URL=""
           for cand in $CANDIDATES; do
             CODE="$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' "$cand/health/live" || true)"
@@ -128,6 +132,13 @@ jobs:
           done
           if [ -z "$WORKER_URL" ]; then
             echo "::error::could not resolve a reachable Worker URL (candidates: $CANDIDATES)"; exit 1
+          fi
+          LIVE_VER="$(curl -s --max-time 15 "$WORKER_URL/health/live" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version",""))' 2>/dev/null || true)"
+          EXPECTED_VER="$(grep -oE 'RELEASE_VERSION = "[0-9.]+"' index.js | grep -oE '[0-9.]+' | head -n 1 || true)"
+          echo "live worker version: $LIVE_VER (repo: $EXPECTED_VER)"
+          if [ -n "$EXPECTED_VER" ] && [ "$LIVE_VER" != "$EXPECTED_VER" ]; then
+            echo "::error::Live Worker version '$LIVE_VER' != repo '$EXPECTED_VER'. deploy.yml (deploy-bot) is the only deployer — wait for it to finish on the latest main commit, then re-dispatch."
+            exit 1
           fi
           echo "worker_url=$WORKER_URL" >> "$GITHUB_OUTPUT"
           echo "Worker URL resolved: $WORKER_URL"
@@ -347,6 +358,38 @@ jobs:
             echo "::error::No successful agent poll in the journal yet (journal above). The agent needs ~30s after start when the first poll hangs; treat this dispatch as not-connected."
             exit 1
           fi
+
+      - name: Verify heartbeat landed on the Worker (readback proof)
+        run: |
+          set -euo pipefail
+          URL="${{ steps.prov.outputs.worker_url }}/agent/status"
+          EXPECTED="$(grep -oE 'VERSION = "[0-9.]+"' agent/sylvie_agent.py | grep -oE '[0-9.]+' | head -n 1)"
+          echo "expected agent version: $EXPECTED"
+          for attempt in 1 2 3 4 5 6; do
+            BODY="$(curl -s --max-time 15 -H "Authorization: Bearer $(cat /tmp/agent-token.txt)" "$URL" || true)"
+            echo "attempt $attempt: $BODY"
+            if printf '%s' "$BODY" | EXPECTED="$EXPECTED" python3 -c '
+          import json, os, sys
+          try:
+              d = json.load(sys.stdin)
+          except Exception:
+              sys.exit(1)
+          age = d.get("heartbeatAgeSec")
+          ok = (
+              d.get("storeWriteOk") is True
+              and d.get("agentVersion") == os.environ.get("EXPECTED")
+              and isinstance(age, (int, float))
+              and age < 180
+          )
+          sys.exit(0 if ok else 1)
+          '; then
+              echo "Heartbeat readback OK: a fresh heartbeat with the expected agent version is visible on the Worker."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Heartbeat readback FAILED — the agent journal may look fine, but no fresh heartbeat with the expected agent version is visible in THIS Worker's store (see the status JSON above: storeKind / storeWriteOk / agentVersion). Treating this dispatch as NOT connected."
+          exit 1
 
       - name: Write job summary
         if: always()

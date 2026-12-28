@@ -42,10 +42,11 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -961,6 +962,15 @@ def execute_job(job):
 _poll_state = {"ok": 0, "fail_streak": 0}
 
 
+def worker_host():
+    """Hostname of the configured Worker URL (diagnosis in the journal:
+    a poll-ok against the wrong host must be visible at a glance)."""
+    try:
+        return urllib.parse.urlparse(WORKER_URL).hostname or "?"
+    except Exception:
+        return "?"
+
+
 def note_poll_result(ok):
     """Journal evidence for poll health (Cycle 30).
 
@@ -1081,7 +1091,7 @@ def main():
             continue
         _pm = note_poll_result(True)
         if _pm:
-            log(_pm)
+            log(_pm, "worker=", worker_host())
         if not ran:
             time.sleep(POLL_INTERVAL)
     log("stopped")
