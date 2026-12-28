@@ -614,6 +614,38 @@ assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "VPS screenshot must 
 assert.strictEqual(providerBodies.length, 0, "professionalization paths must not call providers");
 console.log("✓ VPS-first screenshot routing (heartbeat browser -> job -> photo)!");
 
+// 4r. Cycle 25: owner self-code access question gets live
+//     /vpsstatus proof (never an LLM denial); improve-my-code
+//     records a proposal; waited screenshot cache trust is 20s
+//     (instant repeat cached, later re-ask re-captures fresh).
+providerBodies.length = 0; calls.length = 0;
+await sendAgent("به کد خودت دسترسی داری؟");
+assert.ok(telegramTexts().join("\n").includes("اسنپ‌شات کد محلی"), "access question must show the snapshot proof line");
+assert.strictEqual(providerBodies.length, 0, "access proof must not call providers");
+console.log("✓ access question -> live snapshot proof (no denial)!");
+calls.length = 0;
+await sendAgent("کد خودت رو بهبود بده");
+assert.ok(telegramTexts().join("\n").includes("پیشنهاد در صف بهبود ثبت شد"), "improve-your-code must record a proposal");
+assert.strictEqual(providerBodies.length, 0, "proposal recording must not call providers");
+console.log("✓ improve-your-code -> recorded proposal (no generic lecture)!");
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.1.0", browser: "" });
+calls.length = 0;
+await sendAgent("/shot https://example.com --wait=5");
+assert.ok(calls.some((c) => c.url.includes("image.thum.io") && c.url.includes("wait/5")), "waited shot must capture fresh");
+assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "waited shot must deliver a photo");
+calls.length = 0;
+await sendAgent("/shot https://example.com --wait=5");
+assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "instant identical waited repeat must still deliver");
+assert.strictEqual(calls.filter((c) => c.url.includes("image.thum.io")).length, 0, "instant waited repeat must serve from cache (double-tap window)");
+const realNow25 = Date.now;
+Date.now = () => realNow25() + 25000;
+try {
+  calls.length = 0;
+  await sendAgent("/shot https://example.com --wait=5");
+} finally { Date.now = realNow25; }
+assert.ok(calls.some((c) => c.url.includes("image.thum.io") && c.url.includes("wait/5")), "waited re-ask after the trust window must re-capture fresh, never re-serve the shell");
+console.log("✓ waited screenshot cache trust window is 20s!");
+
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;
 await send("۲۵ * ۱۴۰");

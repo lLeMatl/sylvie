@@ -410,7 +410,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.19.0";
+const RELEASE_VERSION = "1.20.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -1698,12 +1698,16 @@ export default {
         // target; a 90s byte cache absorbs double-taps.
         if (text === "/shot" || text.startsWith("/shot ")) {
           const tokens = text.slice("/shot".length).trim().split(/\s+/).filter(Boolean);
+          // Scan ALL tokens for --wait: the natural detector emits
+          // "/shot <url> --wait=10" (URL first) — a first-match
+          // find() would stop at the URL and silently drop the wait.
           let waitSec = 0;
-          const targetTok = tokens.find((t) => {
+          let targetTok = "";
+          for (const t of tokens) {
             const wm = t.match(/^--wait=(\d{1,2})$/);
-            if (wm) { waitSec = Math.min(20, Math.max(0, parseInt(wm[1], 10) || 0)); return false; }
-            return true;
-          }) || "";
+            if (wm) { waitSec = Math.min(20, Math.max(0, parseInt(wm[1], 10) || 0)); continue; }
+            if (!targetTok) targetTok = t;
+          }
           const shotKey = `shot:${chatId}`;
           if (mediaInFlight.has(shotKey)) { ctx.waitUntil(sendMessage(token, chatId, "📸 اسکرین‌شات قبلی هنوز در حال گرفتن است؛ لحظه‌ای صبر کنید…")); return okResponse(); }
           mediaInFlight.add(shotKey);
@@ -1722,7 +1726,13 @@ export default {
             lastShotTargetByChat.set(chatId, target);
             const cacheKey = `${chatId}|${target}|${waitSec > 0 ? "w" : "0"}`;
             const cached = lastShotBytesByChat.get(cacheKey);
-            if (cached && Date.now() - cached.ts < 90000) {
+            // Waited captures earn only a 20s trust window: an
+            // instant identical repeat is a double-tap (serve
+            // cache), but a re-ask seconds later almost always
+            // means the waited capture was still incomplete —
+            // take a fresh one instead of re-serving the shell.
+            const cacheTtlMs = waitSec > 0 ? 20000 : 90000;
+            if (cached && Date.now() - cached.ts < cacheTtlMs) {
               const sentCached = await sendTelegramFileBytes(token, chatId, cached.bytes, "screenshot.jpg", `📸 اسکرین‌شات: ${escapeHtml(target)} (کش)`);
               if (sentCached) return;
             }
