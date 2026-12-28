@@ -1526,7 +1526,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.55.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.56.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.19.0"']) {
@@ -1542,7 +1542,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.55.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.56.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.19.0"']) {
@@ -1716,8 +1716,11 @@ console.log("✓ JWT decoder and security inspector passed!");
   assert.ok(idx71.includes('text === "/redevalpack"'), "redevalpack handler must exist");
   assert.ok(idx71.includes("Threat model worksheet") && idx71.includes("Scoring rubric"), "pack must carry matrix + rubric");
   assert.ok(idx71.includes('=== "uncensored" ? 24 : 8'), "history knob must be mode-gated 24 vs 8");
-  assert.ok(idx71.includes('mode === "uncensored" ? { maxOutputTokens: 8192 }'), "gemini output cap knob must exist");
-  assert.ok(idx71.includes('mode === "uncensored" ? { max_tokens: 8192 }'), "openai output cap knob must exist");
+  // Cycle 70: caps are now mode/skill-shaped via genMaxTokens70
+  // (8192 uncensored/long-form, 4096 default, 2048 fast-short).
+  assert.ok(idx71.includes('mode === "uncensored" ? 8192'), "uncensored 8192 knob must exist");
+  assert.ok(idx71.includes("maxOutputTokens: genMaxTokens70"), "gemini output cap wired to shaped cap");
+  assert.ok(idx71.includes("max_tokens: genMaxTokens70"), "openai output cap wired to shaped cap");
   assert.ok(sk71.buildHelpText().length <= 4096, "help must fit Telegram cap");
   console.log("✓ Cycle 47 redevalpack + knobs wired!");
 }
@@ -2366,6 +2369,32 @@ console.log("✓ Edge cases and security tests passed!");
   assert.ok(rendered69.text.includes("بررسی:"), "stats line rendered");
   assert.ok(rendered69.text.includes("✅MTProto"), "verified badge rendered");
   console.log("✓ Cycle 69 front-domain/diversity/smoothing/buttons!");
+}
+
+// Test 70: Cycle 70 — adaptive timeouts from TTFT, Gemini SSE
+// streaming, generation shaping, quality doctrine, parallel preflight.
+{
+  const { readFileSync: rf70 } = await import("node:fs");
+  const idx70 = rf70(new URL("../worker/index.js", import.meta.url), "utf8");
+  const router70 = await import("../worker/sylvie/router.js");
+  assert.ok(idx70.includes("streamGenerateContent?alt=sse"), "Gemini lane must stream via SSE");
+  assert.ok(idx70.includes("ANSWER_QUALITY_GUIDANCE"), "quality doctrine must be wired into every turn");
+  assert.ok(idx70.includes("recalledP") && idx70.includes("learnedP") && idx70.includes("ownerRulesP"), "preflight reads must run in parallel");
+  assert.ok(idx70.includes("providerTimeoutProfile(provider.id)"), "pipeline must use adaptive budgets");
+  assert.ok(idx70.includes("genMaxTokens70") && idx70.includes("genTemp70"), "generation shaping must exist");
+
+  const prof0 = router70.providerTimeoutProfile("groq-gptoss");
+  assert.strictEqual(prof0.connectMs, 2640, "connect budget seeds from static latency (3*380+1500)");
+  assert.strictEqual(prof0.firstTokenMs, 4500, "first-token budget clamps at the 4.5s floor");
+  const profSlow = router70.providerTimeoutProfile("aihorde");
+  assert.strictEqual(profSlow.connectMs, 9000, "slow lane keeps a wide connect budget (3*2500+1500)");
+  assert.strictEqual(profSlow.firstTokenMs, 12500, "slow lane first-token budget 4*2500+2500");
+  for (let i = 0; i < 8; i++) router70.recordStats("aihorde", 400, true, null, { ttftMs: 120 });
+  const profFast = router70.providerTimeoutProfile("aihorde");
+  assert.ok(profFast.ttftMs < 700, "TTFT EWMA must converge toward observed first-token times");
+  assert.ok(profFast.connectMs < profSlow.connectMs, "faster lane earns a tighter connect budget");
+  assert.ok(profFast.connectMs >= 2500 && profFast.firstTokenMs >= 4500, "budgets never drop below floors");
+  console.log("✓ Cycle 70 speed/quality shaping!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
