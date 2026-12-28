@@ -2223,6 +2223,41 @@ console.log("✓ /start displays preset skill names!");
   await sendRawUpdate({ voice: { file_id: "voice-1" } }, { ...env, GROQ_API_KEY: "test-groq" });
   assert.ok(editedBodyTexts().some((t) => t.includes("سلام دنیا")), "voice receipt must become the transcript");
   assert.ok(editedBodyTexts().some((t) => t.includes("پاسخ تستی")), "voice answer must stream into its own placeholder");
+
+  // Cycle 76: regular videos and audio documents reach STT (they were
+  // silently dropped / fed to the text extractor before), and the
+  // cloud STT form locks Persian.
+  calls.length = 0;
+  await sendRawUpdate({ video: { file_id: "video-1", mime_type: "video/mp4", duration: 9 } }, { ...env, GROQ_API_KEY: "test-groq" });
+  assert.ok(editedBodyTexts().some((t) => t.includes("سلام دنیا")), "regular video must be transcribed like a voice note (Cycle 76)");
+  const sttCall76 = calls.find((c) => c.url.includes("audio/transcriptions"));
+  assert.ok(sttCall76, "video STT must hit the transcriptions endpoint");
+  assert.strictEqual(sttCall76.init.body.get("language"), "fa", "cloud STT form must lock language=fa (Cycle 76)");
+
+  calls.length = 0;
+  await sendRawUpdate(
+    { document: { file_id: "doc-mp3", file_name: "rec.mp3", mime_type: "audio/mpeg", file_size: 12345 } },
+    { ...env, GROQ_API_KEY: "test-groq" }
+  );
+  assert.ok(editedBodyTexts().some((t) => t.includes("سلام دنیا")), "audio document must route to STT, not the text extractor (Cycle 76)");
+
+  // Cycle 76: vision downloads the right-sized variant, not the original.
+  calls.length = 0;
+  await sendRawUpdate(
+    {
+      photo: [
+        { file_id: "ph-small", width: 320, height: 240 },
+        { file_id: "ph-mid", width: 1280, height: 960 },
+        { file_id: "ph-big", width: 2560, height: 1920 },
+      ],
+      caption: "این چیست؟",
+    },
+    { ...env, GEMINI_API_KEY: "test-gemini" }
+  );
+  const getFile76 = calls.find((c) => c.url.includes("/getFile"));
+  assert.ok(getFile76 && getFile76.url.includes("file_id=ph-mid"), "vision must fetch the >=1280px variant, not the multi-MB original (Cycle 76)");
+  assert.ok(editedBodyTexts().some((t) => t.includes("تحلیل تصویر تست")), "vision analysis must still be delivered (Cycle 76)");
+  console.log("✓ Cycle 76 media routing smoke (video + audio-doc STT, fa lock, sized vision)!");
   console.log("✓ UI surfaces (auto button, reachable helps, unified welcome)!");
   console.log("✓ journey cleanup (placeholder reuse, failure edit, media receipts)!");
 }
@@ -2322,7 +2357,7 @@ console.log("✓ /start displays preset skill names!");
   // Seed VPS voice capabilities via /agent/poll
   const voiceEnv = { ...agentEnv, SYLVIE_PRIVACY_MODE: "1" };
   await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.19.0",
+    version: "1.20.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true, voices: ["fa_IR-mana-medium", "fa_IR-gyro-medium"], sttModels: ["ggml-small.bin"] },
   });
 
@@ -2341,7 +2376,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts سلام سیلوی عزیز" }, voiceEnv);
   const pollTts = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.19.0",
+    version: "1.20.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollTts.job?.kind, "tts", "/tts must enqueue VPS tts job when piperReady");
@@ -2381,7 +2416,7 @@ console.log("✓ /start displays preset skill names!");
     overrideBotFilePayload = null;
   }
   const pollStt = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.19.0",
+    version: "1.20.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollStt.job?.kind, "stt", "video_note must enqueue VPS stt job");
@@ -2407,7 +2442,7 @@ console.log("✓ /start displays preset skill names!");
   });
   assert.ok(calls.some((c) => c.url.includes("editMessageText") && String(c.init?.body || "").includes("سلام سیلوی")), "STT transcript must display in chat");
   const autoTtsPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.19.0",
+    version: "1.20.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(autoTtsPoll.job?.kind, "tts", "voice reply in auto mode must follow STT->AI turn with a TTS job");
@@ -2426,7 +2461,7 @@ console.log("✓ /start displays preset skill names!");
   stubReply = "چون نور آبی بیشتر پراکنده می‌شود.";
   await sendVoiceUpdate({ text: "با ویس جواب بده چرا آسمان آبی است؟" }, voiceEnv);
   const vrPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.19.0",
+    version: "1.20.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(vrPoll.job?.kind, "tts", "«با ویس جواب بده» must enqueue a voice reply job after AI answers");
@@ -2445,7 +2480,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts متن فال‌بک" }, hybridEnv);
   const fbPoll = await (await agentPost(hybridEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.19.0",
+    version: "1.20.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(fbPoll.job?.kind, "tts");

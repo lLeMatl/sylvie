@@ -769,7 +769,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.62.0";
+const RELEASE_VERSION = "1.63.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1501,7 +1501,7 @@ function mtProxyChannelBefore(html) {
   return ids.length ? Math.min(...ids) : null;
 }
 
-export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji, mtProxyFrontDomain, mtProxyGroupKey, mtProxyDiversify, renderMtProxyReply, loadMtProxiesFast, taskCardHtml73, taskProgressBar73, faDuration73, faDigits73, isOwnerUser, ownerGateUser, ownerIdOf, activeAiTasks73, aiThinkingCard73, aiRetryAfterSec73, accountKeyFor75 };
+export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji, mtProxyFrontDomain, mtProxyGroupKey, mtProxyDiversify, renderMtProxyReply, loadMtProxiesFast, taskCardHtml73, taskProgressBar73, faDuration73, faDigits73, isOwnerUser, ownerGateUser, ownerIdOf, activeAiTasks73, aiThinkingCard73, aiRetryAfterSec73, accountKeyFor75, pickVisionPhoto76 };
 
 async function getMtProxySockets() {
   if (!mtproxySocketsMod) {
@@ -4279,6 +4279,21 @@ export default {
         const fileId = message.document.file_id;
         const fileName = message.document.file_name || "file";
         const fileSize = message.document.file_size || 0;
+        // Cycle 76: audio/video documents are media, not text —
+        // route them to the speech pipeline instead of feeding
+        // binary bytes to the document text extractor.
+        const docMime76 = String(message.document.mime_type || "").toLowerCase();
+        const docExt76 = String(fileName).split(".").pop().toLowerCase();
+        if (/^(audio|video)\//.test(docMime76) || ["mp3", "wav", "ogg", "oga", "m4a", "flac", "mp4", "mov", "mkv", "webm", "m4v"].includes(docExt76)) {
+          ctx.waitUntil(handleVoicePipeline(token, chatId, fileId, env, {
+            accountKey: acctKey,
+            fileName,
+            mimeType: docMime76 || undefined,
+            caption: message.caption || "",
+            replyToMessageId: message.message_id || null,
+          }));
+          return okResponse();
+        }
         if (fileSize > 20 * 1024 * 1024) {
           ctx.waitUntil(sendMessage(token, chatId, "⚠️ حجم فایل بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است."));
           return okResponse();
@@ -4290,13 +4305,30 @@ export default {
 
       // 5. Photos / Vision
       if (message.photo && message.photo.length > 0) {
-        const highestResPhoto = message.photo[message.photo.length - 1];
+        // Cycle 76: send Gemini a right-sized variant (smallest
+        // with a >=1280px side) instead of the multi-MB original —
+        // vision detail saturates around there, upload is ~10x
+        // faster and far less likely to time out.
+        const visionPhoto76 = pickVisionPhoto76(message.photo) || message.photo[message.photo.length - 1];
         const caption = message.caption || "این تصویر را با جزییات کامل، استدلال دقیق و ساختاربندی تمیز تحلیل کن.";
-        ctx.waitUntil(handleVisionPipeline(token, chatId, highestResPhoto.file_id, caption, env, acctKey));
+        ctx.waitUntil(handleVisionPipeline(token, chatId, visionPhoto76.file_id, caption, env, acctKey));
         return okResponse();
       }
 
-      // 6. Voice / Audio / Video Note (STT)
+      // 6. Voice / Audio / Video Note / Video (STT)
+      // Cycle 76: regular videos were previously unrouted (silent
+      // drop). They now transcribe their audio track like voice
+      // notes do (Whisper accepts mp4 containers server-side).
+      if (message.video) {
+        ctx.waitUntil(handleVoicePipeline(token, chatId, message.video.file_id, env, {
+          accountKey: acctKey,
+          fileName: "video.mp4",
+          mimeType: message.video.mime_type || "video/mp4",
+          caption: message.caption || "",
+          replyToMessageId: message.message_id || null,
+        }));
+        return okResponse();
+      }
       if (message.voice || message.audio || message.video_note) {
         const mediaObj = message.voice || message.audio || message.video_note;
         const fileId = mediaObj?.file_id;
@@ -5313,10 +5345,13 @@ async function deliverCloudTtsFallback(token, chatId, clean, voice49 = "nova", a
         if (seg) segments.push(seg);
         rest = rest.slice(cut).trim();
       }
-      const chunks = [];
-      for (const seg of segments) {
-        chunks.push(await fetchTtsSegment53(seg, voice49, apiKey53, env));
-      }
+      // Cycle 76: fetch segments in parallel (order preserved) —
+      // sequential fetching stacked the full cloud latency once per
+      // segment. A failed segment is skipped, not fatal.
+      const fetched76 = await Promise.all(
+        segments.map((seg) => fetchTtsSegment53(seg, voice49, apiKey53, env).catch(() => null))
+      );
+      const chunks = fetched76.filter(Boolean);
       if (chunks.length) {
         const merged = concatMp3Chunks(chunks);
         sent = Boolean(await sendTelegramFileBytes(token, chatId, merged, "voice.mp3", caption));
@@ -5432,18 +5467,44 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}) {
     sent = await trySendByUrl(imageUrl);
   }
   if (!sent) {
-    // Last resort: download the bytes here (validating that they
-    // really are an image) and upload them ourselves.
-    for (const candidate of [imageUrl, imageUrl.replace(/&enhance=true/, "")]) {
+    // Cycle 76: hedge the slow tail — race parallel downloads of
+    // the base URL, its no-enhance variant, and a fresh seed; the
+    // first bytes that validate as a real image win and are
+    // uploaded exactly once (no duplicate photos).
+    const fetchImageBytes76 = async (candidate) => {
       try {
         const resp = await fetchWithTimeout(candidate, {}, 60000);
-        if (!resp.ok) continue;
-        if (!String(resp.headers.get("content-type") || "").startsWith("image/")) continue;
+        if (!resp.ok) return null;
+        if (!String(resp.headers.get("content-type") || "").startsWith("image/")) return null;
         const buf = await resp.arrayBuffer();
-        if (buf.byteLength < 2048) continue;
-        const uploaded = await sendTelegramFileBytes(token, chatId, new Uint8Array(buf), "sylvie-image.jpg", caption);
-        if (uploaded) { sent = uploaded; break; }
-      } catch {}
+        if (buf.byteLength < 2048) return null;
+        return new Uint8Array(buf);
+      } catch { return null; }
+    };
+    const hedgeCandidates76 = [...new Set([
+      imageUrl,
+      buildImageGenerationUrl(prompt),
+      imageUrl.replace(/&enhance=true/, ""),
+    ])];
+    const imageBytes76 = await new Promise((resolve) => {
+      let pending76 = hedgeCandidates76.length;
+      let settled76 = false;
+      const finish76 = (val) => { if (!settled76) { settled76 = true; resolve(val); } };
+      const timer76 = setTimeout(() => finish76(null), 60000);
+      for (const candidate of hedgeCandidates76) {
+        fetchImageBytes76(candidate).then((bytes) => {
+          if (bytes) { clearTimeout(timer76); finish76(bytes); return; }
+          pending76 -= 1;
+          if (pending76 <= 0) { clearTimeout(timer76); finish76(null); }
+        }).catch(() => {
+          pending76 -= 1;
+          if (pending76 <= 0) { clearTimeout(timer76); finish76(null); }
+        });
+      }
+    });
+    if (imageBytes76) {
+      const uploaded = await sendTelegramFileBytes(token, chatId, imageBytes76, "sylvie-image.jpg", caption).catch(() => null);
+      if (uploaded) sent = uploaded;
     }
   }
 
@@ -5939,7 +6000,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
     }
     if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim(), env, { accountKey: acct75 });
-    else if (wantVoiceReply && finalReply55 && voicePref.replyMode !== "off") {
+    else if (wantVoiceReply && finalReply55 && finalReply55.length <= 1500 && voicePref.replyMode !== "off") {
       await handleTtsPipeline(token, chatId, finalReply55, (env?.POLLINATIONS_API_KEY || "").trim(), env, {
         accountKey: acct75,
         quiet: true,
@@ -6117,6 +6178,18 @@ async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, 
   }
 }
 
+function pickVisionPhoto76(photos) {
+  if (!Array.isArray(photos) || !photos.length) return null;
+  const sized76 = photos.filter((p76) => p76 && p76.file_id);
+  if (!sized76.length) return null;
+  const bigEnough76 = sized76.filter((p76) => Math.max(p76.width || 0, p76.height || 0) >= 1280);
+  if (bigEnough76.length) {
+    return bigEnough76.reduce((best76, p76) =>
+      Math.max(p76.width || 0, p76.height || 0) < Math.max(best76.width || 0, best76.height || 0) ? p76 : best76);
+  }
+  return sized76[sized76.length - 1];
+}
+
 async function handleVisionPipeline(token, chatId, fileId, caption, env, accountKey = null) {
   const acctVis75 = accountKey || String(chatId);
   const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "👁", title: "تصویر دریافت شد؛ در حال پردازش بینایی ماشین…" }));
@@ -6139,37 +6212,54 @@ async function handleVisionPipeline(token, chatId, fileId, caption, env, account
       return;
     }
     const imageBytes = await readBytesCapped(imageResp, 20 * 1024 * 1024);
-    const base64Image = arrayBufferToBase64(imageBytes.buffer);
+    // Cycle 76: slice the exact view (readBytesCapped may return a
+    // view into a larger buffer) and send the real mime type.
+    const base64Image = arrayBufferToBase64(imageBytes.buffer.slice(imageBytes.byteOffset, imageBytes.byteOffset + imageBytes.byteLength));
+    const imgExt76 = String(filePath.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toLowerCase();
+    const visionMime76 = imgExt76 === "png" ? "image/png" : imgExt76 === "webp" ? "image/webp" : imgExt76 === "gif" ? "image/gif" : "image/jpeg";
 
     const geminiKey = env.GEMINI_API_KEY;
     if (!geminiKey) {
       await replaceProgressMessage(token, chatId, progressMessageId, "سرویس بینایی ماشین پیکربندی نشده است (GEMINI_API_KEY).");
       return;
     }
-    const visionUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
+    // Cycle 76: vision honors the configured Gemini model (the
+    // hardcoded flash-lite pin ignored GEMINI_MODEL) and retries
+    // once on the lite lane; analysis runs cooler with room to
+    // finish, answering in the caption's language.
+    const visionModels76 = [...new Set([
+      String(env.GEMINI_VISION_MODEL || env.GEMINI_MODEL || "").trim(),
+      "gemini-3.5-flash-lite",
+    ].filter(Boolean))];
+    let analysis = null;
+    for (const visionModel76 of visionModels76) {
+      try {
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${visionModel76}:generateContent`, {
+          method: "POST",
+          signal: AbortSignal.timeout(30000),
+          headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: "You are a precise vision analyst. Answer in the same language as the user's caption. Describe everything relevant in the image in structured detail, and transcribe any visible text (OCR) exactly." }] },
+            contents: [
+              {
+                parts: [
+                  { text: caption },
+                  { inline_data: { mime_type: visionMime76, data: base64Image } }
+                ]
+              }
+            ],
+            generationConfig: { temperature: 0.4, maxOutputTokens: 2048 }
+          })
+        });
+        if (!resp.ok) continue;
+        const data = await resp.json().catch(() => null);
+        const text76 = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text76 && text76.trim()) { analysis = text76.trim(); break; }
+      } catch {}
+    }
 
-    const resp = await fetch(visionUrl, {
-      method: "POST",
-      signal: AbortSignal.timeout(30000),
-      headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: caption },
-              { inline_data: { mime_type: "image/jpeg", data: base64Image } }
-            ]
-          }
-        ],
-        generationConfig: { temperature: 0.6 }
-      })
-    });
-
-    if (resp.ok) {
-      const data = await resp.json();
-      const analysis = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (analysis && analysis.trim()) {
-        const reply = `🔍 <b>تحلیل هوشمند تصویر:</b>\n\n${analysis.trim()}`;
+    if (analysis) {
+        const reply = `🔍 <b>تحلیل هوشمند تصویر:</b>\n\n${analysis}`;
         if (reply.length <= 4000) {
           await replaceProgressMessage(token, chatId, progressMessageId, reply);
         } else {
@@ -6178,7 +6268,6 @@ async function handleVisionPipeline(token, chatId, fileId, caption, env, account
         }
         return;
       }
-    }
 
     await replaceProgressMessage(token, chatId, progressMessageId, "سرویس بینایی ماشین در این لحظه پاسخگو نبود.");
   } catch (err) {
@@ -6193,28 +6282,28 @@ async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessa
     const msg = "سرویس تبدیل گفتار به متن پیکربندی نشده است (موتور Whisper VPS یا GROQ_API_KEY).";
     if (progressMessageId) await replaceProgressMessage(token, chatId, progressMessageId, msg);
     else await sendMessage(token, chatId, msg);
-    return;
+    return false;
   }
   if (isPrivacyMode(env)) {
     const msg = "🔒 حالت حریم خصوصی فعال است و Whisper محلی VPS در دسترس نیست؛ ارسال ویس به Groq غیرفعال شده است.";
     if (progressMessageId) await replaceProgressMessage(token, chatId, progressMessageId, msg);
     else await sendMessage(token, chatId, msg);
-    return;
+    return false;
   }
   const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
   const filePath = fileInfo?.result?.file_path;
   if (!filePath) {
     if (progressMessageId) await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت فایل صوتی.");
-    return;
+    return false;
   }
   if (Number(fileInfo?.result?.file_size || 0) > 20 * 1024 * 1024) {
     if (progressMessageId) await replaceProgressMessage(token, chatId, progressMessageId, "⚠️ حجم فایل صوتی بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است.");
-    return;
+    return false;
   }
   const audioResp = await fetchWithTimeout(`https://api.telegram.org/file/bot${token}/${filePath}`, {}, 30000);
   if (!audioResp.ok) {
     if (progressMessageId) await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت فایل صوتی.");
-    return;
+    return false;
   }
   const audioBytes = await readBytesCapped(audioResp, 20 * 1024 * 1024);
   const pathExt = String(filePath.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toLowerCase();
@@ -6224,6 +6313,11 @@ async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessa
   const formData = new FormData();
   formData.append("file", new Blob([audioBytes], { type: mimeType }), uploadName);
   formData.append("model", "whisper-large-v3-turbo");
+  // Cycle 76: lock Persian (the VPS lane already did) and give
+  // Whisper a Persian/technical context prompt — the cloud lane
+  // previously auto-detected and frequently misheard Farsi speech.
+  formData.append("language", "fa");
+  formData.append("prompt", "این یک پیام صوتی فارسی است. متن را دقیقاً به فارسی بنویس و اصطلاحات فنی و نام‌های خاص را حفظ کن.");
 
   const sttResp = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
     method: "POST",
@@ -6234,14 +6328,14 @@ async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessa
 
   if (!sttResp.ok) {
     if (progressMessageId) await replaceProgressMessage(token, chatId, progressMessageId, "خطا در تبدیل گفتار به متن.");
-    return;
+    return false;
   }
 
   const sttData = await sttResp.json();
   const transcript = sttData?.text;
   if (!transcript || !transcript.trim()) {
     if (progressMessageId) await replaceProgressMessage(token, chatId, progressMessageId, "صدایی از پیام صوتی تشخیص داده نشد.");
-    return;
+    return false;
   }
 
   const trHtml = `🗣 <b>متن گفتار شما:</b>\n<i>"${escapeHtml(transcript)}"</i>`;
@@ -6254,6 +6348,7 @@ async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessa
     voicePref: opts.voicePref || null,
     replyToMessageId: opts.replyToMessageId || null,
   });
+  return true;
 }
 
 async function handleVoicePipeline(token, chatId, fileId, env, opts = {}) {
@@ -6264,76 +6359,92 @@ async function handleVoicePipeline(token, chatId, fileId, env, opts = {}) {
     const vpsSttReady = await isVpsVoiceReady(env, "stt");
     const vpsTtsReady = await isVpsVoiceReady(env, "tts");
     const wantVoiceReply = voicePref.replyMode === "on" ||
-      (voicePref.replyMode === "auto" && (vpsTtsReady || Boolean((env?.POLLINATIONS_API_KEY || "").trim())));
+      (voicePref.replyMode === "auto" && (vpsTtsReady || Boolean((env?.POLLINATIONS_API_KEY || "").trim()) || Boolean((env?.GROQ_API_KEY || "").trim())));
 
-    if (vpsSttReady) {
-      const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
-      const filePath = fileInfo?.result?.file_path;
-      if (!filePath) {
-        await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت فایل صوتی.");
-        return;
-      }
-      if (Number(fileInfo?.result?.file_size || 0) > 20 * 1024 * 1024) {
-        await replaceProgressMessage(token, chatId, progressMessageId, "⚠️ حجم فایل صوتی بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است.");
-        return;
-      }
-      const audioResp = await fetchWithTimeout(`https://api.telegram.org/file/bot${token}/${filePath}`, {}, 30000);
-      if (!audioResp.ok) {
-        await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت فایل صوتی.");
-        return;
-      }
-      const audioBytes = await readBytesCapped(audioResp, 20 * 1024 * 1024);
-      const pathExt = String(filePath.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toLowerCase();
-      const fileName = opts.fileName || (pathExt ? `voice.${pathExt}` : "voice.ogg");
-      const mimeType = opts.mimeType || (pathExt === "mp4" ? "video/mp4" : "audio/ogg");
-      const b64 = arrayBufferToBase64(audioBytes.buffer.slice(audioBytes.byteOffset, audioBytes.byteOffset + audioBytes.byteLength));
-      let sttJob = null;
-      let blobId = null;
-      if (b64.length <= 350000) {
-        sttJob = {
-          kind: "stt",
-          audioB64: b64,
-          fileName,
-          language: "fa",
-          model: voicePref.model === "auto" ? "" : voicePref.model,
-          chatId,
-        };
-      } else {
-        blobId = `stt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-        await storeAgentBlob(env, blobId, audioBytes, { fileName, mime: mimeType });
-        sttJob = {
-          kind: "stt",
-          blobId,
-          fileName,
-          language: "fa",
-          model: voicePref.model === "auto" ? "" : voicePref.model,
-          chatId,
-        };
-      }
-      sttJob._meta = {
-        progressMessageId,
-        blobId,
-        fileId,
-        fileName,
-        mimeType,
-        originalCaption: opts.caption || "",
-        replyToMessageId: opts.replyToMessageId || null,
-        wantVoiceReply,
-        voicePref,
-      };
-      const jobId = await enqueueAgentJob(env, sttJob).catch(() => null);
-      if (jobId) {
-        await replaceProgressMessage(token, chatId, progressMessageId, "🎙 <i>در حال تبدیل گفتار به متن روی Whisper محلی VPS...</i>").catch(() => {});
-        return;
-      }
-      if (blobId) await deleteAgentBlob(env, blobId).catch(() => {});
-    }
-
-    await runCloudGroqSttFallback(token, chatId, fileId, env, progressMessageId, {
+    const tryCloud76 = async () => runCloudGroqSttFallback(token, chatId, fileId, env, progressMessageId, {
       ...opts,
       wantVoiceReply,
       voicePref,
-    });
+    }).catch(() => false);
+    const tryVps76 = async () => {
+      if (!vpsSttReady) return false;
+        const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
+        const filePath = fileInfo?.result?.file_path;
+        if (!filePath) {
+          await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت فایل صوتی.");
+          return false;
+        }
+        if (Number(fileInfo?.result?.file_size || 0) > 20 * 1024 * 1024) {
+          await replaceProgressMessage(token, chatId, progressMessageId, "⚠️ حجم فایل صوتی بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است.");
+          return false;
+        }
+        const audioResp = await fetchWithTimeout(`https://api.telegram.org/file/bot${token}/${filePath}`, {}, 30000);
+        if (!audioResp.ok) {
+          await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت فایل صوتی.");
+          return false;
+        }
+        const audioBytes = await readBytesCapped(audioResp, 20 * 1024 * 1024);
+        const pathExt = String(filePath.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toLowerCase();
+        const fileName = opts.fileName || (pathExt ? `voice.${pathExt}` : "voice.ogg");
+        const mimeType = opts.mimeType || (pathExt === "mp4" ? "video/mp4" : "audio/ogg");
+        const b64 = arrayBufferToBase64(audioBytes.buffer.slice(audioBytes.byteOffset, audioBytes.byteOffset + audioBytes.byteLength));
+        let sttJob = null;
+        let blobId = null;
+        if (b64.length <= 350000) {
+          sttJob = {
+            kind: "stt",
+            audioB64: b64,
+            fileName,
+            language: "fa",
+            model: voicePref.model === "auto" ? "" : voicePref.model,
+            chatId,
+          };
+        } else {
+          blobId = `stt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+          await storeAgentBlob(env, blobId, audioBytes, { fileName, mime: mimeType });
+          sttJob = {
+            kind: "stt",
+            blobId,
+            fileName,
+            language: "fa",
+            model: voicePref.model === "auto" ? "" : voicePref.model,
+            chatId,
+          };
+        }
+        sttJob._meta = {
+          progressMessageId,
+          blobId,
+          fileId,
+          fileName,
+          mimeType,
+          originalCaption: opts.caption || "",
+          replyToMessageId: opts.replyToMessageId || null,
+          wantVoiceReply,
+          voicePref,
+        };
+        const jobId = await enqueueAgentJob(env, sttJob).catch(() => null);
+        if (jobId) {
+          await replaceProgressMessage(token, chatId, progressMessageId, "🎙 <i>در حال تبدیل گفتار به متن روی Whisper محلی VPS...</i>").catch(() => {});
+          return true;
+        }
+        if (blobId) await deleteAgentBlob(env, blobId).catch(() => {});
+      return false;
+    };
+    // Cycle 76: the cloud Whisper lane (Groq LPU) transcribes a
+    // short clip in ~1-2s, while the VPS lane waits for the agent
+    // poll plus CPU inference. Outside privacy mode the cloud now
+    // goes first and the VPS is the fallback; privacy mode keeps
+    // the local-first order.
+    const cloudFirst76 = !isPrivacyMode(env) && Boolean((env?.GROQ_API_KEY || "").trim());
+    let handled76 = false;
+    if (cloudFirst76) {
+      handled76 = await tryCloud76();
+      if (!handled76) handled76 = await tryVps76().catch(() => false);
+    } else {
+      handled76 = await tryVps76().catch(() => false);
+      if (!handled76) await tryCloud76();
+    }
+
   } catch (err) {
     logEvent("warn", "voice_failed", { error: String(err?.message || err).slice(0, 200) });
     await replaceProgressMessage(token, chatId, progressMessageId, "خطا در پردازش گفتار. لطفاً دوباره تلاش کنید.");
