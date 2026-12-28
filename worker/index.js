@@ -735,7 +735,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.58.0";
+const RELEASE_VERSION = "1.59.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1894,18 +1894,14 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
       plainLine: `${rank} ${flag ? flag + " " : ""}${meta}`,
     };
   });
-  // No source credit in the reply (owner directive): besides the
-  // clutter, naming the channel URL made Telegram attach a full
-  // channel preview card to every /proxy message.
-  const sourceNote = "\u{1F4E3} تازه‌ترین پروکسی‌ها از منابع عمومی گرفته و همین الان تست شده‌اند. ";
-  const ageMin = ts ? Math.max(0, Math.round((Date.now() - ts) / 60000)) : 0;
-  const ageText = ageMin <= 0 ? "همین الان" : `${ageMin} دقیقه پیش`;
-  const statsNote = stats && stats.checked ? `🔎 بررسی: ${stats.checked} پروکسی · ${stats.alive} زنده · ${stats.verified} تأییدشده با هندشیک. ` : "";
-  const footer = `<i>${sourceNote}${statsNote}روی «اتصال» بزنید تا در تلگرام اضافه شود. پینگ از سرور ما اندازه‌گیری شده و سرعت واقعی به اینترنت شما هم بستگی دارد؛ پروکسی‌ها زود منقضی می‌شوند — هر وقت لازم شد دوباره بپرسید: «پروکسی بده». 🕒 به‌روزرسانی لیست: ${ageText}.</i>`;
-  const head = `🚀 <b>پروکسی‌های سریع تلگرام</b> — تست‌شده و مرتب‌شده با پینگ\n━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+  // Owner directive (Cycle 72): ONE short general line + the glass
+  // inline buttons. No per-item text wall, no footer prose, no
+  // stats/age lines in the primary reply. The detailed lines live
+  // only in fallbackText, used solely if buttons fail to send.
+  const head = `🚀 <b>پروکسی‌های سریع تلگرام</b>\nتست‌شده با پینگ سرور ما — برای اتصال روی دکمه‌ها بزنید 👇`;
   return {
-    text: `${head}${rows.map((r) => r.plainLine).join("\n")}\n\n${footer}`,
-    fallbackText: `${head}${rows.map((r) => r.textLine).join("\n")}\n\n${footer}`,
+    text: head,
+    fallbackText: `${head}\n\n${rows.map((r) => r.textLine).join("\n")}`,
     replyMarkup: { inline_keyboard: rows.map((r) => [{ text: r.buttonText, url: r.link }]) },
   };
 }
