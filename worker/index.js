@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
@@ -508,7 +508,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.46.0";
+const RELEASE_VERSION = "1.47.0";
 
 // Cycle 59: every response carries the same hardening headers. The
 // Worker serves only JSON/text API answers (no HTML UI), so a
@@ -2428,8 +2428,12 @@ export default {
         }
 
         // Security header reconnaissance (/headers, "بررسی هدر")
-        if (text.startsWith("/headers ") || text.startsWith("بررسی هدر ")) {
-          const rawHeaderUrl = text.replace(/^(\/headers|بررسی هدر)\s+/i, "").trim();
+        if (text.startsWith("/headers ") || text.startsWith("بررسی هدر ") || text === "/headers") {
+          const rawHeaderUrl = text.replace(/^(\/headers|بررسی هدر)(\s+|$)/i, "").trim();
+          if (!rawHeaderUrl) {
+            ctx.waitUntil(sendMessage(token, chatId, "🛡 برای ممیزی هدرهای یک سایت بنویسید: <code>/headers https://example.com</code>"));
+            return okResponse();
+          }
           ctx.waitUntil((async () => {
             try {
               const recon = await fetchPublicHeaders(rawHeaderUrl);
@@ -2445,6 +2449,38 @@ export default {
               await sendMessage(token, chatId, lines.join("\n"));
             } catch {
               await sendMessage(token, chatId, "⚠️ <b>خطا در بررسی هدرها:</b> نشانی قابل‌دسترسی نبود یا عمومی نیست. یک URL عمومی https بفرستید.");
+            }
+          })());
+          return okResponse();
+        }
+
+        // Cookie audit (/cookies, "کوکی")
+        if (text.startsWith("/cookies ") || text.startsWith("کوکی ") || text === "/cookies") {
+          const rawCookieUrl = text.replace(/^(\/cookies|کوکی)(\s+|$)/i, "").trim();
+          if (!rawCookieUrl) {
+            ctx.waitUntil(sendMessage(token, chatId, "🍪 برای ممیزی کوکی‌های یک سایت بنویسید: <code>/cookies https://example.com</code>"));
+            return okResponse();
+          }
+          ctx.waitUntil((async () => {
+            try {
+              const recon = await fetchPublicHeaders(rawCookieUrl);
+              const report = analyzeCookies(recon.cookies, recon.finalUrl);
+              const lines = [
+                `🍪 <b>ممیزی کوکی‌های سایت</b>\n━━━━━━━━━━━━━━━━━━━━━━`,
+                `▫️ <b>وضعیت:</b> <code>${recon.status}</code> · <b>تعداد کوکی:</b> <code>${report.total}</code> · <b>نمره:</b> <code>${report.score}/100</code> · <b>درجه:</b> <code>${report.grade}</code>`,
+                `▫️ <b>نشانی نهایی:</b> <code>${escapeHtml(recon.finalUrl.slice(0, 120))}</code>`,
+              ];
+              for (const c of report.cookies) {
+                const flag = (v) => (v ? "✅" : "❌");
+                lines.push(`\n🍪 <code>${escapeHtml(c.name)}</code> — Secure ${flag(c.secure)} · HttpOnly ${flag(c.httpOnly)} · SameSite: <code>${escapeHtml(c.sameSite || "—")}</code>${c.persistent ? " · ماندگار" : " · جلسه‌ای"}`);
+                if (c.issues.length) lines.push(c.issues.map((i) => `- ${escapeHtml(i)}`).join("\n"));
+              }
+              if (!report.cookies.length) lines.push("\nℹ️ هیچ کوکی Set-Cookie در پاسخ این نشانی نبود.");
+              if (report.good.length) lines.push("\n" + report.good.map((g) => escapeHtml(g)).join("\n"));
+              lines.push("\n<i>مقدار کوکی‌ها هرگز نمایش داده نمی‌شود؛ فقط نام و پرچم‌ها. فقط روی سایت‌های خودتان یا مجاز اجرا کنید.</i>");
+              await sendMessage(token, chatId, lines.join("\n"));
+            } catch {
+              await sendMessage(token, chatId, "⚠️ <b>خطا در بررسی کوکی‌ها:</b> نشانی قابل‌دسترسی نبود یا عمومی نیست. یک URL عمومی https بفرستید.");
             }
           })());
           return okResponse();
@@ -2480,6 +2516,9 @@ export default {
               `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
               `▫️ <b>الگوریتم:</b> <code>${escapeHtml(jwtInfo.algorithm)}</code> | <b>نوع:</b> <code>${escapeHtml(jwtInfo.type)}</code>\n` +
               `▫️ <b>وضعیت انقضا:</b> ${expStatus}\n` +
+              (jwtInfo.claims?.iss ? `▫️ <b>ناشر (iss):</b> <code>${escapeHtml(String(jwtInfo.claims.iss).slice(0, 100))}</code>\n` : "") +
+              (jwtInfo.claims?.aud ? `▫️ <b>مخاطب (aud):</b> <code>${escapeHtml(String(jwtInfo.claims.aud).slice(0, 100))}</code>\n` : "") +
+              (jwtInfo.claims?.lifetimeSeconds != null ? `▫️ <b>طول عمر توکن:</b> <code>${jwtInfo.claims.lifetimeSeconds >= 172800 ? `${(jwtInfo.claims.lifetimeSeconds / 86400).toFixed(1)} روز` : `${Math.round(jwtInfo.claims.lifetimeSeconds / 3600)} ساعت`}</code>\n` : "") +
               (jwtInfo.warnings?.length ? `\n⚠️ <b>هشدارهای امنیتی:</b>\n` + jwtInfo.warnings.map((w) => `- ${escapeHtml(w)}`).join("\n") + "\n" : "") +
               `📦 <b>محتوای پی‌لود (Payload):</b>\n` +
               `<pre><code class="language-json">${escapeHtml(JSON.stringify(jwtInfo.payload, null, 2))}</code></pre>`;
@@ -3465,7 +3504,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
   } else if (data === "tool_security_help") {
-    const SEC_CMDS = ["/headers", "/passaudit", "/hashid", "/jwt", "/url", "/ip", "/password", "/hash", "/uuid", "/secretscan", "/codescan", "/lookalike", "/attack", "/strings", "/hexdump", "/entropy", "/magic"];
+    const SEC_CMDS = ["/headers", "/cookies", "/passaudit", "/hashid", "/jwt", "/url", "/ip", "/password", "/hash", "/uuid", "/secretscan", "/codescan", "/lookalike", "/attack", "/strings", "/hexdump", "/entropy", "/magic"];
     const lines = SEC_CMDS
       .map((cmd) => TOOL_CATALOG.find((t) => t.command === cmd))
       .filter(Boolean)

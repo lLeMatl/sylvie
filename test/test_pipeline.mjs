@@ -543,6 +543,99 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Black-hat literacy tools (secret scan, code scan, lookalikes, MITRE map, preset)!");
 }
 
+// Test 39: Professional security suite (Cycle 62) — cookie audit,
+// hardened headers, JWT v2 claims, password v2 patterns, dump-format
+// hash ids, secret/code scan v2 rules, MITRE v2 techniques.
+{
+  const sk = await import("../worker/skills.js");
+  // Cookie audit: values never leave the function; flags only.
+  const goodCookie = sk.analyzeCookies(["sid=abc123; Secure; HttpOnly; SameSite=Lax; Path=/"], "https://x.example/");
+  assert.strictEqual(goodCookie.cookies[0].issues.length, 0, "well-flagged cookie is clean");
+  assert.ok(!JSON.stringify(goodCookie).includes("abc123"), "cookie value never returned");
+  const badCookie = sk.analyzeCookies(["session=abc; Path=/"], "https://x.example/");
+  assert.ok(badCookie.issues.some((i) => i.includes("Secure") && i.includes("session")), "session cookie Secure flag");
+  assert.ok(badCookie.issues.some((i) => i.includes("HttpOnly")), "session cookie HttpOnly flag");
+  assert.ok(badCookie.issues.some((i) => i.includes("SameSite")), "session cookie SameSite flag");
+  const hostCookie = sk.analyzeCookies(["__Host-token=abc; HttpOnly; SameSite=Strict; Path=/api"], "https://x.example/");
+  assert.ok(hostCookie.issues.some((i) => i.includes("__Host-")), "__Host- prefix rules enforced");
+  const noneCookie = sk.analyzeCookies(["pref=x; SameSite=None; Path=/"], "https://x.example/");
+  assert.ok(noneCookie.issues.some((i) => i.includes("SameSite=None")), "SameSite=None without Secure flagged");
+  assert.ok(sk.TOOL_CATALOG.some((t) => t.command === "/cookies"), "/cookies catalogued");
+
+  // Headers v2: CSP wildcard + cookie prefix rules feed the score.
+  const hdr = sk.analyzeSecurityHeaders(
+    { "content-security-policy": "default-src *", "strict-transport-security": "max-age=63072000" },
+    "https://x.example/", ["__Host-sid=abc; Path=/"]);
+  assert.ok(hdr.issues.some((i) => i.includes("wildcard")), "CSP wildcard flagged");
+  assert.ok(hdr.issues.some((i) => i.includes("__Host-")), "headers audit enforces __Host-");
+
+  // JWT v2: duplicate keys, crit, lifetime, structured claims.
+  const b64u39 = (o) => btoa(typeof o === "string" ? o : JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const now39 = Math.floor(Date.now() / 1000);
+  const dupJwt = sk.decodeJwtToken(`${b64u39({ alg: "HS256" })}.${b64u39(`{"sub":"1","sub":"2","exp":${now39 + 3600}}`)}.sig`);
+  assert.ok(dupJwt.warnings.some((w) => w.includes("تکراری")), "duplicate JSON key flagged");
+  const critJwt = sk.decodeJwtToken(`${b64u39({ alg: "HS256", crit: ["exp"] })}.${b64u39({ sub: "1", exp: now39 + 3600 })}.sig`);
+  assert.ok(critJwt.warnings.some((w) => w.includes("crit")), "crit header flagged");
+  const lifeJwt = sk.decodeJwtToken(`${b64u39({ alg: "HS256" })}.${b64u39({ sub: "1", iss: "https://issuer.example", iat: now39 - 86400 * 7, exp: now39 + 86400 * 7 })}.sig`);
+  assert.ok(lifeJwt.warnings.some((w) => w.includes("طول عمر")), "long-lived token flagged");
+  assert.strictEqual(lifeJwt.claims.lifetimeSeconds, 1209600, "lifetime surfaced structurally");
+  assert.strictEqual(lifeJwt.claims.iss, "https://issuer.example", "iss claim surfaced");
+
+  // Password v2: glued common word, repeated chunk, date run, short cap.
+  assert.strictEqual(sk.auditPassword("Password2024!").isCommon, true, "common word behind digits/symbols still common");
+  const rep39 = sk.auditPassword("Zx9!Zx9!Zx9!");
+  assert.ok(rep39.adjustedBits < rep39.poolBits - 4, "repeated chunk penalized");
+  assert.ok(sk.auditPassword("Kx9$31121990wQ").feedback.some((f) => f.includes("تاریخ")), "date-run pattern flagged");
+  assert.ok(sk.auditPassword("Ab3!x").score <= 1, "short password score capped");
+
+  // Hash id v2: dump formats before the colon peel.
+  const ntlm2 = sk.identifyHash("analyst::CORP:08ca45b7d7ea58ee:88dcbe4446168966a153a0064958dac6:5c7830315c7830310000000000000b45c67103d07d7b95acd12ffa11230e0000000052928346");
+  assert.ok(ntlm2.candidates[0].name.includes("NetNTLMv2") && ntlm2.candidates[0].hashcatMode === 5600, "NetNTLMv2 identified");
+  const kerb = sk.identifyHash("$krb5tgs$23$*svc$x$" + "A".repeat(120));
+  assert.ok(kerb.candidates[0].name.includes("Kerberos") && kerb.candidates[0].hashcatMode === 19600, "Kerberoast identified");
+  const h40 = sk.identifyHash("b".repeat(40));
+  assert.strictEqual(h40.candidates.length, 2, "40-hex has SHA-1 + MySQL candidates");
+  assert.ok(h40.candidates[1].name.includes("MySQL"), "MySQL 4.1 candidate present");
+
+  // Secret scan v2: new rules + overlap dedupe (specific beats generic).
+  const fakeAws39 = "AKIA" + "IOSFODNN7REAL123";
+  const ovl = sk.scanSecrets(`const api_key = "${fakeAws39}";`);
+  assert.strictEqual(ovl.findings.length, 1, "overlap dedupes to the specific rule");
+  assert.strictEqual(ovl.findings[0].rule, "aws-access-key", "AWS rule wins over generic-assignment");
+  assert.ok(!("_start" in ovl.findings[0]), "internal spans stripped from findings");
+  const pypi = sk.scanSecrets('const t = "' + "pypi-" + "AgEIcHlwaS5vcmcCJ" + "aB3dEf7hJk1mNoP4qRsT6vWxYz0123456789ab" + '";');
+  assert.ok(pypi.findings.some((f) => f.rule === "pypi-token"), "PyPI token rule fires");
+  const bearTok39 = "aB3dEf7hJk1mNoP4qRsT6vWxYz0123456789";
+  const bear = sk.scanSecrets('const h = "Bearer ' + bearTok39 + '";');
+  assert.ok(bear.findings.some((f) => f.rule === "bearer-token"), "Bearer header rule fires");
+  assert.ok(!JSON.stringify(bear).includes(bearTok39), "bearer token masked");
+  const oai = sk.scanSecrets('const k = "' + "sk-" + "proj-" + "Ab3dEf7hJk1mNoP4qRsT6vWxYz0123456789AbCdEf" + '";');
+  assert.ok(oai.findings.some((f) => f.rule === "openai-key"), "OpenAI key rule fires");
+
+  // Code scan v2: React XSS sink, string timers, shell:true, JWT none, py-random.
+  const bad39 = sk.scanDangerousCode([
+    'setTimeout("doThing(x)", 0);',
+    "const el = <div dangerouslySetInnerHTML={{ __html: html }} />;",
+    'jwt.verify(token, secret, { algorithms: ["none"] });',
+    "child_process.execFile(cmd, args, { shell: true });",
+    "reset_token = str(random.randint(100000, 999999))",
+  ].join("\n"));
+  const ids39 = bad39.findings.map((f) => f.rule);
+  for (const r of ["settimeout-string-eval", "react-dangerously-set-inner-html", "jwt-alg-none-accept", "child-process-shell-true", "python-weak-random-secret"]) {
+    assert.ok(ids39.includes(r), `codescan v2 fires ${r}: ${ids39.join(",")}`);
+  }
+
+  // MITRE v2: DNS C2 + DDoS techniques from the expanded KB.
+  assert.strictEqual(sk.mapAttackTechniques("attacker used dns tunneling for c2 over dns exfiltration").matches[0].id, "T1071.004", "DNS C2 maps to T1071.004");
+  assert.ok(sk.mapAttackTechniques("distributed denial of service ddos attack crashed the service").matches.some((m) => m.id === "T1499"), "DDoS maps to T1499");
+
+  // Natural intent: cookie audits route to /cookies, headers unchanged.
+  const det39 = sk.detectNaturalCommandIntent;
+  assert.strictEqual(det39("کوکی‌های example.com رو ممیزی کن")?.command, "/cookies", "cookie phrase routes to /cookies");
+  assert.strictEqual(det39("هدرهای example.com رو چک کن")?.command, "/headers", "header phrase still routes to /headers");
+  console.log("✓ Professional security suite (Cycle 62): cookies, headers v2, JWT v2, password v2, hash dumps, scan v2, MITRE v2!");
+}
+
 // Test 39: Self-diagnostics, self-repair, sandboxed terminal (Cycle 14)
 {
   const tsk = await import("../worker/skills.js");
@@ -1263,7 +1356,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   } finally {
     globalThis.fetch = origFetch63;
   }
-  assert.strictEqual(skills63.TOOL_CATALOG.length, 80, "catalog grew by /vpstools + /vpsfeeds + /knowledge + /forgetknowledge + /vpspdf + /vpsbrowser + /redevalpack");
+  assert.strictEqual(skills63.TOOL_CATALOG.length, 81, "catalog grew by /cookies (Cycle 62)");
   for (const cmd63 of ["/vpstools", "/vpsfeeds", "/knowledge", "/forgetknowledge", "/vpspdf", "/vpsbrowser"]) {
     assert.ok(skills63.TOOL_CATALOG.some((t) => t.command === cmd63), `catalog must carry ${cmd63}`);
   }
@@ -1332,7 +1425,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.46.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.47.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.16.0"']) {
@@ -1348,7 +1441,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.46.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.47.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.16.0"']) {
@@ -1808,7 +1901,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "parseBingResults", "buildBotCommands", "analyzeSecurityHeaders", "isMp3AudioBytes", "extractLeakedTtsCommand"]);
+  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "parseBingResults", "buildBotCommands", "analyzeSecurityHeaders", "analyzeCookies", "isMp3AudioBytes", "extractLeakedTtsCommand"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {
