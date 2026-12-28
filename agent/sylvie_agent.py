@@ -256,7 +256,7 @@ def snapshot_stats():
         return {}
 
 
-def run_shot(url):
+def run_shot(url, wait_sec=0):
     """Headless-browser screenshot via the VPS relay (Cycle 22).
 
     Uses whatever real browser is installed (chromium/chrome/
@@ -281,8 +281,12 @@ def run_shot(url):
             argv = [browser, "--headless", "--screenshot", str(out), "--window-size=1280,900", url]
         else:
             argv = [browser, "--headless=new", "--no-sandbox", "--disable-gpu",
-                    "--disable-dev-shm-usage", "--window-size=1280,900",
-                    "--screenshot=" + str(out), url]
+                    "--disable-dev-shm-usage", "--window-size=1280,900"]
+            if wait_sec > 0:
+                # Let the page finish loading (JS/network) before
+                # the capture instead of shooting the skeleton.
+                argv.append("--virtual-time-budget=%d" % (wait_sec * 1000))
+            argv += ["--screenshot=" + str(out), url]
         proc = subprocess.run(argv, cwd=str(WORKSPACE), capture_output=True,
                               text=True, timeout=45)
         if not out.is_file() or out.stat().st_size == 0:
@@ -317,7 +321,7 @@ def execute_job(job):
         if kind == "write":
             return run_write(job.get("path") or "", job.get("content"))
         if kind == "shot":
-            return run_shot(job.get("url") or "")
+            return run_shot(job.get("url") or "", int(job.get("waitSec") or 0))
         return _err("unknown job kind: %s" % kind)
     except ValueError as exc:
         return _err(str(exc))

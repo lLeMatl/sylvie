@@ -40,6 +40,11 @@ globalThis.fetch = async (url, init = {}) => {
       headers: { "Content-Type": "application/json" },
     });
   }
+  if (u.includes("image.thum.io")) {
+    const png = new Uint8Array(8192).fill(7);
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    return new Response(png, { headers: { "Content-Type": "image/png" } });
+  }
   if (u.includes("/chat/completions")) {
     if (providerFailure) {
       return new Response(JSON.stringify({ error: "provider down" }), { status: 503, headers: { "Content-Type": "application/json" } });
@@ -557,6 +562,27 @@ calls.length = 0;
 await sendAgent("این مشکل رو از تو کدت درست کن");
 assert.ok(telegramTexts().join("\n").includes("پیشنهاد در صف بهبود ثبت شد"), "self-fix request must record a proposal");
 console.log("✓ self-fix request records a proposal instead of lecturing!");
+
+// 4p. Cycle 23: correction follow-up retakes the remembered
+//     target with a full-load wait; an identical repeat inside
+//     the cache window must not re-fetch (no duplicate sends).
+providerBodies.length = 0; calls.length = 0;
+await send("برو تو سایت گوگل یه اسکرین‌شات بگیر بفرست");
+assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "screenshot ladder must deliver a photo (mocked thum.io)");
+assert.ok(calls.some((c) => c.url.includes("image.thum.io")), "thum.io ladder step must be attempted");
+console.log("✓ screenshot delivers through the ladder!");
+calls.length = 0;
+await send("نه اینجا هنوز عکس ها لود نشدن");
+assert.ok(calls.some((c) => c.url.includes("image.thum.io") && c.url.includes("wait/10")), "correction must retake with --wait=10 (thum.io wait URL)");
+assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "correction retake must deliver the waited screenshot");
+assert.ok(telegramTexts().join("\n").includes("google.com"), "correction must resolve the remembered google.com target");
+console.log("✓ correction follow-up retakes with wait instead of asking which image!");
+calls.length = 0;
+await send("نه اینجا هنوز عکس ها لود نشدن");
+assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "cached retake must still deliver the photo");
+assert.strictEqual(calls.filter((c) => c.url.includes("image.thum.io")).length, 0, "cached repeat must not re-fetch the screenshot");
+console.log("✓ identical repeat within the cache window serves from cache!");
+assert.strictEqual(providerBodies.length, 0, "screenshot corrections must not call providers");
 
 // 5. Deterministic math path (safe evaluator, Persian digits).
 calls.length = 0;

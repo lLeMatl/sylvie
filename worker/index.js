@@ -393,7 +393,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.17.0";
+const RELEASE_VERSION = "1.18.0";
 
 function plainResponse(text, status = 200, extraHeaders = {}) {
   return new Response(text, {
@@ -1671,47 +1671,75 @@ export default {
           return okResponse();
         }
 
-        // Website screenshot (/shot <url>) — mShots/thum.io ladder
-        // with placeholder retries; owner fallback to the VPS
-        // headless browser job. Never falls through to an LLM refusal.
+        // Website screenshot (/shot <url> [--wait=N]) — ladder:
+        // online services (fresh-capture aware) then the VPS
+        // headless browser (owner). Per-chat memory resolves
+        // correction follow-ups ("هنوز لود نشده") to the last
+        // target; a 90s byte cache absorbs double-taps.
         if (text === "/shot" || text.startsWith("/shot ")) {
-          const rawTarget = text.slice("/shot".length).trim().split(/\s+/)[0] || "";
+          const tokens = text.slice("/shot".length).trim().split(/\s+/).filter(Boolean);
+          let waitSec = 0;
+          const targetTok = tokens.find((t) => {
+            const wm = t.match(/^--wait=(\d{1,2})$/);
+            if (wm) { waitSec = Math.min(20, Math.max(0, parseInt(wm[1], 10) || 0)); return false; }
+            return true;
+          }) || "";
           ctx.waitUntil((async () => {
-            const target = normalizeShotTarget(rawTarget);
+            let target = normalizeShotTarget(targetTok);
             if (!target) {
-              await sendMessage(token, chatId, "📸 <b>اسکرین‌شات از سایت</b> — لینک بدهید؛ مثال: <code>/shot https://www.digikala.com</code>");
+              const cap = String(message.reply_to_message?.caption || "");
+              const capUrl = cap.match(/https?:\/\/[^\s"'<>]+/i);
+              target = normalizeShotTarget(capUrl ? capUrl[0] : "");
+            }
+            if (!target) target = lastShotTargetByChat.get(chatId) || "";
+            if (!target) {
+              await sendMessage(token, chatId, "📸 <b>اسکرین‌شات از سایت</b> — لینک بدهید؛ مثال: <code>/shot https://www.digikala.com</code> یا طبیعی بگویید «اسکرین‌شات دیجی‌کالا رو بگیر». با «صبر کن کامل لود بشه» نسخهٔ دیرتر و کامل‌تر گرفته می‌شود.");
               return;
             }
-            const progressId = await sendProgressMessage(token, chatId, `📸 <i>در حال گرفتن اسکرین‌شات از ${escapeHtml(target)}…</i>`);
-            const shotUrls = buildScreenshotUrls(target);
+            lastShotTargetByChat.set(chatId, target);
+            const cacheKey = `${chatId}|${target}|${waitSec > 0 ? "w" : "0"}`;
+            const cached = lastShotBytesByChat.get(cacheKey);
+            if (cached && Date.now() - cached.ts < 90000) {
+              const sentCached = await sendTelegramFileBytes(token, chatId, cached.bytes, "screenshot.jpg", `📸 اسکرین‌شات: ${escapeHtml(target)} (کش)`);
+              if (sentCached) return;
+            }
+            const progressId = await sendProgressMessage(token, chatId, `📸 <i>در حال گرفتن اسکرین‌شات از ${escapeHtml(target)}${waitSec > 0 ? ` (با صبر ${waitSec} ثانیه‌ای تا لود کامل)` : ""}…</i>`);
+            const shotUrls = buildScreenshotUrls(target, waitSec);
+            const attemptsPerUrl = waitSec > 0 ? [2, 1] : [3, 2];
             let delivered = false;
-            const attemptsPerUrl = [3, 2];
+            let deliveredBytes = null;
             for (let u = 0; u < shotUrls.length && !delivered; u++) {
               for (let attempt = 0; attempt < (attemptsPerUrl[u] || 1) && !delivered; attempt++) {
                 try {
-                  const resp = await fetchWithTimeout(shotUrls[u], {}, 30000);
+                  const resp = await fetchWithTimeout(shotUrls[u], {}, 40000);
                   if (!resp.ok) break;
                   if ((resp.url || "").includes("/mshots/v1/default")) {
                     await new Promise((r) => setTimeout(r, 2500));
                     continue;
                   }
                   const ctype = resp.headers.get("content-type") || "";
+                  if (!ctype.startsWith("image/")) break;
                   const buf = await resp.arrayBuffer();
-                  if (!ctype.startsWith("image/") || buf.byteLength < 4096) {
+                  if (buf.byteLength < 4096) {
                     await new Promise((r) => setTimeout(r, 2500));
                     continue;
                   }
-                  delivered = await sendTelegramFileBytes(token, chatId, new Uint8Array(buf), "screenshot.jpg", `📸 اسکرین‌شات: ${escapeHtml(target)}`);
+                  deliveredBytes = new Uint8Array(buf);
+                  delivered = await sendTelegramFileBytes(token, chatId, deliveredBytes, "screenshot.jpg", `📸 اسکرین‌شات: ${escapeHtml(target)}`);
                 } catch {}
               }
             }
             if (delivered) {
+              if (deliveredBytes) {
+                lastShotBytesByChat.set(cacheKey, { bytes: deliveredBytes, ts: Date.now() });
+                if (lastShotBytesByChat.size > 40) lastShotBytesByChat.delete(lastShotBytesByChat.keys().next().value);
+              }
               await deleteTelegramMessage(token, chatId, progressId);
               return;
             }
             const gateMsg = agentGateReply(env, chatId);
             if (!gateMsg) {
-              const jobId = await enqueueAgentJob(env, { kind: "shot", url: target, encoding: "base64", chatId }).catch(() => null);
+              const jobId = await enqueueAgentJob(env, { kind: "shot", url: target, waitSec, encoding: "base64", chatId }).catch(() => null);
               if (jobId) {
                 await replaceProgressMessage(token, chatId, progressId, "🖥 سرویس آنلاین اسکرین‌شات پاسخ نداد؛ از مرورگر VPS گرفتم… نتیجه همین‌جا می‌آید.");
                 return;
@@ -1837,6 +1865,8 @@ export default {
 
 const chatMemory = {};
 const userModes = {};
+const lastShotTargetByChat = new Map();
+const lastShotBytesByChat = new Map();
 const userSkills = {};
 
 // Per-isolate maps keyed by chat id must not grow without bound for the
