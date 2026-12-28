@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.62.0] - 2026-12-29
+
+### Merge of Cycle 74 into the Cycle 67-refinement merge
+- Merged the parallel main-line Cycle 74 (waiting psychology:
+  staged thinking card with a live elapsed ticker, concrete
+  retry waits, Hick-trimmed main keyboard with the primary
+  skills foregrounded) into the «سیاست پدر» refinement branch.
+  The merge kept the family/name-call policy intact: guest
+  read-only keyboards unchanged, primary-skill foregrounding
+  applies to family members, and sensitive surfaces stay
+  owner-only on the user id everywhere.
+- Version collision resolved again: both lines claimed 1.61.0
+  (Cycle 74 on main; the Cycle-67 refinement merge here); this
+  merged tag is 1.62.0. The 1.61.0 entries in this file are the
+  two parallel (separate) 1.61.0 releases.
+
 ## [1.61.0] - 2026-12-29
 
 ### Merged (Cycle 67 refinements × Cycles 68–73)
@@ -110,6 +126,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - /doctor shows the mother-addressing state and the name-call
   group rule.
 - README/CHANGELOG updated; version bumped to 1.53.0.
+
+## [1.61.0] - 2026-12-29
+
+### UX psychology pass (Cycle 74)
+- Staged thinking card: the AI placeholder now walks a visible checklist (درک درخواست → بازیابی حافظه و زمینه → تولید پاسخ) with a live elapsed ticker every 4s until the first token — waiting psychology (Maister): explained, occupied waits feel shorter and fairer than silent ones. The /proxy cold-harvest placeholder ticks elapsed seconds the same way.
+- Concrete waits: the rate-limit reply states the exact seconds until the next slot frees; the all-providers failure ending gives a concrete recovery path (retry, then /doctor) instead of a dead end.
+- Main keyboard Hick's-law trim: only the four primary skills (عمومی، سریع، کد، پژوهش) sit on the first screen, plus the active skill when outside primaries; every other preset stays one tap away under «همهٔ مهارت‌ها».
 
 ## [1.60.0] - 2026-12-29
 

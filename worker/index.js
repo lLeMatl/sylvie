@@ -768,6 +768,14 @@ const AI_RATE_LIMIT = 60;
 const AI_RATE_WINDOW_MS = 60 * 1000;
 const MAX_RATE_TRACKED_KEYS = 1000;
 const aiRequestLog = new Map();
+// Cycle 74 (waiting psychology): an explained, bounded wait feels
+// fairer and shorter than a vague one — the rate-limit reply states
+// the concrete seconds until the oldest slot frees up.
+function aiRetryAfterSec73(key, now = Date.now()) {
+  const arr = (aiRequestLog.get(String(key)) || []).filter((ts) => now - ts < AI_RATE_WINDOW_MS);
+  if (!arr.length) return 0;
+  return Math.max(1, Math.ceil((Math.min(...arr) + AI_RATE_WINDOW_MS - now) / 1000));
+}
 function tryAcquireAiSlot(key, now = Date.now()) {
   const k = String(key);
   const stamps = (aiRequestLog.get(k) || []).filter((ts) => now - ts < AI_RATE_WINDOW_MS);
@@ -937,7 +945,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.61.0";
+const RELEASE_VERSION = "1.62.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1377,7 +1385,17 @@ function buildMainKeyboard(currentSkillKey, currentModeKey, guest = false) {
       ],
     };
   }
-  const skillButtons = getSkillButtons(currentSkillKey);
+  // Cycle 74 (Hick's law): foreground only the primary skills on
+  // the main keyboard so first-screen choices stay scannable; the
+  // full preset list lives one tap away under «همهٔ مهارت‌ها».
+  // The active skill always stays visible when it is not primary.
+  const PRIMARY_SKILL_IDS74 = ["general", "qa", "code", "research"];
+  const allSkillButtons74 = getSkillButtons(currentSkillKey);
+  const skillButtons = allSkillButtons74.filter((b) => PRIMARY_SKILL_IDS74.includes(String(b.callback_data).slice(6)));
+  const activeSkillBtn74 = allSkillButtons74.find((b) => b.callback_data === `skill_${currentSkillKey}`);
+  if (activeSkillBtn74 && !skillButtons.some((b) => b.callback_data === activeSkillBtn74.callback_data)) {
+    skillButtons.push(activeSkillBtn74);
+  }
   const rows = [[
     { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
     { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
@@ -1686,7 +1704,7 @@ function mtProxyChannelBefore(html) {
   return ids.length ? Math.min(...ids) : null;
 }
 
-export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji, mtProxyFrontDomain, mtProxyGroupKey, mtProxyDiversify, renderMtProxyReply, loadMtProxiesFast, taskCardHtml73, taskProgressBar73, faDuration73, faDigits73, isOwnerUser, ownerGateUser, ownerIdOf, activeAiTasks73 };
+export { parseMtProxyLink, parseMtProxyList, extractMtProxyLinks, parseMtProxyHtml, mtProxyChannelBefore, mtProxySecretBytes, mtprotoClientHello, mtProxyScore, mtProxySpeedLabel, mtProxyFlagEmoji, mtProxyFrontDomain, mtProxyGroupKey, mtProxyDiversify, renderMtProxyReply, loadMtProxiesFast, taskCardHtml73, taskProgressBar73, faDuration73, faDigits73, isOwnerUser, ownerGateUser, ownerIdOf, activeAiTasks73, aiThinkingCard73, aiRetryAfterSec73 };
 
 async function getMtProxySockets() {
   if (!mtproxySocketsMod) {
@@ -3882,6 +3900,17 @@ export default {
             const placeholderP = sendMessage(token, chatId, "🔍 <i>در حال گرفتن و تست پروکسی‌های تازه...</i>")
               .then((r) => r.json().catch(() => ({})))
               .catch(() => ({}));
+            // Cycle 74: tick elapsed seconds on the placeholder so
+            // a cold harvest never feels frozen (occupied waits
+            // feel shorter and fairer than unexplained ones).
+            const proxyStart74 = Date.now();
+            let proxyPhId74 = null;
+            placeholderP.then((d) => { proxyPhId74 = d?.result?.message_id || null; }).catch(() => {});
+            const proxyTicker74 = setInterval(() => {
+              if (!proxyPhId74) return;
+              editMessage(token, chatId, proxyPhId74, `🔍 <i>در حال گرفتن و تست پروکسی‌های تازه... ⏱ ${faDuration73(Math.round((Date.now() - proxyStart74) / 1000))}</i>`).catch(() => {});
+            }, 4000);
+            try { proxyTicker74.unref?.(); } catch {}
             let refreshP = null;
             try {
               const loaded = await loadMtProxiesFast(env, forceFresh);
@@ -3923,6 +3952,7 @@ export default {
             } catch {
               await sendMessage(token, chatId, "⚠️ خطا در گرفتن پروکسی؛ دوباره تلاش کنید 🙏").catch(() => {});
             } finally {
+              clearInterval(proxyTicker74);
               // Keep the waitUntil alive until the stale-while-
               // revalidate refresh lands in KV (user already has
               // their reply; this only warms the next ask).
@@ -5882,12 +5912,22 @@ function taskCardHtml73({ icon = "✨", title, request = null, steps = null, det
   if (detail) lines.push(`<blockquote expandable><b>جزئیات فنی</b>\n${escapeHtml(detail)}</blockquote>`);
   return lines.join("\n");
 }
-function aiThinkingCard73(userText, requesterLabel = null) {
+// Cycle 74: the thinking card is staged (understand → context →
+// generate) so waiting is explained and occupied, not idle —
+// uncertain, unexplained waits feel longest (Maister 1985).
+function aiThinkingCard73(userText, requesterLabel = null, stage = 0, elapsedSec = null) {
+  const labels = ["درک درخواست", "بازیابی حافظه و زمینه", "تولید پاسخ"];
+  const steps = labels.map((label, i) => ({
+    label,
+    state: i < stage ? "done" : i === stage ? "active" : "todo",
+  }));
   return taskCardHtml73({
     icon: "✨",
     title: "دارم روش کار می‌کنم…",
     request: userText,
     requesterLabel,
+    steps,
+    elapsedSec,
   });
 }
 
@@ -5898,7 +5938,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // Cycle 73: in groups the AI budget keys per user so one member
   // cannot starve the chat; PV keeps the chat key.
   if (!tryAcquireAiSlot(aiOpts.rateKey || chatId)) {
-    await sendMessage(token, chatId, "⏳ <b>محدودیت موقت نرخ درخواست:</b> کمی صبر کنید و دوباره تلاش کنید.");
+    const wait73 = aiRetryAfterSec73(aiOpts.rateKey || chatId);
+    await sendMessage(token, chatId, `⏳ <b>محدودیت موقت نرخ درخواست:</b> حدوداً ${faDigits73(wait73)} ثانیهٔ دیگر دوباره تلاش کنید.`);
     return;
   }
   fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
@@ -5919,8 +5960,15 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   };
   activeAiTasks73.set(aiTask73.id, aiTask73);
   const unregisterAiTask73 = () => { activeAiTasks73.delete(aiTask73.id); };
+  const pipeStart73 = Date.now();
+  let thinkingTicker73 = null;
+  let firstTokenSeen73 = false;
+  const stopThinkingTicker73 = () => {
+    if (thinkingTicker73) { clearInterval(thinkingTicker73); thinkingTicker73 = null; }
+  };
   const stopMarkup73 = { inline_keyboard: [[{ text: "⏹ توقف", callback_data: `taskstop:${aiTask73.id}` }]] };
   const finalizeStopped73 = async () => {
+    stopThinkingTicker73();
     unregisterAiTask73();
     const stoppedText = "⏹ <b>متوقف شد</b>\n<blockquote>این تسک توسط کاربر متوقف شد.</blockquote>";
     if (messageId) {
@@ -6205,6 +6253,24 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     isEditing = false;
   };
 
+  // Cycle 74: once preflight is done (both context steps complete),
+  // advance the card to the generation stage and tick the elapsed
+  // time every 4s until the first token — visible progress keeps
+  // the wait feeling occupied and bounded. Reusable progress
+  // messages (search/document callers) keep their own card.
+  if (messageId && !reusableMessageId) {
+    await editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000))).catch(() => {});
+    let ticks73 = 0;
+    thinkingTicker73 = setInterval(() => {
+      if (firstTokenSeen73 || aiTask73.cancelled || ticks73 >= 10) { stopThinkingTicker73(); return; }
+      ticks73++;
+      if (!isEditing) {
+        editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000))).catch(() => {});
+      }
+    }, 4000);
+    try { thinkingTicker73.unref?.(); } catch {}
+  }
+
   const pipelineStartedAt = Date.now();
   const PIPELINE_BUDGET_MS = 90000;
   // Cycle 70 generation shaping: temperature/max_tokens follow the
@@ -6253,6 +6319,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
           if (!delta) continue;
           if (ttftMs == null) {
             ttftMs = Date.now() - attemptStart;
+            firstTokenSeen73 = true;
+            stopThinkingTicker73();
             clearTimeout(watchdog);
           }
           accumulatedText += delta;
@@ -6276,6 +6344,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   };
 
   const finishWithReply70 = async (provider, startTime, ttftMs) => {
+    stopThinkingTicker73();
     unregisterAiTask73();
     recordStats(provider.id, Date.now() - startTime, true, null, { ttftMs: ttftMs ?? undefined });
     // Cycle 55: execute a leaked "/tts ..." line as real TTS instead
@@ -6383,8 +6452,9 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   }
 
   if (aiTask73.cancelled) { await finalizeStopped73(); return; }
+  stopThinkingTicker73();
   unregisterAiTask73();
-  const failureText = "⚠️ خطا در پردازش پیام از طریق همهٔ ارائه‌دهنده‌ها. لطفاً مجدداً امتحان کنید.";
+  const failureText = "⚠️ خطا در پردازش پیام از طریق همهٔ ارائه‌دهنده‌ها. لطفاً چند ثانیه صبر کنید و دوباره پیامتان را بفرستید؛ اگر ادامه داشت، /doctor را بزنید.";
   if (messageId) {
     const editRes = await editMessage(token, chatId, messageId, failureText).catch(() => null);
     if (editRes && editRes.ok) return;
