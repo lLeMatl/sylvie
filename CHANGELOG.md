@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.55.0] - 2026-12-28
+
+### Response velocity + answer quality (Cycle 70)
+- Adaptive provider budgets: per-lane connect/first-token timeouts derived from an observed TTFT EWMA (was a fixed 11s connect) — hung primaries now fail over in seconds, and the stream has a first-token watchdog.
+- Gemini lane streams over SSE like every other provider (was: placeholder until the full generation landed). Unified stream consumer with shared edit throttling, TTFT recording and /tts-leak handling.
+- Parallel preflight: memory recall, learned-knowledge recall and owner rules now load concurrently; the thinking placeholder is sent at pipeline entry; storing the user turn no longer blocks the first token.
+- Generation shaping by mode+skill: temperature/max_tokens (fast 0.5/2048, qa 0.45, default 4096, long-form skills + uncensored 8192) — tighter, quicker answers without truncating deep work.
+- Prompt diet: auto-routed registry skill bodies capped at 6k chars (explicit/sticky keep 12k).
+- Answer quality doctrine on every turn: answer-first structure, length matched to the ask, honesty over fluency (never invent sources), natural Persian without translationese, clean endings.
+
 ## [1.54.0] - 2026-12-28
 
 ### MTProto proxy harvest v3 — buttons, diversity, deadlines memory

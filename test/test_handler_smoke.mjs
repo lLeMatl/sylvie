@@ -1358,7 +1358,7 @@ await send("HISTMARKER47-A این پیام اولیه است");
 for (let i47 = 0; i47 < 6; i47++) await send(`پیام پیگیری ${i47} درباره موضوعات عمومی`);
 let body47 = providerBodies[providerBodies.length - 1] || "";
 assert.ok(!body47.includes("HISTMARKER47-A"), "auto history cap (8) must evict the oldest turn");
-assert.ok(!body47.includes("max_tokens"), "auto mode must not raise the output cap");
+assert.ok(body47.includes('"max_tokens":4096'), "auto mode uses the shaped 4096 default cap (Cycle 70)");
 await sendCallback("set_mode_uncensored");
 providerBodies.length = 0;
 await send("HISTMARKER47-B پیام مهم حالت نامحدود");
@@ -2278,6 +2278,22 @@ console.log("✓ /start displays preset skill names!");
   mtproxyChannelFixture67 = null;
   mtproxyFixture66 = null;
   console.log("✓ Cycle 67 /proxy: ProxyMTProto channel-first harvest + fallback + cache!");
+}
+
+// Cycle 70: quality doctrine rides every provider payload, and the
+// thinking placeholder is sent before the first provider call.
+{
+  calls.length = 0;
+  providerBodies.length = 0;
+  await send("سرعت پاسخ سیلوی چطور بهتر شده؟");
+  const body70 = providerBodies[providerBodies.length - 1] || "";
+  assert.ok(body70.includes("Answer quality doctrine"), "quality doctrine must ride the system prompt");
+  const urlSeq = calls.map((c) => String(c.url || ""));
+  const phIdx = urlSeq.findIndex((u) => u.includes("sendMessage") && String(calls[urlSeq.indexOf(u)]?.init?.body || "").includes("در حال تفکر"));
+  const provIdx = urlSeq.findIndex((u) => u.includes("chat/completions") || u.includes("generateContent") || u.includes("streamGenerateContent"));
+  assert.ok(phIdx >= 0, "thinking placeholder must be sent");
+  assert.ok(provIdx === -1 || phIdx < provIdx, "placeholder lands before the provider call");
+  console.log("✓ Cycle 70 smoke: doctrine + early placeholder!");
 }
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

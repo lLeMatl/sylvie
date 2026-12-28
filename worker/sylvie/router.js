@@ -99,7 +99,7 @@ export function classifyProviderFailure(failure) {
   return { kind: "transient", status, retryable: true, countsTowardCircuit: true };
 }
 
-export function recordStats(id, latency, isSuccess, failure) {
+export function recordStats(id, latency, isSuccess, failure, meta) {
   const p = providerRegistry[id];
   if (!p) return;
   const b = breakerFor(id);
@@ -107,6 +107,14 @@ export function recordStats(id, latency, isSuccess, failure) {
     p.ok++;
     p.lastFailureKind = "success";
     p.latency = Math.round((p.latency * 0.7) + (latency * 0.3));
+    // Cycle 70: time-to-first-token EWMA (seeded from the static
+    // latency guess) drives adaptive connect/first-token budgets so
+    // a hung primary fails over in ~its own observed timescale
+    // instead of a fixed multi-second timeout.
+    if (meta && Number.isFinite(meta.ttftMs) && meta.ttftMs >= 0) {
+      const seed = p.ttft ?? p.latency;
+      p.ttft = Math.round(seed * 0.7 + meta.ttftMs * 0.3);
+    }
     p.score = Math.min(160, p.score + 2 + (latency < 900 ? 1 : 0));
     b.consecFail = 0;
     b.trips = 0;
@@ -250,6 +258,22 @@ export function buildProviders(env = {}) {
   });
 
   return providers;
+}
+
+// Adaptive per-provider time budgets (Cycle 70): derived from the
+// observed TTFT EWMA with hard clamps, so healthy fast lanes fail
+// over within ~2.5-4s while slow-but-honest lanes (anonymous free
+// tiers) still get room. No samples yet -> the registry's static
+// latency guess seeds the profile.
+export function providerTimeoutProfile(id) {
+  const p = providerRegistry[id];
+  const ttft = p?.ttft ?? p?.latency ?? 800;
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  return {
+    connectMs: clamp(3 * ttft + 1500, 2500, 11000),
+    firstTokenMs: clamp(4 * ttft + 2500, 4500, 16000),
+    ttftMs: ttft,
+  };
 }
 
 export function getOrderedProviders(env, targetMode = "auto") {
