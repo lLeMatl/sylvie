@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.61.0] - 2026-12-29
+
+### UX psychology pass (Cycle 74)
+- Staged thinking card: the AI placeholder now walks a visible checklist (درک درخواست → بازیابی حافظه و زمینه → تولید پاسخ) with a live elapsed ticker every 4s until the first token — waiting psychology (Maister): explained, occupied waits feel shorter and fairer than silent ones. The /proxy cold-harvest placeholder ticks elapsed seconds the same way.
+- Concrete waits: the rate-limit reply states the exact seconds until the next slot frees; the all-providers failure ending gives a concrete recovery path (retry, then /doctor) instead of a dead end.
+- Main keyboard Hick's-law trim: only the four primary skills (عمومی، سریع، کد، پژوهش) sit on the first screen, plus the active skill when outside primaries; every other preset stays one tap away under «همهٔ مهارت‌ها».
+
 ## [1.60.0] - 2026-12-29
 
 ### Professional task cards + access model (Cycle 73)
