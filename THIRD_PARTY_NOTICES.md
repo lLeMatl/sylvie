@@ -2,6 +2,46 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
+## Cycle 38 multi-repo additions (2026-12-28)
+
+Audited upstream projects whose needed subsets are vendored
+verbatim under `vendor/` (per-repo provenance, wiring map, and
+deliberate exclusions in `vendor/README.md`):
+
+- **sipeed/picoclaw** (MIT) — `workspace/skills/agent-browser`.
+- **qwibitai/nanoclaw** (MIT) — `container/skills/frontend-engineer`.
+- **NousResearch/hermes-agent** (MIT, Nous Research) —
+  `skills/software-development/{systematic-debugging,
+  requesting-code-review,simplify-code}`,
+  `skills/research/grounded-citations/**`,
+  `skills/web/blocked-page-recovery/**`.
+- **openclaw/openclaw** (MIT, OpenClaw Foundation) —
+  `skills/{healthcheck,spike,diagram-maker,blogwatcher,nano-pdf}`.
+- **agent0ai/agent-zero** (MIT, Agent Zero s.r.o) — researcher and
+  developer agent prompt fragments.
+- **block/goose** (Apache-2.0) — `workflow_recipes/release_risk_check`
+  and subrecipe examples; recipe schema adapted in
+  `worker/recipes.js`.
+- **crewAIInc/crewai** (MIT) — canonical crew config templates
+  (`agents.yaml`/`tasks.yaml`).
+- **FoundationAgents/MetaGPT** (MIT) — `metagpt/prompts/generate_skill.md`.
+- **zeroclaw-labs/zeroclaw** (MIT OR Apache-2.0; MIT text vendored) —
+  workspace personality templates.
+- **nullclaw/nullclaw**, **langchain-ai/langgraph**,
+  **microsoft/autogen** (code MIT) — LICENSE files vendored only;
+  their mechanisms (SKILL.toml manifests, checkpointed plans,
+  group-chat sequencing) are reimplemented in Sylvie's own code.
+- **khoj-ai/khoj** (AGPL-3.0) — nothing vendored; the scheduled-
+  query automation idea is reimplemented as cron `prompt`
+  payloads in Sylvie's own words/code.
+- **All-Hands-AI/OpenHands** (MIT) — audited, nothing vendored
+  (this repo is the TS frontend; its skills target its own
+  contributor workflow).
+
+Each vendored skill body carries a one-line "Sylvie mapping"
+footer adapting upstream tool names to Sylvie commands, exactly
+like the nanobot set below.
+
 ## HKUDS/nanobot
 
 - Source: https://github.com/HKUDS/nanobot

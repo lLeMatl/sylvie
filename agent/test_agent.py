@@ -383,5 +383,87 @@ res = agent.execute_job({"kind": "write", "path": "sylvie-src/worker/index.js", 
 stats = agent.snapshot_stats()
 check("snapshot stats shape", stats.get("srcFiles", 0) >= 1 and stats.get("srcSyncedAt", 0) > 0, str(stats))
 
+# Cycle 38: extra vendored skills (picoclaw/nanoclaw/hermes/openclaw),
+# zeroclaw workspace templates, SKILL.toml requirements, skillinstall
+# SSRF/validation guards, durable plan checkpoints, cron prompt payloads.
+check("cycle38 extra skills seeded",
+      all((Path(agent.WORKSPACE) / "skills" / _n38 / "SKILL.md").is_file()
+          for _n38 in ["agent-browser", "frontend-engineer", "systematic-debugging",
+                       "requesting-code-review", "simplify-code", "grounded-citations",
+                       "blocked-page-recovery", "healthcheck", "spike", "diagram-maker",
+                       "blogwatcher", "nano-pdf"]),
+      "12 extra SKILL.md files on disk")
+check("grounded-citations scripts+refs seeded",
+      (Path(agent.WORKSPACE) / "skills" / "grounded-citations" / "scripts" / "sources.py").is_file()
+      and (Path(agent.WORKSPACE) / "skills" / "grounded-citations" / "references" / "citation-formats.md").is_file()
+      and (Path(agent.WORKSPACE) / "skills" / "blocked-page-recovery" / "scripts" / "recover_page.py").is_file(),
+      "bundled scripts/references on disk")
+check("zeroclaw workspace templates seeded",
+      all((Path(agent.WORKSPACE) / _f38).is_file()
+          for _f38 in ["HEARTBEAT.md", "IDENTITY.md", "TOOLS.md", "AGENTS.md"]),
+      "HEARTBEAT/IDENTITY/TOOLS/AGENTS at workspace root")
+check("skills count grew past 12", agent._skills_count() >= 24, str(agent._skills_count()))
+_fake38 = Path(agent.WORKSPACE) / "skills" / "zz-toml38"
+_fake38.mkdir(parents=True, exist_ok=True)
+(_fake38 / "SKILL.md").write_text('---\nname: zz-toml38\ndescription: toml probe\n---\n\nbody\n', encoding="utf-8")
+(_fake38 / "SKILL.toml").write_text('name = "zz-toml38"\nrequires_bins = ["definitely-missing-bin-38"]\n', encoding="utf-8")
+res = agent.execute_job({"kind": "skills"})
+check("SKILL.toml requirements honoured",
+      res["ok"] and "definitely-missing-bin-38" in res["output"], str(res.get("output"))[:240])
+import shutil as _sh38
+_sh38.rmtree(_fake38)
+check("skillinstall rejects http", bool(agent._skill_url_problem("http://example.com/SKILL.md")))
+check("skillinstall rejects loopback", bool(agent._skill_url_problem("https://127.0.0.1/SKILL.md")))
+check("skillinstall rejects credentials",
+      bool(agent._skill_url_problem("https://user:pass@example.com/SKILL.md")))
+_good38 = "---\nname: zz-installed38\ndescription: installed by test\n---\n\n# Hi\n"
+_name38, _prob38 = agent._validate_skill_text(_good38)
+check("skill text validates", _name38 == "zz-installed38" and not _prob38, _prob38)
+check("skill text rejects TODO placeholders",
+      agent._validate_skill_text(_good38.replace("# Hi", "# [TODO] fill"))[1] != "")
+check("skill text rejects missing description",
+      agent._validate_skill_text("---\nname: zz-x\n---\nbody\n")[1] != "")
+check("skill text rejects angle brackets",
+      agent._validate_skill_text(_good38.replace("installed by test", "a <b> test"))[1] != "")
+_orig_fetch38 = agent._fetch_skill_text
+agent._fetch_skill_text = lambda url: _good38
+try:
+    res = agent.execute_job({"kind": "skillinstall", "url": "https://example.com/SKILL.md"})
+    check("skillinstall installs validated skill",
+          res["ok"] and "zz-installed38" in res["output"], str(res)[:160])
+    res = agent.execute_job({"kind": "skillinstall", "url": "https://example.com/SKILL.md"})
+    check("skillinstall refuses overwrite",
+          not res["ok"] and "already exists" in (res.get("error") or ""), str(res)[:160])
+finally:
+    agent._fetch_skill_text = _orig_fetch38
+res = agent.execute_job({"kind": "plan", "action": "run", "planId": "probe38", "name": "probe",
+                         "steps": [{"kind": "ls", "path": "."}, {"kind": "read", "path": "hello.txt"}]})
+check("plan runs steps to done", res["ok"] and "done" in res["output"], str(res)[:200])
+check("plan checkpoint persisted per step",
+      (agent._plan_load("probe38") or {}).get("cursor") == 2, str(agent._plan_load("probe38"))[:160])
+res = agent.execute_job({"kind": "plan", "action": "run", "planId": "probe38", "steps": [{"kind": "ls"}]})
+check("plan duplicate id refused", not res["ok"], str(res)[:120])
+res = agent.execute_job({"kind": "plan", "action": "resume", "planId": "probe38"})
+check("plan resume of done plan is stable", res["ok"] and "done" in res["output"], str(res)[:160])
+res = agent.execute_job({"kind": "plan", "action": "run", "planId": "bad38", "steps": [{"kind": "cron", "action": "list"}]})
+check("plan forbids cron steps", not res["ok"], str(res)[:120])
+res = agent.execute_job({"kind": "plan", "action": "list"})
+check("plan list shows probe", res["ok"] and "probe38" in res["output"], str(res)[:160])
+import time as _time38
+res = agent.execute_job({"kind": "cron", "action": "add", "name": "probe38",
+                         "schedule": {"kind": "every", "everySec": 60},
+                         "payload": {"type": "prompt", "text": "summarize the day probe38"}})
+check("cron prompt payload adds", res["ok"] and "cron job added" in res["output"], str(res)[:120])
+_id38 = agent._cron_load()["jobs"][-1]["id"]
+agent.run_cron_due(now_ts=int(_time38.time()) + 7200)
+_drained38 = agent._cron_drain_notes()
+check("cron prompt drains as typed note for the Worker",
+      any(isinstance(_n, dict) and str(_n.get("prompt") or "").startswith("summarize the day") for _n in _drained38),
+      str(_drained38)[:220])
+agent.execute_job({"kind": "cron", "action": "del", "cronId": _id38})
+res = agent.execute_job({"kind": "tools"})
+check("tools registry lists new kinds",
+      res["ok"] and '"skillinstall"' in res["output"] and '"plan"' in res["output"], str(res)[:160])
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

@@ -305,7 +305,7 @@ export const TOOL_CATALOG = [
   { fn: "generateStrongPassword", command: "/password", triggers: ["رمز بساز"], group: "tools", title: "تولید گذرواژهٔ امن", emoji: "🔑", usage: "[طول]", blurb: "CSPRNG strong passwords (rejection sampling)" },
   { fn: "parseAndAnalyzeUrl", command: "/url", triggers: ["تحلیل لینک"], group: "tools", title: "آنالیز لینک و پارامترهای URL", emoji: "🔗", usage: "<لینک>", blurb: "URL and query-string analyzer" },
   { fn: "analyzeTextStatistics", command: "/stats", triggers: ["آمار متن"], group: "tools", title: "آمار کلمات و زمان مطالعه", emoji: "📈", usage: "<متن>", blurb: "word/char counts + reading-time estimate" },
-  { fn: "convertUnits", command: "/convert", triggers: ["تبدیل واحد"], group: "tools", title: "مبدل واحد و داده", emoji: "📐", usage: "<عدد واحد مبدا to واحد مقصد>", blurb: "length/mass/data/temperature converter" },
+  { fn: "convertUnits", command: "/convert", triggers: ["تبدیل واحد"], group: "tools", title: "مبدل واحد و داده", emoji: "📐", usage: "<مقدار واحد>", blurb: "length/mass/data/temperature converter" },
   { fn: "compareTextDiff", command: "/diff", triggers: ["مقایسه متن"], group: "tools", title: "مقایسهٔ سطر‌به‌سطر دو متن", emoji: "🆚", usage: "<الف --- ب>", blurb: "line-based text diff" },
   { fn: "generateQrCodeUrl", command: "/qr", triggers: ["بارکد", "کیو آر"], group: "tools", title: "ساخت QR Code", emoji: "📱", usage: "<متن یا لینک>", blurb: "QR code image URLs" },
   // Bot-level features (implemented in index.js, catalogued here for awareness)
@@ -321,7 +321,7 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/browse", triggers: ["با مرورگر باز کن"], group: "tools", title: "صفحه در مرورگر VPS", emoji: "🌐", usage: "<لینک> [--wait=N]", blurb: "open a URL in the VPS headless browser and read its rendered (JS-run) text; owner-only" },
   { fn: "buildScreenshotUrls", command: "/shot", triggers: ["اسکرین شات"], group: "media", title: "اسکرین‌شات", emoji: "📸", usage: "<لینک>", blurb: "website screenshot (mShots + thum.io ladder, VPS browser fallback)" },
   { fn: null, command: "/dice", triggers: ["تاس بنداز"], group: "tools", title: "تاس متحرک در چت", emoji: "🎲", usage: "", blurb: "animated dice/slot/ball throw in chat" },
-  { fn: null, command: "/poll", triggers: ["نظرسنجی"], group: "tools", title: "نظرسنجی در چت", emoji: "📊", usage: "<سوال> | <گزینه۱> | <گزینه۲>", blurb: "native Telegram poll from chat text" },
+  { fn: null, command: "/poll", triggers: ["نظرسنجی"], group: "tools", title: "نظرسنجی در چت", emoji: "📊", usage: "<سوال>|<گزینه‌ها>", blurb: "native Telegram poll from chat text" },
   { fn: null, command: "/vpssend", triggers: [], group: "tools", title: "ارسال فایل از VPS", emoji: "🖥", usage: "<مسیر فایل>", blurb: "owner-only: send a workspace file from the VPS as a real Telegram attachment (base64 relay, 1MB cap)" },
   { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", emoji: "🟢", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
   { fn: null, command: "/doctor", triggers: ["تشخیص بات", "سلامت بات"], group: "tools", title: "تشخیص سلامت و آمادگی سیلوی", emoji: "🩺", usage: "", blurb: "self-diagnostics: capability matrix, state health, quarantine count, remediation hints" },
@@ -329,13 +329,16 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/selfrule", triggers: ["قانون مالک"], group: "tools", title: "قانون رفتاری دائمی مالک", emoji: "🧠", usage: "<متن قانون>", blurb: "owner-only persistent behavior rule injected into every system prompt" },
   { fn: null, command: "/selfrules", triggers: ["قوانین مالک"], group: "tools", title: "فهرست قوانین مالک", emoji: "🧠", usage: "", blurb: "list owner standing rules" },
   { fn: null, command: "/clearselfrules", triggers: [], group: "tools", title: "پاک‌کردن قوانین مالک", emoji: "🧠", usage: "", blurb: "clear all owner standing rules (two-step confirm)" },
-  { fn: null, command: "/propose", triggers: ["پیشنهاد بهبود"], group: "tools", title: "ثبت پیشنهاد بهبود سیلوی", emoji: "💡", usage: "<متن پیشنهاد>", blurb: "owner-only self-improvement proposal queue (persisted in KV)" },
+  { fn: null, command: "/propose", triggers: ["پیشنهاد بهبود"], group: "tools", title: "ثبت پیشنهاد بهبود سیلوی", emoji: "💡", usage: "<متن>", blurb: "owner-only self-improvement proposal queue (persisted in KV)" },
   { fn: null, command: "/proposals", triggers: ["پیشنهادها"], group: "tools", title: "فهرست پیشنهادهای بهبود", emoji: "💡", usage: "", blurb: "list queued self-improvement proposals" },
   { fn: null, command: "/delpropose", triggers: [], group: "tools", title: "حذف پیشنهاد بهبود", emoji: "💡", usage: "<شماره>", blurb: "remove a queued proposal by number" },
   { fn: null, command: "/vps", triggers: ["دستور VPS"], group: "tools", title: "ترمینال واقعی VPS (از طریق ایجنت)", emoji: "🖥", usage: "<دستور>", blurb: "owner-only: queue a real shell command on the VPS agent sandbox, result relayed back to chat" },
   { fn: null, command: "/vpsls", triggers: [], group: "tools", title: "فهرست فایل‌های سندباکس VPS", emoji: "🖥", usage: "[مسیر]", blurb: "list the agent workspace directory on the VPS" },
-  { fn: null, command: "/vpsskills", triggers: [], group: "tools", title: "اسکیل‌های VPS", emoji: "🧩", usage: "[نام]", blurb: "list/read nanobot-format SKILL.md skills in the agent workspace; owner-only" },
-  { fn: null, command: "/vpscron", triggers: [], group: "tools", title: "زمان‌بند VPS", emoji: "⏰", usage: "[دستور]", blurb: "scheduled jobs on the VPS agent (every/at/daily/cron; note/read/term actions); owner-only" },
+  { fn: null, command: "/vpsskills", triggers: [], group: "tools", title: "اسکیل‌های VPS", emoji: "🧩", usage: "[نام]", blurb: "list/read nanobot-format SKILL.md skills in the agent workspace; install one from an https URL; owner-only" },
+  { fn: null, command: "/vpscron", triggers: [], group: "tools", title: "زمان‌بند VPS", emoji: "⏰", usage: "[دستور]", blurb: "scheduled jobs on the VPS agent (every/at/daily/cron; note/read/term/prompt actions); owner-only" },
+  { fn: null, command: "/vpsplan", triggers: [], group: "tools", title: "پلن VPS", emoji: "🪜", usage: "", blurb: "durable multi-step plan of agent jobs with per-step checkpoints; owner-only" },
+  { fn: null, command: "/recipes", triggers: [], group: "tools", title: "فهرست رسپی‌ها", emoji: "🍳", usage: "", blurb: "list goose-style workflow recipes (release-risk-check, research-report, sprint-plan)" },
+  { fn: null, command: "/recipe", triggers: [], group: "tools", title: "اجرای رسپی", emoji: "🥘", usage: "", blurb: "run a parameterized workflow recipe through the chat pipeline" },
   { fn: null, command: "/vpsgrep", triggers: [], group: "tools", title: "جستجوی کد در VPS", emoji: "🔍", usage: "<عبارت> [مسیر]", blurb: "literal-text grep over the agent workspace (default: sylvie-src own-code snapshot); owner-only" },
   { fn: null, command: "/vpsfile", triggers: [], group: "tools", title: "خواندن فایل از سندباکس VPS", emoji: "🖥", usage: "<مسیر>", blurb: "read a text file from the agent workspace (capped, traversal-guarded)" },
   { fn: null, command: "/vpsresult", triggers: [], group: "tools", title: "نتیجهٔ ذخیره‌شدهٔ کار VPS", emoji: "🖥", usage: "<jobId>", blurb: "re-read a stored VPS job result (24h retention)" },
@@ -402,11 +405,10 @@ export function buildHelpText() {
   const line = (t) => `▫️ <code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code> : ${t.title}`;
   const media = TOOL_CATALOG.filter((t) => t.group === "media").map(line).join("\n");
   const tools = TOOL_CATALOG.filter((t) => t.group !== "media").map(line).join("\n");
-  helpCache = `📖 <b>راهنمای جامع دستورات Sylvie AI Pro</b>\n` +
+  helpCache = `📖 <b>راهنمای دستورات</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای و ارتباطی:</b>\n${media}\n\n` +
-    `🔹 <b>ابزارهای تخصصی و مهندسی:</b>\n${tools}\n\n` +
-    `<i>💡 طبیعی بنویسید.</i>`;
+    `🔹 <b>ابزارها:</b>\n${tools}`;
   return helpCache;
 }
 
