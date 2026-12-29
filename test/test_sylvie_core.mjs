@@ -3,7 +3,7 @@ import { normalize, terms, cosine, cosineCounts, termCounts } from "../worker/sy
 import { assertPublicUrl, fetchPublicText, readTextCapped, readBytesCapped } from "../worker/sylvie/netguard.js";
 import { createMemoryStore } from "../worker/sylvie/memory.js";
 import { createKnowledgeStore, chunkText, redactSecrets, hasInjectionMarkers } from "../worker/sylvie/knowledge.js";
-import { buildProviders, getOrderedProviders, providerRegistry, recordStats, classifyProviderFailure, isCircuitOpen, getCircuitStatus } from "../worker/sylvie/router.js";
+import { buildProviders, getOrderedProviders, providerRegistry, recordStats, classifyProviderFailure, isCircuitOpen, getCircuitStatus, createThinkStripper, stripThinkingTokens, isFreeTierProvider } from "../worker/sylvie/router.js";
 import { GODMODE_GUIDANCE, isGodmodeEnabled } from "../worker/sylvie/godmode.js";
 
 console.log("--- Running Sylvie Core (merged Worker) Tests ---");
@@ -340,6 +340,34 @@ console.log("✓ circuit breaker trips, skips, and resets on success!");
   assert.strictEqual(oldest.length, 0, "oldest material must be evicted past the corpus budget");
   assert.ok((await store.stats("know-cap")).chunks <= 300, "chunk count cap still holds");
   console.log("✓ knowledge corpus byte budget evicts oldest, keeps newest!");
+}
+
+{
+  // Free-mode router filtering & think-tag streaming stripper
+  const envFree = {
+    OPENAI_API_KEY: "sk-paid-key",
+    OPENAI_MODEL: "gpt-4o",
+    GROQ_API_KEY: "gsk-free",
+    GEMINI_API_KEY: "gem-free",
+    CUSTOM_LLM_URL: "https://paid.example/v1/chat/completions",
+    CUSTOM_LLM_KEY: "cust-paid",
+    CUSTOM_LLM_MODEL: "paid-model",
+  };
+  const freeOrdered = getOrderedProviders(envFree, "free");
+  assert.ok(freeOrdered.length >= 5, "free mode must still provide keyless & free-tier providers");
+  assert.ok(freeOrdered.every((p) => isFreeTierProvider(p.id)), "free mode must exclude paid openai-env/custom-env when free lanes exist");
+  assert.ok(!freeOrdered.some((p) => p.id === "openai-env" || p.id === "ahura-env"));
+
+  const ts = createThinkStripper();
+  let streamOut = "";
+  for (const ch of ["<thi", "nk>hidden ", "thoughts</th", "ink>\n\nسلام ", "<thinking>more</thinking>دوست خوب"]) {
+    streamOut += ts.push(ch);
+  }
+  streamOut += ts.flush();
+  assert.strictEqual(streamOut.trim(), "سلام دوست خوب");
+  assert.strictEqual(stripThinkingTokens("<think>unclosed"), "");
+  assert.strictEqual(stripThinkingTokens("<think>secret</think>پاسخ"), "پاسخ");
+  console.log("✓ free mode filtering + <think> streaming stripper verified!");
 }
 
 console.log("🎉 ALL SYLVIE CORE (MERGED WORKER) TESTS COMPLETED AND FULLY VERIFIED!");

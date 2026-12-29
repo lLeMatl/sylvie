@@ -295,13 +295,105 @@ export function providerTimeoutProfile(id) {
   };
 }
 
+// Free-tier / zero-cost provider classification & <think> filter.
+// Think-tag stripper adapted from nejib1/Free-LLM (MIT, router/src/filters.js)
+// so free reasoning models (Nemotron, DeepSeek, Qwen, Kilo) never leak
+// raw <think>...</think> scratchpads into Telegram chats.
+export const FREE_KEYLESS_PROVIDER_IDS = new Set([
+  "ovh-free",
+  "llm7-free",
+  "pollinations",
+  "kilo-free",
+  "aihorde",
+]);
+
+export const FREE_TIER_PROVIDER_IDS = new Set([
+  ...FREE_KEYLESS_PROVIDER_IDS,
+  "groq-gptoss",
+  "gemini-flash",
+  "crowllm-nemotron",
+  "crowllm-particle",
+  "crowllm-lightning",
+  "kitani-qwen38",
+  "kitani-qwen4",
+  "infercom-gptoss",
+]);
+
+export function isFreeTierProvider(id) {
+  return FREE_TIER_PROVIDER_IDS.has(String(id || ""));
+}
+
+export function createThinkStripper() {
+  let inThink = false;
+  let pending = "";
+  const OPEN = /<think(?:ing)?>/i;
+  const CLOSE = /<\/think(?:ing)?>/i;
+  return {
+    push(chunk) {
+      let s = pending + String(chunk || "");
+      pending = "";
+      let out = "";
+      while (s) {
+        if (!inThink) {
+          const m = s.match(OPEN);
+          if (m) {
+            if (m.index) out += s.slice(0, m.index);
+            s = s.slice(m.index + m[0].length);
+            inThink = true;
+            continue;
+          }
+          const lt = s.lastIndexOf("<");
+          if (lt >= 0 && s.length - lt < 11 && "<thinking>".startsWith(s.slice(lt).toLowerCase())) {
+            if (lt) out += s.slice(0, lt);
+            pending = s.slice(lt);
+          } else {
+            out += s;
+          }
+          s = "";
+        } else {
+          const m = s.match(CLOSE);
+          if (m) {
+            s = s.slice(m.index + m[0].length).replace(/^\s+/, "");
+            inThink = false;
+            continue;
+          }
+          const lt = s.lastIndexOf("<");
+          if (lt >= 0 && s.length - lt < 12 && "</thinking>".startsWith(s.slice(lt).toLowerCase())) {
+            pending = s.slice(lt);
+          }
+          s = "";
+        }
+      }
+      return out;
+    },
+    flush() {
+      const p = pending;
+      pending = "";
+      return inThink ? "" : p;
+    },
+  };
+}
+
+export function stripThinkingTokens(text) {
+  const raw = String(text || "");
+  if (!raw.includes("<")) return raw;
+  const stripper = createThinkStripper();
+  return (stripper.push(raw) + stripper.flush()).trim();
+}
+
 export function getOrderedProviders(env, targetMode = "auto") {
   const allProviders = buildProviders(env);
   let ordered;
   const byScore = (a, b) => (providerRegistry[b.id]?.score || 0) - (providerRegistry[a.id]?.score || 0);
   const tierFirst = (tier) =>
     allProviders.filter(p => p.tier === tier).sort(byScore).concat(allProviders.filter(p => p.tier !== tier));
-  if (targetMode === "uncensored") {
+  if (targetMode === "free") {
+    // 100% free-tier priority: keyless + free-tier lanes ordered by
+    // live score, omitting metered/paid slots (openai-env, ahura-env)
+    // unless nothing free exists at all.
+    const freeOnly = allProviders.filter((p) => isFreeTierProvider(p.id)).sort(byScore);
+    ordered = freeOnly.length ? freeOnly : allProviders.sort(byScore);
+  } else if (targetMode === "uncensored") {
     // Cycle 46: preferred tier is score-ordered (best uncensored
     // lane first: Nemotron 550B-class before the smaller lanes).
     ordered = tierFirst("uncensored");

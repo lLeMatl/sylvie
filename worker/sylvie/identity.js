@@ -16,6 +16,7 @@ const DIR_FLUSH_DEBOUNCE_MS = 45 * 1000;
 const ADMIN_PROBE_TTL_MS = 2 * 60 * 1000;
 const CHAT_INFO_TTL_MS = 90 * 1000;
 const MAX_LOCAL_ADMIN_CHATS = 200;
+const UTF8_ENCODER = new TextEncoder();
 const TELEGRAM_PROXY_SENDER_IDS = new Set(["1087968824", "136817688", "777000"]);
 
 // Ephemeral per-isolate caches (strictly bounded, scoped by chatId).
@@ -1076,7 +1077,7 @@ export function buildIdActionKeyboard(items = [], {
   const navRow = [];
   if (detailTarget) {
     const cb = detailed ? `id_compact_${detailTarget}` : `id_detail_${detailTarget}`;
-    if (Buffer.byteLength(cb, "utf8") <= 64) {
+    if (UTF8_ENCODER.encode(cb).length <= 64) {
       navRow.push({
         text: detailed ? "📋 نمای خلاصه (/id)" : "🔍 جزئیات کامل (/info)",
         callback_data: cb,

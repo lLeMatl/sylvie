@@ -2959,4 +2959,157 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ Cycle 86 draft preview: flag-gated, PV-only, placeholder-free!");
 }
 
+// Cycle 108: /free dashboard, set_mode_free, <think> streaming strip & empty-think failover,
+// /vpsstatus inline controls, /vpsupdate owner-only gate, and DO quota cooldown -> KV fallback.
+{
+  // 1) /free opens the free-tier dashboard with inline action keyboard
+  calls.length = 0;
+  await send("/free");
+  const freeMsg108 = telegramTexts().join("\n");
+  assert.ok(freeMsg108.includes("مدیریت حالت رایگان"), "/free must open the free dashboard");
+  const freeSendCall = calls.find((c) => c.url.includes("/sendMessage") && String(c.init.body || "").includes("set_mode_free"));
+  assert.ok(freeSendCall, "/free keyboard must offer 1-tap set_mode_free button");
+
+  // 2) set_mode_free & free_refresh switch to free mode and update card
+  calls.length = 0;
+  await sendCallback("set_mode_free");
+  const freeEdited = telegramTexts().join("\n");
+  assert.ok(freeEdited.includes("حالت رایگان (بدون هزینه)"), "set_mode_free must activate free mode");
+  assert.ok(calls.some((c) => c.url.includes("/editMessageText") && String(c.init.body || "").includes("set_mode_auto")),
+    "active free dashboard must offer 1-tap return to auto mode");
+
+  // Free mode routing excludes paid-only custom/openai keys
+  const envFreeSmoke = { ...env, OPENAI_API_KEY: "sk-paid-smoke", CUSTOM_LLM_URL: "https://paid.example/v1/chat/completions", CUSTOM_LLM_KEY: "paid-k" };
+  const freeProviderUrls = [];
+  const savedFetch108 = globalThis.fetch;
+  try {
+    let turnCall = 0;
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      if (u.includes("/chat/completions")) {
+        freeProviderUrls.push(u);
+        turnCall += 1;
+        const enc = new TextEncoder();
+        // First provider returns ONLY <think>...</think> (empty visible answer) -> must failover to 2nd provider!
+        // Second provider wraps clean answer after split <think>...</think>
+        const payload = turnCall === 1
+          ? ['<think>فقط فکر داخلی', '</think>']
+          : ['<thi', 'nk>مخفی</th', 'ink>\nپاسخ تمیز و کامل رایگان'];
+        const stream = new ReadableStream({
+          start(controller) {
+            for (const chunk of payload) {
+              controller.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: chunk } }] })}\n\n`));
+            }
+            controller.enqueue(enc.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        });
+        return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      return savedFetch108(url, init);
+    };
+    calls.length = 0;
+    seq += 1;
+    const before108 = pending.length;
+    await worker.fetch(new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text: "یک توضیح کوتاه درباره آسمان شب بده" } }),
+    }), envFreeSmoke, ctx);
+    await Promise.allSettled(pending.splice(before108));
+    const reply108 = telegramTexts().join("\n");
+    assert.ok(turnCall >= 2, "think-only output must trigger failover to the next free provider");
+    assert.ok(reply108.includes("پاسخ تمیز و کامل رایگان"), "failover provider must deliver clean Persian reply");
+    assert.ok(!reply108.includes("<think") && !reply108.includes("مخفی") && !reply108.includes("فقط فکر داخلی"),
+      "raw <think> tags/contents must NEVER leak into Telegram");
+    assert.ok(!freeProviderUrls.some((u) => u.includes("api.openai.com") || u.includes("paid.example")),
+      "free mode must skip paid OpenAI/custom endpoints");
+  } finally {
+    globalThis.fetch = savedFetch108;
+  }
+
+  // Restore auto via /free off
+  calls.length = 0;
+  await send("/free off");
+  assert.ok(telegramTexts().join("\n").includes("هوشمند و خودکار"), "/free off must restore auto mode");
+
+  // 3) /vpsstatus inline buttons & /vpsupdate owner-only gate
+  const vpsMap108 = new Map([["sylvie:agent:queue", "[]"]]);
+  const envVps108 = { ...env, SYLVIE_OWNER_CHAT_ID: "12345", SYLVIE_AGENT_TOKEN: "tok-v108", SYLVIE_KV: { get: async (k) => vpsMap108.get(k) ?? null, put: async (k, v) => { vpsMap108.set(k, v); return true; }, delete: async (k) => { vpsMap108.delete(k); } } };
+  calls.length = 0;
+  seq += 1;
+  await worker.fetch(new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 12345, type: "private" }, from: { id: 12345 }, text: "/vpsstatus" } }),
+  }), envVps108, ctx);
+  await Promise.allSettled(pending.splice(0));
+  const vpsCall108 = calls.find((c) => c.url.includes("/sendMessage") && String(c.init.body || "").includes("vps_update_run"));
+  assert.ok(vpsCall108, "owner /vpsstatus must include vps_update_run inline button");
+
+  // Non-owner in group cannot run /vpsupdate
+  const envGrp108 = { ...envVps108, SYLVIE_ALLOWED_CHAT_IDS: "-700" };
+  calls.length = 0;
+  seq += 1;
+  await worker.fetch(new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: -700, type: "supergroup" }, from: { id: 888999, first_name: "Other" }, text: "/vpsupdate" } }),
+  }), envGrp108, ctx);
+  await Promise.allSettled(pending.splice(0));
+  const nonOwnerQ = JSON.parse(await envVps108.SYLVIE_KV.get("sylvie:agent:queue") || "[]");
+  assert.strictEqual(nonOwnerQ.length, 0, "non-owner must NOT enqueue self_update job");
+
+  // Owner /vpsupdate queues self_update job cleanly
+  calls.length = 0;
+  seq += 1;
+  await worker.fetch(new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 12345, type: "private" }, from: { id: 12345 }, text: "/vpsupdate" } }),
+  }), envVps108, ctx);
+  await Promise.allSettled(pending.splice(0));
+  const ownerQ = JSON.parse(await envVps108.SYLVIE_KV.get("sylvie:agent:queue") || "[]");
+  assert.strictEqual(ownerQ.length, 1);
+  assert.strictEqual(ownerQ[0].kind, "self_update", "/vpsupdate must enqueue self_update job for owner");
+
+  // 4) DO quota cooldown fallback: when SYLVIE_DO throws quota error, fused store cools down & writes to SYLVIE_KV
+  const fallbackMap = new Map([["sylvie:agent:queue", "[]"]]);
+  let doTotalCalls = 0;
+  const quotaEnv = {
+    TELEGRAM_BOT_TOKEN: "tok-q",
+    SYLVIE_OWNER_CHAT_ID: "12345",
+    SYLVIE_AGENT_TOKEN: "tok-v108",
+    SYLVIE_KV: {
+      get: async (k) => fallbackMap.get(k) ?? null,
+      put: async (k, v) => { fallbackMap.set(k, v); },
+      delete: async (k) => { fallbackMap.delete(k); },
+    },
+    SYLVIE_DO: {
+      idFromName: () => "id-1",
+      get: () => ({
+        kvGet: async () => { doTotalCalls += 1; throw new Error("Free tier limit exceeded"); },
+        kvPut: async () => { doTotalCalls += 1; throw new Error("Free tier limit exceeded"); },
+        kvDelete: async () => {},
+      }),
+    },
+  };
+  await worker.fetch(new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ update_id: ++seq, message: { message_id: seq, chat: { id: 12345, type: "private" }, from: { id: 12345 }, text: "/vpsupdate" } }),
+  }), quotaEnv, ctx);
+  await Promise.allSettled(pending.splice(0));
+  assert.ok(fallbackMap.has("sylvie:agent:queue"), "DO quota failure must seamlessly fall back to raw SYLVIE_KV");
+  const callsAfterFirst = doTotalCalls;
+  await worker.fetch(new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ update_id: ++seq, message: { message_id: seq, chat: { id: 12345, type: "private" }, from: { id: 12345 }, text: "/vpsstatus" } }),
+  }), quotaEnv, ctx);
+  await Promise.allSettled(pending.splice(0));
+  assert.strictEqual(doTotalCalls, callsAfterFirst, "DO quota cooldown must suppress hammering SYLVIE_DO during cooldown window");
+  console.log("✓ Cycle 108 /free, <think> strip + failover, /vpsupdate, and DO quota cooldown verified!");
+}
+
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

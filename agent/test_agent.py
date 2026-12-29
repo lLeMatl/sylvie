@@ -2402,5 +2402,105 @@ _t103.join(timeout=5)
 check("userbot_lookup registered in JOB_HANDLERS and blocked in _PLAN_FORBIDDEN",
       "userbot_lookup" in agent.JOB_HANDLERS and "userbot_lookup" in agent._PLAN_FORBIDDEN)
 
+# Cycle 108: adaptive polling, wake_callback, self_update safety, free-llm-apis seed
+_fast_sleeps = [agent._poll_sleep(idle=False) for _ in range(30)]
+_idle_sleeps = [agent._poll_sleep(idle=True) for _ in range(30)]
+check("adaptive _poll_sleep fast bounds", all(0.74 * agent.POLL_INTERVAL <= x <= 1.26 * agent.POLL_INTERVAL for x in _fast_sleeps))
+check("adaptive _poll_sleep idle backs off beyond fast", min(_idle_sleeps) > agent.POLL_INTERVAL * 2 and all(x <= 1.26 * agent.IDLE_POLL_INTERVAL for x in _idle_sleeps))
+
+# wake_callback fires on inbound userbot event
+_woken = []
+_m108_wake = type(_mgr80)(_mgr80.workspace, client_factory=lambda *a: None, wake_callback=lambda: _woken.append(1))
+_loop108 = _aio.new_event_loop()
+_t108 = _th.Thread(target=_loop108.run_forever, daemon=True)
+_t108.start()
+_m108_wake.loop = _loop108
+_ev108 = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=False,
+    chat=_types80.SimpleNamespace(id=555666, title=""),
+    sender=_types80.SimpleNamespace(id=555666, first_name="Owner", last_name="", username="own", bot=False),
+    sender_id=555666,
+    message=_types80.SimpleNamespace(id=991, message="/id", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=None),
+)
+_aio.run_coroutine_threadsafe(_m108_wake._on_event(_ev108), _loop108).result(5)
+_loop108.call_soon_threadsafe(_loop108.stop)
+_t108.join(timeout=5)
+check("UserbotManager wake_callback invoked on _on_event", len(_woken) == 1)
+
+# _validate_update_ref checks
+check("_validate_update_ref accepts main, empty default & branch",
+      agent._validate_update_ref("main") == "main"
+      and agent._validate_update_ref("") == "main"
+      and agent._validate_update_ref(None) == "main"
+      and agent._validate_update_ref("release/v1.2") == "release/v1.2")
+check("_validate_update_ref rejects traversal, hidden & flags",
+      agent._validate_update_ref("../etc") is None
+      and agent._validate_update_ref("-rf") is None
+      and agent._validate_update_ref("/abs") is None
+      and agent._validate_update_ref(".hidden") is None
+      and agent._validate_update_ref("a//b") is None
+      and agent._validate_update_ref("   ") is None)
+
+# _extract_agent_tarball checks safe extraction & rejects path traversal / symlinks
+import io as _io108
+import tarfile as _tf108
+import tempfile as _tmp108
+
+def _build_tar(items):
+    buf = _io108.BytesIO()
+    with _tf108.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data, kind in items:
+            ti = _tf108.TarInfo(name=name)
+            if kind == "sym":
+                ti.type = _tf108.SYMTYPE
+                ti.linkname = "/etc/passwd"
+                tf.addfile(ti)
+            else:
+                ti.size = len(data)
+                tf.addfile(ti, _io108.BytesIO(data))
+    return buf.getvalue()
+
+with _tmp108.TemporaryDirectory() as _td108:
+    _stage_ok = Path(_td108) / "stage_ok"
+    _good_tar = _build_tar([
+        ("repo-main/agent/sylvie_agent.py", b"X = 1\n", "file"),
+        ("repo-main/agent/userbot.py", b"Y = 2\n", "file"),
+        ("repo-main/worker/index.js", b"ignored", "file"),
+    ])
+    _ext_ok = agent._extract_agent_tarball(_good_tar, _stage_ok)
+    check("_extract_agent_tarball extracts valid agent/*.py and ignores worker/",
+          Path("sylvie_agent.py") in _ext_ok and not (_stage_ok / "worker" / "index.js").exists())
+
+    _trav_tar = _build_tar([
+        ("repo-main/agent/sylvie_agent.py", b"X = 1\n", "file"),
+        ("repo-main/agent/../../escape.py", b"EVIL = 1\n", "file"),
+        ("repo-main/agent/sym.py", b"", "sym"),
+    ])
+    _stage_trav = Path(_td108) / "stage_trav"
+    _ext_trav = agent._extract_agent_tarball(_trav_tar, _stage_trav)
+    check("_extract_agent_tarball rejects/ignores traversal & symlinks",
+          Path("sylvie_agent.py") in _ext_trav
+          and not (_stage_trav.parent / "escape.py").exists()
+          and not (_stage_trav / "sym.py").exists())
+
+    _bad_tar = _build_tar([
+        ("repo-main/agent/sylvie_agent.py", b"def broken(:\n", "file"),
+    ])
+    _compile_failed = False
+    try:
+        agent._extract_agent_tarball(_bad_tar, Path(_td108) / "stage_bad")
+    except Exception:
+        _compile_failed = True
+    check("_extract_agent_tarball rejects invalid python syntax before swap", _compile_failed)
+
+check("self_update registered in JOB_HANDLERS and blocked in _PLAN_FORBIDDEN",
+      "self_update" in agent.JOB_HANDLERS and "self_update" in agent._PLAN_FORBIDDEN)
+_cron_self = agent.run_cron_job({"action": "add", "schedule": {"kind": "every", "everySec": 60}, "payload": {"type": "job", "kind": "self_update"}})
+check("cron rejects self_update job payload", not _cron_self.get("ok"))
+
+# free-llm-apis skill seed
+agent.ensure_seed_skills()
+check("free-llm-apis skill seeded into workspace", (agent.WORKSPACE / "skills" / "free-llm-apis" / "SKILL.md").is_file())
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

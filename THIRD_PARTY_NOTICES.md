@@ -228,3 +228,27 @@ No third-party speech binaries or model weights are vendored into this repositor
 - **ggml-org/whisper.cpp** (MIT) — optional local `whisper-cli` / `pywhispercpp` runtime invoked via subprocess for self-hosted STT transcription.
 - **FFmpeg** (LGPL-2.1+ / GPL) — optional system media utility invoked via subprocess for 16 kHz mono WAV decoding and OGG/Opus voice-bubble encoding.
 - **Model weights downloaded on the VPS at operator option:** `MahtaFetrat/Mana-Persian-Piper` (MIT / Mana-TTS CC0), `rhasspy/piper-voices` & `gyroing/Persian-Piper-Model-gyro` (MIT / upstream model licenses), `ggerganov/whisper.cpp` GGML models (MIT), and `ferkapola/whisper-large-v3-turbo-persian-v6-ggml`.
+
+## Free-LLM (MIT)
+
+- Source: https://github.com/nejib1/Free-LLM
+- License: MIT (`Copyright (c) 2026 Free-LLM`, verbatim copy in `vendor/free-llm/LICENSE`)
+- Files vendored / adapted:
+  - `vendor/free-llm/skills/free-llm-apis/SKILL.md` (free-tier LLM provider catalog, seeded into VPS skills via `agent/sylvie_agent.py`)
+  - `createThinkStripper` and `stripThinkingTokens` in `worker/sylvie/router.js`, adapted from `router/src/filters.js` (`thinkStripper`) to strip `<think>`/`<thinking>` reasoning blocks from free reasoning models in streaming and buffered replies.
+
+## product-engineer-skills (MIT)
+
+- Source: https://github.com/Trystan-SA/product-engineer-skills
+- License: MIT (`Copyright (c) 2026 Trystan Sarrade`, verbatim copy in `vendor/product-engineer-skills/LICENSE`)
+- Files vendored:
+  - `vendor/product-engineer-skills/skills/happy-path-audit/SKILL.md`
+  - `vendor/product-engineer-skills/skills/ux-review/SKILL.md`
+  - `vendor/product-engineer-skills/skills/unhappy-paths/SKILL.md`
+
+## Telegram-ID-User-Info-Quick-ID-Bot (MIT, design reference)
+
+- Source: https://github.com/RoxyBasicNeedBot/Telegram-ID-User-Info-Quick-ID-Bot
+- License: MIT
+- Design pattern referenced (no upstream Python code vendored): Telegram HTML `<blockquote>` card formatting and native peer-picker keyboard workflow reimplemented in `worker/sylvie/identity.js`.
+

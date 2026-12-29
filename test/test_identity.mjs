@@ -907,6 +907,54 @@ __resetIdentityStoresForTests();
     const leakMsg = proCalls.find((c) => c.method === "sendMessage");
     assert(!leakMsg.body.text.includes("PrivateDMVictim") && !leakMsg.body.text.includes("SecretBio"), "group lookup MUST NOT leak non-member private DM profile via getChat");
     assert(!proCalls.some((c) => c.method === "getChat" && String(c.body.chat_id) === "999888777"), "group lookup must not even invoke getChat on external positive userId");
+
+    // Cycle 108: Workers compatibility (NO Node-only Buffer in worker/) + TextEncoder multi-byte button length
+    const { readFileSync: rfId } = await import("node:fs");
+    for (const rel of ["../worker/index.js", "../worker/skills.js", "../worker/sylvie/identity.js", "../worker/sylvie/router.js", "../worker/sylvie/access.js"]) {
+      const code = rfId(new URL(rel, import.meta.url), "utf8");
+      assert(!/\bBuffer\./.test(code), `${rel} must not use Node-only Buffer.*`);
+    }
+    const kbUtf8 = buildIdActionKeyboard([{ id: 123456, type: "user", name: "آ".repeat(25) }], { detailTarget: "آ".repeat(40), detailed: false, includePicker: true });
+    assert(kbUtf8.inline_keyboard.flat().some((b) => b.copy_text?.text === "123456"));
+    for (const btn of kbUtf8.inline_keyboard.flat()) {
+      if (btn.callback_data) {
+        assert(new TextEncoder().encode(btn.callback_data).length <= 64, "callback_data must stay <= 64 UTF-8 bytes");
+      }
+    }
+
+    // Cycle 108: Userbot Saved Messages via SYLVIE_USERBOT_ID + private Bot API fallback when KV queue write fails
+    const failingKv = {
+      get: async () => null,
+      put: async () => false,
+      delete: async () => {},
+    };
+    const envUb = {
+      TELEGRAM_BOT_TOKEN: "tok-pro",
+      SYLVIE_OWNER_CHAT_ID: "777001",
+      SYLVIE_USERBOT_ID: "888002",
+      SYLVIE_AGENT_TOKEN: "agt-secret",
+      SYLVIE_KV: failingKv,
+      SYLVIE_PRIVACY_MODE: "1",
+    };
+    proCalls.length = 0;
+    const pollResUb = await worker.fetch(new Request("http://worker.local/agent/poll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer agt-secret" },
+      body: JSON.stringify({
+        version: "1.40.0",
+        userbot: { loggedIn: true, meId: 888002, meUsername: "ub_bot" },
+        userbotEvents: [
+          { chatId: 888002, chatType: "private", fromId: 888002, text: "/id", outgoing: true, forwarded: false, msgId: 10 },
+          { chatId: 999111, chatType: "private", fromId: 999111, text: "/id", outgoing: false, forwarded: false, msgId: 11 },
+        ],
+      }),
+    }), envUb, ctx2);
+    assert.strictEqual(pollResUb.status, 200);
+    await Promise.allSettled(pending2.splice(0));
+    assert(proCalls.some((c) => c.method === "sendMessage" && String(c.body.chat_id) === "888002" && c.body.text.includes("888002")),
+      "Saved Messages on SYLVIE_USERBOT_ID must execute /id and fall back to Bot API when KV queue write fails");
+    assert(!proCalls.some((c) => c.method === "sendMessage" && String(c.body.chat_id) === "999111"),
+      "Stranger private DM via userbot must still be rejected");
   } finally {
     globalThis.fetch = realFetch2;
   }

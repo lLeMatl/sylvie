@@ -372,7 +372,7 @@ def _relay_connection_class():
 
 
 class UserbotManager:
-    def __init__(self, workspace, client_factory=None, proxy_provider=None):
+    def __init__(self, workspace, client_factory=None, proxy_provider=None, wake_callback=None):
         self.workspace = workspace
         self.enabled = _env("SYLVIE_USERBOT", "on").lower() != "off"
         self.api_id = _env("TELEGRAM_API_ID") or _env("SYLVIE_TELEGRAM_API_ID")
@@ -386,6 +386,7 @@ class UserbotManager:
         self.client = None
         self._client_factory = client_factory
         self._proxy_provider = proxy_provider  # Cycle 106: harvested-proxy fallback source (callable or None)
+        self._wake_callback = wake_callback
         self._pending_phone = None
         self._pending_hash = None  # Cycle 98: survives client rebuilds
         self._entity_cache = {}
@@ -1003,10 +1004,20 @@ class UserbotManager:
                 pass
             try:
                 self.events.put_nowait(ev)
+                if callable(self._wake_callback):
+                    try:
+                        self._wake_callback()
+                    except Exception:
+                        pass
             except queue.Full:
                 try:
                     self.events.get_nowait()
                     self.events.put_nowait(ev)
+                    if callable(self._wake_callback):
+                        try:
+                            self._wake_callback()
+                        except Exception:
+                            pass
                 except Exception:
                     pass
         except Exception:
