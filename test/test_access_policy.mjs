@@ -628,6 +628,13 @@ const telegramTexts = () => calls
   await sendCallbackAs({ chatId: -1003019, chatType: "supergroup", fromId: Number(MOTHER), data: "set_mode_uncensored" });
   const motherToast = calls.filter((c) => c.url.includes("answerCallbackQuery")).map((c) => { try { return String(JSON.parse(c.init.body || "{}").text || ""); } catch { return ""; } }).join("\n");
   assert.ok(motherToast.includes("فقط با اجازهٔ پدرم"), "mother cannot flip uncensored mode");
+  // Cycle 86: mother and owner MUST be different accounts — if the
+  // same id is configured for both, the mother role disables itself
+  // (fail-closed) so the identities can never merge.
+  const sameIdEnv = { ...env, SYLVIE_MOTHER_CHAT_ID: String(OWNER) };
+  assert.strictEqual(getMotherId(sameIdEnv), null, "mother role must disable when mother id == owner id");
+  assert.strictEqual(isMotherUserId(sameIdEnv, OWNER), false);
+  assert.strictEqual(isFamilyUserId(sameIdEnv, OWNER), true, "the person still works as the owner");
   console.log("✓ mother («مادر»): family access, mother address, sensitive still owner-only!");
 }
 

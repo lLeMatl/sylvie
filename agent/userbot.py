@@ -37,6 +37,108 @@ def _strip_tags(text):
     return re.sub(r"</?[a-zA-Z][^>]*>", "", str(text or ""))
 
 
+_RELAY_CONN_CLS = None
+
+
+def _relay_connection_class():
+    """Cycle 86: Telethon transport over the Cloudflare relay.
+
+    The agent speaks WebSocket to the Worker (Durable Object bridge)
+    which pipes bytes to the Telegram DC over a TCP socket — the
+    MTProto session itself stays here, but every byte rides
+    Cloudflare's edge, so VPS->Telegram direct reachability no
+    longer matters. Framing is Telethon's own FullPacketCodec, one
+    packet per WebSocket binary frame, exactly like ConnectionWs
+    would carry it. Imported lazily so the agent stays importable
+    without telethon/websockets (tests, stdlib-only fallback).
+    """
+    global _RELAY_CONN_CLS
+    if _RELAY_CONN_CLS is not None:
+        return _RELAY_CONN_CLS
+    from telethon.network.connection import Connection
+    from telethon.network.connection.tcpfull import FullPacketCodec
+
+    class _RelayWsConnection(Connection):
+        packet_codec = FullPacketCodec
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._ws = None
+            self._pump_task = None
+
+        async def connect(self, timeout=None, ssl=None):
+            import websockets
+            relay = _env("SYLVIE_MT_RELAY")
+            if not relay:
+                raise ConnectionError("SYLVIE_MT_RELAY is not configured")
+            token = _env("SYLVIE_AGENT_TOKEN")
+            sep = "&" if "?" in relay else "?"
+            url = "%s%shost=%s&port=%s" % (relay, sep, self._ip, self._port)
+            headers = {"Authorization": "Bearer " + token} if token else {}
+            budget = timeout or 20
+            try:
+                ws = await asyncio.wait_for(
+                    websockets.connect(url, additional_headers=headers, max_size=None),
+                    timeout=budget)
+            except TypeError:
+                ws = await asyncio.wait_for(
+                    websockets.connect(url, extra_headers=headers, max_size=None),
+                    timeout=budget)
+            self._ws = ws
+            self._reader = asyncio.StreamReader(limit=2 ** 24)
+            self._codec = self.packet_codec(self)
+            self._init_conn()
+            self._connected = True
+            loop = asyncio.get_running_loop()
+            self._send_task = loop.create_task(self._send_loop())
+            self._recv_task = loop.create_task(self._recv_loop())
+            self._pump_task = loop.create_task(self._pump_frames())
+
+        async def _pump_frames(self):
+            try:
+                async for msg in self._ws:
+                    if isinstance(msg, (bytes, bytearray)):
+                        self._reader.feed_data(bytes(msg))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            finally:
+                try:
+                    self._reader.feed_eof()
+                except Exception:
+                    pass
+
+        async def _send_loop(self):
+            try:
+                while self._connected:
+                    data = await self._send_queue.get()
+                    await self._ws.send(self._codec.encode_packet(data))
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                try:
+                    self._log.info("relay send loop ended: %s", exc)
+                except Exception:
+                    pass
+                await self.disconnect()
+
+        async def disconnect(self):
+            await super().disconnect()
+            if self._pump_task is not None:
+                self._pump_task.cancel()
+                self._pump_task = None
+            if self._ws is not None:
+                try:
+                    await self._ws.close()
+                except Exception:
+                    pass
+                self._ws = None
+
+    _RELAY_CONN_CLS = _RelayWsConnection
+    return _RELAY_CONN_CLS
+
+
 class UserbotManager:
     def __init__(self, workspace, client_factory=None):
         self.workspace = workspace
@@ -58,9 +160,11 @@ class UserbotManager:
         # (self-chat loop prevention, agent-side layer).
         self._sent_ids = set()
         self._action_tasks = {}
+        self._relay_failures = 0
         self._proxy = self._proxy_tuple()
         self.state = {"started": False, "loggedIn": False, "meId": None,
-                      "meUsername": None, "error": None, "stage": "idle"}
+                      "meUsername": None, "error": None, "stage": "idle",
+                      "transport": None}
 
     @staticmethod
     def _proxy_tuple():
@@ -110,6 +214,7 @@ class UserbotManager:
             "error": self.state.get("error"),
             "stage": self.state.get("stage"),
             "proxyUsed": bool(getattr(self, "_proxy", None)),
+            "transport": self.state.get("transport"),
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -121,7 +226,22 @@ class UserbotManager:
         self.thread.start()
         return True
 
+    def _transport_kind(self):
+        # Cycle 86: the Cloudflare relay is the primary transport when
+        # provisioned (SYLVIE_MT_RELAY from the deploy workflow), then
+        # the env proxy, then direct. The choice is reported in the
+        # heartbeat so /ubstatus can show which path is in use.
+        if _env("SYLVIE_MT_RELAY") and getattr(self, "_relay_failures", 0) < 2:
+            try:
+                import websockets  # noqa: F401
+                return "relay"
+            except Exception:
+                return "proxy" if self._proxy else "direct"
+        return "proxy" if self._proxy else "direct"
+
     def _make_client(self):
+        kind = self._transport_kind()
+        self.state["transport"] = kind
         if self._client_factory is not None:
             try:
                 return self._client_factory(self.session_path, self.api_id, self.api_hash, self._proxy)
@@ -131,7 +251,9 @@ class UserbotManager:
         os.makedirs(self._sess_dir, exist_ok=True)
         kwargs = dict(device_model="Sylvie Agent", system_version="1",
                       flood_sleep_threshold=30, connection_retries=5, retry_delay=2)
-        if self._proxy:
+        if kind == "relay":
+            kwargs["connection"] = _relay_connection_class()
+        elif self._proxy:
             kwargs["proxy"] = self._proxy
         return TelegramClient(self.session_path, int(self.api_id), self.api_hash, **kwargs)
 
@@ -178,6 +300,12 @@ class UserbotManager:
             except Exception as exc:
                 self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
                 self.state["stage"] = "connect_failed"
+                if self.state.get("transport") == "relay":
+                    # Cycle 86: a broken relay (e.g. TCP connect not
+                    # available on this plan) must not wedge the
+                    # userbot — after 2 failures fall back to
+                    # proxy/direct for subsequent attempts.
+                    self._relay_failures = getattr(self, "_relay_failures", 0) + 1
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
         await asyncio.Future()  # park forever; the loop thread is daemon

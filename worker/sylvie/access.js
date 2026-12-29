@@ -83,7 +83,13 @@ export function getMotherId(env) {
   const raw = env?.SYLVIE_MOTHER_CHAT_ID;
   if (raw == null) return null;
   const trimmed = String(raw).trim();
-  return trimmed === "" ? null : trimmed;
+  if (trimmed === "") return null;
+  // Cycle 86: mother and owner MUST be different accounts. If the
+  // same numeric id is configured for both, the mother role is
+  // disabled (fail-closed) — the two identities may never merge,
+  // and neither account can reach the other's surfaces.
+  if (trimmed === String(getOwnerId(env) || "")) return null;
+  return trimmed;
 }
 export function isMotherUserId(env, userId) {
   const mother = getMotherId(env);

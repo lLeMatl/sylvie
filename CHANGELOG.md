@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.78.0] - 2026-12-29
+
+### The whole userbot rides Cloudflare + bug-report self-loop + mother isolation (Cycle 86)
+- **Userbot through Cloudflare:** the MTProto client now lives logically on Cloudflare — the agent's Telethon speaks WebSocket to a Worker Durable Object (`MtprotoRelayDO`, `/telegram/mtproto-relay`) that pipes bytes to the Telegram DC over a Workers TCP socket (`cloudflare:sockets`). VPS→Telegram direct reachability no longer matters; the session still lives on the VPS agent, every byte rides Cloudflare's edge. Token-gated with the agent bridge token, literal-IPv4 + MTProto-port targets only. Framing reuses Telethon's own FullPacketCodec (verified against real Telethon 1.46 + websockets with a local relay mock: valid length/seq/CRC frames both ways). If the relay repeatedly fails, the client automatically falls back to proxy/direct and `/ubstatus` shows the live transport. WARP remains as a fallback egress, no longer the primary path.
+- **Bug-report self-loop:** whenever the bot or userbot hits an internal failure (agent job errors, userbot event exceptions, login failures), the exact error is sent to our own userbot account (default 9230279480, overridable via `SYLVIE_USERBOT_REPORT_CHAT_ID`) as a self-repair instruction, deduped per fingerprint (10 min), echo-suppressed so it can never loop — and the affected user is told «ثبت شد و دارم روش کار می‌کنم — خودم ترمیمش می‌کنم 🧠».
+- **Mother isolation:** the mother role now fail-closes if `SYLVIE_MOTHER_CHAT_ID` ever equals the owner id (the two accounts may never merge); her PV access and «مادر» addressing stay, sensitive/owner surfaces stay owner-only, and guest-facing copy no longer mentions her role. Everyone keeps their own per-user account (Cycle 73/75) — no shared identities.
+- Agent 1.28.0.
+
 ## [1.77.0] - 2026-12-29
 
 ### Draft previews behind a flag + memory parse-cache + changelog hygiene (Cycle 86)

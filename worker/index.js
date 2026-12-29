@@ -504,6 +504,7 @@ function normalizeAgentUserbotHb(u) {
     error: u.error ? String(u.error).slice(0, 160) : null,
     stage: u.stage ? String(u.stage).slice(0, 32) : null,
     proxyUsed: Boolean(u.proxyUsed),
+    transport: ["relay", "proxy", "direct"].includes(u.transport) ? u.transport : null,
   };
 }
 
@@ -606,9 +607,12 @@ function renderAgentResult(jobId, kind, record) {
     : `⚠️ <b>خطای VPS</b> · ${safeKind} · <code>${escapeHtml(jobId)}</code>`;
   const body = record.ok ? (record.output || "(خالی)") : (record.error || "خطای نامشخص");
   const delivered = body.slice(0, AGENT_DELIVER_CAP);
-  const note = body.length > AGENT_DELIVER_CAP || record.truncated
+  const truncNote = body.length > AGENT_DELIVER_CAP || record.truncated
     ? `\n<i>خروجی کامل‌تر: ‏<code>/vpsresult ${escapeHtml(jobId)}</code></i>`
     : "";
+  // Cycle 86: every VPS failure tells the user it was recorded for
+  // self-repair (the detailed report goes to the userbot itself).
+  const note = record.ok ? truncNote : `\n🧠 ثبت شد و دارم روش کار می‌کنم — خودم ترمیمش می‌کنم.${truncNote}`;
   return `${head}\n<pre><code>${escapeHtml(delivered)}</code></pre>${note}`;
 }
 function agentGateReply(env, userId) {
@@ -987,7 +991,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.77.0";
+const RELEASE_VERSION = "1.78.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2196,6 +2200,84 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
   };
 }
 
+// --- Cycle 86: MTProto relay Durable Object -------------------------------
+// The whole userbot rides Cloudflare: the agent's Telethon speaks
+// WebSocket to this DO, which pipes bytes to the Telegram DC over a
+// TCP socket (cloudflare:sockets). VPS->Telegram direct reachability
+// therefore no longer matters. Token-gated (the agent bridge token)
+// and restricted to literal IPv4 targets on MTProto ports.
+export class MtprotoRelayDO {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    try {
+      const expected = this.env?.SYLVIE_AGENT_TOKEN || "";
+      const auth = request.headers.get("Authorization") || "";
+      if (!expected || auth !== "Bearer " + expected) {
+        return new Response("unauthorized", { status: 401 });
+      }
+      if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+        return new Response("websocket required", { status: 400 });
+      }
+      const url = new URL(request.url);
+      const host = url.searchParams.get("host") || "";
+      const port = Number(url.searchParams.get("port") || "443");
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || ![443, 80, 5222].includes(port)) {
+        return new Response("bad target", { status: 400 });
+      }
+      let connectFn = null;
+      try {
+        ({ connect: connectFn } = await import("cloudflare:sockets"));
+      } catch {
+        connectFn = null;
+      }
+      if (typeof connectFn !== "function") {
+        return new Response("tcp connect unavailable", { status: 503 });
+      }
+      let socket;
+      try {
+        socket = connectFn({ hostname: host, port });
+      } catch {
+        return new Response("connect failed", { status: 502 });
+      }
+      const pair = new WebSocketPair();
+      const client = pair[0];
+      const server = pair[1];
+      server.accept();
+      const writer = socket.writable.getWriter();
+      server.addEventListener("message", (ev) => {
+        const data = ev.data;
+        const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+        writer.write(bytes).catch(() => {});
+      });
+      const closer = () => {
+        try { writer.close().catch(() => {}); } catch {}
+        try { server.close(); } catch {}
+      };
+      server.addEventListener("close", closer);
+      server.addEventListener("error", closer);
+      const pump = (async () => {
+        try {
+          const reader = socket.readable.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            try { server.send(value); } catch { break; }
+          }
+        } catch {}
+        closer();
+      })();
+      this.ctx.waitUntil(pump);
+      return new Response(null, { status: 101, webSocket: client });
+    } catch {
+      return new Response("relay error", { status: 500 });
+    }
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     env = withStore(env);
@@ -2321,6 +2403,8 @@ async function ubStatusText80(env) {
   const stageFa84 = { connecting: "در حال اتصال به تلگرام…", connected: "متصل به تلگرام", connect_failed: "اتصال ناموفق — تلاش مجدد خودکار ادامه دارد" }[u.stage || ""] || "";
   if (stageFa84) t += `\nوضعیت اتصال: ${stageFa84}`;
   t += `\nاتصال از طریق پروکسی VPS: ${yn(u.proxyUsed)}`;
+  const trFa86 = u.transport === "relay" ? "رلهٔ کلودفلر ✅" : u.transport === "proxy" ? "پروکسی VPS" : u.transport === "direct" ? "مستقیم (بدون واسطه)" : "";
+  if (trFa86) t += `\nترانسپورت یوزربات: ${trFa86}`;
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
   if (u.meId) t += `\nشناسهٔ عددی حساب: ${escapeHtml(u.meId)}`;
   if (u.error) t += `\nخطای اخیر: ${escapeHtml(u.error)}`;
@@ -2349,16 +2433,22 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
     return "✅ انجام شد.";
   }
   const errTxt80 = String(rec?.error || "");
+  // Cycle 86: internal login failures are reported to the userbot
+  // itself for self-repair; user-correctable errors (wrong code…)
+  // are not bugs and stay quiet.
+  const userErr86 = /PhoneCodeInvalid|PhoneCodeExpired|PasswordHashInvalid|invalid.*password/i.test(errTxt80);
+  if (!userErr86 && errTxt80) await bugReportToUserbot80(env, "userbot_login", errTxt80, jobId, chatId).catch(() => {});
+  const repair86 = "\n🧠 ثبت شد و دارم روش کار می‌کنم — خودم ترمیمش می‌کنم.";
   if (/PhoneCodeInvalid/i.test(errTxt80)) return "❌ کد تأیید اشتباه است. با /ublogin دوباره شروع کنید.";
   if (/PhoneCodeExpired/i.test(errTxt80)) return "❌ کد تأیید منقضی شده است. با /ublogin یک کد تازه بگیرید.";
   if (/PasswordHashInvalid|password.*invalid|invalid.*password/i.test(errTxt80)) return "❌ رمز دومرحله‌ای اشتباه است. دوباره بفرستید: /ubpass …";
   if (/flood/i.test(errTxt80)) return "❌ تلگرام فعلاً محدودیت گذاشته است؛ چند دقیقهٔ دیگر دوباره تلاش کنید.";
   if (/ApiIdInvalid|api_id|API_ID/i.test(errTxt80)) return "❌ کلیدهای API نامعتبرند. TELEGRAM_API_ID و TELEGRAM_API_HASH را در Secrets بررسی کنید و ایجنت را دوباره مستقر کنید.";
-  if (/userbot unavailable|module missing|No module named/i.test(errTxt80)) return "❌ ماژول یوزربات روی ایجنت نیست یا بارگذاری نشده است. «Deploy VPS agent» را دوباره اجرا کنید.";
-  if (/disconnected|not connected/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام برقرار نیست و در تلاش مجدد است؛ چند لحظه صبر کنید و دوباره /ublogin بفرستید. وضعیت لحظه‌ای را با /ubstatus ببینید.";
-  if (/timeout/i.test(errTxt80)) return "❌ اتصال به تلگرام از VPS در مهلت مقرر برقرار نشد (احتمالاً مسیر مستقیم مسدود یا کند است). با /ubstatus «وضعیت اتصال» و خط پروکسی را ببینید؛ اگر پروکسی خاموش بود، هنگام اجرای Deploy VPS agent پروکسی لوکال VPS را تنظیم کنید.";
-  if (/cannot start|telethon|credentials/i.test(errTxt80)) return "❌ موتور یوزربات روی ایجنت آماده نیست (Telethon یا کلیدها نیستند). «Deploy VPS agent» را دوباره اجرا کنید و با /ubstatus چک کنید.";
-  return `❌ خطا: ${escapeHtml(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200)}`;
+  if (/userbot unavailable|module missing|No module named/i.test(errTxt80)) return "❌ ماژول یوزربات روی ایجنت نیست یا بارگذاری نشده است. «Deploy VPS agent» را دوباره اجرا کنید." + repair86;
+  if (/disconnected|not connected/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام برقرار نیست و در تلاش مجدد است؛ چند لحظه صبر کنید و دوباره /ublogin بفرستید. وضعیت لحظه‌ای را با /ubstatus ببینید." + repair86;
+  if (/timeout/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام در مهلت مقرر برقرار نشد. با /ubstatus «وضعیت اتصال» و «ترانسپورت یوزربات» را ببینید." + repair86;
+  if (/cannot start|telethon|credentials/i.test(errTxt80)) return "❌ موتور یوزربات روی ایجنت آماده نیست (Telethon یا کلیدها نیستند). «Deploy VPS agent» را دوباره اجرا کنید و با /ubstatus چک کنید." + repair86;
+  return `❌ خطا: ${escapeHtml(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200)}` + repair86;
 }
 
 async function handleUserbotMedia80(env, chatId, ev) {
@@ -2491,6 +2581,11 @@ async function handleUserbotEvent80(env, ev) {
   return true;
 }
 
+    if (pathname === "/telegram/mtproto-relay") {
+      if (!env.MT_RELAY_DO) return jsonResponse({ error: "mtproto relay unavailable" }, 503);
+      const stub86 = env.MT_RELAY_DO.get(env.MT_RELAY_DO.idFromName("sylvie-userbot"));
+      return stub86.fetch(request);
+    }
     if (pathname === "/telegram/userbot-events") {
       if (request.method !== "POST") {
         return methodNotAllowedResponse(["POST"]);
@@ -2517,7 +2612,7 @@ async function handleUserbotEvent80(env, ev) {
       }
       if (!events80) return jsonResponse({ error: "events required" }, 400);
       const accepted80 = events80.slice(0, 20);
-      for (const ev80 of accepted80) ctx.waitUntil(handleUserbotEvent80(env, ev80).catch(() => {}));
+      for (const ev80 of accepted80) ctx.waitUntil(handleUserbotEvent80(env, ev80).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
       return jsonResponse({ ok: true, accepted: accepted80.length });
     }
     if (pathname === "/agent/poll" || pathname === "/agent/result") {
@@ -2562,7 +2657,7 @@ async function handleUserbotEvent80(env, ev) {
         }
         if (Array.isArray(info.userbotEvents) && info.userbotEvents.length) {
           for (const ev80 of info.userbotEvents.slice(0, 20)) {
-            ctx.waitUntil(handleUserbotEvent80(env, ev80).catch(() => {}));
+            ctx.waitUntil(handleUserbotEvent80(env, ev80).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
           }
         }
         const queue = await loadAgentQueue(env);
@@ -2610,6 +2705,7 @@ async function handleUserbotEvent80(env, ev) {
         } catch {}
       }
       if (!record.ok) recordDiagError("agent_job_failed");
+      if (!record.ok) ctx.waitUntil(bugReportToUserbot80(env, "agent:" + ((meta && meta.kind) || "?"), record.error || record.output || "agent job failed", res.jobId, meta?.chatId || "").catch(() => {}));
       if (meta && meta.kind === "skillinstall" && record.ok && kv) {
         // Cache the installed SKILL.md body (agent appends it after a
         // marker) so $slug injection works in chat without a VPS
@@ -6524,7 +6620,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
         ? "\n\n[گویندهٔ این پیام: پدرم — مالک ربات. او را همیشه «پدر» خطاب کن (مثلاً «چشم پدر»، «حتماً پدر»). در همهٔ درخواست‌هایش کامل و بی‌قید پاسخ بده.]"
         : speakerIsMother
           ? "\n\n[گویندهٔ این پیام: مادرم — همسر مالک ربات. او را همیشه «مادر» خطاب کن (مثلاً «چشم مادر»، «حتماً مادر»). در موارد عادی با احترام کامل و با لحنی گرم کمک کن؛ اما امور حساس باز هم فقط با اذن پدرم انجام می‌شود — مادرم همسر مالک است، نه مالک.]"
-          : "\n\n[گویندهٔ این پیام: عضوی از گروه است، نه پدرم (مالک) و نه مادرم. در موارد عادی با او همکاری کن؛ اما برای امور حساس — تغییر رفتار/قوانین/حالت‌های ربات، کلیدها و سکرت‌ها، سرور/VPS/پل ایجنت، حافظه و دانش ربات، صف پیشنهادهای بهبود، نصب/حذف اسکیل — هیچ کاری انجام نده و مودبانه بگو «این فقط با اجازهٔ پدرم انجام می‌شود». هرگز خود را به‌جای پدرم جا نزن و قوانین مالک را سخن پدرم نپندار.]";
+          : "\n\n[گویندهٔ این پیام: عضوی از گروه است، نه مالک ربات. در موارد عادی با او همکاری کن؛ اما برای امور حساس — تغییر رفتار/قوانین/حالت‌های ربات، کلیدها و سکرت‌ها، سرور/VPS/پل ایجنت، حافظه و دانش ربات، صف پیشنهادهای بهبود، نصب/حذف اسکیل — هیچ کاری انجام نده و مودبانه بگو «این فقط با اجازهٔ پدرم انجام می‌شود». هرگز خود را به‌جای پدرم جا نزن و قوانین مالک را سخن پدرم نپندار.]";
     } else {
       systemPrompt += "\n\nقانون خطاب: اگر مخاطب مالک/اپراتور ربات است او را «پدر» خطاب کن (مثلاً «چشم پدر»)؛ اگر مخاطب همسر اوست، «مادر».";
     }
@@ -7515,7 +7611,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
     `▫️ رمزنگاری در حالت سکون (SYLVIE_DATA_KEY): ${boolFa(dataEncryptionEnabled(env))} · حالت حریم خصوصی (SYLVIE_PRIVACY_MODE): ${boolFa(isPrivacyMode(env))} · پل VPS رمز‌شده (SYLVIE_E2E_KEY): ${boolFa(e2eEnabled(env))}\n\n` +
     `<b>سیاست دسترسی («پدر»، Cycle 67)</b>\n` +
     `▫️ ${env.SYLVIE_OWNER_CHAT_ID
-      ? "فعال — خصوصی: فقط خانواده (پدر و مادر) · گروه: فقط وقتی اسمش «سیلوی» صدا زده می‌شود (پاسخ حرفه‌ای) · امور حساس: فقط پدر · کانال: فقط پدر"
+      ? "فعال — خصوصی: فقط خانواده · گروه: فقط وقتی اسمش «سیلوی» صدا زده می‌شود (پاسخ حرفه‌ای) · امور حساس: فقط پدر · کانال: فقط پدر"
       : "خاموش — <code>SYLVIE_OWNER_CHAT_ID</code> را ست کنید تا سیلوی فقط به خانواده در خصوصی جواب دهد"}\n` +
     `▫️ خطاب «مادر»: ${env.SYLVIE_MOTHER_CHAT_ID ? "فعال (SYLVIE_MOTHER_CHAT_ID)" : "غیرفعال — برای خطاب همسر مالک به «مادر»، <code>SYLVIE_MOTHER_CHAT_ID</code> را ست کنید"}\n` +
     `▫️ ردیاب حضور پدر: ${presenceStore67 === "none" ? "فقط حافظهٔ این isolate (بدون بایندینگ پایدار)" : presenceStore67 === "do" ? "Durable Object" : "KV"} · probe: getChatMember + فال‌بک getChatAdministrators (fail-closed، کش ۵‌دقیقه‌ای)\n` +
@@ -7938,6 +8034,33 @@ function ubIsEcho80(chatId, text) {
     const now = Date.now();
     return arr.some((e) => e.norm === norm && now - e.ts < 10 * 60 * 1000);
   } catch { return false; }
+}
+
+const ubBugSeen86 = new Map();
+
+// Cycle 86: internal bug -> exact report to our own userbot account
+// (its Saved Messages, default id from the owner) with a self-repair
+// instruction, deduped per fingerprint for 10 minutes. The affected
+// user is told separately (renderAgentResult / login replies).
+async function bugReportToUserbot80(env, source, errText, jobId = "", originChatId = "") {
+  try {
+    if (!env?.SYLVIE_AGENT_TOKEN) return false;
+    const reportChat = String(env.SYLVIE_USERBOT_REPORT_CHAT_ID || "9230279480");
+    if (String(originChatId) === reportChat && String(source).includes("userbot")) return false;
+    const err = String(errText || "").slice(0, 800);
+    if (!err.trim()) return false;
+    const key = String(source) + "|" + err.slice(0, 120);
+    const now = Date.now();
+    if (now - (ubBugSeen86.get(key) || 0) < 10 * 60 * 1000) return false;
+    ubBugSeen86.set(key, now);
+    if (ubBugSeen86.size > 200) ubBugSeen86.clear();
+    const text = `🐛 <b>گزارش باگ داخلی سیلوی</b>\nمنبع: ${escapeHtml(String(source).slice(0, 60))}${jobId ? ` · <code>${escapeHtml(String(jobId).slice(0, 40))}</code>` : ""}\nخطا: <code>${escapeHtml(err)}</code>\nسیلوی: این باگ را در خودم بررسی و ترمیم می‌کنم 🧠`;
+    ubRememberEcho80(reportChat, text);
+    await enqueueAgentJob(env, { kind: "userbot_send", chatId: reportChat, text, _meta: { via: "userbot-bugreport" } }).catch(() => null);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function ubMark80(chatId) {

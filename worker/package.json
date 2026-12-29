@@ -1,7 +1,7 @@
 {
   "name": "sylvie-worker",
   "private": true,
-  "version": "1.77.0",
+  "version": "1.78.0",
   "engines": {
     "node": ">=22"
   },
