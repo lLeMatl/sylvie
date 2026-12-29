@@ -2288,6 +2288,17 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(callsBlob77.includes("دوازده و سی"), "TTS payload must spell clock time in words (Cycle 77)");
   assert.ok(!callsBlob77.includes("۱۲:۳۰") && !callsBlob77.includes("12:30"), "TTS payload must not carry raw digit time (Cycle 77)");
   console.log("✓ Cycle 77 register smoke (colloquial reply, formal guard, spoken numbers)!");
+
+  // Cycle 78: /selfheal report is owner-only; the monitor also
+  // fingerprints provider failures along the way (ledger in KV).
+  const healEnv78 = { ...env, SYLVIE_OWNER_CHAT_ID: "889002", SYLVIE_KV: agentKv };
+  calls.length = 0;
+  await sendRawUpdate({ text: "/selfheal", from: { id: 889002 } }, healEnv78);
+  assert.ok(sentBodyTexts().some((t) => t.includes("خودترمیمی و یادگیری سیلوی")), "owner must see the self-heal report (Cycle 78)");
+  calls.length = 0;
+  await sendRawUpdate({ text: "/selfheal", from: { id: 424242 } }, healEnv78);
+  assert.ok(!sentBodyTexts().some((t) => t.includes("خودترمیمی و یادگیری سیلوی")), "non-owner must not see the self-heal report (Cycle 78)");
+  console.log("✓ Cycle 78 self-heal smoke (owner report + gate)!");
   console.log("✓ UI surfaces (auto button, reachable helps, unified welcome)!");
   console.log("✓ journey cleanup (placeholder reuse, failure edit, media receipts)!");
 }

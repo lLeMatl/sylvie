@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.67.0] - 2026-12-29
+
+### Autonomous self-healing + self-learning (Cycle 78)
+- Sylvie now watches herself: every WARN/ERROR event, diag code and provider failure is fingerprinted (Sentry-style grouping: normalize → hash) into a persistent KV ledger. When a signature repeats, a MAPE-K loop (Monitor–Analyze–Plan–Execute over Knowledge) probes her own health — open circuits, KV state, quarantine counters, recent diag codes — classifies the failure family, and applies a safe remediation **without asking**: reset stale provider circuits, learn per-provider timeout multipliers (gradient-style, bounded ×0.7–2.0, decaying back when healthy), purge a poisoned proxy cache, prune quarantine fingerprints, clear poisoned diag counters.
+- Learning is outcome-driven: a tabular bandit scores each action per failure family; 15 minutes after an action the loop judges whether the signature stopped (worked) and updates the scores. Every incident becomes a lesson (`/selfheal` shows signatures, learned multipliers and recent lessons; `/selfheal run` triggers the top signature now). Actions are rate-limited, kill-switchable (`SYLVIE_SELF_HEAL=off`), and can never touch user memory/knowledge stores.
+- Escalation instead of blindness: a signature that survives two remediations is drafted automatically into the owner's proposal queue with the full diagnosis and the owner is pinged — runtime self-repair is autonomous, but rewriting the deployed bundle still requires the owner's one-tap review (no silent production code changes).
+- Storage is engineered small and fast: the ledger is dictionary-interned (signature text stored once), capped (140 signatures / 40 lessons), and gzipped in KV when smaller — a few KB total, lossless round-trip. `/doctor` surfaces hot signatures and the self-heal status.
+
+
 ## [1.66.0] - 2026-12-29
 
 ### Polite-colloquial Persian register (Cycle 77)

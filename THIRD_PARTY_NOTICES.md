@@ -2,6 +2,14 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
+## Cycle 78 self-heal design references (2026-12-29)
+
+No code was vendored this cycle. `worker/sylvie/selfheal.js` implements
+well-known published patterns from scratch: the MAPE-K autonomic loop
+(Kephart & Chess, IBM), Sentry-style issue fingerprinting/grouping, and
+gradient-style adaptive timeouts (cf. Netflix concurrency-limits).
+Compression uses the runtime-native CompressionStream (gzip).
+
 ## Cycle 77 register engine (2026-12-29)
 
 - **KalimIzy/persian-colloquial-skill** (MIT License, Copyright (c)
