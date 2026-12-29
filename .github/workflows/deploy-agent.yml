@@ -110,11 +110,14 @@ jobs:
           VPS_PORT: ${{ inputs.vps_port }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
         run: |
+          echo "::error::relay diagnostic step entered"
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
           set +e
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "printf 'DIAGNOSTIC_SSH_OK\\n'"
-          if [ $? -ne 0 ]; then
+          ssh_rc=$?
+          echo "::error::relay diagnostic SSH check returned $ssh_rc"
+          if [ "$ssh_rc" -ne 0 ]; then
             echo "::error::relay diagnostic SSH connection failed"
             exit 1
           fi
