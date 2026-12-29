@@ -71,6 +71,8 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | `SYLVIE_WORKER_URL` | — (اجباری) | آدرس Worker |
 | `SYLVIE_AGENT_TOKEN` | — (اجباری) | دقیقاً برابر سکرت Worker |
 | `SYLVIE_E2E_KEY` | خالی = کانال قدیمی | کلید مهرکردن پل (چرخهٔ ۶۰): poll/info، jobها و resultها لایهٔ اپلیکیشن رمز می‌شوند؛ ورک‌فلو دیپلوی خودکار در هر دو طرف ست می‌کند |
+| `SYLVIE_PRIVACY_MODE=strict` یا `SYLVIE_VPS_PRIVACY_MODE=strict` | خاموش | حالت قرنطینهٔ fail-closed: workspace، userbot، cron، voice و jobها غیرفعال‌اند؛ فقط poll رمز‌شدهٔ liveness بدون نوشتن heartbeat انجام می‌شود |
+| `SYLVIE_STRICT_PRIVACY=1` | خاموش | فعال‌سازی همان حالت قرنطینه با flag جدا |
 | `SYLVIE_AGENT_STATE_KEY` | پیش‌فرض = `SYLVIE_E2E_KEY` | کلید رمز فایل‌های حالت ایجنت (cron.json، feeds.json، plans/) در حالت سکون |
 | `SYLVIE_AGENT_WORKSPACE` | `~/sylvie-workspace` | پوشهٔ سندباکس؛ همهٔ فایل‌ها و دستورها اینجاست |
 | `SYLVIE_AGENT_PROXY` | خالی | پراکسی HTTP لوکال برای عبور از فیلتر |
@@ -114,6 +116,7 @@ journalctl -u sylvie-agent -f   # لاگ زنده
   و توکن هرگز به محیط پروسه‌های فرزند نمی‌رسد. برای VPS دائمی، `SYLVIE_AGENT_TERM_ALLOWLIST` را حتماً ست کنید.
 - سمت تلگرام فقط چتِ برابر با `SYLVIE_OWNER_CHAT_ID` می‌تواند کار ثبت کند (fail-closed).
 - چرخهٔ ۶۰: با ست بودن `SYLVIE_E2E_KEY`، بدنهٔ درخواست‌های poll/result و پاسخ job رمز‌شده‌اند (ChaCha20+HMAC، سازگار با `worker/sylvie/security.js`) و فایل‌های حالت ایجنت در دیسک رمز‌شده ذخیره می‌شوند. ورک‌فلو Deploy VPS agent هر دو کلید را خودکار تولید و در هر دو طرف provision می‌کند؛ چرخش = دیسپچ دوباره. بدون کلید، رفتار قدیمی (plaintext روی TLS) برمی‌گردد.
+- **حالت strict، zero-knowledge نیست.** توکن و کلید E2E برای liveness همچنان روی VPS هستند و metadata عملیاتی/logها هم باید جداگانه بررسی شوند. برای حذف واقعی اطلاعات قدیمی، session/userbot، فایل‌های voice/browser و stateهای پیشین باید purge جداگانه و audit شوند؛ strict mode به‌طور خودکار آن‌ها را اثبات نمی‌کند. جزئیات: `../PRIVACY_ARCHITECTURE.md`.
 
 ## دستورهای تلگرامی
 
