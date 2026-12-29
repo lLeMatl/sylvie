@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.83.0] - 2026-12-29
+
+### `extends DurableObject` — the one-line RPC fix (Cycle 91)
+The Cycle 90 instrumentation paid off immediately: `storeAdapterError` read *"The receiving Durable Object does not support RPC, because its class was not declared with `extends DurableObject`"* — `SylvieStore` was a plain class, so every `stub.kvGet/kvPut` RPC threw and was swallowed (since Cycle 29; harmless while KV was primary, fatal after the Cycle 89 store flip). Fixed with the extends clause (plus a `globalThis` fallback so Node test harnesses without Workers globals still import). The Cycle 86 relay DO was unaffected (it speaks fetch/HTTP, never RPC).
+
 ## [1.82.0] - 2026-12-29
 
 ### The DO adapter was failing silently — now it names its error (Cycle 90)

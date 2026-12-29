@@ -230,3 +230,20 @@ Lesson #10: an adapter that catches everything must at least
 remember what it caught. `catch -> false/null` without keeping
 the error is a blackout machine — and untested-in-production
 paths (however well faked in tests) stay guilty until proven.
+
+## Cycle 91 follow-up (storeAdapterError names it: plain class, no RPC)
+
+Cycle 90's `storeAdapterError` delivered the exact runtime error
+on the first deploy that carried it: the DO class "was not
+declared with `extends DurableObject`". Direct RPC method calls
+on a stub require the base class; a plain class silently turns
+every RPC into a thrown error — which the adapter then swallowed
+for years (harmless while the DO path was a dormant fallback,
+fatal the moment Cycle 89 made it primary). One-line fix +
+global fallback for Node harnesses.
+
+Lesson #11: know your runtime's magic requirements — RPC needs
+`extends DurableObject`, sockets need `cloudflare:sockets`,
+SQLite DOs need migrations. And keep the error-recording
+instrumentation: it converted a three-cycle mystery into a
+one-deploy diagnosis, twice.
