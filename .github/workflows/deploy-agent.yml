@@ -809,7 +809,12 @@ jobs:
                   "tcp connect unavailable", "connect failed",
                   "strict privacy mode: MTProto relay disabled",
               }
-              if text in safe_bodies:
+              public_error = text in safe_bodies
+              if not public_error and text and len(text) <= 100:
+                  lowered = text.lower()
+                  forbidden = ("bearer", "token", "secret", "password", "api_key", "apikey", "http://", "https://", "ws://", "wss://")
+                  public_error = not any(marker in lowered for marker in forbidden) and not any(ch.isdigit() for ch in text)
+              if public_error:
                   print("::error::relay error body: %s" % text)
               elif text:
                   print("::error::relay error body length: %d (unrecognized body withheld)" % len(body))
