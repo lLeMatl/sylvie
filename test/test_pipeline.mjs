@@ -1400,7 +1400,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.21.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.22.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1466,7 +1466,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.21.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.22.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1527,10 +1527,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.68.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.69.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.21.0"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.22.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1543,10 +1543,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.68.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.69.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.21.0"']) {
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.22.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -2697,6 +2697,44 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   assert.ok(src79.includes("خودم دارم ترمیمش می‌کنم"), "user is told self-repair is on it");
   assert.ok(src79.includes('noteFailure78(`screenshot ladder failed'), "total ladder failure is recorded too");
   console.log("✓ Cycle 79 browser hardening + never-stop recovery!");
+}
+
+// Test 80: Cycle 80 — Sylvie as a Telegram userbot (MTProto) beside the bot.
+{
+  const w80 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(w80.includes('RELEASE_VERSION = "1.69.0"'), "worker version bumped for Cycle 80");
+  assert.ok(w80.includes("handleUserbotEvent80"), "userbot events enter the shared pipeline");
+  assert.ok(w80.includes('"/telegram/userbot-events"'), "sealed userbot-events endpoint exists");
+  assert.ok(w80.includes("userbotEvents"), "poll piggyback consumes userbotEvents");
+  assert.ok(w80.includes("sendMessageViaUserbot80"), "replies can leave via the userbot transport");
+  assert.ok(w80.includes('kind: "userbot_send"'), "outbound userbot jobs are queued to the agent");
+  assert.ok(w80.includes("ubShould80"), "chat-scoped userbot routing mark exists");
+  assert.ok(w80.includes("normalizeAgentUserbotHb"), "heartbeat carries userbot status");
+  assert.ok(w80.includes("/ublogin"), "login command surface exists");
+  assert.ok(w80.includes("ev.outgoing"), "loop prevention: own outgoing group messages never trigger");
+  assert.ok(w80.includes("ubIsEcho80"), "self-chat echo suppression recorded outbound userbot texts");
+
+  const a80 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  assert.ok(a80.includes('VERSION = "1.22.0"'), "agent version bumped for Cycle 80");
+  assert.ok(a80.includes("run_userbot_send"), "agent executes userbot_send jobs");
+  assert.ok(a80.includes('"userbot_login": lambda'), "agent executes userbot_login jobs");
+  assert.ok(a80.includes("userbotEvents"), "agent piggybacks events on the poll");
+  assert.ok(a80.includes("_PLAN_FORBIDDEN"), "plan guard surface present");
+
+  const ub80 = await readFile(new URL("../agent/userbot.py", import.meta.url), "utf8");
+  assert.ok(ub80.includes("TelegramClient"), "Telethon client construction present");
+  assert.ok(ub80.includes("send_code_request"), "interactive phone login step present");
+  assert.ok(ub80.includes("sign_in"), "code/password sign-in present");
+  assert.ok(ub80.includes("FloodWaitError"), "flood-wait errors are surfaced, not swallowed");
+  assert.ok(ub80.includes("NewMessage"), "inbound message handler registered");
+
+  const svc80 = await readFile(new URL("../agent/sylvie-agent.service", import.meta.url), "utf8");
+  assert.ok(svc80.includes("ReadWritePaths=/opt/sylvie-workspace") && svc80.includes("/opt/sylvie-workspace/.userbot"), "session dir writable under the hardened unit");
+
+  const dep80 = await readFile(new URL("../.github/workflows/deploy-agent.yml", import.meta.url), "utf8");
+  assert.ok(dep80.includes("TELEGRAM_API_ID"), "deploy-agent forwards TELEGRAM_API_ID secret");
+  assert.ok(dep80.includes("telethon"), "deploy-agent installs Telethon");
+  console.log("✓ Cycle 80 userbot (MTProto) transport!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");

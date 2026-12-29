@@ -179,6 +179,10 @@ const AGENT_DELIVER_CAP = 3300;
 const localAgentQueue = [];
 const localAgentPending = new Map();
 const localAgentResults = new Map();
+// Cycle 80: last-seen Worker env (deployment-constant bindings) so the
+// token-only send helpers can reach the agent bridge when a chat is
+// being served through the MTProto userbot instead of the Bot API.
+let CURRENT_ENV80 = null;
 let localAgentHeartbeat = null;
 
 function agentTokenConfigured(env) {
@@ -487,6 +491,20 @@ async function agentHeartbeat(env) {
   }
   return localAgentHeartbeat;
 }
+function normalizeAgentUserbotHb(u) {
+  // Cycle 80: userbot status piggybacked on the agent heartbeat.
+  if (!u || typeof u !== "object") return null;
+  const meId = /^\d{1,20}$/.test(String(u.meId ?? "")) ? String(u.meId) : null;
+  return {
+    available: Boolean(u.available),
+    configured: Boolean(u.configured),
+    loggedIn: Boolean(u.loggedIn),
+    meId,
+    meUsername: u.meUsername ? String(u.meUsername).slice(0, 64) : null,
+    error: u.error ? String(u.error).slice(0, 160) : null,
+  };
+}
+
 async function touchAgentHeartbeat(env, info = {}) {
   const now = Date.now();
   // Isolate-local fast path: most polls land here and skip KV entirely.
@@ -512,6 +530,8 @@ async function touchAgentHeartbeat(env, info = {}) {
     if (newEgress !== (localAgentHeartbeat.egress || null)) patch.egress = newEgress;
     const newVoice = normalizeAgentVoiceHb(info.voice);
     if (JSON.stringify(newVoice) !== JSON.stringify(localAgentHeartbeat.voice || null)) patch.voice = newVoice;
+    const newUserbot = normalizeAgentUserbotHb(info.userbot);
+    if (JSON.stringify(newUserbot) !== JSON.stringify(localAgentHeartbeat.userbot || null)) patch.userbot = newUserbot;
     if (Object.keys(patch).length) {
       localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
       const kv2 = env?.SYLVIE_KV || null;
@@ -536,7 +556,8 @@ async function touchAgentHeartbeat(env, info = {}) {
       (Boolean(info.version) && String(info.version).slice(0, 32) !== current.version) ||
       ((info.seedError ? String(info.seedError).slice(0, 160) : null) !== (current.seedError || null)) ||
       ((info.egress ? String(info.egress).slice(0, 240) : null) !== (current.egress || null)) ||
-      JSON.stringify(normalizeAgentVoiceHb(info.voice)) !== JSON.stringify(current.voice || null);
+      JSON.stringify(normalizeAgentVoiceHb(info.voice)) !== JSON.stringify(current.voice || null) ||
+      JSON.stringify(normalizeAgentUserbotHb(info.userbot)) !== JSON.stringify(current.userbot || null);
     if (!changed) return;
   }
   const record = {
@@ -552,6 +573,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     browser: info.browser ? String(info.browser).slice(0, 32) : null,
     egress: info.egress ? String(info.egress).slice(0, 240) : null,
     voice: normalizeAgentVoiceHb(info.voice),
+    userbot: normalizeAgentUserbotHb(info.userbot),
   };
   localAgentHeartbeat = record;
   const kv = env?.SYLVIE_KV || null;
@@ -963,7 +985,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.68.0";
+const RELEASE_VERSION = "1.69.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2174,6 +2196,7 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
 export default {
   async fetch(request, env, ctx) {
     env = withStore(env);
+    CURRENT_ENV80 = env;
     bindSelfHeal78(env, { onEscalate: handleSelfHealEscalation78 });
     const pathname = new URL(request.url).pathname;
     if (pathname === "/health/live" || pathname === "/health") {
@@ -2276,6 +2299,134 @@ export default {
       }
       return jsonResponse({ ok: true });
     }
+// --- Cycle 80: userbot (MTProto) inbound events --------------------------
+// The VPS agent serializes account-dialog messages and either piggybacks
+// them on its sealed poll or POSTs them to /telegram/userbot-events.
+// They run through the exact same pipeline as Bot API updates, with
+// stricter gates: private chats only answer the owner himself
+// (self-chat), groups/channels only on an @mention of the account and
+// never for the account's own outgoing messages (loop prevention).
+async function ubStatusText80(env) {
+  const hb = await agentHeartbeat(env).catch(() => null);
+  const u = hb?.userbot || null;
+  if (!u) return "🤖 <b>یوزربات</b>\nاطلاعاتی از ایجنت نرسیده است.";
+  const yn = (b) => (b ? "✅" : "❌");
+  let t = "🤖 <b>وضعیت یوزربات</b>\n";
+  t += `Telethon نصب است: ${yn(u.available)}\n`;
+  t += `کلیدهای API تنظیم شده‌اند: ${yn(u.configured)}\n`;
+  t += `وارد حساب شده است: ${yn(u.loggedIn)}`;
+  if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
+  if (u.error) t += `\nخطای اخیر: ${escapeHtml(u.error)}`;
+  if (!u.loggedIn && u.configured && u.available) t += "\nبرای ورود بفرستید:\n/ublogin +98…";
+  if (!u.available) t += "\nایجنت هنوز Telethon ندارد؛ بعد از استقرار بعدی فعال می‌شود.";
+  if (!u.configured) t += "\nکلیدهای TELEGRAM_API_ID / TELEGRAM_API_HASH را در Secrets بگذارید و ایجنت را دوباره مستقر کنید.";
+  return t;
+}
+
+async function handleUserbotLoginCmd80(env, chatId, step, value) {
+  const jobId = await enqueueAgentJob(env, {
+    kind: "userbot_login",
+    chatId: String(chatId),
+    step,
+    value: String(value || "").slice(0, 500),
+    _meta: { via: "userbot" },
+  }).catch(() => null);
+  if (!jobId) return "❌ صف ایجنت پر است؛ چند لحظهٔ دیگر دوباره تلاش کنید.";
+  const rec = await ubWaitResult80(env, jobId, 12000);
+  const stage = rec?.meta?.stage || (rec?.ok ? String(rec.output || "") : "");
+  if (rec && rec.ok) {
+    if (stage === "code_sent") return "📲 کد تأیید ارسال شد. حالا بفرستید:\n/ubcode &lt;کد&gt;";
+    if (stage === "password_needed") return "🔐 حساب رمز دومرحله‌ای دارد. بفرستید:\n/ubpass &lt;رمز&gt;";
+    if (stage === "logged_in") return rec.meta?.meUsername ? `✅ یوزربات وصل شد: @${escapeHtml(rec.meta.meUsername)}` : "✅ یوزربات وصل شد.";
+    if (stage === "logged_out") return "👋 یوزربات از حساب خارج شد.";
+    return "✅ انجام شد.";
+  }
+  return `❌ خطا: ${escapeHtml(String(rec?.error || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.")).slice(0, 200)}`;
+}
+
+async function handleUserbotEvent80(env, ev) {
+  if (!ev || typeof ev !== "object") return false;
+  const chatId = String(ev.chatId || "");
+  if (!/^-?\d{1,20}$/.test(chatId) || chatId === "0") return false;
+  const chatType = ["private", "group", "channel"].includes(ev.chatType) ? ev.chatType : "group";
+  const text = String(ev.text || "").slice(0, 4000);
+  if (!text.trim()) return false;
+  if (ev.outgoing && ubIsEcho80(chatId, text)) return false;
+  const ownerId = String(env.SYLVIE_OWNER_CHAT_ID || "");
+  const fromId = String(ev.fromId || "");
+  if (chatType === "private") {
+    // Only the owner talking to himself (Saved Messages) may command
+    // the account — nobody else can steer Sylvie through this surface.
+    const selfChat = Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId);
+    if (!selfChat) return false;
+  } else {
+    // Loop prevention + addressed-only: the account's own outgoing
+    // messages never trigger, and incoming ones need an @mention.
+    if (ev.outgoing) return false;
+    if (!ev.mentionsOwner) return false;
+  }
+  ubMark80(chatId);
+  if (chatType === "private") {
+    const cmdM = text.trim().match(/^\/(ublogin|ubcode|ubpass|ublogout|ubstatus)(?:\s+([\s\S]+))?$/);
+    if (cmdM) {
+      const cmd = cmdM[1];
+      const rest = String(cmdM[2] || "").trim();
+      if (cmd === "ubstatus") {
+        await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await ubStatusText80(env)).catch(() => {});
+        return true;
+      }
+      if (cmd === "ublogout") {
+        await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await handleUserbotLoginCmd80(env, chatId, "logout", "")).catch(() => {});
+        return true;
+      }
+      const step = cmd === "ublogin" ? "start" : cmd === "ubcode" ? "code" : "password";
+      const value = step === "password" ? rest.slice(0, 200) : rest.split(/\s+/)[0] || "";
+      if (!value) {
+        const hint = step === "start" ? "📱 شماره را بفرستید:\n/ublogin +98…" : step === "code" ? "🔢 کد را بفرستید:\n/ubcode &lt;کد&gt;" : "🔐 رمز را بفرستید:\n/ubpass &lt;رمز&gt;";
+        await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, hint).catch(() => {});
+        return true;
+      }
+      await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await handleUserbotLoginCmd80(env, chatId, step, value)).catch(() => {});
+      return true;
+    }
+  }
+  const speakerId = ownerId || fromId || chatId;
+  await handleUnifiedAiPipeline(env.TELEGRAM_BOT_TOKEN, chatId, text, env, null, {
+    speakerId,
+    accountKey: `ub80:${chatId}:${speakerId}`,
+  });
+  return true;
+}
+
+    if (pathname === "/telegram/userbot-events") {
+      if (request.method !== "POST") {
+        return methodNotAllowedResponse(["POST"]);
+      }
+      const auth80 = await agentAuthorized(env, request);
+      if (auth80 === "disabled") return jsonResponse({ error: "agent bridge disabled" }, 503);
+      if (!auth80) {
+        await bumpDiagCounter(env, "agent_auth_failed").catch(() => {});
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      let body80 = null;
+      try { body80 = await request.json(); } catch { body80 = null; }
+      let events80 = null;
+      if (body80 && typeof body80.sealed === "string") {
+        const opened80 = e2eEnabled(env) ? await unsealE2E(env, body80.sealed) : null;
+        if (!opened80 || !Array.isArray(opened80.events)) {
+          await bumpDiagCounter(env, "agent_unsealed").catch(() => {});
+          return jsonResponse({ error: "sealed events rejected" }, 400);
+        }
+        events80 = opened80.events;
+      } else {
+        if (e2eEnabled(env)) await bumpDiagCounter(env, "agent_unsealed").catch(() => {});
+        events80 = Array.isArray(body80?.events) ? body80.events : null;
+      }
+      if (!events80) return jsonResponse({ error: "events required" }, 400);
+      const accepted80 = events80.slice(0, 20);
+      for (const ev80 of accepted80) ctx.waitUntil(handleUserbotEvent80(env, ev80).catch(() => {}));
+      return jsonResponse({ ok: true, accepted: accepted80.length });
+    }
     if (pathname === "/agent/poll" || pathname === "/agent/result") {
       if (request.method !== "POST") {
         return methodNotAllowedResponse(["POST"]);
@@ -2314,6 +2465,11 @@ export default {
           for (const pn of promptNotes) {
             const q = `⏰ پرسش خودکار زمان‌بندی‌شده (کرون ${String(pn.job || "").slice(0, 40)}):\n${String(pn.prompt).slice(0, 1000)}`;
             ctx.waitUntil(handleUnifiedAiPipeline(env.TELEGRAM_BOT_TOKEN, env.SYLVIE_OWNER_CHAT_ID, q, env, null, { speakerId: env.SYLVIE_OWNER_CHAT_ID, accountKey: String(env.SYLVIE_OWNER_CHAT_ID) }).catch(() => {}));
+          }
+        }
+        if (Array.isArray(info.userbotEvents) && info.userbotEvents.length) {
+          for (const ev80 of info.userbotEvents.slice(0, 20)) {
+            ctx.waitUntil(handleUserbotEvent80(env, ev80).catch(() => {}));
           }
         }
         const queue = await loadAgentQueue(env);
@@ -2670,6 +2826,10 @@ export default {
       }
 
       // Cycle 67 access policy («پدر» policy): private chat = owner
+      // Cycle 80: a Bot API update in this chat means the conversation
+      // is on the bot surface — clear any userbot routing mark so this
+      // chat's replies go through the bot (last-surface-wins).
+      try { ubActiveChats80.delete(String(chatId)); } catch {}
       // only; group = everyone, but only while the owner is a member
       // of the chat, and sensitive matters never leave his hands;
       // channel = silent for non-owners. Runs BEFORE any heavy work
@@ -2969,6 +3129,15 @@ export default {
         }
 
         // VPS agent status (/vpsstatus) — allowed chats, like /doctor
+        if (text === "/ubstatus") {
+          // Cycle 80: userbot transport status (also answerable from
+          // the bot surface so setup can be diagnosed before login).
+          ctx.waitUntil((async () => {
+            await sendMessage(token, chatId, await ubStatusText80(env)).catch(() => {});
+          })());
+          return okResponse();
+        }
+
         if (text === "/vpsstatus") {
           const hb = await agentHeartbeat(env).catch(() => null);
           const qLen = (await loadAgentQueue(env).catch(() => [])).length;
@@ -7323,6 +7492,25 @@ async function telegramPost(token, method, payload, timeoutMs = 10000) {
 }
 
 async function sendTelegramFileBytes(token, chatId, bytes, filename, caption = "", opts = {}) {
+  // Cycle 80: on the userbot path, files travel through the VPS agent
+  // (Telethon send_file). Oversized payloads fall back to the Bot API.
+  if (CURRENT_ENV80 && ubShould80(chatId)) {
+    try {
+      const b64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      if (b64.length <= 1500000) {
+        const jobId = await enqueueAgentJob(CURRENT_ENV80, {
+          kind: "userbot_file",
+          chatId: String(chatId),
+          contentB64: b64,
+          fileName: String(filename || "file").slice(0, 120),
+          caption: caption ? markdownToTelegramHtml(String(caption)).slice(0, 1000) : "",
+          replyTo: opts.replyToMessageId || null,
+          _meta: { via: "userbot" },
+        }).catch(() => null);
+        if (jobId) return "ok";
+      }
+    } catch {}
+  }
   const { kind, ext } = classifyMediaUrl(`https://files.local/${filename}`);
   const methodByKind = { photo: ["sendPhoto", "photo"], video: ["sendVideo", "video"], audio: ["sendAudio", "audio"], voice: ["sendVoice", "voice"], animation: ["sendAnimation", "animation"], sticker: ["sendSticker", "sticker"], document: ["sendDocument", "document"] };
   const [method, field] = methodByKind[kind] || methodByKind.document;
@@ -7412,7 +7600,146 @@ async function sendPhoto(token, chatId, photoUrl, caption) {
   return null;
 }
 
+// --- Cycle 80: userbot (MTProto) outbound routing ------------------------
+// When a chat is being served from a userbot event, its replies go out
+// through the VPS agent's Telethon session (the owner's account)
+// instead of the Bot API. The mark is time-boxed and chat-scoped;
+// env is deployment-constant, so isolate-local state is safe here.
+const ubActiveChats80 = new Map();
+
+// Echo suppression (Worker layer): texts this Worker sent through the
+// account, per chat. If such a text arrives back as an MTProto event
+// (our own reply in the self-chat), it must not re-enter the pipeline.
+const ubEcho80 = new Map();
+
+function ubNormalize80(text) {
+  return String(text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 500);
+}
+
+function ubRememberEcho80(chatId, text) {
+  try {
+    const key = String(chatId);
+    const norm = ubNormalize80(text);
+    if (!norm) return;
+    const arr = ubEcho80.get(key) || [];
+    arr.push({ norm, ts: Date.now() });
+    while (arr.length > 20) arr.shift();
+    ubEcho80.set(key, arr);
+  } catch {}
+}
+
+function ubIsEcho80(chatId, text) {
+  try {
+    const arr = ubEcho80.get(String(chatId)) || [];
+    const norm = ubNormalize80(text);
+    if (!norm) return false;
+    const now = Date.now();
+    return arr.some((e) => e.norm === norm && now - e.ts < 10 * 60 * 1000);
+  } catch { return false; }
+}
+
+function ubMark80(chatId) {
+  try { ubActiveChats80.set(String(chatId), Date.now() + 15 * 60 * 1000); } catch {}
+}
+
+function ubShould80(chatId) {
+  try {
+    const key = String(chatId);
+    const until = ubActiveChats80.get(key) || 0;
+    if (!until) return false;
+    if (until < Date.now()) { ubActiveChats80.delete(key); return false; }
+    return true;
+  } catch { return false; }
+}
+
+function ubPseudoRes80(ok, messageId = 0) {
+  return {
+    ok: Boolean(ok),
+    status: ok ? 200 : 502,
+    json: async () => ({ ok: Boolean(ok), result: ok ? { message_id: messageId || 0 } : {}, description: ok ? "" : "userbot send failed" }),
+  };
+}
+
+async function ubWaitResult80(env, jobId, timeoutMs = 6000) {
+  if (!jobId) return null;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const local = localAgentResults.get(jobId);
+    if (local) return local;
+    const kv = env?.SYLVIE_KV || null;
+    if (kv) {
+      try {
+        const raw = await kv.get(AGENT_RESULT_PREFIX + jobId);
+        if (raw) { try { return JSON.parse(raw); } catch { return null; } }
+      } catch {}
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return null;
+}
+
+function ubChunkText80(text, limit = 3500) {
+  const src = String(text || "");
+  if (src.length <= limit) return src ? [src] : [];
+  const parts = [];
+  let rest = src;
+  while (rest.length > limit) {
+    let cut = rest.lastIndexOf("\n", limit);
+    if (cut < 800) cut = limit;
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut).replace(/^\n+/, "");
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
+async function sendMessageViaUserbot80(env, chatId, text, opts = {}) {
+  const html = markdownToTelegramHtml(String(text ?? ""));
+  const chunks = ubChunkText80(html);
+  if (!chunks.length) return ubPseudoRes80(false);
+  let lastId = 0;
+  let anyQueued = false;
+  for (let i = 0; i < chunks.length; i++) {
+    const jobId = await enqueueAgentJob(env, {
+      kind: "userbot_send",
+      chatId: String(chatId),
+      text: chunks[i],
+      replyTo: i === 0 ? (opts.replyToMessageId || null) : null,
+      username: opts.username || null,
+      _meta: { via: "userbot" },
+    }).catch(() => null);
+    if (!jobId) continue;
+    anyQueued = true;
+    ubRememberEcho80(chatId, chunks[i]);
+    const rec = await ubWaitResult80(env, jobId, i === chunks.length - 1 ? 6000 : 3500);
+    if (rec && rec.ok) {
+      const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
+      if (Number.isFinite(mid) && mid > 0) lastId = mid;
+    }
+    if (rec && !rec.ok && i === 0 && chunks.length === 1) return ubPseudoRes80(false);
+  }
+  return ubPseudoRes80(anyQueued, lastId);
+}
+
+async function editMessageViaUserbot80(env, chatId, messageId, text) {
+  const html = markdownToTelegramHtml(String(text ?? ""));
+  const jobId = await enqueueAgentJob(env, {
+    kind: "userbot_edit",
+    chatId: String(chatId),
+    messageId: Number(messageId) || 0,
+    text: html.slice(0, 4000),
+    _meta: { via: "userbot" },
+  }).catch(() => null);
+  if (!jobId) return ubPseudoRes80(false);
+  const rec = await ubWaitResult80(env, jobId, 6000);
+  if (rec) return ubPseudoRes80(rec.ok, Number(messageId) || 0);
+  return ubPseudoRes80(true, Number(messageId) || 0); // still queued: assume ok
+}
+
 async function sendMessage(token, chatId, text) {
+  if (CURRENT_ENV80 && ubShould80(chatId)) {
+    try { return await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text); } catch {}
+  }
   const html = markdownToTelegramHtml(text);
   const res = await telegramPost(token, "sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML" });
   if (!res.ok) {
@@ -7438,12 +7765,23 @@ async function replaceProgressMessage(token, chatId, progressId, text) {
 
 async function deleteTelegramMessage(token, chatId, messageId) {
   if (!messageId) return;
+  if (CURRENT_ENV80 && ubShould80(chatId)) {
+    try {
+      await enqueueAgentJob(CURRENT_ENV80, { kind: "userbot_delete", chatId: String(chatId), messageId: Number(messageId) || 0, _meta: { via: "userbot" } }).catch(() => null);
+      return;
+    } catch {}
+  }
   try {
     await telegramPost(token, "deleteMessage", { chat_id: chatId, message_id: messageId });
   } catch {}
 }
 
 async function sendMessageWithKeyboard(token, chatId, text, keyboard) {
+  // Cycle 80: Bot API reply_markup cannot ride MTProto; on the userbot
+  // path the text still goes out through the account (keyboard dropped).
+  if (CURRENT_ENV80 && ubShould80(chatId)) {
+    try { return await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text); } catch {}
+  }
   const html = markdownToTelegramHtml(text);
   const res = await telegramPost(token, "sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML", reply_markup: keyboard });
   if (!res.ok) {
@@ -7453,6 +7791,13 @@ async function sendMessageWithKeyboard(token, chatId, text, keyboard) {
 }
 
 async function editMessageWithKeyboard(token, chatId, messageId, text, keyboard) {
+  if (CURRENT_ENV80 && ubShould80(chatId)) {
+    try {
+      return messageId
+        ? await editMessageViaUserbot80(CURRENT_ENV80, chatId, messageId, text)
+        : await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text);
+    } catch {}
+  }
   if (!messageId) {
     return sendMessageWithKeyboard(token, chatId, text, keyboard);
   }
@@ -7476,6 +7821,9 @@ async function editMessageWithKeyboard(token, chatId, messageId, text, keyboard)
 }
 
 async function editMessage(token, chatId, messageId, text) {
+  if (CURRENT_ENV80 && ubShould80(chatId)) {
+    try { return await editMessageViaUserbot80(CURRENT_ENV80, chatId, messageId, text); } catch {}
+  }
   const html = markdownToTelegramHtml(text);
   const res = await telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML" });
   if (!res.ok) {
