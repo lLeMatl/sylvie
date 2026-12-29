@@ -201,6 +201,13 @@ jobs:
                                   for ch in text)
                               print("::warning::relay diagnostic: agent status %s present length=%d sha256=%s pattern=%s" % (
                                   key, len(raw), hashlib.sha256(raw).hexdigest(), pattern))
+                              if key == "storeAdapterError":
+                                  for index, token in enumerate(text.split()):
+                                      token_raw = token.encode("utf-8", "replace")
+                                      core = "".join(ch for ch in token if ch.isalnum())
+                                      print("::warning::relay diagnostic: adapter token %d length=%d sha256=%s core_sha256=%s" % (
+                                          index, len(token_raw), hashlib.sha256(token_raw).hexdigest(),
+                                          hashlib.sha256(core.encode("utf-8", "replace")).hexdigest()))
                           else:
                               print("::warning::relay diagnostic: agent status %s absent" % key)
               except Exception:
