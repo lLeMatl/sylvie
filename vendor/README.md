@@ -280,6 +280,29 @@ this repo's own frontend app, no Sylvie runtime counterpart) and
 the TS application itself (the Python agent backend now lives in
 a separate SDK repo).
 
+## smixs/osint-skill (MIT) — Cycle 108
+
+Vendored: `SKILL.md`, `references/platforms.md`, `references/tools.md`,
+`LICENSE`.
+Wired: seeded into VPS agent `_SEED_SKILLS["osint-exposure"]` in
+`agent/sylvie_agent.py` (keeping Worker `EXTRA_SKILLS` parity lock
+intact); its staged surface-web escalation & bio-pivot patterns
+informed `worker/sylvie/id_exposure.js`.
+Not taken: upstream `assets/dossier-template.md` and full persona
+reporting scripts (Sylvie renders compact Telegram HTML cards <= 4096).
+
+## Ho3einX/osint-telegram (MIT) — Cycle 108
+
+Vendored: `research.md`, `teleint/intelligence/{evidence,confidence}.py`,
+`LICENSE`.
+Wired (pattern/epistemic design): reliability weights and cross-platform
+guardrails (`Confirmed`/`Observed`/`Probable`/`Unverified`/`Unavailable`)
+plus Telegram query templates and `t.me` preview parsing informed
+`worker/sylvie/id_exposure.js`.
+Not taken: Python Telethon scraper runtime and bulk session collectors
+(Sylvie runs Worker-native keyless defensive checks without credentialed
+scraping).
+
 ## Updating the vendor tree
 
 1. Clone upstream at the desired commit.

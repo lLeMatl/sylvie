@@ -403,7 +403,7 @@ export function buildCapabilitiesPrompt() {
 ${skillLines}
 - Tools (${TOOL_CATALOG.length} available in this bot, invoke-by-user-text; results are computed for real):
 ${toolLines}
-- Runtime Telegram IDs (/id): You observe real numeric Telegram IDs from the grounding block (current speaker, replied-to sender, forward origin, mentions, and observed participants of the current chat), and users can invoke /id [name|@username|pick] anytime. Only ever quote real IDs from the grounding block; never fabricate IDs.
+- Runtime Telegram IDs (/id, /idcheck): You observe real numeric Telegram IDs from the grounding block (current speaker, replied-to sender, forward origin, mentions, and observed participants of the current chat), and users can invoke /id [name|@username|pick] or /idcheck [target] for multi-source surface-web leak/breach exposure audits + remediation/hardening advice. Only ever quote real IDs from the grounding block; never fabricate IDs.
 - Skill registry (${SKILL_REGISTRY.length} full-body skills; Sylvie auto-applies the matching skill's body when relevant — or the user invokes one by $name or from the skills panel): ${SKILL_REGISTRY.map((e) => e.name).join(", ")}
 - Always reply in exactly the user's language (Persian message -> Persian reply, English message -> English reply). Never switch languages mid-conversation.]`;
   capabilitiesCacheDate = today;
@@ -441,7 +441,7 @@ export function buildHelpText() {
     `━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای:</b>\n${media}\n\n` +
     `🔹 <b>ابزارها:</b>\n${tools}\n` +
-    `▫️<code>/id · /info [نام|@کاربر]</code>:آیدی تلگرام\n` +
+    `▫️<code>/id · /info · /idcheck [هدف]</code>:آیدی و افشا\n` +
     `▫️<code>/free · /vpsupdate</code>:حالت رایگان و آپدیت ایجنت`;
   return helpCache;
 }
@@ -512,6 +512,7 @@ const RUNTIME_BOT_COMMANDS = [
   { command: "start", fa: "شروع گفتگو و نمایش منوی اصلی", en: "Start and open the main menu" },
   { command: "id", fa: "آیدی عددی خود، ریپلای، فوروارد، @کاربر یا چند هدف با کپی سریع", en: "Get numeric Telegram IDs (self, reply, forward, @user, multi-target, picker)" },
   { command: "info", fa: "جزئیات کامل پروفایل، گروه، کانال یا رسانه (file_id)", en: "Full profile, chat/member stats & media file_id inspector" },
+  { command: "idcheck", fa: "تحقیق چندمنبعی افشای آیدی در سطح وب و نشت‌ها + راهنمای امنیت", en: "Multi-source surface-web & breach ID exposure audit + hardening" },
   { command: "voice", fa: "تنظیمات صدای پایپر و پاسخ ویسی", en: "Piper TTS voice, speed & auto voice-reply settings" },
   { command: "clear", fa: "پاک‌کردن حافظهٔ گفتگوی جاری", en: "Clear the current conversation" },
   { command: "memory", fa: "مشاهدهٔ حافظهٔ بلندمدت ذخیره‌شده", en: "View saved long-term memory" },
@@ -3664,6 +3665,35 @@ export function detectNaturalCommandIntent(raw) {
   if (has("وضعیت مدل‌ها", "مدل‌ها چطورن", "کدوم مدل الان", "پیشرفت مدل")) return hit("/status");
   if (has("حالت رایگان", "فقط رایگان", "مصرف رایگان", "وضعیت رایگان", "free mode", "حالت مجانی")) return hit("/free");
   if (has("آپدیت ایجنت", "اپدیت ایجنت", "بروزرسانی ایجنت", "آپدیت vps", "بروزرسانی vps", "update agent")) return hit("/vpsupdate");
+
+  // Multi-source Telegram ID & exposure / leak investigation ("ببین آیدی من لو رفته؟",
+  // "آیدی @ali افشا شده؟", "بررسی افشای آیدی 123456", "check id exposure")
+  {
+    const expStripped = m
+      .replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*/i, "")
+      .replace(/[؟?!.,:؛]+$/g, "")
+      .trim();
+    const hasLeakIntent = /(لو\s*رفت|افشا\s*شد|افشا\s*یافت|نشت\s*(?:داده|اطلاعات)|دیتابیس\s*(?:نشت|لو|افشا)|تطابق\s*(?:داره|داشته|یافت|ببین)|در\s*(?:سطح\s*)?(?:اینترنت|وب)\s*(?:لو|پخش|افشا|هست|موجود)|هک\s*شد|لیک\s*شد|بررسی\s*(?:افشا|لیک|نشت|امنیت\s*آیدی)|تحقیق\s*(?:کن|امنیتی)?[\s\S]{0,30}(?:آیدی|ایدی|اکانت)|exposure|leak|breach|pwned|stealer|osint)/i.test(expStripped);
+    const hasEntityHint = /(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه(?:\s*عددی)?|اکانت|پروفایل|این\s*(?:فرد|شخص|نفر|کاربر|طرف)|خودم|تلگرام|@([A-Za-z][A-Za-z0-9_]{2,63})|\b\d{5,20}\b|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|telegram\s*id|user\s*id|numeric\s*id|\bid\b)/i.test(expStripped);
+    const expConceptBlock = /(یعنی\s*چی|چیه|چیست|چرا\s*(?:آیدی|اکانت)\s*لو|چطور\s*(?:بسازم|امنیت\s*سایت)|memory\s*leak|نشت\s*حافظه|سورس\s*کد|what\s+is\s+(?:a\s+)?(?:leak|breach|osint))/i.test(expStripped);
+    if (hasLeakIntent && hasEntityHint && !expConceptBlock && expStripped.length <= 220) {
+      const emailHit = text.match(/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}/);
+      if (emailHit) return hit("/idcheck", emailHit[0]);
+      const unameHit = text.match(/(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{2,63})\b/);
+      if (unameHit) return hit("/idcheck", `@${unameHit[1]}`);
+      const idHit = text.match(/(?<!\d)(-?\d{5,20})(?!\d)/);
+      if (idHit) return hit("/idcheck", idHit[1]);
+      if (/(?:خودم|من\b|آیدیم|ایدیم|آیدی\s*من|آیدی\s*عددیم|آیدی\s*شخصی|my\s+(?:telegram\s+)?id|this\s+(?:user|account|id)|این\s*(?:شخص|کاربر|اکانت|نفر|طرف)|آیدیش|ایدیش|آیدی\s*عددیش|طرف)/i.test(expStripped)) {
+        return hit("/idcheck", "");
+      }
+      const tailNm = expStripped.match(/(?:آیدی|ایدی|شناسه)\s*(?:عددی|تلگرام)?\s*(?:آقای|خانم|کاربر)?\s*([^\s@،,]{2,28})/);
+      const stopWords = /^(من|خودم|تو|ما|شما|این|اون|اونو|رو|را|عددیش|افشا|لیک|لو|چک|بررسی|امنیت|در|تو|با)$/i;
+      if (tailNm && !stopWords.test(tailNm[1])) {
+        return hit("/idcheck", tailNm[1]);
+      }
+      return hit("/idcheck", "");
+    }
+  }
 
   // Telegram numeric ID & inspector queries ("آیدی من چنده", "آیدی @foo و @bar",
   // "مشخصات کامل @foo", "آیدی این چت"): rewrite clean lookup asks to

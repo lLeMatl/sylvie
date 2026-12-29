@@ -2232,6 +2232,31 @@ Sylvie mapping: activate zero-cost free-tier routing anytime via `/free` (or `/f
 """
 
 
+_SEED_SKILLS["osint-exposure"] = """---
+name: osint-exposure
+description: "Defensive Telegram numeric ID & surface-web exposure check workflow (adapted from smixs/osint-skill & Ho3einX/osint-telegram, MIT)."
+---
+
+# OSINT & Surface-Web Exposure Audit
+
+Evidence-first defensive workflow to evaluate whether a Telegram numeric ID, `@username`, or discovered email appears in public surface-web indexes, infostealer telemetry, or breach registries.
+
+## Evidence Discipline
+- Tag every finding with source, confidence (`confirmed`, `observed`, `probable`, `unverified`), and timestamp.
+- Never extrapolate identity across platforms without explicit corroboration (e.g., verified Keybase proof or reciprocal `t.me/` bio link).
+- Report unavailable/throttled sources honestly — never convert a timeout or rate-limit into a clean pass.
+- Drop raw passwords, secret tokens, victim hostnames, and victim IPs immediately at parse time.
+
+## Remediation & Hardening Priorities
+1. **Infostealer match**: clean the endpoint BEFORE rotating passwords, terminate all Telegram Active Sessions, then rotate 2FA/cloud passwords.
+2. **Credential breach**: rotate passwords on affected and reused accounts; enable passkeys/2FA.
+3. **Public ID/username surface links**: unlink `@username` if needed, set Forwarded Messages to Nobody, restrict Phone Number discovery (`Who can find me by my number: My Contacts`), and disable P2P calling for strangers.
+
+---
+Sylvie mapping: run `/idcheck [id|@username|reply]` in owner PV or an authorized group (`سیلوی بررسی افشا ...`), or tap the exposure check button on `/id` and `/info` cards.
+"""
+
+
 def _seed_one(target, body):
     global _seed_error
     try:

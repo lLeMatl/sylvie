@@ -252,3 +252,12 @@ No third-party speech binaries or model weights are vendored into this repositor
 - License: MIT
 - Design pattern referenced (no upstream Python code vendored): Telegram HTML `<blockquote>` card formatting and native peer-picker keyboard workflow reimplemented in `worker/sylvie/identity.js`.
 
+## Multi-Source ID Exposure & OSINT References (MIT / Apache-2.0 / Unlicense)
+
+- **smixs/osint-skill** (MIT License, verbatim copy in `vendor/osint-skill/LICENSE`)
+  - Files vendored: `vendor/osint-skill/SKILL.md`, `vendor/osint-skill/references/platforms.md`, `vendor/osint-skill/references/tools.md`; exposure investigation skill seeded for VPS via `agent/sylvie_agent.py`.
+- **Ho3einX/osint-telegram** (MIT License, verbatim copy in `vendor/osint-telegram/LICENSE`)
+  - Files vendored: `vendor/osint-telegram/research.md`, `vendor/osint-telegram/teleint/intelligence/{evidence.py,confidence.py}` — evidence-classification tiering (`Confirmed`/`Observed`/`Probable`/`Unverified`/`Unavailable`), surface-web Telegram query templates, and cross-platform anti-merge guardrails reimplemented in `worker/sylvie/id_exposure.js`.
+- **RanaKhan77/Exposure-Check-OSINT** (Apache-2.0 License, design & source-lane reference) — keyless breach/infostealer parsing semantics (Hudson Rock Cavalier, XposedOrNot, ProxyNova COMB exact-match filtering, LeakLens MCP `degraded` honesty rule, GitHub commit-email `422` semantics, Keybase `state=1` verified proofs, Bluesky, Hacker News) reimplemented in JS for Cloudflare Workers in `worker/sylvie/id_exposure.js`.
+- **BillyBobMcgee/footprint-osint** (MIT License, scoring/remediation design reference) — deterministic additive `0–100` risk scoring and data-class prioritized remediation rules adapted in `worker/sylvie/id_exposure.js`.
+- **haltman-io/search-leaks** (Unlicense, design reference) — statistics-only infostealer querying without retaining raw leaked payloads.

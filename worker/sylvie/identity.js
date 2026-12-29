@@ -1049,11 +1049,20 @@ function shortCopyLabel(rec, maxLen = 14) {
   return rec?.kind === "channel" ? "کانال" : (rec?.kind === "group" || rec?.kind === "supergroup") ? "گروه" : "آیدی";
 }
 
+function deriveExposureTarget(matches = []) {
+  const m = (matches || []).find((x) => x && !x.isSystemProxy && (x.id || x.username));
+  if (!m) return null;
+  if (m.id) return `id:${m.id}`;
+  if (m.username) return `u:${m.username}`;
+  return null;
+}
+
 export function buildIdActionKeyboard(items = [], {
   detailed = false,
   detailTarget = null,
   includePicker = false,
   fileIdToCopy = null,
+  exposureTarget = null,
 } = {}) {
   const rows = [];
   const seenCopy = new Set();
@@ -1093,6 +1102,12 @@ export function buildIdActionKeyboard(items = [], {
     navRow.push({ text: "👤 انتخاب از تلگرام", callback_data: "id_open_picker" });
   }
   if (navRow.length) rows.push(navRow);
+  if (exposureTarget) {
+    const expCb = `idcheck_run_${exposureTarget}`;
+    if (UTF8_ENCODER.encode(expCb).length <= 64) {
+      rows.push([{ text: "🛡 بررسی افشا و امنیت", callback_data: expCb }]);
+    }
+  }
   return rows.length ? { inline_keyboard: rows } : null;
 }
 
@@ -1525,7 +1540,7 @@ export async function resolveTargetIdentity({
       matches: identities.sharedUsers,
       html: truncateTelegramHtmlSafe(blocks.join("\n\n")),
       removeKeyboard: true,
-      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard(identities.sharedUsers, { includePicker: isPrivate }) : null,
+      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard(identities.sharedUsers, { includePicker: isPrivate, exposureTarget: deriveExposureTarget(identities.sharedUsers) }) : null,
     };
   }
   if (identities?.sharedChat) {
@@ -1535,7 +1550,7 @@ export async function resolveTargetIdentity({
       matches: [identities.sharedChat],
       html: formatRecordHtml(label, identities.sharedChat, true),
       removeKeyboard: true,
-      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard([identities.sharedChat], { includePicker: isPrivate }) : null,
+      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard([identities.sharedChat], { includePicker: isPrivate, exposureTarget: deriveExposureTarget([identities.sharedChat]) }) : null,
     };
   }
 
@@ -1685,6 +1700,7 @@ export async function resolveTargetIdentity({
             detailTarget,
             includePicker: isPrivate && !identities?.reply && !identities?.forward,
             fileIdToCopy,
+            exposureTarget: deriveExposureTarget(copyTargets),
           })
         : null,
     };
@@ -1736,7 +1752,7 @@ export async function resolveTargetIdentity({
       matches: allMatches,
       html: truncateTelegramHtmlSafe(resolvedBlocks.join("\n\n")),
       inlineKeyboard: !isUserbotSurface
-        ? buildIdActionKeyboard(allMatches, { includePicker: isPrivate && missedTargets.length > 0 })
+        ? buildIdActionKeyboard(allMatches, { includePicker: isPrivate && missedTargets.length > 0, exposureTarget: deriveExposureTarget(allMatches) })
         : null,
     };
   }
@@ -1762,6 +1778,7 @@ export async function resolveTargetIdentity({
           detailed,
           detailTarget: single.detailTarget || null,
           includePicker: isPrivate && single.action !== "resolved",
+          exposureTarget: deriveExposureTarget(single.matches || []),
         }))
       : null,
   };
