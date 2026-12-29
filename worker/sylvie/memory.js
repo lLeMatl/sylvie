@@ -191,6 +191,9 @@ function diagKeyTag(key) {
 export function recordDiagError(code) {
   diagErrors.push({ code: String(code || "unknown").slice(0, 48), ts: Date.now() });
   while (diagErrors.length > MAX_DIAG_ERRORS) diagErrors.shift();
+  // Cycle 78: feed the persistent self-heal ledger (decoupled via
+  // dynamic import — selfheal statically imports this module).
+  try { import("./selfheal.js").then((m) => m.noteFailure78(`diag:${code}`)).catch(() => {}); } catch {}
 }
 
 // Drop isolate-local diag entries for the given codes (used by the

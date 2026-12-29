@@ -1400,7 +1400,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.20.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.21.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1466,7 +1466,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.20.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.21.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1527,10 +1527,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.67.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.69.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.20.0"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.21.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1543,10 +1543,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.67.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.69.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.20.0"']) {
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.21.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -2594,6 +2594,110 @@ console.log("✓ Edge cases and security tests passed!");
   console.log("✓ Cycle 77 polite-colloquial Persian!");
 }
 function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text, userText, {}); }
+
+// Test 78: Cycle 78 — self-heal MAPE-K loop (fingerprint, learn, remediate, persist).
+{
+  const sh78 = await import("../worker/sylvie/selfheal.js");
+
+  // fingerprint grouping: variable parts collapse, family classifies
+  const f1 = sh78.fingerprintError78("provider http status 500 on attempt 12 (req abc123def456)");
+  const f2 = sh78.fingerprintError78("provider http status 503 on attempt 99 (req 9f8e7d6c5b4a)");
+  assert.strictEqual(f1.family, "provider_5xx");
+  assert.strictEqual(f1.id, f2.id, "same failure shape must group into one signature");
+  assert.strictEqual(sh78.fingerprintError78("request timed out after 30000ms").family, "provider_timeout");
+  assert.strictEqual(sh78.fingerprintError78("telegram sendMessage failed 400").family, "telegram_error");
+
+  // compression: repetitive ledger JSON packs smaller and round-trips
+  const bigJson78 = JSON.stringify({ sigs: Object.fromEntries(Array.from({ length: 40 }, (_, i78) => [`provider_5xx:x${i78}`, { n: `provider_5xx:x${i78}`, family: "provider_5xx", count: 7, sample: "provider http status #", actions: ["learn_timeout"] }])) });
+  const packed78 = await sh78.packValue78(bigJson78);
+  assert.ok(packed78.packedBytes < packed78.plainBytes, "packed ledger must be smaller than plain JSON");
+  assert.strictEqual(await sh78.unpackValue78(packed78.stored), bigJson78, "pack/unpack round-trip must be lossless");
+
+  // full loop against a fake KV: note -> threshold -> diagnose -> learn -> persist -> reload
+  const kvStore78 = new Map();
+  const fakeKv78 = {
+    get: async (k) => kvStore78.get(k) ?? null,
+    put: async (k, v) => { kvStore78.set(k, String(v)); },
+    delete: async (k) => { kvStore78.delete(k); },
+    list: async () => ({ keys: [] }),
+  };
+  sh78.resetSelfHealForTest78();
+  const offEnv78 = { SYLVIE_KV: fakeKv78, SYLVIE_SELF_HEAL: "off" };
+  sh78.bindSelfHeal78(offEnv78, {});
+  await sh78.loadLedger78(offEnv78);
+  sh78.noteFailure78("provider http status 500 groq", { providerId: "groq" });
+  sh78.noteFailure78("provider http status 503 groq", { providerId: "groq" });
+  const sigId78 = sh78.noteFailure78("provider http status 500 groq", { providerId: "groq" });
+  assert.strictEqual((await sh78.diagnoseAndHeal78(offEnv78, sigId78, { force: true })).skipped, "off", "kill-switch must block remediation");
+
+  const onEnv78 = { SYLVIE_KV: fakeKv78 };
+  sh78.bindSelfHeal78(onEnv78, {});
+  const heal78 = await sh78.diagnoseAndHeal78(onEnv78, sigId78, { force: true });
+  assert.ok(heal78.action, "diagnosis must pick a remediation action");
+  assert.ok(["learn_timeout", "reset_circuits"].includes(heal78.action), "provider_5xx catalog must include learn_timeout/reset_circuits");
+  const snap78 = sh78.getSelfHealSnapshot78();
+  assert.strictEqual(snap78.top[0].count, 3, "signature count persists in snapshot");
+  assert.ok(snap78.lessons.length >= 1, "lesson recorded");
+  assert.ok(kvStore78.has("sylvie:selfheal:ledger:v1"), "ledger persisted to KV");
+
+  // learned timeout multiplier applies (whichever action ran first, force the learner)
+  if (!snap78.learned.groq) {
+    const sigObj78 = (await sh78.loadLedger78(onEnv78)).sigs[sigId78];
+    sigObj78.actions = []; sigObj78.lastActionAt = 0;
+    await sh78.diagnoseAndHeal78(onEnv78, sigId78, { force: true });
+  }
+  assert.ok(sh78.learnedTimeoutMult78("groq") >= 1.25, "timeout multiplier must be learned upward");
+
+  // reload from KV after isolate reset: knowledge survives
+  sh78.resetSelfHealForTest78();
+  const reloaded78 = await sh78.loadLedger78(onEnv78);
+  assert.ok(reloaded78.sigs[sigId78], "signature survives reload");
+  assert.ok((reloaded78.learned.groq?.mult || 1) >= 1.25, "learned multiplier survives reload");
+
+  // escalation hook: a stubborn signature drafts a proposal
+  let escalated78 = null;
+  sh78.bindSelfHeal78(onEnv78, { onEscalate: (info) => { escalated78 = info; } });
+  const stubborn78 = reloaded78.sigs[sigId78];
+  stubborn78.count = 9;
+  stubborn78.actions = ["learn_timeout", "reset_circuits"];
+  stubborn78.lastActionAt = 0;
+  stubborn78.escalatedAt = 0;
+  await sh78.diagnoseAndHeal78(onEnv78, sigId78, { force: true });
+  assert.ok(escalated78 && escalated78.sigId === sigId78, "stubborn signature must escalate with diagnosis");
+
+  const src78 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  for (const needle78 of ["bindSelfHeal78", "noteFailure78", "learnedTimeoutMult78", "/selfheal", "handleSelfHealEscalation78"]) {
+    assert.ok(src78.includes(needle78), `Cycle 78 wiring missing: ${needle78}`);
+  }
+  sh78.resetSelfHealForTest78();
+  console.log("✓ Cycle 78 self-heal loop!");
+}
+
+// Test 79: Cycle 79 — browser-launch hardening (XDG_RUNTIME_DIR) + never-stop recovery.
+{
+  const sh79 = await import("../worker/sylvie/selfheal.js");
+  assert.strictEqual(sh79.fingerprintError78('browser produced no screenshot: cannot create XDG_RUNTIME_DIR folder "/run/user/993/snap.chromium"').family, "browser_error",
+    "the reported snap-chromium XDG failure must classify as browser_error");
+  assert.strictEqual(sh79.fingerprintError78("browser screenshot timed out after 45s").family, "browser_error",
+    "browser timeouts must not be misread as provider timeouts");
+  assert.strictEqual(sh79.fingerprintError78("provider http status 500").family, "provider_5xx", "provider families unaffected");
+
+  const agent79 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  assert.ok(agent79.includes("_ensure_runtime_dir"), "agent mints a private XDG_RUNTIME_DIR");
+  assert.ok((agent79.match(/XDG_RUNTIME_DIR/g) || []).length >= 3, "runtime dir wired into scrubbed env");
+  assert.ok((agent79.match(/env=_scrubbed_env\(\)/g) || []).length >= 6, "every subprocess launch must use the scrubbed env (shot/browse/term/pdf/cdp/hook)");
+  assert.ok(agent79.includes("_is_snap_browser"), "snap browser builds are detected and deprioritized");
+  assert.ok(agent79.includes("_reset_runtime_dir"), "shot retries once with a recreated runtime dir");
+  const ve79 = await readFile(new URL("../agent/voice_engine.py", import.meta.url), "utf8");
+  assert.ok(ve79.includes("XDG_RUNTIME_DIR"), "voice engine child env also carries a runtime dir");
+
+  const src79 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(src79.includes("delivered79"), "VPS shot failure delivers the online photo instead of a bare link");
+  assert.ok(src79.includes('noteFailure78(`browser screenshot failed'), "browser crashes feed the self-heal ledger");
+  assert.ok(src79.includes("خودم دارم ترمیمش می‌کنم"), "user is told self-repair is on it");
+  assert.ok(src79.includes('noteFailure78(`screenshot ladder failed'), "total ladder failure is recorded too");
+  console.log("✓ Cycle 79 browser hardening + never-stop recovery!");
+}
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

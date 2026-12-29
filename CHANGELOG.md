@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.67.0] - 2026-12-29
+## [1.69.0] - 2026-12-29
 
-### Group replies overhauled: appearance, quality, latency (Cycle 78)
+### Group replies overhauled: appearance, quality, latency (Cycle 80)
 Group answers felt bad on all three axes at once — noisy 7-line
 progress cards echoing the caller's own text, flickering
 token-drip edits, and bare-acknowledgement answers. The pipeline
@@ -42,14 +42,32 @@ open-source telegram bots with 429-free adaptive throttling):
   sentence, the all-providers-failed text no longer points
   strangers at the owner-only /doctor, and the father-absent
   notice is one line instead of four.
-- New QA walkthrough doc (`docs/cycle78-group-qa.md`): live-fire
+- New QA walkthrough doc (`docs/cycle80-group-qa.md`): live-fire
   findings, honest UI/UX complaints from two scripted walks
   (غلام حسین عسکری → UI, محمد جمشیدی → UX), the fix map, and an
   explicit list of what was deliberately not done (Bot API 9.3
   `sendMessageDraft` needs opt-in + live testing; group TTS/image
   cards stay detailed for now).
-- Research credits: `THIRD_PARTY_NOTICES.md` (Cycle 78 design
+- Research credits: `THIRD_PARTY_NOTICES.md` (Cycle 80 design
   references).
+## [1.68.0] - 2026-12-29
+
+### Browser-launch hardening + never-stop screenshot recovery (Cycle 79)
+- Root-cause fix for the reported live failure (`cannot create XDG_RUNTIME_DIR folder "/run/user/993/snap.chromium"`): the agent now mints a private 0700 `XDG_RUNTIME_DIR` for every child process instead of inheriting a systemd service environment that has none. `_scrubbed_env()` carries it; `run_shot`/`run_browse` now launch through the scrubbed env (they previously inherited the raw service env); the CDP browser, terminal jobs, pdftotext and the egress hook all share it. `voice_engine`'s child env got the same treatment.
+- `find_browser()` now prefers non-snap Chrome/Chromium builds and deprioritizes snap builds/stubs (detected via realpath + stub sniffing) — snap chromium under a service user is the fragile path.
+- Screenshot capture self-repairs once: when the failure shape says runtime-dir/sandbox, the agent recreates the runtime dir and retries.
+- Never-stop UX (wired to the Cycle 78 self-heal ledger): a VPS browser crash is fingerprinted (`browser_error` family; browser timeouts no longer misclassify as provider timeouts), the photo is still delivered through the online ladder instead of sending a bare link, and the user is told plainly — «ثبتش کردم و خودم دارم ترمیمش می‌کنم 🧠» — while raw chromium stderr is never shown in chat. Stubborn browser signatures now escalate after 2 tries.
+- Agent 1.21.0. Agent unit tests now assert the XDG_RUNTIME_DIR env on shot launches.
+
+
+## [1.67.0] - 2026-12-29
+
+### Autonomous self-healing + self-learning (Cycle 78)
+- Sylvie now watches herself: every WARN/ERROR event, diag code and provider failure is fingerprinted (Sentry-style grouping: normalize → hash) into a persistent KV ledger. When a signature repeats, a MAPE-K loop (Monitor–Analyze–Plan–Execute over Knowledge) probes her own health — open circuits, KV state, quarantine counters, recent diag codes — classifies the failure family, and applies a safe remediation **without asking**: reset stale provider circuits, learn per-provider timeout multipliers (gradient-style, bounded ×0.7–2.0, decaying back when healthy), purge a poisoned proxy cache, prune quarantine fingerprints, clear poisoned diag counters.
+- Learning is outcome-driven: a tabular bandit scores each action per failure family; 15 minutes after an action the loop judges whether the signature stopped (worked) and updates the scores. Every incident becomes a lesson (`/selfheal` shows signatures, learned multipliers and recent lessons; `/selfheal run` triggers the top signature now). Actions are rate-limited, kill-switchable (`SYLVIE_SELF_HEAL=off`), and can never touch user memory/knowledge stores.
+- Escalation instead of blindness: a signature that survives two remediations is drafted automatically into the owner's proposal queue with the full diagnosis and the owner is pinged — runtime self-repair is autonomous, but rewriting the deployed bundle still requires the owner's one-tap review (no silent production code changes).
+- Storage is engineered small and fast: the ledger is dictionary-interned (signature text stored once), capped (140 signatures / 40 lessons), and gzipped in KV when smaller — a few KB total, lossless round-trip. `/doctor` surfaces hot signatures and the self-heal status.
+
 
 ## [1.66.0] - 2026-12-29
 

@@ -10,6 +10,7 @@ import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, read
 import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { styleFaReply } from "./sylvie/persian.js";
+import { bindSelfHeal78, noteFailure78, learnedTimeoutMult78, diagnoseAndHeal78, getSelfHealSnapshot78, loadLedger78 } from "./sylvie/selfheal.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 import {
   isPrivateChatType, isGroupChatType, isChannelChatType,
@@ -51,6 +52,11 @@ function logEvent(level, event, fields = {}) {
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else console.log(line);
+  // Cycle 80: Monitor stage of the MAPE-K loop — every warn/error
+  // feeds the persistent failure ledger (fingerprinted + counted).
+  if (level === "warn" || level === "error") {
+    try { noteFailure78(`${event} ${cleanFields.error || cleanFields.code || cleanFields.reason || cleanFields.kind || ""}`, { providerId: cleanFields.provider || null }); } catch {}
+  }
 }
 
 // Frame externally sourced text (web results, uploaded files,
@@ -957,7 +963,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.67.0";
+const RELEASE_VERSION = "1.69.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2169,6 +2175,7 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
 export default {
   async fetch(request, env, ctx) {
     env = withStore(env);
+    bindSelfHeal78(env, { onEscalate: handleSelfHealEscalation78 });
     const pathname = new URL(request.url).pathname;
     if (pathname === "/health/live" || pathname === "/health") {
       if (request.method !== "GET" && request.method !== "HEAD") {
@@ -2475,10 +2482,33 @@ export default {
           const more = rendered && rendered.length > 3800 ? "\n… (ادامه در خروجی بریده شد)" : "";
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `🌐 <b>متن رندرشدهٔ صفحه${meta.url ? ` — ${escapeHtml(meta.url)}` : ""}</b> (مرورگر VPS):\n${escapeHtml(body)}${more}${record.truncated ? "\n<i>(خروجی مرورگر به سقف رسید؛ بخش آغازین صفحه آمده است.)</i>" : ""}`).catch(() => {});
         } else if (meta.kind === "browse" && meta.url && !record.ok) {
-          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست صفحه را باز کند (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 160))}).`).catch(() => {});
+          // Cycle 79: record for self-repair and say so (never stop).
+          noteFailure78(`browser browse failed ${String(record.error || "").slice(0, 120)}`);
+          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست صفحه را باز کند. ثبتش کردم و خودم دارم روش کار می‌کنم 🧠 (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 120))})`).catch(() => {});
         } else if (meta.kind === "shot" && meta.url && !record.ok) {
-          const attempt = isPrivacyMode(env) ? (meta.url || "") : (/^https?:\/\//i.test(meta.url || "") ? (buildScreenshotUrls(meta.url, 0)[0] || meta.url) : meta.url);
-          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست اسکرین‌شات بگیرد (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 160))}). تلاش آنلاین: ${escapeHtml(attempt)}`).catch(() => {});
+          // Cycle 79: never stop at the VPS failure — fingerprint
+          // it for the self-heal ledger, then deliver the actual
+          // photo through the online ladder (not a bare link).
+          noteFailure78(`browser screenshot failed ${String(record.error || "").slice(0, 120)}`);
+          let delivered79 = false;
+          if (/^https?:\/\//i.test(meta.url) && !isPrivacyMode(env)) {
+            for (const shotUrl79 of buildScreenshotUrls(meta.url, 0)) {
+              try {
+                const sResp79 = await fetchWithTimeout(shotUrl79, {}, 40000);
+                if (!sResp79.ok) continue;
+                if ((sResp79.url || "").includes("/mshots/v1/default")) continue;
+                if (!String(sResp79.headers.get("content-type") || "").startsWith("image/")) continue;
+                const sBuf79 = await sResp79.arrayBuffer();
+                if (sBuf79.byteLength < 4096) continue;
+                delivered79 = Boolean(await sendTelegramFileBytes(env.TELEGRAM_BOT_TOKEN, meta.chatId, new Uint8Array(sBuf79), "screenshot.jpg", `📸 اسکرین‌شات: ${escapeHtml(meta.url)} — مرورگر VPS خطا داد؛ ثبتش کردم و خودم دارم ترمیمش می‌کنم 🧠 (فعلاً از سرویس آنلاین گرفتم)`));
+                if (delivered79) break;
+              } catch {}
+            }
+          }
+          if (!delivered79) {
+            const attempt = isPrivacyMode(env) ? (meta.url || "") : (/^https?:\/\//i.test(meta.url || "") ? (buildScreenshotUrls(meta.url, 0)[0] || meta.url) : meta.url);
+            await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست اسکرین‌شات بگیرد. ثبتش کردم و خودم دارم روش کار می‌کنم 🧠${isPrivacyMode(env) ? " حالت حریم خصوصی فعال است، پس سرویس آنلاین خاموش می‌ماند؛ ایجنت و مرورگرش را با /vpsstatus چک کنید." : ` این هم تلاش آنلاین: ${escapeHtml(attempt)}`}`).catch(() => {});
+          }
         } else {
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
         }
@@ -2792,6 +2822,14 @@ export default {
         // Self-diagnostics (/doctor, "سلامت بات")
         if (text === "/doctor" || text === "سلامت بات" || text === "تشخیص بات") {
           ctx.waitUntil(sendDoctorReport(token, chatId, env));
+          return okResponse();
+        }
+
+        // Cycle 80: self-heal status / manual trigger (owner-gated)
+        if (text === "/selfheal" || text === "خودترمیمی" || text === "/learn" || text === "/selfheal run") {
+          const gateMsg = senderGateMsg;
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          ctx.waitUntil(sendSelfHealReport78(token, chatId, env, text === "/selfheal run"));
           return okResponse();
         }
 
@@ -4513,9 +4551,10 @@ export default {
                 return;
               }
             }
+            noteFailure78(`screenshot ladder failed ${target}`);
             await replaceProgressMessage(token, chatId, progressId, isPrivacyMode(env)
               ? "⚠️ مرورگر VPS اسکرین‌شات نگرفت و حالت حریم خصوصی فعال است: سرویس‌های بیرونی اسکرین‌شات (که آدرس سایت شما را می‌بینند) خاموش‌اند. مطمئن شوید ایجنت VPS و مرورگرش آماده‌اند (/vpsstatus)."
-              : `⚠️ اسکرین‌شات ساخته نشد (سایت/سرویس در دسترس نبود). تلاش مستقیم: ${shotUrls[0] || target}`);
+              : `⚠️ اسکرین‌شات ساخته نشد (سایت/سرویس در دسترس نبود). ثبتش کردم و خودم دارم روش کار می‌کنم 🧠 تلاش مستقیم: ${shotUrls[0] || target}`);
           })().finally(() => mediaInFlight.delete(shotKey)));
           return okResponse();
         }
@@ -6000,7 +6039,7 @@ function taskCardHtml73({ icon = "✨", title, request = null, steps = null, det
 // generate) so waiting is explained and occupied, not idle —
 // uncertain, unexplained waits feel longest (Maister 1985).
 function aiThinkingCard73(userText, requesterLabel = null, stage = 0, elapsedSec = null, compact = false) {
-  // Cycle 78: group rooms get a single quiet line — a progress bar
+  // Cycle 80: group rooms get a single quiet line — a progress bar
   // plus a checklist reposted into a shared room is noise, and edits
   // that big are exactly what makes the bot look heavy there.
   if (compact) {
@@ -6028,23 +6067,23 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // Cycle 67/73: speaker identity comes through aiOpts.speakerId —
   // the godmode persona and the sensitive deferral depend on it.
   const speakerId = aiOpts.speakerId ?? aiOpts.requesterId ?? aiOpts.accountKey ?? null;
-  // Cycle 78: a group is a shared room — the bot must behave as a
+  // Cycle 80: a group is a shared room — the bot must behave as a
   // quiet guest: silent threaded placeholder, no token-drip edits
   // (Telegram edits never ping anyway; the room just sees flicker),
   // and one clean final answer on the same threaded message.
-  const inGroup78 = Boolean(aiOpts.isGroup);
-  const triggerMsgId78 = Number(aiOpts.replyToMessageId);
-  const hasThread78 = inGroup78 && Number.isFinite(triggerMsgId78) && triggerMsgId78 > 0;
-  const groupSendExtra78 = inGroup78
-    ? { ...(hasThread78 ? { replyToMessageId: triggerMsgId78 } : {}), disableNotification: true }
+  const inGroup80 = Boolean(aiOpts.isGroup);
+  const triggerMsgId80 = Number(aiOpts.replyToMessageId);
+  const hasThread80 = inGroup80 && Number.isFinite(triggerMsgId80) && triggerMsgId80 > 0;
+  const groupSendExtra80 = inGroup80
+    ? { ...(hasThread80 ? { replyToMessageId: triggerMsgId80 } : {}), disableNotification: true }
     : null;
-  const groupFinalExtra78 = hasThread78 ? { replyToMessageId: triggerMsgId78 } : null;
-  const editThrottleMs78 = inGroup78 ? 2500 : 1000;
+  const groupFinalExtra80 = hasThread80 ? { replyToMessageId: triggerMsgId80 } : null;
+  const editThrottleMs80 = inGroup80 ? 2500 : 1000;
   // Cycle 73: in groups the AI budget keys per user so one member
   // cannot starve the chat; PV keeps the chat key.
   if (!tryAcquireAiSlot(aiOpts.rateKey || chatId)) {
     const wait73 = aiRetryAfterSec73(aiOpts.rateKey || chatId);
-    await sendMessage(token, chatId, `⏳ کمی شلوغ شدم! حدود ${faDigits73(wait73)} ثانیهٔ دیگر دوباره بفرستید.`, groupFinalExtra78);
+    await sendMessage(token, chatId, `⏳ کمی شلوغ شدم! حدود ${faDigits73(wait73)} ثانیهٔ دیگر دوباره بفرستید.`, groupFinalExtra80);
     return;
   }
   const acct75 = aiOpts.accountKey || String(chatId);
@@ -6063,35 +6102,35 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   const unregisterAiTask73 = () => { activeAiTasks73.delete(aiTask73.id); };
   const pipeStart73 = Date.now();
   let thinkingTicker73 = null;
-  // Cycle 78: Telegram's typing action lasts ~5s — refresh it while
+  // Cycle 80: Telegram's typing action lasts ~5s — refresh it while
   // the model works so the room sees live activity until the final
   // answer lands (perceived latency, not real latency, but felt).
-  let typingTicker78 = null;
-  const stopTypingTicker78 = () => {
-    if (typingTicker78) { clearInterval(typingTicker78); typingTicker78 = null; }
+  let typingTicker80 = null;
+  const stopTypingTicker80 = () => {
+    if (typingTicker80) { clearInterval(typingTicker80); typingTicker80 = null; }
   };
   const postTyping = () => fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ chat_id: chatId, action: "typing" })
   }).catch(() => {});
-  let typingTicks78 = 0;
+  let typingTicks80 = 0;
   postTyping(); // immediate, so the room sees typing from second zero
-  typingTicker78 = setInterval(() => {
-    typingTicks78 += 1;
-    if (typingTicks78 > 20) { stopTypingTicker78(); return; } // ~80s ceiling
+  typingTicker80 = setInterval(() => {
+    typingTicks80 += 1;
+    if (typingTicks80 > 20) { stopTypingTicker80(); return; } // ~80s ceiling
     postTyping();
   }, 4000);
-  try { typingTicker78.unref?.(); } catch {}
+  try { typingTicker80.unref?.(); } catch {}
   let firstTokenSeen73 = false;
   const stopThinkingTicker73 = () => {
     if (thinkingTicker73) { clearInterval(thinkingTicker73); thinkingTicker73 = null; }
-    stopTypingTicker78();
+    stopTypingTicker80();
   };
   const stopMarkup73 = { inline_keyboard: [[{ text: "⏹ توقف", callback_data: `taskstop:${aiTask73.id}` }]] };
   const finalizeStopped73 = async () => {
     stopThinkingTicker73();
-    stopTypingTicker78();
+    stopTypingTicker80();
     unregisterAiTask73();
     const stoppedText = "⏹ <b>متوقف شد</b>\n<blockquote>این تسک توسط کاربر متوقف شد.</blockquote>";
     if (messageId) {
@@ -6107,7 +6146,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   let earlyMessageId = reusableMessageId || null;
   let earlyPlaceholderDataP = null;
   if (!earlyMessageId) {
-    earlyPlaceholderDataP = sendMessageWithKeyboard(token, chatId, aiThinkingCard73(userText, aiOpts.requesterLabel, 0, null, inGroup78), stopMarkup73, groupSendExtra78)
+    earlyPlaceholderDataP = sendMessageWithKeyboard(token, chatId, aiThinkingCard73(userText, aiOpts.requesterLabel, 0, null, inGroup80), stopMarkup73, groupSendExtra80)
       .then((res) => res.json().catch(() => ({})))
       .catch(() => ({}));
   }
@@ -6144,7 +6183,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   let systemPrompt = getSkillPrompt(activeSkill);
   systemPrompt += "\n\n" + buildFocusedCapabilitiesPrompt(activeSkill);
   systemPrompt += "\n\n" + ANSWER_QUALITY_GUIDANCE;
-  if (inGroup78) {
+  if (inGroup80) {
     systemPrompt += "\n\n[Group room: one tight message, a few short sentences at most unless depth is explicitly asked for; no preamble, no recap of the question, no unsolicited bullets — the whole room reads every word.]";
   }
   if (resolvedSkill.source === "one-shot" || resolvedSkill.source === "auto") {
@@ -6339,7 +6378,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   let messageId = reusableMessageId;
   let accumulatedText = "";
   let lastEditTime = 0;
-  let lastEditLen78 = 0; // chars shown at the last committed edit
+  let lastEditLen80 = 0; // chars shown at the last committed edit
   let isInitialSent = Boolean(reusableMessageId);
   let isEditing = false;
 
@@ -6361,35 +6400,35 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // would strip the keyboard); failures stay silent mid-stream.
   const editWithStop73 = async (text) => {
     if (!messageId) return null;
-    const desc78 = async (res) => {
+    const desc80 = async (res) => {
       try { return String((await res.clone().json())?.description || ""); } catch { return ""; }
     };
     let res = await telegramPost(token, "editMessageText", {
       chat_id: chatId, message_id: messageId, text: markdownToTelegramHtml(text), parse_mode: "HTML", reply_markup: stopMarkup73,
     }).catch(() => null);
     if (res && res.ok) return res;
-    if (res && (await desc78(res)).toLowerCase().includes("message is not modified")) return res;
+    if (res && (await desc80(res)).toLowerCase().includes("message is not modified")) return res;
     res = await telegramPost(token, "editMessageText", {
       chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text), reply_markup: stopMarkup73,
     }).catch(() => null);
     return res;
   };
 
-  // Cycle 78 (battle-tested OSS pattern, deadronos/pi-durable-phoenix
+  // Cycle 80 (battle-tested OSS pattern, deadronos/pi-durable-phoenix
   // & grinev/opencode-telegram-bot): commit stream previews at ≥1s
   // intervals and only when ≥80 new chars accumulated — jitter-free,
   // 429-free, and cheap enough for Telegram's per-chat budget.
-  const MIN_EDIT_DELTA_78 = 80;
+  const MIN_EDIT_DELTA_80 = 80;
   const queueEdit = async () => {
     if (isEditing || !messageId) return;
-    // Cycle 78: in a group the room never sees token-drip frames —
+    // Cycle 80: in a group the room never sees token-drip frames —
     // the placeholder stays a quiet one-line "thinking…" until the
     // final answer replaces it in a single clean edit.
-    if (inGroup78) return;
-    if (accumulatedText.length - lastEditLen78 < MIN_EDIT_DELTA_78) return;
+    if (inGroup80) return;
+    if (accumulatedText.length - lastEditLen80 < MIN_EDIT_DELTA_80) return;
     isEditing = true;
     lastEditTime = Date.now();
-    lastEditLen78 = accumulatedText.length;
+    lastEditLen80 = accumulatedText.length;
     const shownQ55 = extractLeakedTtsCommand(accumulatedText);
     await editWithStop73(styleFaReply(shownQ55 ? shownQ55.cleaned : accumulatedText, userText, env) + " ✍️").catch(() => {});
     isEditing = false;
@@ -6401,13 +6440,13 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // the wait feeling occupied and bounded. Reusable progress
   // messages (search/document callers) keep their own card.
   if (messageId && !reusableMessageId) {
-    await editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000), inGroup78)).catch(() => {});
+    await editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000), inGroup80)).catch(() => {});
     let ticks73 = 0;
     thinkingTicker73 = setInterval(() => {
       if (firstTokenSeen73 || aiTask73.cancelled || ticks73 >= 10) { stopThinkingTicker73(); return; }
       ticks73++;
       if (!isEditing) {
-        editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000), inGroup78)).catch(() => {});
+        editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000), inGroup80)).catch(() => {});
       }
     }, 4000);
     try { thinkingTicker73.unref?.(); } catch {}
@@ -6470,16 +6509,16 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
           if (!isInitialSent && accumulatedText.length >= 15) {
             isInitialSent = true;
             lastEditTime = now;
-            if (inGroup78) {
+            if (inGroup80) {
               // no partial-text message in rooms; keep the placeholder
-              lastEditLen78 = accumulatedText.length;
+              lastEditLen80 = accumulatedText.length;
             } else {
               const shownI55 = extractLeakedTtsCommand(accumulatedText);
-              const sendRes = await sendMessageWithKeyboard(token, chatId, styleFaReply(shownI55 ? shownI55.cleaned : accumulatedText, userText, env) + " ✍️", stopMarkup73, groupSendExtra78);
+              const sendRes = await sendMessageWithKeyboard(token, chatId, styleFaReply(shownI55 ? shownI55.cleaned : accumulatedText, userText, env) + " ✍️", stopMarkup73, groupSendExtra80);
               const sendData = await sendRes.json().catch(() => ({}));
-              if (sendData?.result?.message_id) { messageId = sendData.result.message_id; aiTask73.messageId = messageId; lastEditLen78 = accumulatedText.length; }
+              if (sendData?.result?.message_id) { messageId = sendData.result.message_id; aiTask73.messageId = messageId; lastEditLen80 = accumulatedText.length; }
             }
-          } else if (messageId && now - lastEditTime >= editThrottleMs78) {
+          } else if (messageId && now - lastEditTime >= editThrottleMs80) {
             queueEdit();
           }
         }
@@ -6492,7 +6531,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
 
   const finishWithReply70 = async (provider, startTime, ttftMs) => {
     stopThinkingTicker73();
-    stopTypingTicker78();
+    stopTypingTicker80();
     unregisterAiTask73();
     recordStats(provider.id, Date.now() - startTime, true, null, { ttftMs: ttftMs ?? undefined });
     // Cycle 55: execute a leaked "/tts ..." line as real TTS instead
@@ -6509,9 +6548,9 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       memoryStore.remember(acct75, "assistant", finalReply55).catch(() => {});
       if (messageId) {
         const editRes = await editMessage(token, chatId, messageId, finalReply55).catch(() => null);
-        if (!editRes?.ok) await deliverFinalResponse(token, chatId, finalReply55, groupFinalExtra78);
+        if (!editRes?.ok) await deliverFinalResponse(token, chatId, finalReply55, groupFinalExtra80);
       } else {
-        await deliverFinalResponse(token, chatId, finalReply55, groupFinalExtra78);
+        await deliverFinalResponse(token, chatId, finalReply55, groupFinalExtra80);
       }
     } else if (messageId) {
       await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
@@ -6533,6 +6572,12 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     if (Date.now() - pipelineStartedAt > PIPELINE_BUDGET_MS) break;
     const startTime = Date.now();
     const profile = providerTimeoutProfile(provider.id);
+    // Cycle 80: apply the self-learned per-provider timeout multiplier.
+    const learnedMult78 = learnedTimeoutMult78(provider.id);
+    if (learnedMult78 !== 1) {
+      profile.connectMs = Math.round(profile.connectMs * learnedMult78);
+      profile.firstTokenMs = Math.round(profile.firstTokenMs * learnedMult78);
+    }
     const controller = new AbortController();
     const connectTimer = setTimeout(() => controller.abort(), profile.connectMs);
     try {
@@ -6586,6 +6631,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       clearTimeout(connectTimer);
 
       if (!resp.ok || !resp.body) {
+        noteFailure78(`provider http status ${resp.status}`, { providerId: provider.id });
         recordStats(provider.id, Date.now() - startTime, false, resp.status);
         continue;
       }
@@ -6597,9 +6643,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
         await finishWithReply70(provider, startTime, ttftMs);
         return;
       }
+      noteFailure78("provider empty response", { providerId: provider.id });
       recordStats(provider.id, Date.now() - startTime, false, { kind: "empty" });
     } catch (err) {
-      if (!aiTask73.cancelled) recordStats(provider.id, Date.now() - startTime, false, err);
+      if (!aiTask73.cancelled) { noteFailure78(`provider error ${err?.name || ""} ${err?.message || err}`, { providerId: provider.id }); recordStats(provider.id, Date.now() - startTime, false, err); }
     } finally {
       clearTimeout(connectTimer);
     }
@@ -6613,7 +6660,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     const editRes = await editMessage(token, chatId, messageId, failureText).catch(() => null);
     if (editRes && editRes.ok) return;
   }
-  await sendMessage(token, chatId, failureText, groupFinalExtra78).catch(() => {});
+  await sendMessage(token, chatId, failureText, groupFinalExtra80).catch(() => {});
 }
 
 async function deliverFinalResponse(token, chatId, fullText, extra = null) {
@@ -6987,6 +7034,60 @@ async function handleVoicePipeline(token, chatId, fileId, env, opts = {}) {
   }
 }
 
+// Cycle 80: a failure signature that survived the safe self-repair
+// catalog is escalated automatically — it lands in the owner's
+// proposal queue with the full diagnosis and the owner is pinged.
+// Runtime repairs run unattended; code changes stay reviewable.
+async function handleSelfHealEscalation78(info) {
+  try {
+    const env = info.__env || null;
+    if (!env?.SYLVIE_KV) return;
+    const props = await loadOwnerList(env, "proposals").catch(() => []);
+    if (props.length < OWNER_LIST_CAPS.proposals.max && !props.some((p78) => String(p78.text || "").includes(info.sigId))) {
+      props.push({ text: String(info.text || "").slice(0, OWNER_LIST_CAPS.proposals.chars), ts: new Date().toISOString() });
+      await saveOwnerList(env, "proposals", props).catch(() => {});
+    }
+    const ownerChat = String(env.SYLVIE_OWNER_CHAT_ID || "").trim();
+    if (ownerChat && env.TELEGRAM_BOT_TOKEN) {
+      await sendMessage(env.TELEGRAM_BOT_TOKEN, ownerChat, `🧠 ${info.text}`).catch(() => {});
+    }
+  } catch {}
+}
+
+async function sendSelfHealReport78(token, chatId, env, run = false) {
+  await loadLedger78(env).catch(() => {});
+  let snap = getSelfHealSnapshot78();
+  let runLine = "";
+  if (run) {
+    const top78 = snap.top[0];
+    if (!top78) runLine = "\n▶ الگوی خطای فعالی برای اقدام نیست.";
+    else {
+      const r = await diagnoseAndHeal78(env, top78.id, { force: true }).catch(() => null);
+      runLine = r?.action
+        ? `\n▶ اقدام خودکار روی «${escapeHtml(top78.family)}»: <b>${escapeHtml(r.action)}</b> — ${escapeHtml(r.detail || "")}`
+        : `\n▶ اقدامی انجام نشد (${escapeHtml(r?.skipped || "خطا")}).`;
+      snap = getSelfHealSnapshot78();
+    }
+  }
+  const topLines = snap.top.length
+    ? snap.top.slice(0, 5).map((s78) => `▫️ ${escapeHtml(s78.family)} · ${s78.count} بار${s78.providerId ? ` · ${escapeHtml(s78.providerId)}` : ""}${s78.actions.length ? ` · اقدام‌ها: ${s78.actions.map(escapeHtml).join("، ")}` : ""}${s78.eff ? ` · نتیجه: ${s78.eff === "fixed" ? "رفع شد ✅" : "ادامه دارد"}` : ""}`).join("\n")
+    : "▫️ هنوز الگوی خطای تکراری ثبت نشده است.";
+  const learnedLines = Object.entries(snap.learned || {}).filter(([, v]) => v && Math.abs((v.mult || 1) - 1) > 0.001)
+    .map(([pid, v]) => `▫️ ${escapeHtml(pid)}: ضریب تایم‌اوت ×${v.mult}`).join("\n");
+  const lessonLines = (snap.lessons || []).slice(0, 3)
+    .map((l78) => `▫️ ${escapeHtml(l78.family)} ← ${escapeHtml(l78.action)} (${l78.ok ? "موفق" : "ناموفق"})`).join("\n");
+  const sizeNote = snap.packedBytes ? ` · دفتر فشرده: ${(snap.packedBytes / 1024).toFixed(1)}KB (خام ${(snap.plainBytes / 1024).toFixed(1)}KB)` : "";
+  const msg =
+    `🧠 <b>خودترمیمی و یادگیری سیلوی</b>\\n` +
+    `وضعیت: ${snap.enabled ? "فعال" : "خاموش (SYLVIE_SELF_HEAL=off)"} · الگوهای خطا: ${snap.sigCount} · مجموع اقدام‌ها: ${snap.totalActions}${sizeNote}\\n\\n` +
+    `<b>پر تکرارترین خطاها</b>\\n${topLines}\\n` +
+    (learnedLines ? `\\n<b>تایم‌اوت‌های آموخته‌شده</b>\\n${learnedLines}\\n` : "") +
+    (lessonLines ? `\\n<b>درس‌های اخیر</b>\\n${lessonLines}\\n` : "") +
+    runLine +
+    `\n<i>اقدام دستی فوری: </i><code>/selfheal run</code>`;
+  await sendMessage(token, chatId, msg).catch(() => {});
+}
+
 async function sendDoctorReport(token, chatId, env = {}) {
   const configuredProviders = new Set(buildProviders(env).map((p) => p.id));
   const circuits = getCircuitStatus();
@@ -7021,6 +7122,13 @@ async function sendDoctorReport(token, chatId, env = {}) {
       }).join("\n")
     : "▫️ خطایی در این isolate ثبت نشده است.";
 
+  // Cycle 80: surface stubborn failure signatures in /doctor.
+  try {
+    const shSnap = getSelfHealSnapshot78();
+    const hot = (shSnap.top || []).find((s78) => s78.count >= 8);
+    if (hot) hints.push(`الگوی خطای تکراری «${hot.family}» (${hot.count} بار) دیده شده و اقدامات خودترمیمی آن را کامل رفع نکرده‌اند؛ جزئیات و درس‌ها: دستور <code>/selfheal</code> — اگر خطرناک است <code>SYLVIE_SELF_HEAL=off</code> بگذارید.`);
+  } catch {}
+
   const hintBlock = hints.length
     ? `\n\n🧭 <b>برای آماده‌ترشدن</b>\n` + hints.map((h) => `▫️ ${h}`).join("\n")
     : `\n\n✅ پیکربندی‌های اصلی کامل‌اند.`;
@@ -7030,7 +7138,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `⏱ uptime این isolate: ${uptimeMin} دقیقه · ابزارها: ${TOOL_CATALOG.length} · مهارت‌ها: ${Object.keys(SKILL_PRESETS).length}\n\n` +
     `<b>قابلیت‌ها</b>\n` +
-    `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))} · لحن فارسی: ${String(env?.SYLVIE_FA_STYLE || "").trim().toLowerCase() === "off" ? "رسمی (غیرفعال)" : "محاوره‌ای مؤدبانه"}\n\n` +
+    `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))} · لحن فارسی: ${String(env?.SYLVIE_FA_STYLE || "").trim().toLowerCase() === "off" ? "رسمی (غیرفعال)" : "محاوره‌ای مؤدبانه"} · خودترمیمی: ${getSelfHealSnapshot78().enabled ? `فعال (${getSelfHealSnapshot78().sigCount} الگو · ${getSelfHealSnapshot78().totalActions} اقدام)` : "خاموش"}\n\n` +
     `▫️ رمزنگاری در حالت سکون (SYLVIE_DATA_KEY): ${boolFa(dataEncryptionEnabled(env))} · حالت حریم خصوصی (SYLVIE_PRIVACY_MODE): ${boolFa(isPrivacyMode(env))} · پل VPS رمز‌شده (SYLVIE_E2E_KEY): ${boolFa(e2eEnabled(env))}\n\n` +
     `<b>سیاست دسترسی («پدر»، Cycle 67)</b>\n` +
     `▫️ ${env.SYLVIE_OWNER_CHAT_ID

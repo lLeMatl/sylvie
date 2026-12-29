@@ -99,12 +99,14 @@ check("shot invalid waitSec handled", not res["ok"] and "invalid literal" in (re
 # shot argv variants (Cycle 26): --headless=new first, legacy fallback,
 # realistic UA, 12s default virtual-time budget.
 _shot_calls = []
+_shot_envs = []
 _real_run = agent.subprocess.run
 _real_find = agent.find_browser
 
 
-def _fake_run(argv, cwd=None, capture_output=True, text=True, timeout=None):
+def _fake_run(argv, cwd=None, capture_output=True, text=True, timeout=None, env=None):
     _shot_calls.append(list(argv))
+    _shot_envs.append(dict(env or {}))
     if len(_shot_calls) == 1:
         return agent.subprocess.CompletedProcess(argv, 1, "", "unknown flag")
     _out = [a for a in argv if a.startswith("--screenshot=")][0].split("=", 1)[1]
@@ -117,6 +119,10 @@ try:
     agent.subprocess.run = _fake_run
     res = agent.execute_job({"kind": "shot", "url": "https://example.com"})
     _joined = " ".join(" ".join(c) for c in _shot_calls)
+    check("shot env carries XDG_RUNTIME_DIR (Cycle 79)",
+          bool(_shot_envs) and bool(_shot_envs[0].get("XDG_RUNTIME_DIR"))
+          and os.path.isdir(_shot_envs[0]["XDG_RUNTIME_DIR"]),
+          str(_shot_envs[0] if _shot_envs else {})[:160])
     check("shot tries headless=new then legacy",
           res["ok"] and len(_shot_calls) == 2
           and "--headless=new" in _shot_calls[0]
@@ -151,7 +157,7 @@ check("snapshot stats include bytes", _stats27.get("srcBytes", 0) > 0, str(_stat
 _browse_calls = []
 
 
-def _fake_run_browse(argv, cwd=None, capture_output=True, text=True, timeout=None):
+def _fake_run_browse(argv, cwd=None, capture_output=True, text=True, timeout=None, env=None):
     _browse_calls.append(list(argv))
     return agent.subprocess.CompletedProcess(argv, 0, "<html><body>rendered needle text</body></html>", "")
 

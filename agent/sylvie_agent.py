@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.20.0"
+VERSION = "1.21.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -1018,7 +1018,8 @@ def _egress_run_hook():
         return False
     try:
         r = subprocess.run(cmd, shell=True, timeout=25,
-                           capture_output=True, text=True, cwd="/tmp")
+                           capture_output=True, text=True, cwd="/tmp",
+                           env=_scrubbed_env())
         return r.returncode == 0
     except Exception:
         return False
@@ -1450,11 +1451,56 @@ def resolve_in_workspace(user_path):
     return target
 
 
+_RUNTIME_DIR_CACHE = None
+
+
+def _ensure_runtime_dir():
+    """Private XDG_RUNTIME_DIR for child processes (Cycle 79).
+
+    Systemd service users have no logind session dir, so snap
+    chromium dies with 'cannot create XDG_RUNTIME_DIR folder
+    /run/user/<uid>/snap.chromium'. Reuse a real session dir when
+    one exists; otherwise mint a private 0700 one under /tmp.
+    """
+    global _RUNTIME_DIR_CACHE
+    if _RUNTIME_DIR_CACHE and os.path.isdir(_RUNTIME_DIR_CACHE):
+        return _RUNTIME_DIR_CACHE
+    existing = os.environ.get("XDG_RUNTIME_DIR", "")
+    if existing and os.path.isdir(existing):
+        _RUNTIME_DIR_CACHE = existing
+        return existing
+    import tempfile
+    d = tempfile.mkdtemp(prefix="sylvie-xdg-")
+    try:
+        os.chmod(d, 0o700)
+    except Exception:
+        pass
+    _RUNTIME_DIR_CACHE = d
+    return d
+
+
+def _reset_runtime_dir():
+    global _RUNTIME_DIR_CACHE
+    _RUNTIME_DIR_CACHE = None
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        return _ensure_runtime_dir()
+    import tempfile
+    d = tempfile.mkdtemp(prefix="sylvie-xdg-")
+    try:
+        os.chmod(d, 0o700)
+    except Exception:
+        pass
+    _RUNTIME_DIR_CACHE = d
+    return d
+
+
 def _scrubbed_env():
     env = {
         "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "HOME": str(WORKSPACE),
         "LANG": "C.UTF-8",
+        "XDG_RUNTIME_DIR": _ensure_runtime_dir(),
+        "TMPDIR": "/tmp",
     }
     # Egress manager (Cycle 64): terminal-class jobs inherit the
     # active rotation proxy so curl/wget honor it. The agent token
@@ -1619,12 +1665,40 @@ def snapshot_stats():
         return {}
 
 
+def _is_snap_browser(path):
+    """True when the binary is a snap build/stub (Cycle 79): snap
+    chromium under a service user needs XDG_RUNTIME_DIR + often
+    still fails; a deb/apt browser is strictly preferable."""
+    try:
+        rp = os.path.realpath(path)
+        if "/snap/" in rp or rp.startswith("/snap/"):
+            return True
+        if os.path.abspath(path).startswith("/snap/"):
+            return True
+        # Ubuntu's /usr/bin/chromium deb is a tiny shell stub that
+        # execs the snap — sniff the head for the tell.
+        if os.path.getsize(path) < 8192:
+            with open(path, "rb") as fh:
+                head = fh.read(2048)
+            if b"/snap/" in head and not head.startswith(b"\x7fELF"):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def find_browser():
-    for cand in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "firefox"):
+    cands = []
+    for cand in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "firefox"):
         found = shutil.which(cand)
-        if found:
-            return found
-    return ""
+        if found and found not in cands:
+            cands.append(found)
+    if not cands:
+        return ""
+    for path in cands:
+        if not _is_snap_browser(path):
+            return path
+    return cands[0]
 
 
 def _page_url_or_local(url):
@@ -1698,11 +1772,21 @@ def run_shot(url, wait_sec=0):
             argv_variants = [[browser, "--headless=new"] + tail,
                              [browser, "--headless"] + tail]
         proc = None
-        for argv in argv_variants:
-            proc = subprocess.run(argv, cwd=str(WORKSPACE), capture_output=True,
-                                  text=True, timeout=45)
+        # Cycle 79: scrubbed env (XDG_RUNTIME_DIR!) + one self-repair
+        # retry when the failure shape says the runtime dir/sandbox
+        # is the problem — recreate it and go again.
+        for _attempt in range(2):
+            for argv in argv_variants:
+                proc = subprocess.run(argv, cwd=str(WORKSPACE), capture_output=True,
+                                      text=True, timeout=45, env=_scrubbed_env())
+                if out.is_file() and out.stat().st_size > 0:
+                    break
             if out.is_file() and out.stat().st_size > 0:
                 break
+            err_text = ((proc.stderr if proc else "") or (proc.stdout if proc else "") or "")
+            if not re.search(r"XDG_RUNTIME_DIR|cannot create|snap", err_text):
+                break
+            _reset_runtime_dir()
         if not out.is_file() or out.stat().st_size == 0:
             tail = (proc.stderr or proc.stdout or "").strip().splitlines()
             return _err("browser produced no screenshot: %s" % (tail[-1][:200] if tail else "empty"))
@@ -1813,7 +1897,7 @@ def run_browse(url, wait_sec=0):
     for argv in argv_variants:
         try:
             proc = subprocess.run(argv, cwd=str(WORKSPACE), capture_output=True,
-                                  text=True, timeout=60)
+                                  text=True, timeout=60, env=_scrubbed_env())
         except subprocess.TimeoutExpired:
             continue
         if proc.returncode == 0 and (proc.stdout or "").strip():

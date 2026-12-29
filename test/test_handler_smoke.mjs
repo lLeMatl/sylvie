@@ -708,6 +708,24 @@ assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "VPS screenshot must 
 assert.strictEqual(providerBodies.length, 0, "professionalization paths must not call providers");
 console.log("✓ VPS-first screenshot routing (heartbeat browser -> job -> photo)!");
 
+// 4q2. Cycle 79 (the reported live bug): snap chromium dies with
+//      XDG_RUNTIME_DIR errors under the service user. The Worker
+//      must record it, repair-attempt, and still deliver the photo
+//      via the online ladder — never a bare link, never raw stderr.
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.21.0", browser: "chromium" });
+calls.length = 0;
+await sendAgent("/shot https://example.com/79fix");
+const drained79 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+const job79 = (await drained79.json()).job;
+assert.ok(job79 && job79.kind === "shot", "Cycle 79 shot must queue to the VPS browser first");
+calls.length = 0;
+await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: job79.id, ok: false, error: 'browser produced no screenshot: cannot create XDG_RUNTIME_DIR folder "/run/user/993/snap.chromium": mkdir: Permission denied' });
+const photoUpload79 = calls.find((c) => (c.url.includes("/sendDocument") || c.url.includes("/sendPhoto")) && c.init?.body instanceof FormData);
+assert.ok(photoUpload79, "VPS browser crash must still deliver a photo via the online ladder (Cycle 79)");
+assert.ok(String(photoUpload79.init.body.get("caption") || "").includes("ترمیمش می‌کنم"), "delivered photo must tell the user self-repair is on it (Cycle 79)");
+assert.ok(!telegramTexts().join("\n").includes("XDG_RUNTIME_DIR"), "raw chromium stderr must never reach the user (Cycle 79)");
+console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + clean message)!");
+
 // 4r. Cycle 25: owner self-code access question gets live
 //     /vpsstatus proof (never an LLM denial); improve-my-code
 //     records a proposal; waited screenshot cache trust is 20s
@@ -765,7 +783,8 @@ assert.ok(job26b && job26b.kind === "shot" && job26b.url === "https://example.co
 calls.length = 0;
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: job26b.id, ok: false, error: "no headless browser installed on VPS (chromium/google-chrome/firefox)" });
 const txt26 = telegramTexts().join("\n");
-assert.ok(txt26.includes("مرورگر VPS نتوانست") && txt26.includes("wp.com/mshots"), "shot failure must relay honest fallback with online attempt link");
+assert.ok(calls.some((c) => (c.url.includes("/sendDocument") || c.url.includes("/sendPhoto")) && c.init?.body instanceof FormData), "shot failure must deliver the online photo, not just a link (Cycle 79)");
+assert.ok(!txt26.includes("XDG_RUNTIME_DIR") && !txt26.includes("no headless browser"), "raw agent stderr must not reach the user (Cycle 79)");
 assert.strictEqual(providerBodies.length, 0, "Cycle 26 paths must not call providers");
 console.log("✓ VPS shot failure -> honest Persian fallback + online attempt!");
 
@@ -2288,6 +2307,17 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(callsBlob77.includes("دوازده و سی"), "TTS payload must spell clock time in words (Cycle 77)");
   assert.ok(!callsBlob77.includes("۱۲:۳۰") && !callsBlob77.includes("12:30"), "TTS payload must not carry raw digit time (Cycle 77)");
   console.log("✓ Cycle 77 register smoke (colloquial reply, formal guard, spoken numbers)!");
+
+  // Cycle 78: /selfheal report is owner-only; the monitor also
+  // fingerprints provider failures along the way (ledger in KV).
+  const healEnv78 = { ...env, SYLVIE_OWNER_CHAT_ID: "889002", SYLVIE_KV: agentKv };
+  calls.length = 0;
+  await sendRawUpdate({ text: "/selfheal", from: { id: 889002 } }, healEnv78);
+  assert.ok(sentBodyTexts().some((t) => t.includes("خودترمیمی و یادگیری سیلوی")), "owner must see the self-heal report (Cycle 78)");
+  calls.length = 0;
+  await sendRawUpdate({ text: "/selfheal", from: { id: 424242 } }, healEnv78);
+  assert.ok(!sentBodyTexts().some((t) => t.includes("خودترمیمی و یادگیری سیلوی")), "non-owner must not see the self-heal report (Cycle 78)");
+  console.log("✓ Cycle 78 self-heal smoke (owner report + gate)!");
   console.log("✓ UI surfaces (auto button, reachable helps, unified welcome)!");
   console.log("✓ journey cleanup (placeholder reuse, failure edit, media receipts)!");
 }
@@ -2387,7 +2417,7 @@ console.log("✓ /start displays preset skill names!");
   // Seed VPS voice capabilities via /agent/poll
   const voiceEnv = { ...agentEnv, SYLVIE_PRIVACY_MODE: "1" };
   await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.20.0",
+    version: "1.21.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true, voices: ["fa_IR-mana-medium", "fa_IR-gyro-medium"], sttModels: ["ggml-small.bin"] },
   });
 
@@ -2406,7 +2436,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts سلام سیلوی عزیز" }, voiceEnv);
   const pollTts = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.20.0",
+    version: "1.21.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollTts.job?.kind, "tts", "/tts must enqueue VPS tts job when piperReady");
@@ -2446,7 +2476,7 @@ console.log("✓ /start displays preset skill names!");
     overrideBotFilePayload = null;
   }
   const pollStt = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.20.0",
+    version: "1.21.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollStt.job?.kind, "stt", "video_note must enqueue VPS stt job");
@@ -2472,7 +2502,7 @@ console.log("✓ /start displays preset skill names!");
   });
   assert.ok(calls.some((c) => c.url.includes("editMessageText") && String(c.init?.body || "").includes("سلام سیلوی")), "STT transcript must display in chat");
   const autoTtsPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.20.0",
+    version: "1.21.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(autoTtsPoll.job?.kind, "tts", "voice reply in auto mode must follow STT->AI turn with a TTS job");
@@ -2491,7 +2521,7 @@ console.log("✓ /start displays preset skill names!");
   stubReply = "چون نور آبی بیشتر پراکنده می‌شود.";
   await sendVoiceUpdate({ text: "با ویس جواب بده چرا آسمان آبی است؟" }, voiceEnv);
   const vrPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.20.0",
+    version: "1.21.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(vrPoll.job?.kind, "tts", "«با ویس جواب بده» must enqueue a voice reply job after AI answers");
@@ -2510,7 +2540,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts متن فال‌بک" }, hybridEnv);
   const fbPoll = await (await agentPost(hybridEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.20.0",
+    version: "1.21.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(fbPoll.job?.kind, "tts");
