@@ -650,6 +650,22 @@ console.log("✓ Natural-language /idcheck routing, non-regression guards & acti
     });
     const grpEmailOut = tgCalls.find((c) => c.method === "sendMessage");
     assert.ok(grpEmailOut && grpEmailOut.body.text.includes("پی‌وی") && !grpEmailOut.body.text.includes("victim.mail@example.org"), "group email /idcheck must block in public chat");
+
+    // 8g. Cloudflare Workers compatibility (no globalThis.Buffer): username-only analyzeIdExposure must succeed
+    const SavedBufExp = globalThis.Buffer;
+    try {
+      globalThis.Buffer = undefined;
+      const noBufExp = await analyzeIdExposure({
+        env,
+        targetId: null,
+        username: "nobuf_user",
+        isPrivate: true,
+        callerIsOwner: true,
+      });
+      assert.ok(noBufExp.html.includes("nobuf_user") && noBufExp.inlineKeyboard?.inline_keyboard?.length >= 1, "analyzeIdExposure must work without globalThis.Buffer");
+    } finally {
+      globalThis.Buffer = SavedBufExp;
+    }
   } finally {
     globalThis.fetch = prevFetch;
   }

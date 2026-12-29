@@ -913,9 +913,143 @@ __resetIdentityStoresForTests();
     const leakMsg = proCalls.find((c) => c.method === "sendMessage");
     assert(!leakMsg.body.text.includes("PrivateDMVictim") && !leakMsg.body.text.includes("SecretBio"), "group lookup MUST NOT leak non-member private DM profile via getChat");
     assert(!proCalls.some((c) => c.method === "getChat" && String(c.body.chat_id) === "999888777"), "group lookup must not even invoke getChat on external positive userId");
+
+    // Cloudflare Workers runtime compatibility: Buffer does NOT exist without nodejs_compat!
+    // Verify pure Worker modules (/id, /info, /idcheck, keyboard builder) run cleanly with globalThis.Buffer = undefined
+    // (Note: Node's undici Request/Response internally calls Buffer.byteLength, so we invoke the Worker modules directly here
+    // and enforce a strict static scan across every runtime file in worker/.)
+    const { analyzeIdExposure } = await import("../worker/sylvie/id_exposure.js");
+    const SavedBuffer = globalThis.Buffer;
+    try {
+      globalThis.Buffer = undefined;
+      const noBufKb = buildIdActionKeyboard([{ id: "777001", name: "پدر", kind: "user" }], {
+        detailed: false,
+        detailTarget: "self",
+        includePicker: true,
+        leakTarget: "self",
+      });
+      assert.ok(noBufKb?.inline_keyboard?.length >= 2, "buildIdActionKeyboard must work without globalThis.Buffer");
+
+      const noBufSelf = await resolveTargetIdentity({
+        env: env2,
+        token: "tok-pro",
+        identities: extractMessageIdentities({
+          chat: { id: 777001, type: "private" },
+          from: { id: 777001, first_name: "پدر" },
+        }),
+        query: "",
+        chatId: "777001",
+        isPrivate: true,
+        isGroup: false,
+        callerIsOwner: true,
+      });
+      assert.ok(noBufSelf.html.includes("777001") && noBufSelf.inlineKeyboard?.inline_keyboard?.length >= 2, "resolveTargetIdentity (/id) must work without globalThis.Buffer");
+
+      const noBufInfo = await resolveTargetIdentity({
+        env: env2,
+        token: "tok-pro",
+        identities: extractMessageIdentities({
+          chat: { id: -100777888, type: "supergroup", title: "Pro Group" },
+          from: { id: 777001, first_name: "پدر" },
+        }),
+        query: "",
+        chatId: "-100777888",
+        isPrivate: false,
+        isGroup: true,
+        callerIsOwner: true,
+        detailed: true,
+      });
+      assert.ok(noBufInfo.html.includes("777001") && noBufInfo.html.includes("-100777888"), "group /info must work without globalThis.Buffer");
+
+      const noBufLeak = await analyzeIdExposure({
+        env: env2,
+        targetId: null,
+        username: "father_owner",
+        isPrivate: true,
+        callerIsOwner: true,
+      });
+      assert.ok(noBufLeak.html.includes("ممیزی نشت") && noBufLeak.inlineKeyboard?.inline_keyboard?.length >= 1, "analyzeIdExposure (/idcheck @username) must work without globalThis.Buffer");
+    } finally {
+      globalThis.Buffer = SavedBuffer;
+    }
+
+    // End-to-end /id, /info, /idcheck webhook smoke checks with full worker.fetch
+    proCalls.length = 0;
+    await post2({ message: { message_id: 67, chat: { id: 777001, type: "private" }, from: { id: 777001, first_name: "پدر" }, text: "/id" } });
+    assert.ok(proCalls.find((c) => c.method === "sendMessage")?.body?.text?.includes("777001"));
+
+    proCalls.length = 0;
+    await post2({ message: { message_id: 68, chat: { id: -100777888, type: "supergroup", title: "Pro Group" }, from: { id: 777001, first_name: "پدر" }, text: "/id" } });
+    const grpMsg68 = proCalls.find((c) => c.method === "sendMessage");
+    assert.ok(grpMsg68?.body?.text?.includes("777001") && grpMsg68?.body?.text?.includes("-100777888"));
+
+    proCalls.length = 0;
+    await post2({ message: { message_id: 69, chat: { id: 777001, type: "private" }, from: { id: 777001, first_name: "پدر", username: "father_owner" }, text: "/idcheck @father_owner" } });
+    assert.ok(proCalls.find((c) => c.method === "sendMessage")?.body?.text?.includes("ممیزی نشت"));
+
+    // Static check: runtime Worker modules must stay 100% free of Node-only globals (Buffer/process/require/__dirname/node:)
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const runtimeFiles = [
+      new URL("../worker/index.js", import.meta.url),
+      new URL("../worker/skills.js", import.meta.url),
+      ...readdirSync(new URL("../worker/sylvie/", import.meta.url))
+        .filter((n) => n.endsWith(".js"))
+        .map((n) => new URL(`../worker/sylvie/${n}`, import.meta.url)),
+    ];
+    for (const fileUrl of runtimeFiles) {
+      const code = readFileSync(fileUrl, "utf8");
+      const stripped = code
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/\/\/.*$/gm, "")
+        .replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""');
+      assert.ok(!/\bBuffer\b/.test(stripped), `${fileUrl.pathname} must not reference Node Buffer global`);
+      assert.ok(!/\bprocess\.[a-zA-Z_]/.test(stripped), `${fileUrl.pathname} must not reference Node process global`);
+      assert.ok(!/\b(?:__dirname|__filename)\b/.test(stripped), `${fileUrl.pathname} must not reference Node __dirname/__filename`);
+      assert.ok(!/\brequire\s*\(/.test(stripped), `${fileUrl.pathname} must not call CommonJS require()`);
+      assert.ok(!/from\s+["']node:/.test(code), `${fileUrl.pathname} must not import node: built-ins`);
+    }
+
+    // Userbot Saved Messages /id with SYLVIE_ALLOWED_CHAT_IDS + quota-exhausted KV fallback to Bot API
+    const kvQuota = {
+      async get() { return null; },
+      async put() { return false; },
+      async delete() { return false; },
+    };
+    const envQuotaUb = {
+      TELEGRAM_BOT_TOKEN: "tok-pro",
+      SYLVIE_OWNER_CHAT_ID: "777001",
+      SYLVIE_USERBOT_ID: "9230279480",
+      SYLVIE_ALLOWED_CHAT_IDS: "777001,-100777888",
+      SYLVIE_AGENT_TOKEN: "ag-tok",
+      SYLVIE_KV: kvQuota,
+      SYLVIE_PRIVACY_MODE: "1",
+    };
+    proCalls.length = 0;
+    const pollUbQuota = await worker.fetch(new Request("http://worker.local/agent/poll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer ag-tok" },
+      body: JSON.stringify({
+        version: "1.43.0",
+        userbotEvents: [{
+          chatId: 9230279480,
+          chatType: "private",
+          fromId: 9230279480,
+          meId: 9230279480,
+          fromName: "UserbotSelf",
+          text: "/id",
+          msgId: 99,
+          ts: 11,
+        }],
+      }),
+    }), envQuotaUb, ctx2);
+    assert.strictEqual(pollUbQuota.status, 200);
+    await Promise.allSettled(pending2.splice(0));
+    const botFallbackMsg = proCalls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === "9230279480");
+    assert.ok(botFallbackMsg?.body?.text?.includes("777001") || botFallbackMsg?.body?.text?.includes("9230279480"), "when KV.put fails under quota, userbot send must fall back to Bot API instead of hanging silently, and Saved Messages /id must pass allowlist");
   } finally {
     globalThis.fetch = realFetch2;
   }
 }
 console.log("✓ Cycle 106 Pro ID cards, copy_text, /info, inline_query, deep-link & security verified!");
+console.log("✓ Cloudflare Workers no-Buffer guard, Saved Messages allowlist & KV quota Bot-API fallback verified!");
 console.log("🎉 ALL TELEGRAM IDENTITY & /id TESTS PASSED!");

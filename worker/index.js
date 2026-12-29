@@ -251,8 +251,14 @@ async function saveAgentQueue(env, queue) {
   localAgentQueue.push(...queue);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
-    try { await kv.put(AGENT_QUEUE_KEY, JSON.stringify(queue)); } catch {}
+    try {
+      const ok = await kv.put(AGENT_QUEUE_KEY, JSON.stringify(queue));
+      return ok !== false;
+    } catch {
+      return false;
+    }
   }
+  return true;
 }
 async function loadAgentPending(env) {
   if (isStrictPrivacyMode(env)) return {};
@@ -274,8 +280,14 @@ async function saveAgentPending(env, pending) {
   for (const [k, v] of Object.entries(pending)) localAgentPending.set(k, v);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
-    try { await kv.put(AGENT_PENDING_KEY, JSON.stringify(pending)); } catch {}
+    try {
+      const ok = await kv.put(AGENT_PENDING_KEY, JSON.stringify(pending));
+      return ok !== false;
+    } catch {
+      return false;
+    }
   }
+  return true;
 }
 async function enqueueAgentJob(env, job) {
   // Strict privacy disables the VPS execution plane altogether. In
@@ -285,8 +297,14 @@ async function enqueueAgentJob(env, job) {
   const queue = await loadAgentQueue(env);
   if (queue.length >= AGENT_QUEUE_MAX) return null;
   job.id = `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const prevQueue = [...queue];
   queue.push(job);
-  await saveAgentQueue(env, queue);
+  const queueSaved = await saveAgentQueue(env, queue);
+  if (!queueSaved) {
+    localAgentQueue.length = 0;
+    localAgentQueue.push(...prevQueue);
+    return null;
+  }
   const pending = await loadAgentPending(env);
   pending[job.id] = {
     chatId: job.chatId,
@@ -589,8 +607,14 @@ let lastTouchError88 = null;
 async function touchAgentHeartbeat(env, info = {}) {
   if (isStrictPrivacyMode(env)) return;
   const now = Date.now();
+  // When writes hit the 1,000/day Workers KV Free quota directly (either KV-only
+  // or after a DO quota fallback), throttle unchanged rewrites to 150s (~576/day,
+  // still well inside the 180s online window) instead of burning through the cap.
+  const hbThrottleMs = (lastKvFallbackError90 === "ok" || lastKvFallbackError90 === "quota" || storeKindOf(env) === "kv")
+    ? 150000
+    : 60000;
   // Isolate-local fast path: most polls land here and skip KV entirely.
-  if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < 60000) {
+  if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < hbThrottleMs) {
     // Capability changes (browser appeared, cron/skills counts moved,
     // agent upgraded) must become visible immediately, not after the
     // throttle window.
@@ -620,14 +644,22 @@ async function touchAgentHeartbeat(env, info = {}) {
       if (kv2) {
         try {
           const putOk = await kv2.put(AGENT_HEARTBEAT_KEY, JSON.stringify(localAgentHeartbeat));
-          if (putOk === false) { lastTouchError88 = "kv.put returned false"; await bumpDiagCounter(env, "agent_touch_failed"); }
-        } catch (e88) { lastTouchError88 = String(e88?.message || e88).slice(0, 200); await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); }
+          if (putOk === false) {
+            lastTouchError88 = lastKvFallbackError90 === "quota" ? "kv quota exhausted" : "kv.put returned false";
+            if (lastKvFallbackError90 === "quota") recordDiagError("agent_touch_failed");
+            else await bumpDiagCounter(env, "agent_touch_failed");
+          }
+        } catch (e88) {
+          lastTouchError88 = String(e88?.message || e88).slice(0, 200);
+          if (lastKvFallbackError90 === "quota") recordDiagError("agent_touch_failed");
+          else await bumpDiagCounter(env, "agent_touch_failed").catch(() => {});
+        }
       }
     }
     return;
   }
   const current = await agentHeartbeat(env);
-  if (current && now - (current.ts || 0) < 60000) {
+  if (current && now - (current.ts || 0) < hbThrottleMs) {
     // Throttle plain rewrites, but let capability changes through:
     // browser/cron/skills/version moves must not wait out the window.
     const numOrNull = (v) => (Number.isFinite(v) ? Math.floor(v) : null);
@@ -662,8 +694,16 @@ async function touchAgentHeartbeat(env, info = {}) {
   if (kv) {
     try {
       const putOk = await kv.put(AGENT_HEARTBEAT_KEY, JSON.stringify(record));
-      if (putOk === false) { lastTouchError88 = "kv.put returned false"; await bumpDiagCounter(env, "agent_touch_failed"); }
-    } catch (e88) { lastTouchError88 = String(e88?.message || e88).slice(0, 200); await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); }
+      if (putOk === false) {
+        lastTouchError88 = lastKvFallbackError90 === "quota" ? "kv quota exhausted" : "kv.put returned false";
+        if (lastKvFallbackError90 === "quota") recordDiagError("agent_touch_failed");
+        else await bumpDiagCounter(env, "agent_touch_failed");
+      }
+    } catch (e88) {
+      lastTouchError88 = String(e88?.message || e88).slice(0, 200);
+      if (lastKvFallbackError90 === "quota") recordDiagError("agent_touch_failed");
+      else await bumpDiagCounter(env, "agent_touch_failed").catch(() => {});
+    }
   }
 }
 async function loadAgentResult(env, jobId) {
@@ -3138,7 +3178,7 @@ async function ubDispatchCommand(env, chatId, ownerId, ev, text) {
       ...(ev.chatUsername ? { username: String(ev.chatUsername) } : {}),
     },
     from: {
-      id: Number(ownerId),
+      id: Number(ownerId || ev.fromId || chatId) || 0,
       first_name: String(ev.fromName || ""),
       ...(ev.username ? { username: String(ev.username) } : {}),
     },
@@ -3747,7 +3787,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
 
       const chatId = message.chat.id;
       pruneTrackedChats(chatId);
-      if (!isAllowedChat(env, chatId)) {
+      if (!ubSyntheticRequests.has(request) && !isAllowedChat(env, chatId)) {
         logEvent("warn", "chat_not_allowed", { kind: "message" });
         return okResponse();
       }
@@ -3882,6 +3922,8 @@ async function handleUserbotEvent80(env, ev, trace80) {
           callerIsOwner: isOwnerUserId(env, fromId),
           isUserbotSurface: ubSyntheticRequests.has(request),
           replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+        }).catch((err) => {
+          logEvent("error", "id_picker_handler_failed", { error: String(err?.message || err).slice(0, 200) });
         }));
         return okResponse();
       }
@@ -3894,7 +3936,9 @@ async function handleUserbotEvent80(env, ev, trace80) {
       if (message.text) {
         let text = message.text.trim();
         if (text === "❌ بستن کیبورد انتخاب") {
-          ctx.waitUntil(sendHtmlSafe(token, chatId, "✅ کیبورد انتخاب بسته شد.", { replyMarkup: { remove_keyboard: true } }));
+          ctx.waitUntil(sendHtmlSafe(token, chatId, "✅ کیبورد انتخاب بسته شد.", { replyMarkup: { remove_keyboard: true } }).catch((err) => {
+            logEvent("error", "close_picker_failed", { error: String(err?.message || err).slice(0, 200) });
+          }));
           return okResponse();
         }
         // Allow "سیلوی /id ..." or "سیلوی /idcheck ..." in groups as well as bare "/id ..."
@@ -3966,7 +4010,9 @@ async function handleUserbotEvent80(env, ev, trace80) {
 
           const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey, greeting67 === "guest");
 
-          ctx.waitUntil(sendMessageWithKeyboard(token, chatId, welcome, keyboard));
+          ctx.waitUntil(sendMessageWithKeyboard(token, chatId, welcome, keyboard).catch((err) => {
+            logEvent("error", "start_handler_failed", { error: String(err?.message || err).slice(0, 200) });
+          }));
           return okResponse();
         }
 
@@ -3986,13 +4032,17 @@ async function handleUserbotEvent80(env, ev, trace80) {
               callerIsOwner: isOwnerUserId(env, fromId),
               isUserbotSurface: ubSyntheticRequests.has(request),
               replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+            }).catch((err) => {
+              logEvent("error", "id_deeplink_failed", { error: String(err?.message || err).slice(0, 200) });
             }));
             return okResponse();
           }
         }
 
         if (text === "/status") {
-          ctx.waitUntil(sendStatusReport(token, chatId, env, acctKey));
+          ctx.waitUntil(sendStatusReport(token, chatId, env, acctKey).catch((err) => {
+            logEvent("error", "status_handler_failed", { error: String(err?.message || err).slice(0, 200) });
+          }));
           return okResponse();
         }
 
@@ -4013,6 +4063,8 @@ async function handleUserbotEvent80(env, ev, trace80) {
               callerIsOwner: isOwnerUserId(env, fromId),
               isUserbotSurface: ubSyntheticRequests.has(request),
               replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+            }).catch((err) => {
+              logEvent("error", "id_command_failed", { cmd: idCmd.cmd, error: String(err?.message || err).slice(0, 200) });
             }));
             return okResponse();
           }
@@ -4020,7 +4072,9 @@ async function handleUserbotEvent80(env, ev, trace80) {
 
         // Self-diagnostics (/doctor, "سلامت بات")
         if (text === "/doctor" || text === "سلامت بات" || text === "تشخیص بات") {
-          ctx.waitUntil(sendDoctorReport(token, chatId, env));
+          ctx.waitUntil(sendDoctorReport(token, chatId, env).catch((err) => {
+            logEvent("error", "doctor_handler_failed", { error: String(err?.message || err).slice(0, 200) });
+          }));
           return okResponse();
         }
 
@@ -9548,7 +9602,24 @@ async function lookupTargetViaUserbot(env, { chatId, query, groupOnly = true }) 
   return null;
 }
 
-async function executeIdLookupReply({
+async function executeIdLookupReply(opts) {
+  try {
+    return await executeIdLookupReplyInner(opts);
+  } catch (err) {
+    logEvent("error", "id_lookup_failed", { error: String(err?.message || err).slice(0, 200) });
+    if (opts?.token && opts?.chatId != null) {
+      await sendHtmlSafe(
+        opts.token,
+        opts.chatId,
+        "⚠️ خطایی در پردازش شناسایی آیدی رخ داد؛ لطفاً دوباره تلاش کنید.",
+        opts.replyExtra || null,
+      ).catch(() => {});
+    }
+    return { ok: false, action: "error", html: "" };
+  }
+}
+
+async function executeIdLookupReplyInner({
   env,
   token,
   chatId,
