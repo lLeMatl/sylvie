@@ -1021,7 +1021,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.88.0";
+const RELEASE_VERSION = "1.89.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2353,7 +2353,7 @@ export class MtprotoRelayDO {
       server.addEventListener("message", (ev) => {
         const data = ev.data;
         const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
-        writer.write(bytes).catch(() => {});
+        writer.write(bytes).catch(() => { try { server.close(); } catch {} });  // Cycle 97: fail fast on dead socket — never black-hole frames
       });
       const closer = () => {
         try { writer.close().catch(() => {}); } catch {}

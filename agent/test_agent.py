@@ -1624,8 +1624,11 @@ os.environ.pop("SYLVIE_MT_RELAY", None)
 _mgr80._relay_failures = 2
 os.environ["SYLVIE_MT_RELAY"] = "wss://worker.example.invalid/telegram/mtproto-relay"
 sys.modules["websockets"] = _fake_ws86
-check("userbot transport abandons relay after repeated failures",
-      _mgr80._transport_kind() == ("proxy" if _mgr80._proxy else "direct"))
+check("userbot transport never abandons relay (Cycle 97)",
+      _mgr80._transport_kind() == "relay")
+_mgr80._relay_failures = 99
+check("userbot transport still relay after 99 failures (Cycle 97)",
+      _mgr80._transport_kind() == "relay")
 sys.modules.pop("websockets", None)
 os.environ.pop("SYLVIE_MT_RELAY", None)
 _mgr80._relay_failures = 0
@@ -1697,6 +1700,42 @@ check("client alive probe assumes alive without is_connected",
       _mgr80._client_alive(_FakeUbClient("p", 1, "h")) is True)
 _mgr80.client = _prev_client95
 _mgr80.state["stage"] = "connected"
+# Cycle 97: never abandon relay + single-attempt connect + EOFError
+# retry. Owner live-fire: 2 transient relay failures → permanent
+# direct fallback (dead end from this VPS) + bare
+# IncompleteReadError on /ublogin that _invoke_retry did not catch
+# (EOFError subclass, not OSError — sender-mock-verified).
+import inspect as _insp97
+check("make_client uses single-attempt Telethon connect",
+      "connection_retries=0" in _insp97.getsource(_ub87.UserbotManager._make_client))
+check("invoke retry covers EOFError dead-pipe class",
+      "EOFError" in _insp97.getsource(_ub87.UserbotManager._invoke_retry))
+check("run loop resets relay failure counter on success",
+      "_relay_failures = 0" in _insp97.getsource(_ub87.UserbotManager._run))
+_force_calls97 = []
+async def _fake_force97():
+    _force_calls97.append(1)
+_orig_force97 = _mgr80._force_reconnect
+_mgr80._force_reconnect = _fake_force97
+_attempts97 = [0]
+async def _flaky97():
+    _attempts97[0] += 1
+    if _attempts97[0] == 1:
+        raise _aio95.IncompleteReadError(b"", 8)
+    return "recovered"
+_res97 = _aio95.run(_mgr80._invoke_retry(lambda: _flaky97()))
+check("invoke retry recovers from IncompleteReadError via forced reconnect",
+      _res97 == "recovered" and len(_force_calls97) == 1 and _attempts97[0] == 2)
+async def _bad97():
+    raise ValueError("PhoneCodeInvalidError-ish")
+_raised97 = False
+try:
+    _aio95.run(_mgr80._invoke_retry(lambda: _bad97()))
+except ValueError:
+    _raised97 = True
+check("invoke retry leaves non-transport errors untouched",
+      _raised97 is True and len(_force_calls97) == 1)
+_mgr80._force_reconnect = _orig_force97
 if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80
 if _saved_ah80 is not None:

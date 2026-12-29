@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.89.0] - 2026-12-29
+
+### Never abandon the relay (Cycle 97)
+Owner live-fire: `/ublogin` failed with a bare `IncompleteReadError: 0 bytes read on a total of 8 expected bytes`, and `/ubstatus` showed transport=direct with relay failures=2. Three compounding causes, all verified against real Telethon 1.46 at the sender level (not just the socket):
+- **Relay abandonment**: `_transport_kind` fell back to direct forever after 2 *cumulative* failures (the counter never reset) — and direct cannot reach Telegram from this VPS, so the userbot died until agent restart. Now: relay whenever configured; `_run` retries it forever with backoff; the counter is diagnostic-only and resets on success.
+- **Budget multiplication**: `connection_retries=5` meant 6 Telethon attempts × ~10s inside one `client.connect()`, exceeding the manager's 30s bound — the manager cancelled mid-loop and manufactured failures. Now `connection_retries=0` (exactly one attempt, mock-verified); the manager owns the cadence.
+- **Uncovered error class**: with `auto_reconnect=False`, a dead pipe delivers `IncompleteReadError` (an `EOFError`, not `OSError`) to pending invokes — reproduced exactly in the sender mock (0.0s). `_invoke_retry` now catches `EOFError` too, and its timeout tightened 25s→15s so recovery fits the job budget.
+- Relay WS-open failures are logged with host + reason (visible in `/ubstatus` lastLog); `open_timeout` 10s→15s. In the DO relay, socket write errors now close the WebSocket (fail fast) instead of silently black-holing frames.
+- Agent 1.32.0.
+
 ## [1.88.0] - 2026-12-29
 
 ### One reconnect authority (Cycle 96)

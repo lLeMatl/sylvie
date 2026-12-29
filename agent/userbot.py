@@ -195,23 +195,39 @@ def _relay_connection_class():
             headers = {"Authorization": "Bearer " + token} if token else {}
             budget = timeout or 20
             # Cycle 87: bounded handshake (open_timeout) so a dead
-            # relay fails in ~10s and the fallback accounting engages,
-            # instead of hanging inside Telethon's retry loop.
-            kw = {"max_size": None, "open_timeout": 10}
+            # relay fails fast and the manager retry engages, instead
+            # of hanging inside Telethon's retry loop. Cycle 97:
+            # open_timeout 15 (cold DO + slow VPS DNS headroom) and
+            # failures are LOGGED with host+reason — a bare
+            # TimeoutError in /ubstatus lastLog told us nothing.
+            kw = {"max_size": None, "open_timeout": 15}
             try:
-                ws = await asyncio.wait_for(
-                    websockets.connect(url, additional_headers=headers, **kw),
-                    timeout=budget)
-            except TypeError:
-                kw.pop("open_timeout", None)
                 try:
                     ws = await asyncio.wait_for(
                         websockets.connect(url, additional_headers=headers, **kw),
                         timeout=budget)
                 except TypeError:
-                    ws = await asyncio.wait_for(
-                        websockets.connect(url, extra_headers=headers, **kw),
-                        timeout=budget)
+                    kw.pop("open_timeout", None)
+                    try:
+                        ws = await asyncio.wait_for(
+                            websockets.connect(url, additional_headers=headers, **kw),
+                            timeout=budget)
+                    except TypeError:
+                        ws = await asyncio.wait_for(
+                            websockets.connect(url, extra_headers=headers, **kw),
+                            timeout=budget)
+            except Exception as _exc97:
+                try:
+                    from urllib.parse import urlparse as _up97
+                    _where97 = _up97(url).netloc or "?"
+                except Exception:
+                    _where97 = "?"
+                try:
+                    self._log.warning("relay ws open to %s failed: %s: %s",
+                                      _where97, type(_exc97).__name__, str(_exc97)[:120])
+                except Exception:
+                    pass
+                raise
             self._ws = ws
             _RELAY_STATS["opens"] += 1
             self._reader = asyncio.StreamReader(limit=2 ** 24)
@@ -399,7 +415,15 @@ class UserbotManager:
         # provisioned (SYLVIE_MT_RELAY from the deploy workflow), then
         # the env proxy, then direct. The choice is reported in the
         # heartbeat so /ubstatus can show which path is in use.
-        if _env("SYLVIE_MT_RELAY") and getattr(self, "_relay_failures", 0) < 2:
+        # Cycle 97: NEVER abandon the relay after N failures (the
+        # old "< 2" rule permanently fell back to direct after two
+        # transient failures — and direct cannot reach Telegram from
+        # this VPS, so the userbot died until agent restart). When
+        # a relay is configured it is ALWAYS the transport; _run
+        # retries it forever with backoff and _relay_failures is a
+        # diagnostic-only consecutive-failure counter (reset on
+        # success).
+        if _env("SYLVIE_MT_RELAY"):
             try:
                 import websockets  # noqa: F401
                 return "relay"
@@ -423,8 +447,13 @@ class UserbotManager:
         # (owner live-fire: code_sent OK, then sign_in wedged while
         # both sides reconnected the same client — "Not
         # disconnecting (already have no connection)").
+        # Cycle 97: connection_retries=0 — exactly ONE Telethon
+        # attempt per client.connect() (sender-mock-verified:
+        # retries=5 ⇒ 6 attempts × ~10s, blowing the manager's 30s
+        # bound and manufacturing fake relay failures). The _run
+        # loop owns retry cadence with backoff.
         kwargs = dict(device_model="Sylvie Agent", system_version="1",
-                      flood_sleep_threshold=30, connection_retries=5, retry_delay=2,
+                      flood_sleep_threshold=30, connection_retries=0, retry_delay=2,
                       auto_reconnect=False)
         if kind == "relay":
             kwargs["connection"] = _relay_connection_class()
@@ -467,15 +496,15 @@ class UserbotManager:
             disc = getattr(self.client, "disconnect", None) if self.client is not None else None
             if callable(disc):
                 try:
-                    await asyncio.wait_for(disc(), timeout=10)
+                    await asyncio.wait_for(disc(), timeout=5)
                 except Exception:
                     pass
             if self.client is not None:
-                await asyncio.wait_for(self.client.connect(), timeout=20)
+                await asyncio.wait_for(self.client.connect(), timeout=25)
                 # Cycle 96: prove the pipe with a real invoke before
                 # declaring connected (connect can "succeed" into a
                 # wedged sender). False is fine (pending login).
-                await asyncio.wait_for(self.client.is_user_authorized(), timeout=10)
+                await asyncio.wait_for(self.client.is_user_authorized(), timeout=8)
             self.state["stage"] = "connected"
         except Exception:
             self.state["stage"] = "disconnected"
@@ -483,13 +512,19 @@ class UserbotManager:
         finally:
             self._login_reconnecting = False
 
-    async def _invoke_retry(self, make_coro, timeout=25):
+    async def _invoke_retry(self, make_coro, timeout=15):
         # Cycle 95: one forced reconnect + retry when an invoke
         # times out on a stale connection. Non-timeout errors
         # (wrong code, flood, password-needed…) propagate untouched.
+        # Cycle 97: EOFError included — with auto_reconnect=False a
+        # dead pipe cancels pending invokes with the recv error,
+        # asyncio.IncompleteReadError (an EOFError, NOT an OSError;
+        # sender-mock-verified: pipe death mid-connect raises
+        # exactly that, instantly). This class was the owner's bare
+        # "IncompleteReadError: 0 bytes…" on /ublogin.
         try:
             return await asyncio.wait_for(make_coro(), timeout=timeout)
-        except (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError):
+        except (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError, EOFError):
             await self._force_reconnect()
             return await asyncio.wait_for(make_coro(), timeout=timeout)
 
@@ -519,6 +554,7 @@ class UserbotManager:
                 self.state["stage"] = "connected"
                 self.state["started"] = True
                 delay = 3
+                self._relay_failures = 0  # Cycle 97: resets on success
                 try:
                     if await asyncio.wait_for(client.is_user_authorized(), timeout=15):
                         me = await asyncio.wait_for(client.get_me(), timeout=15)
@@ -548,9 +584,10 @@ class UserbotManager:
                 self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
                 self.state["stage"] = "connect_failed"
                 if self.state.get("transport") == "relay":
-                    # Cycle 86: a broken relay must not wedge the
-                    # userbot — after 2 failures fall back to
-                    # proxy/direct for subsequent attempts.
+                    # Cycle 97: diagnostic only — NEVER fall back
+                    # (direct cannot reach Telegram from this VPS).
+                    # _run retries the relay forever with backoff;
+                    # the counter resets on the next success.
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
