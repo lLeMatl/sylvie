@@ -181,6 +181,26 @@ jobs:
                       pass
               except Exception as e:
                   print("::error::relay diagnostic: live health failed: %s" % type(e).__name__)
+          if worker_url:
+              status_rc, status_code, status_body = curl_probe(worker_url + "/agent/status", env.get("SYLVIE_AGENT_TOKEN", ""))
+              print("::warning::relay diagnostic: curl agent status rc=%d HTTP=%s body_bytes=%d sha256=%s" % (
+                  status_rc, status_code or "none", len(status_body), hashlib.sha256(status_body).hexdigest()))
+              try:
+                  status_json = json.loads(status_body.decode("utf-8", "replace"))
+                  if isinstance(status_json, dict):
+                      print("::warning::relay diagnostic: agent status storeKind=%s storeWriteOk=%s workerVersion=%s heartbeatAgeSec=%s" % (
+                          status_json.get("storeKind"), status_json.get("storeWriteOk"),
+                          status_json.get("workerVersion"), status_json.get("heartbeatAgeSec")))
+                      for key in ("kvPutError", "touchError", "storeAdapterError"):
+                          value = status_json.get(key)
+                          if value:
+                              raw = str(value).encode("utf-8", "replace")
+                              print("::warning::relay diagnostic: agent status %s present length=%d sha256=%s" % (
+                                  key, len(raw), hashlib.sha256(raw).hexdigest()))
+                          else:
+                              print("::warning::relay diagnostic: agent status %s absent" % key)
+              except Exception:
+                  pass
           relay = env.get("SYLVIE_MT_RELAY", "").rstrip("/")
           token = env.get("SYLVIE_AGENT_TOKEN", "")
           if not relay or not token:

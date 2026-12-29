@@ -2554,6 +2554,14 @@ export class MtprotoRelayDO extends DurableObjectBase94 {
   }
 
   async fetch(request) {
+    try {
+      return await this._fetch(request);
+    } catch (err) {
+      return relayRouteError(err, "do_fetch");
+    }
+  }
+
+  async _fetch(request) {
     // The main Worker route is guarded too, but this class is exported and
     // its binding can be invoked directly. Refuse before authentication,
     // WebSocket upgrade, or any cloudflare:sockets connection in quarantine.
