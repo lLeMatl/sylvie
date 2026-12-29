@@ -1678,6 +1678,8 @@ class _Stub95:
     async def connect(self, *a, **k):
         self.conn += 1
         self.alive = True
+    async def is_user_authorized(self):
+        return False
     def is_connected(self):
         return self.alive
 _stub95 = _Stub95()

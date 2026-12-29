@@ -140,7 +140,52 @@ def _relay_connection_class():
             self._ws = None
             self._pump_task = None
 
+        async def _teardown_ws(self):
+            # Cycle 96: cancel remnants of a previous incarnation and
+            # close its socket (bounded) — re-connect safety. The
+            # Telethon sender reuses ONE Connection object across
+            # reconnects, so connect() must never inherit a live pump
+            # feeding the OLD StreamReader.
+            cur = asyncio.current_task()
+            if self._pump_task is not None and self._pump_task is not cur:
+                self._pump_task.cancel()
+                try:
+                    await asyncio.wait_for(asyncio.shield(self._pump_task), timeout=3)
+                except asyncio.CancelledError:
+                    # The PUMP's cancellation surfacing in us is
+                    # expected (mock-caught Cycle 96); OUR OWN
+                    # cancellation must still propagate.
+                    _c = asyncio.current_task()
+                    _cancelling = getattr(_c, "cancelling", None)
+                    if _cancelling is not None and _cancelling():
+                        raise
+                except Exception:
+                    pass
+                self._pump_task = None
+            if self._ws is not None:
+                ws, self._ws = self._ws, None
+                try:
+                    await asyncio.wait_for(ws.close(), timeout=5)
+                except asyncio.CancelledError:
+                    _c = asyncio.current_task()
+                    _cancelling = getattr(_c, "cancelling", None)
+                    if _cancelling is not None and _cancelling():
+                        raise
+                except Exception:
+                    pass
+
         async def connect(self, timeout=None, ssl=None):
+            # Cycle 96: if Telethon still thinks we are connected
+            # (re-connect without disconnect — sender reuse), let
+            # the base class cancel ITS send/recv tasks first, then
+            # kill our pump/socket. Without this the old loops leak
+            # into the new incarnation reading the LIVE reader.
+            if self._connected:
+                try:
+                    await super().disconnect()
+                except Exception:
+                    pass
+            await self._teardown_ws()
             import websockets
             relay = _env("SYLVIE_MT_RELAY")
             if not relay:
@@ -172,6 +217,20 @@ def _relay_connection_class():
             self._reader = asyncio.StreamReader(limit=2 ** 24)
             self._codec = self.packet_codec(self)
             self._init_conn()
+            # Cycle 96: Telethon never clears its queues on
+            # disconnect — the previous incarnation's recv error
+            # (e.g. pump EOF) would otherwise be delivered to the
+            # NEW incarnation's first recv() (mock-caught: stale
+            # IncompleteReadError poisoning a healthy reconnect).
+            # Drain both sides; a fresh pipe starts clean.
+            for _qname in ("_recv_queue", "_send_queue"):
+                _q = getattr(self, _qname, None)
+                if _q is not None:
+                    while not _q.empty():
+                        try:
+                            _q.get_nowait()
+                        except Exception:
+                            break
             self._connected = True
             loop = asyncio.get_running_loop()
             self._send_task = loop.create_task(self._send_loop())
@@ -179,19 +238,25 @@ def _relay_connection_class():
             self._pump_task = loop.create_task(self._pump_frames())
 
         async def _pump_frames(self):
+            # Cycle 96: bind THIS incarnation's socket+reader at
+            # start. Attribute lookups in the loop/finally would
+            # let a dying pump feed/EOF the NEXT incarnation's
+            # reader if teardown timed out.
+            _ws = self._ws
+            _reader = self._reader
             try:
-                async for msg in self._ws:
+                async for msg in _ws:
                     if isinstance(msg, (bytes, bytearray)):
                         _RELAY_STATS["in"] += 1
                         _RELAY_STATS["lastIn"] = time.time()
-                        self._reader.feed_data(bytes(msg))
+                        _reader.feed_data(bytes(msg))
             except asyncio.CancelledError:
                 raise
             except Exception:
                 pass
             finally:
                 try:
-                    self._reader.feed_eof()
+                    _reader.feed_eof()
                 except Exception:
                     pass
 
@@ -199,7 +264,9 @@ def _relay_connection_class():
             try:
                 while self._connected:
                     data = await self._send_queue.get()
-                    await self._ws.send(self._codec.encode_packet(data))
+                    # Cycle 96: bounded send — a dead peer must fail
+                    # the loop fast, never wedge the queue forever.
+                    await asyncio.wait_for(self._ws.send(self._codec.encode_packet(data)), timeout=15)
                     _RELAY_STATS["out"] += 1
                     _RELAY_STATS["lastOut"] = time.time()
             except asyncio.CancelledError:
@@ -212,16 +279,14 @@ def _relay_connection_class():
                 await self.disconnect()
 
         async def disconnect(self):
-            await super().disconnect()
-            if self._pump_task is not None:
-                self._pump_task.cancel()
-                self._pump_task = None
-            if self._ws is not None:
-                try:
-                    await self._ws.close()
-                except Exception:
-                    pass
-                self._ws = None
+            # Cycle 96: kill our side first (pump + socket), then let
+            # Telethon cancel its send/recv tasks — the old order
+            # raced feed-after-EOF between the two.
+            await self._teardown_ws()
+            try:
+                await super().disconnect()
+            except Exception:
+                pass
 
     _RELAY_CONN_CLS = _RelayWsConnection
     return _RELAY_CONN_CLS
@@ -352,8 +417,15 @@ class UserbotManager:
                 return self._client_factory(self.session_path, self.api_id, self.api_hash)
         from telethon import TelegramClient
         os.makedirs(self._sess_dir, exist_ok=True)
+        # Cycle 96: auto_reconnect=False — the MANAGER owns the
+        # lifecycle (monitor + fresh client). Telethon's internal
+        # sender reconnect fought the watchdog/_force_reconnect
+        # (owner live-fire: code_sent OK, then sign_in wedged while
+        # both sides reconnected the same client — "Not
+        # disconnecting (already have no connection)").
         kwargs = dict(device_model="Sylvie Agent", system_version="1",
-                      flood_sleep_threshold=30, connection_retries=5, retry_delay=2)
+                      flood_sleep_threshold=30, connection_retries=5, retry_delay=2,
+                      auto_reconnect=False)
         if kind == "relay":
             kwargs["connection"] = _relay_connection_class()
         elif self._proxy:
@@ -400,7 +472,14 @@ class UserbotManager:
                     pass
             if self.client is not None:
                 await asyncio.wait_for(self.client.connect(), timeout=20)
+                # Cycle 96: prove the pipe with a real invoke before
+                # declaring connected (connect can "succeed" into a
+                # wedged sender). False is fine (pending login).
+                await asyncio.wait_for(self.client.is_user_authorized(), timeout=10)
             self.state["stage"] = "connected"
+        except Exception:
+            self.state["stage"] = "disconnected"
+            raise
         finally:
             self._login_reconnecting = False
 
@@ -410,7 +489,7 @@ class UserbotManager:
         # (wrong code, flood, password-needed…) propagate untouched.
         try:
             return await asyncio.wait_for(make_coro(), timeout=timeout)
-        except (asyncio.TimeoutError, TimeoutError):
+        except (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError):
             await self._force_reconnect()
             return await asyncio.wait_for(make_coro(), timeout=timeout)
 

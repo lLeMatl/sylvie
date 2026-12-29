@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.88.0] - 2026-12-29
+
+### One reconnect authority (Cycle 96)
+Owner live-fire: `/ublogin` → **code_sent ✅** (the code really arrived), then `/ubcode` → TimeoutError, with `/ubstatus` showing frames flowing (50 out / 26 in) but stage=reconnecting and Telethon logging *"Not disconnecting (already have no connection)"*. Diagnosis: two reconnect authorities fought over one client — Telethon's internal sender auto-reconnect vs the Cycle 95 manager watchdog/forced-reconnect — racing disconnect/connect on a wedged sender.
+- `auto_reconnect=False`: the manager owns the lifecycle exclusively (monitor detects death in ≤5s, fresh client reconnects); dead-pipe invokes now fail fast instead of hanging.
+- Relay connection class hardened for re-connect (`_teardown_ws` cancels pump remnants + closes the old socket before a new connect; sends bounded at 15s; disconnect kills our side before Telethon's).
+- Forced reconnect now **proves the pipe** with a bounded `is_user_authorized` invoke before declaring connected; login retry also covers `ConnectionError`/`OSError`, not just timeouts.
+- Agent 1.31.0.
+
 ## [1.87.0] - 2026-12-29
 
 ### Connection watchdog: no more stale "connected" (Cycle 95)
