@@ -341,6 +341,10 @@ jobs:
           # isolate heap maps and vanished on cold starts.
           python3 - <<'PYEOF'
           import json, os, urllib.request
+          # The deploy runner may inject an HTTP proxy. Cloudflare's API
+          # must be reached directly; otherwise a proxy-specific 403 can
+          # silently disable the KV binding and leave the Worker KV-less.
+          direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
           acct = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
           tok = os.environ.get("CLOUDFLARE_API_TOKEN", "")
           title = "sylvie-kv"
@@ -351,7 +355,7 @@ jobs:
                   method=method,
                   data=json.dumps(body).encode() if body is not None else None,
                   headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
-              with urllib.request.urlopen(req, timeout=30) as resp:
+              with direct_opener.open(req, timeout=30) as resp:
                   return json.load(resp)
           if acct and tok:
               try:
@@ -365,7 +369,11 @@ jobs:
                       ns_id = (created.get("result") or {}).get("id") or ""
                   print("KV namespace ready" if ns_id else "KV namespace: provisioning returned no id (continuing KV-less)")
               except Exception as exc:
-                  print("KV namespace ensure failed (continuing KV-less): %s" % exc)
+                  # Do not print response bodies or credentials. The class
+                  # and HTTP status are enough to diagnose permissions or
+                  # transport failures without exposing secret material.
+                  print("::warning::KV namespace ensure failed (continuing KV-less): type=%s status=%s" % (
+                      type(exc).__name__, getattr(exc, "code", None) or "none"))
           else:
               print("KV namespace: Cloudflare credentials missing (continuing KV-less)")
           if ns_id:
