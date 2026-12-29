@@ -160,3 +160,28 @@ Worker wait 55s > agent call 60s budget, ~45s real > stage waits
 20+25s), provisioning only counts when verified in the
 interpreter that actually runs, and a transport must report WHY
 it is not engaged — env/lib/failures — not just what it picked.
+
+## Cycle 88 follow-up (two red deploys: heartbeat frozen at 1.28.0, age 1767s)
+
+The Cycle 87.1 diagnosis earned its keep on the very next run:
+`storeWriteOk=false; agentVersion='1.28.0'; heartbeatAgeSec=1767`.
+Polls were healthy (journal), yet the KV heartbeat record never
+moved — every `kv.put` in touchAgentHeartbeat was failing inside
+`catch {}` (with the failure counter's own put failing too).
+Prime suspect class: KV writes are a budgeted resource (free
+plan: 1,000/day), and the heartbeat writer spent them on
+volatile-field flap — stage/error changed every connect-attempt
+cycle (~30-90s), each change forcing a put, plus diag bumps and
+results. Once the budget died, the failure became invisible
+precisely because the error reporting shared the same dead store.
+
+Fixes: stable-projection change-detection (volatile fields never
+trigger writes), `/agent/status` surfaces `kvPutError` +
+`touchError` (the probe error is computed live in-request, no
+storage needed to report storage death), normalizer fail-soft,
+per-kind 60s coalescing on diag-counter writes.
+
+Lesson #8: storage writes are a budget, not a free side effect —
+audit every put for flap-driven frequency, and NEVER let the
+error channel live on the same silently-failing store without a
+live-computed fallback signal in the status body.

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.80.0] - 2026-12-29
+
+### The frozen heartbeat: KV write budget + visible storage errors (Cycle 88)
+Two consecutive agent deploys failed the heartbeat readback gate while the agent journal showed healthy polls. The Cycle 87.1 per-criterion diagnosis finally named it: stored heartbeat frozen at agent 1.28.0 with age 1767s and `storeWriteOk=false` — KV writes from the Worker had silently stopped landing (the writes themselves were made of silent catches). Root-cause class: the heartbeat change-detection treated every volatile userbot field (stage/error flap on each connect-attempt cycle) as a change worth a KV put — a steady write drip that can exhaust the KV daily write budget, after which every put fails invisibly.
+- **Stable-projection change-detection** (`userbotStableKey88`): only identity/transport fields (available/configured/loggedIn/meId/meUsername/transport/relayEnv/wsLib) trigger heartbeat writes; volatile fields still ride along in snapshots written for other reasons.
+- **Visible storage errors**: `/agent/status` now returns `kvPutError` (the actual probe-put exception text, e.g. quota) and `touchError` (last heartbeat put error, isolate-local). No more silent `catch {}` around the store that everything depends on.
+- **Fail-soft normalizer**: `normalizeAgentUserbotHb` can never throw into the write path again.
+- **Diag-counter coalescing**: KV writes per counter kind capped at one per minute (failure storms can't burn quota).
+- Agent unchanged (1.29.0); the deploy relay-smoke already proved the VPS stack from the previous run's perspective — this cycle restores the heartbeat truth channel and stops the write drip.
+
 ## [1.79.0] - 2026-12-29
 
 ### The relay that never engaged gets eyes + a loud deploy gate (Cycle 87)
