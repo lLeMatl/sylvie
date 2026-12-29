@@ -833,6 +833,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   const stBody88 = await stResp88.json();
   assert.ok("kvPutError" in stBody88 && stBody88.kvPutError === null, "status body must carry kvPutError=null when healthy (Cycle 88)");
   assert.ok("touchError" in stBody88, "status body must carry touchError (Cycle 88)");
+  assert.ok("storeAdapterError" in stBody88, "status body must carry storeAdapterError (Cycle 90)");
   console.log("✓ Cycle 80 userbot events -> pipeline -> userbot_send jobs (loop-safe)!");
 }
 

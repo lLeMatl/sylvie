@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.82.0] - 2026-12-29
+
+### The DO adapter was failing silently — now it names its error (Cycle 90)
+Post-Cycle-89 deploy: `storeKind:"do"` and KV quota errors gone (`kvPutError:null`), yet the probe still read false and the heartbeat stayed frozen — the fused store's DO adapter was swallowing RPC errors (`put` → catch → `false`, `get` → catch → `null`), a path production had never exercised (fakes in tests can't catch RPC-shape bugs). Cycle 90 instruments the adapter: every catch records `where: message` into `lastDoAdapterError90`, the `/agent/status` probe treats a `false` return as failure, and the body surfaces `storeAdapterError` — the exact RPC error text lands in the deploy annotations on the next run.
+
 ## [1.81.0] - 2026-12-29
 
 ### DO-preferred store: KV write budget left behind (Cycle 89)
