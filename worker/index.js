@@ -1779,7 +1779,22 @@ function doFusedKv(env, rawKv) {
       }
       return null;
     },
-    put: (k, v, opts) => dout.put(k, v, opts),
+    put: async (k, v, opts) => {
+      const doOk = await dout.put(k, v, opts);
+      if (doOk !== false) return doOk;
+      // A DO free-tier duration/row quota is account-wide, not a
+      // storage-format error. If a real KV binding is present, retain
+      // the already-sealed value there instead of silently dropping the
+      // write. Strict mode never reaches this adapter: withStore()
+      // substitutes strictFailClosedStore() before fusion.
+      if (rawKv && typeof rawKv.put === "function") {
+        try {
+          const kvOk = await rawKv.put(k, v, opts);
+          return kvOk === false ? false : true;
+        } catch {}
+      }
+      return false;
+    },
     delete: async (k) => {
       let failure = null;
       try { await dout.delete(k); } catch (e) { failure = e; }
@@ -2537,17 +2552,109 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
   };
 }
 
-// --- Cycle 86: MTProto relay Durable Object -------------------------------
-// The whole userbot rides Cloudflare: the agent's Telethon speaks
-// WebSocket to this DO, which pipes bytes to the Telegram DC over a
-// TCP socket (cloudflare:sockets). VPS->Telegram direct reachability
-// therefore no longer matters. Token-gated (the agent bridge token)
-// and restricted to literal IPv4 targets on MTProto ports.
+// --- Cycle 86: MTProto relay ----------------------------------------------
+// The public route runs in the main Worker, not in a Durable Object. An
+// open outbound TCP socket prevents DO hibernation and consumes DO duration
+// for the whole connection; on the Free plan that quota is account-wide.
+// Keep the exported DO entry point for existing bindings, but use this same
+// guarded transport directly from the Worker route so a DO quota cannot
+// take down the relay. Token and target checks happen before any socket.
+async function handleMtprotoRelayRequest(request, env, ctx, stage = "fetch") {
+  if (isStrictPrivacyMode(env)) {
+    return new Response("strict privacy mode: MTProto relay disabled", { status: 403 });
+  }
+  let socket = null;
+  try {
+    const expected = env?.SYLVIE_AGENT_TOKEN || "";
+    const auth = request.headers.get("Authorization") || "";
+    if (!expected || auth !== "Bearer " + expected) {
+      return new Response("unauthorized", { status: 401 });
+    }
+    if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+      return new Response("websocket required", { status: 400 });
+    }
+    const url = new URL(request.url);
+    const host = url.searchParams.get("host") || "";
+    const port = Number(url.searchParams.get("port") || "443");
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || ![443, 80, 5222].includes(port)) {
+      return new Response("bad target", { status: 400 });
+    }
+    let connectFn = null;
+    try {
+      ({ connect: connectFn } = await import("cloudflare:sockets"));
+    } catch {
+      connectFn = null;
+    }
+    if (typeof connectFn !== "function") {
+      return new Response("tcp connect unavailable", { status: 503 });
+    }
+    try {
+      socket = connectFn({ hostname: host, port });
+    } catch {
+      return new Response("connect failed", { status: 502 });
+    }
+    const writer = socket.writable.getWriter();
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    server.accept();
+    let closeStarted = false;
+    const closer = () => {
+      if (closeStarted) return;
+      closeStarted = true;
+      try { writer.close().catch(() => {}); } catch {}
+      if (typeof socket.close === "function") {
+        try { socket.close().catch(() => {}); } catch {}
+      }
+      try { server.close(); } catch {}
+    };
+    server.addEventListener("message", (ev) => {
+      const data = ev.data;
+      const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+      // Fail fast on a dead DC socket; never leave a black-hole frame.
+      writer.write(bytes).catch(closer);
+    });
+    server.addEventListener("close", closer);
+    server.addEventListener("error", closer);
+    let lastReadAt = Date.now();
+    const pump = (async () => {
+      // A single watchdog avoids accumulating Promise.race handlers on a
+      // half-open TCP connection. closing the socket wakes reader.read().
+      const watchdog = setInterval(() => {
+        if (Date.now() - lastReadAt > 180000) closer();
+      }, 15000);
+      try {
+        const reader = socket.readable.getReader();
+        if (socket.closed && typeof socket.closed.then === "function") {
+          socket.closed.then(closer).catch(closer);
+        }
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          lastReadAt = Date.now();
+          try { server.send(value); } catch { break; }
+        }
+      } catch {
+        // The close path is deliberately silent and non-sensitive.
+      } finally {
+        clearInterval(watchdog);
+        closer();
+      }
+    })();
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(pump);
+    else void pump;
+    return new Response(null, { status: 101, webSocket: client });
+  } catch (err) {
+    if (socket && typeof socket.close === "function") {
+      try { await socket.close(); } catch {}
+    }
+    return relayRouteError(err, stage);
+  }
+}
+
 export class MtprotoRelayDO extends DurableObjectBase94 {
   constructor(ctx, env) {
-    // Use the same runtime base as SylvieStore. Besides enabling the
-    // current Durable Object contract, this avoids production-only
-    // WebSocket-upgrade failures hidden by plain-class Node mocks.
+    // Retain the RPC-capable runtime base for existing direct bindings.
     super(ctx, env);
     this.ctx = ctx;
     this.env = env;
@@ -2562,98 +2669,7 @@ export class MtprotoRelayDO extends DurableObjectBase94 {
   }
 
   async _fetch(request) {
-    // The main Worker route is guarded too, but this class is exported and
-    // its binding can be invoked directly. Refuse before authentication,
-    // WebSocket upgrade, or any cloudflare:sockets connection in quarantine.
-    if (isStrictPrivacyMode(this.env)) {
-      return new Response("strict privacy mode: MTProto relay disabled", { status: 403 });
-    }
-    try {
-      const expected = this.env?.SYLVIE_AGENT_TOKEN || "";
-      const auth = request.headers.get("Authorization") || "";
-      if (!expected || auth !== "Bearer " + expected) {
-        return new Response("unauthorized", { status: 401 });
-      }
-      if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
-        return new Response("websocket required", { status: 400 });
-      }
-      const url = new URL(request.url);
-      const host = url.searchParams.get("host") || "";
-      const port = Number(url.searchParams.get("port") || "443");
-      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || ![443, 80, 5222].includes(port)) {
-        return new Response("bad target", { status: 400 });
-      }
-      let connectFn = null;
-      try {
-        ({ connect: connectFn } = await import("cloudflare:sockets"));
-      } catch {
-        connectFn = null;
-      }
-      if (typeof connectFn !== "function") {
-        return new Response("tcp connect unavailable", { status: 503 });
-      }
-      let socket;
-      try {
-        socket = connectFn({ hostname: host, port });
-      } catch {
-        return new Response("connect failed", { status: 502 });
-      }
-      const pair = new WebSocketPair();
-      const client = pair[0];
-      const server = pair[1];
-      server.accept();
-      const writer = socket.writable.getWriter();
-      server.addEventListener("message", (ev) => {
-        const data = ev.data;
-        const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
-        writer.write(bytes).catch(() => { try { server.close(); } catch {} });  // Cycle 97: fail fast on dead socket — never black-hole frames
-      });
-      const closer = () => {
-        try { writer.close().catch(() => {}); } catch {}
-        try { server.close(); } catch {}
-      };
-      server.addEventListener("close", closer);
-      server.addEventListener("error", closer);
-      const pump = (async () => {
-        try {
-          const reader = socket.readable.getReader();
-          // Cycle 106: DC-socket watchdog. A half-open socket (no
-          // FIN/RST, just silence) black-holed every frame while
-          // the WS looked perfectly healthy — the agent starved
-          // behind stage=connected with framesIn frozen. Reads
-          // normally land at least every ~60s (Telethon keepalive
-          // pong + manager pings); 180s of read silence means a
-          // dead socket → close the WS so the agent reconnects
-          // onto a fresh one. socket.closed covers FIN/error
-          // fast paths.
-          let lastReadAt = Date.now();
-          let pending = reader.read();
-          if (socket.closed && typeof socket.closed.then === "function") {
-            socket.closed.then(() => closer()).catch(() => {});
-          }
-          for (;;) {
-            const raced = await Promise.race([
-              pending.then((r) => ({ r })),
-              new Promise((res) => setTimeout(() => res(null), 15000)),
-            ]);
-            if (!raced) {
-              if (Date.now() - lastReadAt > 180000) break;
-              continue;
-            }
-            const { done, value } = raced.r;
-            if (done) break;
-            lastReadAt = Date.now();
-            pending = reader.read();
-            try { server.send(value); } catch { break; }
-          }
-        } catch {}
-        closer();
-      })();
-      this.ctx.waitUntil(pump);
-      return new Response(null, { status: 101, webSocket: client });
-    } catch {
-      return new Response("relay error", { status: 500 });
-    }
+    return handleMtprotoRelayRequest(request, this.env, this.ctx, "do_fetch");
   }
 }
 
@@ -2741,6 +2757,12 @@ const sylvieWorker = {
       if (pathname !== "/health/live" && pathname !== "/health") {
         return jsonResponse({ error: "strict privacy mode: Telegram and VPS routes are disabled" }, 403);
       }
+    }
+    // Relay before withStore(): this route must not initialize the
+    // DO-backed store or self-heal ledger. The transport is guarded by
+    // the strict block above and by handleMtprotoRelayRequest() itself.
+    if (pathname === "/telegram/mtproto-relay") {
+      return handleMtprotoRelayRequest(request, env, ctx, "fetch");
     }
     // Strict health is intentionally store-free: constructing the DO
     // adapter or binding the self-heal ledger would violate the
@@ -3277,20 +3299,6 @@ async function handleUserbotEvent80(env, ev, trace80) {
   return __done109(true, "accepted-pipeline");
 }
 
-    if (pathname === "/telegram/mtproto-relay") {
-      if (!env.MT_RELAY_DO) return jsonResponse({ error: "mtproto relay unavailable" }, 503);
-      let stub86;
-      try {
-        stub86 = env.MT_RELAY_DO.get(env.MT_RELAY_DO.idFromName("sylvie-userbot"));
-      } catch (err) {
-        return relayRouteError(err, "stub");
-      }
-      try {
-        return await stub86.fetch(request);
-      } catch (err) {
-        return relayRouteError(err, "fetch");
-      }
-    }
     if (pathname === "/telegram/userbot-events") {
       if (request.method !== "POST") {
         return methodNotAllowedResponse(["POST"]);
