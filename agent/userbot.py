@@ -1119,13 +1119,32 @@ class UserbotManager:
         uname = getattr(ent, "username", None)
         is_bot = bool(getattr(ent, "bot", False))
         kind = "channel" if getattr(ent, "broadcast", False) else ("group" if (title or str(eid).startswith("-")) else "user")
-        return {
+        dc_id = getattr(getattr(ent, "photo", None), "dc_id", None)
+        try:
+            dc_id = int(dc_id) if isinstance(dc_id, int) and 1 <= dc_id <= 10 else None
+        except Exception:
+            dc_id = None
+        p_count = getattr(ent, "participants_count", None)
+        try:
+            p_count = int(p_count) if isinstance(p_count, int) and p_count >= 0 else None
+        except Exception:
+            p_count = None
+        out = {
             "id": eid,
             "name": name or (("@%s" % uname) if uname else ("Peer %s" % eid)),
             "username": uname,
             "isBot": is_bot,
             "kind": kind,
+            "isPremium": bool(getattr(ent, "premium", False)),
+            "isVerified": bool(getattr(ent, "verified", False)),
+            "isScam": bool(getattr(ent, "scam", False)),
+            "isFake": bool(getattr(ent, "fake", False)),
         }
+        if dc_id is not None:
+            out["dcId"] = dc_id
+        if p_count is not None:
+            out["memberCount"] = p_count
+        return out
 
     def _extract_mentions_from_msg(self, msg, text):
         out = []
@@ -1437,6 +1456,16 @@ class UserbotManager:
                     return {"ok": False, "error": "invalid username"}
                 try:
                     ent = await self.client.get_entity("@" + uname)
+                    rec = self._entity_summary(ent)
+                    if rec:
+                        matches.append(rec)
+                except Exception as exc:
+                    if type(exc).__name__ == "FloodWaitError":
+                        return self._flood(exc)
+            # 1b) PV-only numeric ID lookup from owner's MTProto session cache
+            elif not group_only and re.match(r"^-?\d{5,20}$", q):
+                try:
+                    ent = await self.client.get_entity(int(q))
                     rec = self._entity_summary(ent)
                     if rec:
                         matches.append(rec)

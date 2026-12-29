@@ -42,8 +42,10 @@ import {
   resolveTargetIdentity,
   buildIdentityGroundingLines,
   buildNativePickerReplyKeyboard,
+  buildIdActionKeyboard,
   sanitizeDisplayLabel,
   normalizeUsername,
+  validTelegramId,
 } from "./sylvie/identity.js";
 
 // Constant-time secret comparison and log scrubbing live in
@@ -2914,19 +2916,22 @@ async function handleUserbotEvent80(env, ev) {
       return true;
     }
   }
-  // Deterministic /id (slash or natural intent) on Userbot groups too
+  // Deterministic /id or /info (slash or natural intent) on Userbot groups too
   if (inGroup && !ev.forwarded) {
     const trimmedGrp = text.trim();
     const idParsed = parseIdCommandQuery(trimmedGrp);
     const natGrp = !idParsed.isCommand ? detectNaturalCommandIntent(trimmedGrp) : null;
-    const grpIdQuery = idParsed.isCommand ? idParsed.query : (natGrp && natGrp.command === "/id" ? natGrp.args : null);
-    if (idParsed.isCommand || (natGrp && natGrp.command === "/id")) {
+    const grpNatHit = natGrp && (natGrp.command === "/id" || natGrp.command === "/info");
+    const grpIdQuery = idParsed.isCommand ? idParsed.query : (grpNatHit ? natGrp.args : null);
+    const grpDetailed = idParsed.isCommand ? (idParsed.cmd === "info") : (natGrp?.command === "/info");
+    if (idParsed.isCommand || grpNatHit) {
       await executeIdLookupReply({
         env,
         token: env.TELEGRAM_BOT_TOKEN,
         chatId,
         identities: ubIdentities,
         query: grpIdQuery || "",
+        detailed: Boolean(grpDetailed),
         isPrivate: false,
         isGroup: true,
         callerIsOwner: Boolean(ownerId && speakerId === ownerId),
@@ -3597,6 +3602,27 @@ async function handleUserbotEvent80(env, ev) {
           return okResponse();
         }
 
+        // Deep-link /start id or /start id_<numericId> (e.g. https://t.me/<bot>?start=id_12345)
+        {
+          const startIdMatch = text.match(/^\/start(?:@[A-Za-z0-9_]+)?\s+id(?:_(-?\d{1,20}))?$/i);
+          if (startIdMatch) {
+            ctx.waitUntil(executeIdLookupReply({
+              env,
+              token,
+              chatId,
+              identities: identities67,
+              query: startIdMatch[1] || "",
+              detailed: false,
+              isPrivate: !isGroup81,
+              isGroup: isGroup81,
+              callerIsOwner: isOwnerUserId(env, fromId),
+              isUserbotSurface: ubSyntheticRequests.has(request),
+              replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+            }));
+            return okResponse();
+          }
+        }
+
         if (text === "/status") {
           ctx.waitUntil(sendStatusReport(token, chatId, env, acctKey));
           return okResponse();
@@ -3612,6 +3638,7 @@ async function handleUserbotEvent80(env, ev) {
               chatId,
               identities: identities67,
               query: idCmd.query,
+              detailed: idCmd.cmd === "info",
               isPrivate: !isGroup81,
               isGroup: isGroup81,
               callerIsOwner: isOwnerUserId(env, fromId),
@@ -5475,18 +5502,20 @@ async function handleUserbotEvent80(env, ev) {
         return okResponse();
       }
 
-      // 3b. Captioned forwarded media asking for numeric ID (/id or "آیدی...")
+      // 3b. Captioned forwarded media asking for numeric ID (/id, /info, or "آیدی...")
       if (!message.text && message.caption) {
         const capRaw = String(message.caption).trim().replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info)\b)/i, "");
         const capCmd = parseIdCommandQuery(capRaw);
         const capNat = !capCmd.isCommand ? detectNaturalCommandIntent(capRaw) : null;
-        if (capCmd.isCommand || (capNat && capNat.command === "/id")) {
+        const capNatHit = capNat && (capNat.command === "/id" || capNat.command === "/info");
+        if (capCmd.isCommand || capNatHit) {
           ctx.waitUntil(executeIdLookupReply({
             env,
             token,
             chatId,
             identities: identities67,
             query: capCmd.isCommand ? capCmd.query : (capNat.args || ""),
+            detailed: capCmd.isCommand ? (capCmd.cmd === "info") : (capNat?.command === "/info"),
             isPrivate: !isGroup81,
             isGroup: isGroup81,
             callerIsOwner: isOwnerUserId(env, fromId),
@@ -5915,11 +5944,19 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const regActIdx51 = data.startsWith("regact_") ? Number.parseInt(data.slice(7), 10) : null;
   const regDisableIdx53 = data.startsWith("regdisable_") ? Number.parseInt(data.slice(11), 10) : null;
   const regDelIdx53 = data.startsWith("regdel_") ? Number.parseInt(data.slice(7), 10) : null;
+  const rawToggleTarget = data.startsWith("id_detail_")
+    ? data.slice(10)
+    : data.startsWith("id_compact_")
+      ? data.slice(11)
+      : "";
+  const idViewToggle = (rawToggleTarget === "self" || /^id:-?\d{1,20}$/.test(rawToggleTarget))
+    ? { detailed: data.startsWith("id_detail_"), target: rawToggleTarget }
+    : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
     "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored", "set_mode_strict",
-    "tool_uuid", "tool_password", "tool_time", "tool_quote", "know_view",
+    "tool_uuid", "tool_password", "tool_time", "tool_quote", "tool_id_card", "know_view",
     "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no", "regsearchback",
     "voice_menu", "voice_refresh", "voice_mode_auto", "voice_mode_on", "voice_mode_off",
     "voice_pick_mana", "voice_pick_magnoliasis", "voice_pick_gyro", "voice_pick_gyrofem", "voice_pick_amir", "voice_pick_en",
@@ -5940,7 +5977,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         : regDelIdx53 !== null ? "در حال حذف از VPS…"
         : null)
     : skillAllNavPage54 !== null ? null
-    : (regPage51 !== null || regInfoIdx51 !== null || regInfoSearchIdx54 !== null) ? null
+    : (regPage51 !== null || regInfoIdx51 !== null || regInfoSearchIdx54 !== null || idViewToggle !== null) ? null
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
   await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
@@ -6181,6 +6218,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
           { text: "🗣 راهنمای صدا", callback_data: "cmd_tts_help" }
         ],
         [
+          { text: "🆔 آیدی تلگرام", callback_data: "tool_id_card" },
           { text: "🛡 امنیت و حسابرسی", callback_data: "tool_security_help" }
         ],
         [
@@ -6313,11 +6351,54 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await saveVoicePref(env, acctKeyCb, { ...cur, speed: 1.15 });
     const viewV = await buildVoicePanelView(env, acctKeyCb);
     await editMessageWithKeyboard(token, chatId, messageId, viewV.text, viewV.keyboard);
+  } else if (data === "tool_id_card") {
+    const cbChatObj = callbackQuery.message?.chat || { id: chatId, type: "private" };
+    const cbIdent = extractMessageIdentities({
+      chat: cbChatObj,
+      from: callbackQuery.from,
+    });
+    const isCbPrivate = isPrivateChatType(cbChatObj.type);
+    await executeIdLookupReply({
+      env,
+      token,
+      chatId,
+      identities: cbIdent,
+      query: "",
+      detailed: false,
+      isPrivate: isCbPrivate,
+      isGroup: !isCbPrivate,
+      callerIsOwner: isOwnerUserId(env, cbUserId),
+      isUserbotSurface: false,
+    });
+  } else if (idViewToggle !== null) {
+    const cbChatObj = callbackQuery.message?.chat || { id: chatId, type: "private" };
+    const cbIdent = extractMessageIdentities({
+      chat: cbChatObj,
+      from: callbackQuery.from,
+    });
+    const isCbPrivate = isPrivateChatType(cbChatObj.type);
+    const targetQ = idViewToggle.target === "self"
+      ? ""
+      : idViewToggle.target.slice(3);
+    const resolved = await resolveTargetIdentity({
+      env,
+      token,
+      identities: cbIdent,
+      query: targetQ,
+      chatId,
+      isPrivate: isCbPrivate,
+      isGroup: !isCbPrivate,
+      callerIsOwner: isOwnerUserId(env, cbUserId),
+      isUserbotSurface: false,
+      lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+      detailed: idViewToggle.detailed,
+    });
+    await editHtmlSafe(token, chatId, messageId, resolved.html, resolved.inlineKeyboard || null);
   } else if (data === "id_open_picker") {
     if (!isPrivateChatType(callbackQuery.message?.chat?.type)) {
       await sendHtmlSafe(token, chatId, "ℹ️ دکمهٔ انتخاب مستقیم کاربر فقط در گفتگوی خصوصی در دسترس است. در گروه روی پیام فرد موردنظر ریپلای بزنید و <code>/id</code> بفرستید.", { replyToMessageId: messageId });
     } else {
-      await sendHtmlSafe(token, chatId, "👇 یکی از دکمه‌های زیر را بزنید تا لیست مخاطبین، گروه‌ها یا کانال‌های تلگرام باز شود و آیدی عددیش را بفرستم:", { replyMarkup: buildNativePickerReplyKeyboard() });
+      await sendHtmlSafe(token, chatId, "👇 یکی از دکمه‌های زیر را بزنید تا لیست مخاطبین، ربات‌ها، گروه‌ها یا کانال‌های تلگرام باز شود و آیدی عددیش را بفرستم:", { replyMarkup: buildNativePickerReplyKeyboard() });
     }
   } else if (!handledCallbacks.has(data) && !knownSkill) {
     logEvent("warn", "unknown_callback", { dataLength: data.length });
@@ -6390,23 +6471,102 @@ async function handleInlineQuery(token, inlineQuery, env) {
   }).catch((err) => logEvent("warn", "inline_answer_failed", { error: String(err?.message || err).slice(0, 200) }));
 
   if (!query) {
+    const inlineUser = inlineQuery.from || null;
+    const results = [];
+    if (inlineUser?.id != null) {
+      const selfIdent = extractMessageIdentities({ from: inlineUser, chat: { id: inlineUser.id, type: "private" } });
+      const selfRes = await resolveTargetIdentity({
+        env,
+        token,
+        identities: selfIdent,
+        query: "",
+        chatId: inlineUser.id,
+        isPrivate: true,
+        isGroup: false,
+        callerIsOwner: isOwnerUserId(env, inlineUser.id),
+        isUserbotSurface: false,
+        detailed: false,
+      });
+      results.push({
+        type: "article",
+        id: "my_tg_id",
+        title: `🆔 آیدی عددی من: ${inlineUser.id}`,
+        description: "ارسال کارت آیدی عددی شما با دکمهٔ کپی تک‌لمسی",
+        input_message_content: {
+          message_text: selfRes.html,
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+        },
+        ...(selfRes.inlineKeyboard ? { reply_markup: { inline_keyboard: selfRes.inlineKeyboard.inline_keyboard.filter((row) => row.some((b) => b.copy_text)) } } : {}),
+      });
+    }
+    results.push({
+      type: "article",
+      id: "guide",
+      title: "پرسش از Sylvie AI",
+      description: "سوال خود را پس از نام ربات تایپ کنید (یا بنویسید: id @username)",
+      input_message_content: {
+        message_text: "💡 متن یا سوال خود را بعد از تگ ربات بنویسید (برای آیدی: <code>id @username</code>).",
+        parse_mode: "HTML"
+      }
+    });
     await answerInline({
       inline_query_id: inlineId,
-      results: [
-        {
-          type: "article",
-          id: "guide",
-          title: "پرسش از Sylvie AI",
-          description: "سوال خود را پس از نام ربات تایپ کنید...",
-          input_message_content: {
-            message_text: "💡 متن یا سوال خود را بعد از تگ ربات بنویسید.",
-            parse_mode: "HTML"
-          }
-        }
-      ],
+      results,
+      is_personal: true,
       cache_time: 10
     });
     return;
+  }
+
+  // Inline /id or /info lookup ("id", "آیدی", "id @username", "info @channel")
+  {
+    const inlIdM = query.match(/^(?:\/?(id|myid|info)|آیدی|ایدی|شناسه)(?:\s+([\s\S]+))?$/i);
+    if (inlIdM) {
+      const inlineUser = inlineQuery.from || null;
+      const targetArg = String(inlIdM[2] || "").trim();
+      const detailedInl = String(inlIdM[1] || "").toLowerCase() === "info";
+      const inlIdent = extractMessageIdentities({
+        from: inlineUser,
+        chat: inlineUser?.id ? { id: inlineUser.id, type: "private" } : undefined,
+      });
+      const idRes = await resolveTargetIdentity({
+        env,
+        token,
+        identities: inlIdent,
+        query: targetArg,
+        chatId: inlineUser?.id || 0,
+        isPrivate: true,
+        isGroup: false,
+        callerIsOwner: isOwnerUserId(env, inlineUser?.id),
+        isUserbotSurface: false,
+        lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+        detailed: detailedInl,
+      });
+      const copyOnlyRows = (idRes.inlineKeyboard?.inline_keyboard || []).filter((row) => row.some((b) => b.copy_text));
+      await answerInline({
+        inline_query_id: inlineId,
+        results: [
+          {
+            type: "article",
+            id: "id_lookup",
+            title: idRes.matches?.[0]?.id
+              ? `🆔 ${sanitizeDisplayLabel(idRes.matches[0].name || "", 32) || idRes.matches[0].id}: ${idRes.matches[0].id}`
+              : "🆔 نتیجهٔ جستجوی آیدی تلگرام",
+            description: targetArg ? `کارت اطلاعات «${targetArg.slice(0, 40)}»` : "کارت آیدی عددی تلگرام شما",
+            input_message_content: {
+              message_text: idRes.html,
+              parse_mode: "HTML",
+              link_preview_options: { is_disabled: true },
+            },
+            ...(copyOnlyRows.length ? { reply_markup: { inline_keyboard: copyOnlyRows } } : {}),
+          },
+        ],
+        is_personal: true,
+        cache_time: 5,
+      });
+      return;
+    }
   }
 
   const calc = trySolveCalculation(query);
@@ -8753,6 +8913,14 @@ async function editMessageViaUserbot80(env, chatId, messageId, text) {
   return ubPseudoRes80(true, Number(messageId) || 0); // still queued: assume ok
 }
 
+function stripCopyTextMarkup(markup) {
+  if (!markup || !Array.isArray(markup.inline_keyboard)) return null;
+  const rows = markup.inline_keyboard
+    .map((row) => Array.isArray(row) ? row.filter((btn) => btn && !btn.copy_text) : [])
+    .filter((row) => row.length > 0);
+  return rows.length ? { inline_keyboard: rows } : null;
+}
+
 async function sendHtmlSafe(token, chatId, html, extra = null) {
   if (CURRENT_ENV80 && ubShould80(chatId)) {
     try {
@@ -8789,15 +8957,58 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
   if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
   if (extra?.disableNotification) payload.disable_notification = true;
   if (extra?.replyMarkup) payload.reply_markup = extra.replyMarkup;
-  const res = await telegramPost(token, "sendMessage", payload);
-  if (!res.ok) {
-    const plain = { chat_id: chatId, text: stripTelegramHtml(String(html || "")) };
-    if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
-    if (extra?.disableNotification) plain.disable_notification = true;
-    if (extra?.replyMarkup) plain.reply_markup = extra.replyMarkup;
-    return telegramPost(token, "sendMessage", plain);
+  let res = await telegramPost(token, "sendMessage", payload);
+  if (res.ok) return res;
+  if (extra?.replyMarkup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
+    const noCopyMarkup = stripCopyTextMarkup(extra.replyMarkup);
+    const retryPayload = { ...payload };
+    if (noCopyMarkup) retryPayload.reply_markup = noCopyMarkup;
+    else delete retryPayload.reply_markup;
+    res = await telegramPost(token, "sendMessage", retryPayload);
+    if (res.ok) return res;
   }
-  return res;
+  const plain = { chat_id: chatId, text: stripTelegramHtml(String(html || "")) };
+  if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+  if (extra?.disableNotification) plain.disable_notification = true;
+  const fallbackMarkup = stripCopyTextMarkup(extra?.replyMarkup) || (!extra?.replyMarkup?.inline_keyboard ? extra?.replyMarkup : null);
+  if (fallbackMarkup) plain.reply_markup = fallbackMarkup;
+  return telegramPost(token, "sendMessage", plain);
+}
+
+async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
+  if (!messageId) {
+    return sendHtmlSafe(token, chatId, html, keyboard ? { replyMarkup: keyboard } : null);
+  }
+  const payload = {
+    chat_id: chatId,
+    message_id: messageId,
+    text: String(html || ""),
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    ...(keyboard ? { reply_markup: keyboard } : {}),
+  };
+  let res = await telegramPost(token, "editMessageText", payload);
+  if (res.ok) return res;
+  const desc = async (r) => {
+    try { return String((await r.clone().json())?.description || ""); } catch { return ""; }
+  };
+  if ((await desc(res)).toLowerCase().includes("message is not modified")) return res;
+  if (keyboard?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
+    const noCopy = stripCopyTextMarkup(keyboard);
+    const retryPayload = { ...payload };
+    if (noCopy) retryPayload.reply_markup = noCopy;
+    else delete retryPayload.reply_markup;
+    res = await telegramPost(token, "editMessageText", retryPayload);
+    if (res.ok) return res;
+  }
+  res = await telegramPost(token, "editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text: stripTelegramHtml(String(html || "")),
+  });
+  if (res.ok) return res;
+  if ((await desc(res)).toLowerCase().includes("message is not modified")) return res;
+  return sendHtmlSafe(token, chatId, html, keyboard ? { replyMarkup: keyboard } : null);
 }
 
 async function lookupTargetViaUserbot(env, { chatId, query, groupOnly = true }) {
@@ -8824,6 +9035,7 @@ async function executeIdLookupReply({
   chatId,
   identities,
   query = "",
+  detailed = false,
   isPrivate = false,
   isGroup = false,
   callerIsOwner = false,
@@ -8841,13 +9053,14 @@ async function executeIdLookupReply({
     callerIsOwner,
     isUserbotSurface,
     lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+    detailed,
   });
   const extra = { ...(replyExtra || {}) };
   if (res.removeKeyboard && isPrivate && !isUserbotSurface) {
     extra.replyMarkup = { remove_keyboard: true };
   } else if (res.replyKeyboard && isPrivate && !isUserbotSurface) {
     extra.replyMarkup = res.replyKeyboard;
-  } else if (res.inlineKeyboard && isPrivate && !isUserbotSurface) {
+  } else if (res.inlineKeyboard && !isUserbotSurface) {
     extra.replyMarkup = res.inlineKeyboard;
   }
   await sendHtmlSafe(token, chatId, res.html, extra);

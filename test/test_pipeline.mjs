@@ -3290,5 +3290,19 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   console.log("✓ Cycle 108 userbot inbound observability!");
 }
 
+// ── Cycle 107: Pro Telegram ID cards, /info inspector, copy_text & multi-surface UX ──
+{
+  const w107 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  const id107 = await readFile(new URL("../worker/sylvie/identity.js", import.meta.url), "utf8");
+  const sk107 = await readFile(new URL("../worker/skills.js", import.meta.url), "utf8");
+  const ag107 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  assert.ok(w107.includes('RELEASE_VERSION = "1.100.0"'), "worker version bumped for Cycle 107");
+  assert.ok(ag107.includes('VERSION = "1.41.0"'), "agent version bumped for Cycle 107");
+  assert.ok(w107.includes("tool_id_card") && w107.includes("editHtmlSafe") && w107.includes("is_personal: true"), "worker wires pro ID UI callbacks, safe HTML edit & personal inline query");
+  assert.ok(id107.includes("buildIdActionKeyboard") && id107.includes("probeGroupMemberById") && id107.includes("extractMediaMeta") && id107.includes("splitMultiIdQueries"), "identity module exposes pro UI cards, group member probe, media meta & batch lookup");
+  assert.ok(sk107.includes('command: "info"') && sk107.includes("/id · /info"), "skills catalog registers /info runtime command & help entry");
+  console.log("✓ Cycle 107 pro Telegram ID cards, /info, copy_text & inline UX!");
+}
+
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 
