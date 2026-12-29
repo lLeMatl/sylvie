@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.91.0] - 2026-12-29
+
+### Authorized session + disconnect-race hardening (Cycle 99)
+Owner live-fire: **the session is authorized** (`/ubstatus` → وارد حساب ✅, id 9230279480) — the Cycle 97/98 sign_in attempts had landed server-side. But `/ublogin` then failed with bare `ConnectionError: Cannot send requests while disconnected`: `send_code` raced a dying sender (stage still said connected), and the forced reconnect's bound-cancelled `disconnect()` corrupted Telethon sender state mid-teardown, so even the retry hit a disconnected sender.
+- `/ublogin` now probes authorization first: an already-authorized session short-circuits straight to `logged_in` — never send a code to an authorized account.
+- Forced reconnect never disconnects an already-down client (disconnect is a no-op there; cancelling it mid-flight corrupts sender state) — gated on the same `_client_alive` predicate the monitor uses.
+- Attempt-2 transport errors are phase-tagged (`send_code failed after reconnect: … (stage=… framesIn=…)`) instead of leaking raw library messages; login disconnect bound 2s→4s.
+- Verified with the sender-level fake-Telegram mock: new S6 scenario (authorized session → `/ublogin` → `logged_in` with zero codes sent) plus full regression.
+- Agent 1.34.0.
+
 ## [1.90.0] - 2026-12-29
 
 ### Login completion hardening (Cycle 98)
