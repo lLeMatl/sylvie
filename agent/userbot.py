@@ -37,14 +37,6 @@ def _env(name, default=""):
     return os.environ.get(name, default).strip()
 
 
-def _strict_privacy():
-    return (
-        _env("SYLVIE_VPS_PRIVACY_MODE").lower() in {"1", "true", "yes", "on", "strict", "zero-knowledge", "zero_knowledge"}
-        or _env("SYLVIE_PRIVACY_MODE").lower() in {"strict", "zero-knowledge", "zero_knowledge"}
-        or _env("SYLVIE_STRICT_PRIVACY").lower() in {"1", "true", "yes", "on"}
-    )
-
-
 def _strip_tags(text):
     return html.unescape(re.sub(r"</?[a-zA-Z][^>]*>", "", str(text or "")))
 
@@ -71,8 +63,6 @@ _TL_CACHE = None
 
 
 def _telethon_tl():
-    if _strict_privacy():
-        raise RuntimeError("Telethon disabled by strict privacy mode")
     # Cycle 100: lazy (functions, types, password) triple for the
     # raw-invoke login path. Telethon stays optional at import
     # time; the test suite injects fakes via sys.modules.
@@ -139,8 +129,6 @@ except Exception:
 
 def _ensure_log_capture():
     global _LOG_CAPTURE_READY
-    if _strict_privacy():
-        return
     if _LOG_CAPTURE_READY:
         return
     _LOG_CAPTURE_READY = True
@@ -154,8 +142,6 @@ def _ensure_log_capture():
 
 
 def _recent_logs(n=3):
-    if _strict_privacy():
-        return []
     try:
         return list(_RECENT_LOGS)[-n:]
     except Exception:
@@ -172,8 +158,6 @@ def _relay_url(relay, ip, port):
 
 
 def _ws_lib_ok():
-    if _strict_privacy():
-        return False
     try:
         import websockets  # noqa: F401
         return True
@@ -193,8 +177,6 @@ def _relay_connection_class():
     would carry it. Imported lazily so the agent stays importable
     without telethon/websockets (tests, stdlib-only fallback).
     """
-    if _strict_privacy():
-        raise RuntimeError("Telethon relay disabled by strict privacy mode")
     global _RELAY_CONN_CLS
     if _RELAY_CONN_CLS is not None:
         return _RELAY_CONN_CLS
@@ -390,15 +372,11 @@ def _relay_connection_class():
 
 
 class UserbotManager:
-    def __init__(self, workspace, client_factory=None, proxy_provider=None, on_event=None):
+    def __init__(self, workspace, client_factory=None, proxy_provider=None):
         self.workspace = workspace
-        self.strict_privacy = _strict_privacy()
-        # A Telethon session is an account credential and a datastore of
-        # dialog metadata. Strict mode disables it before any path is
-        # created or any Telethon log handler is installed.
-        self.enabled = not self.strict_privacy and _env("SYLVIE_USERBOT", "on").lower() != "off"
-        self.api_id = "" if self.strict_privacy else (_env("TELEGRAM_API_ID") or _env("SYLVIE_TELEGRAM_API_ID"))
-        self.api_hash = "" if self.strict_privacy else (_env("TELEGRAM_API_HASH") or _env("SYLVIE_TELEGRAM_API_HASH"))
+        self.enabled = _env("SYLVIE_USERBOT", "on").lower() != "off"
+        self.api_id = _env("TELEGRAM_API_ID") or _env("SYLVIE_TELEGRAM_API_ID")
+        self.api_hash = _env("TELEGRAM_API_HASH") or _env("SYLVIE_TELEGRAM_API_HASH")
         sess_dir = os.path.join(str(workspace), ".userbot")
         self.session_path = os.path.join(sess_dir, "sylvie-session")
         self._sess_dir = sess_dir
@@ -408,7 +386,6 @@ class UserbotManager:
         self.client = None
         self._client_factory = client_factory
         self._proxy_provider = proxy_provider  # Cycle 106: harvested-proxy fallback source (callable or None)
-        self._wake_callback = on_event  # Instant wake callback for adaptive free-tier polling
         self._pending_phone = None
         self._pending_hash = None  # Cycle 98: survives client rebuilds
         self._entity_cache = {}
@@ -416,8 +393,6 @@ class UserbotManager:
         # their NewMessage echoes must never re-enter the pipeline
         # (self-chat loop prevention, agent-side layer).
         self._sent_ids = {}  # insertion-ordered
-        self._events_seen = 0  # Cycle 108: inbound dispatch observability
-        self._events_queued = 0
         self._action_tasks = {}
         self._send_lock = None  # created on the userbot loop
         self._relay_failures = 0
@@ -426,12 +401,11 @@ class UserbotManager:
         # replace or disconnect it (e.g. during Telethon's DC switch,
         # when is_connected() is legitimately False for a while).
         self._login_busy = 0
-        if not self.strict_privacy:
-            _ensure_log_capture()
-        self._proxy = None if self.strict_privacy else self._proxy_tuple()
+        _ensure_log_capture()
+        self._proxy = self._proxy_tuple()
         self.state = {"started": False, "loggedIn": False, "meId": None,
                       "meUsername": None, "error": None, "stage": "idle",
-                      "transport": None, "lastEventAt": None, "lastEventChat": None, "lastJobError": None, "lastJobOkAt": None}
+                      "transport": None}
 
     @staticmethod
     def _proxy_tuple(raw=None):
@@ -485,8 +459,6 @@ class UserbotManager:
 
     @property
     def available(self):
-        if self.strict_privacy:
-            return False
         if self._client_factory is not None:
             return True
         try:
@@ -496,17 +468,7 @@ class UserbotManager:
             return False
 
     def status(self):
-        if self.strict_privacy:
-            return {
-                "strictPrivacy": True, "available": False, "configured": False,
-                "loggedIn": False, "meId": None, "meUsername": None,
-                "error": "disabled by strict privacy mode", "stage": "disabled",
-                "proxyUsed": False, "transport": None, "relayEnv": False,
-                "wsLib": False, "relayFailures": 0, "connAlive": False,
-                "framesIn": 0, "framesOut": 0, "lastFrameAgeSec": None, "lastLog": [],
-            }
         return {
-            "strictPrivacy": bool(self.strict_privacy),
             "available": self.available,
             "configured": self.configured,
             "loggedIn": bool(self.state.get("loggedIn")),
@@ -527,15 +489,6 @@ class UserbotManager:
             "relayDown": int(getattr(self, "_relay_failures", 0) or 0) >= 3,
             "proxyFallback": bool(getattr(self, "_proxy", None) or getattr(self, "_proxy_provider", None)),
             "stallSec": _RELAY_STALL_SEC,
-            # Cycle 108: inbound-event vital signs — did the
-            # owner's Saved Messages even dispatch?
-            "eventsSeen": int(getattr(self, "_events_seen", 0) or 0),
-            "eventsQueued": int(getattr(self, "_events_queued", 0) or 0),
-            "eventsDrained": int(getattr(self, "_events_drained", 0) or 0),  # Cycle 109
-            "lastJobOkAgeSec": (int(time.time() - self.state["lastJobOkAt"]) if self.state.get("lastJobOkAt") else None),
-            "lastEventAgeSec": (int(time.time() - self.state["lastEventAt"]) if self.state.get("lastEventAt") else None),
-            "lastEventChatId": self.state.get("lastEventChat"),
-            "lastJobError": self.state.get("lastJobError"),
             # Cycle 95: pipe vital signs (is the relay actually
             # flowing? is the stage honest? what did Telethon say?)
             "connAlive": (self.state.get("stage") == "connected"
@@ -582,8 +535,6 @@ class UserbotManager:
         return "direct"
 
     def _protect_session(self):
-        if self.strict_privacy:
-            return
         # Telethon stores the account key in "<session_path>.session".
         for path, mode in ((self._sess_dir, 0o700), (self.session_path + ".session", 0o600)):
             try:
@@ -593,8 +544,6 @@ class UserbotManager:
                 pass
 
     def _make_client(self):
-        if self.strict_privacy:
-            raise RuntimeError("userbot disabled by strict privacy mode")
         kind = self._transport_kind()
         self.state["transport"] = kind
         if self._client_factory is not None:
@@ -911,8 +860,6 @@ class UserbotManager:
         return user if user is not None else result
 
     async def _run(self):
-        if self.strict_privacy:
-            return
         # Cycle 84: bounded connect attempts with backoff + stage
         # reporting. Cycle 95: NEVER park forever after the first
         # connect — owner live-fire showed stage=connected while
@@ -962,26 +909,11 @@ class UserbotManager:
                     if not self._client_alive(client):
                         died = True
                         break
-                    # Cycle 108: a dead Telethon update loop (task
-                    # done) stops ALL dispatch while the sender
-                    # still looks connected — rebuild instead of
-                    # idling forever behind a healthy stage.
-                    _uh108 = getattr(client, "_updates_handle", None)
-                    try:
-                        _uh_done108 = _uh108 is not None and hasattr(_uh108, "done") and _uh108.done()
-                    except Exception:
-                        _uh_done108 = False
-                    if _uh_done108:
-                        _uerr108 = getattr(client, "_updates_error", None)
-                        self.state["error"] = ("update loop died: %s: %s" % (type(_uerr108).__name__, str(_uerr108)[:140])) if _uerr108 is not None else "update loop ended while connected (Cycle 108)"
-                        died = True
-                        break
                     if time.time() - last_keep >= 45:
                         last_keep = time.time()
                         try:
                             await self._ping(client, 10)
                             self._relay_failures = 0  # Cycle 106: round trip proven
-                            self.state["error"] = None  # Cycle 108: pipe proven — clear stale probe errors
                         except _TRANSPORT_ERRORS:
                             if self._login_busy or self.client is not client:
                                 continue  # a login took over meanwhile
@@ -1045,10 +977,7 @@ class UserbotManager:
 
     # -- inbound serialization ---------------------------------------------
     async def _on_event(self, event):
-        if getattr(self, "strict_privacy", _strict_privacy()):
-            return
         try:
-            self._events_seen = getattr(self, "_events_seen", 0) + 1  # Cycle 108
             if getattr(event, "out", False):
                 async with self._sending():
                     pass
@@ -1072,26 +1001,14 @@ class UserbotManager:
                     ev.update(media)
             except Exception:
                 pass
-            _put108 = False
             try:
                 self.events.put_nowait(ev)
-                _put108 = True
             except queue.Full:
                 try:
                     self.events.get_nowait()
                     self.events.put_nowait(ev)
-                    _put108 = True
                 except Exception:
                     pass
-            if _put108:
-                self._events_queued = getattr(self, "_events_queued", 0) + 1
-                self.state["lastEventAt"] = time.time()
-                self.state["lastEventChat"] = ev.get("chatId")
-                if callable(getattr(self, "_wake_callback", None)):
-                    try:
-                        self._wake_callback()
-                    except Exception:
-                        pass
         except Exception:
             pass
 
@@ -1302,7 +1219,6 @@ class UserbotManager:
         ev_mentions = self._extract_mentions_from_msg(msg, text)
         out = {
             "chatId": bot_chat_id,
-            "meId": self.state.get("meId"),  # Cycle 110: account id for the Worker self-chat gate
             "chatType": chat_type,
             "chatTitle": str(getattr(chat, "title", "") or "")[:80],
             "chatUsername": getattr(chat, "username", None),
@@ -1329,26 +1245,15 @@ class UserbotManager:
         return out
 
     def drain_events(self, limit=20):
-        if getattr(self, "strict_privacy", _strict_privacy()):
-            while True:
-                try:
-                    self.events.get_nowait()
-                except queue.Empty:
-                    break
-            return []
         out = []
         while len(out) < limit:
             try:
                 out.append(self.events.get_nowait())
             except queue.Empty:
                 break
-        if out:
-            self._events_drained = getattr(self, "_events_drained", 0) + len(out)  # Cycle 109
         return out
 
     def requeue_events(self, events):
-        if self.strict_privacy:
-            return
         # A failed poll must not lose messages; retry each one only once
         # so a payload the Worker rejects cannot block the queue.
         for ev in events:
@@ -1362,27 +1267,11 @@ class UserbotManager:
 
     # -- blocking job wrappers (called from the agent poll thread) ----------
     def _call(self, factory, timeout=35):
-        if self.strict_privacy:
-            return {"ok": False, "error": "userbot disabled by strict privacy mode"}
         if self.loop is None or self.client is None:
-            self.state["lastJobError"] = "userbot not running"  # Cycle 108
             return {"ok": False, "error": "userbot not running"}
         fut = asyncio.run_coroutine_threadsafe(factory(), self.loop)
         try:
-            _res109 = fut.result(timeout=timeout)
-            # Cycle 109: ok:False RETURNS (peer not resolvable,
-            # floodwait, ...) used to vanish silently — only
-            # exceptions were recorded, so /ubstatus looked
-            # clean while every userbot_send failed.
-            try:
-                if isinstance(_res109, dict):
-                    if _res109.get("ok") is True:
-                        self.state["lastJobOkAt"] = time.time()
-                    elif _res109.get("ok") is False and _res109.get("error"):
-                        self.state["lastJobError"] = str(_res109["error"])[:160]
-            except Exception:
-                pass
-            return _res109
+            return fut.result(timeout=timeout)
         except Exception as exc:
             fut.cancel()  # do not let an abandoned job act later
             # Cycle 98: a phase-tagged TimeoutError raised inside
@@ -1391,34 +1280,13 @@ class UserbotManager:
             # empty) gets the generic snapshot text.
             if type(exc).__name__ == "TimeoutError" and not str(exc):
                 _snap = _relay_stats_snapshot()
-                _msg108 = "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])
-                self.state["lastJobError"] = _msg108  # Cycle 108
-                return {"ok": False, "error": _msg108}
-            _msg108 = "%s: %s" % (type(exc).__name__, str(exc)[:160])
-            self.state["lastJobError"] = _msg108  # Cycle 108
-            return {"ok": False, "error": _msg108}
+                return {"ok": False, "error": "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])}
+            return {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
 
     async def _resolve(self, bot_id, username=None):
-        if self.strict_privacy:
-            return None
         bot_id = _peer_key(bot_id)
         if bot_id in self._entity_cache:
             return self._entity_cache[bot_id]
-        # Cycle 109: sending to ourselves (Saved Messages) must
-        # never depend on session-cache luck — get_me always
-        # resolves the self peer.
-        try:
-            _me_id109 = self.state.get("meId")
-        except Exception:
-            _me_id109 = None
-        if _me_id109 is not None and str(bot_id) == str(_peer_key(_me_id109)):
-            try:
-                _me109 = await self.client.get_me()
-                if _me109 is not None:
-                    self._entity_cache[bot_id] = _me109
-                    return _me109
-            except Exception:
-                pass
         candidates = []
         for cand in (bot_id, username and ("@%s" % username)):
             if cand is not None and cand not in candidates:
@@ -1586,8 +1454,6 @@ class UserbotManager:
         return self._call(go, timeout=15)
 
     async def _wait_connected(self, timeout=20):
-        if self.strict_privacy:
-            return False
         # Cycle 85: login jobs arriving while the client is still
         # connecting used to fail instantly ('Cannot send requests
         # while disconnected'). Give the connect loop its window
@@ -1601,8 +1467,6 @@ class UserbotManager:
 
     # -- login flow ----------------------------------------------------------
     def login_step(self, step, value=""):
-        if self.strict_privacy:
-            return {"ok": False, "stage": "error", "error": "userbot disabled by strict privacy mode"}
         step = str(step or "").strip().lower()
 
         async def go_start():
@@ -1754,18 +1618,11 @@ class UserbotManager:
         return self._call(owned, timeout=60)
 
     async def _after_login(self):
-        if self.strict_privacy:
-            return {"ok": False, "stage": "error", "error": "userbot disabled by strict privacy mode"}
         try:
             me = await asyncio.wait_for(self.client.get_me(), timeout=15)
             self.state["loggedIn"] = True
             self.state["meId"] = getattr(me, "id", None)
             self.state["meUsername"] = getattr(me, "username", None)
-            try:
-                if getattr(me, "id", None) is not None:
-                    self._entity_cache[me.id] = me  # Cycle 109: seed self peer
-            except Exception:
-                pass
         except Exception:
             pass
         self._pending_phone = None

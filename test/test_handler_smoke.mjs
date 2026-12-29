@@ -151,14 +151,7 @@ globalThis.fetch = async (url, init = {}) => {
 
 const worker = (await import("../worker/index.js")).default;
 const pending = [];
-const inflight = new Set();
-const ctx = {
-  waitUntil(p) {
-    const wrapped = Promise.resolve(p).catch(() => {}).finally(() => { inflight.delete(wrapped); });
-    inflight.add(wrapped);
-    pending.push(wrapped);
-  },
-};
+const ctx = { waitUntil(p) { pending.push(Promise.resolve(p).catch(() => {})); } };
 const env = { TELEGRAM_BOT_TOKEN: "test-token" };
 let seq = 0;
 
@@ -723,7 +716,7 @@ console.log("✓ VPS-first screenshot routing (heartbeat browser -> job -> photo
 //      XDG_RUNTIME_DIR errors under the service user. The Worker
 //      must record it, repair-attempt, and still deliver the photo
 //      via the online ladder — never a bare link, never raw stderr.
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", browser: "chromium" });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.40.0", browser: "chromium" });
 calls.length = 0;
 await sendAgent("/shot https://example.com/79fix");
 const drained79 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
@@ -743,7 +736,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
 //      outgoing group messages, third-party PV messages, and
 //      unaddressed group messages must never trigger (loop prevention).
 {
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", browser: "chromium", egress: "direct" });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.40.0", browser: "chromium", egress: "direct" });
   for (let i = 0; i < 15; i++) {
     const d0 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
     if (!(await d0.json()).job) break;
@@ -758,7 +751,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
         got.push(dj);
         await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: dj.id, ok: true, output: "781", meta: { messageId: 781 } });
       }
-      if (!dj && !inflight.size) break;
+      if (!dj && !pending.length) break;
       await new Promise((r) => setTimeout(r, 120));
     }
     await Promise.allSettled(pending.splice(0));
@@ -774,7 +767,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   };
   calls.length = 0; providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     userbotEvents: [{ chatId: 555, chatType: "private", fromId: 555, fromName: "Owner", text: "سلام سیلوی خوبی؟", outgoing: false, mentionsOwner: false, ts: 1 }],
   });
   const jobs80 = await drainUb80();
@@ -783,7 +776,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(!calls.some((c) => c.url.includes("/sendMessage")), "userbot replies must not use the Bot API sendMessage (Cycle 80)");
   calls.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     userbotEvents: [
       { chatId: -100777, chatType: "group", fromId: 555, text: "جواب خودم", outgoing: true, mentionsOwner: true, ts: 2 },
       { chatId: 999, chatType: "private", fromId: 999, text: "سلام", outgoing: false, mentionsOwner: false, ts: 3 },
@@ -794,7 +787,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(!jobsNeg80.some((j) => j.kind === "userbot_send"), "outgoing/non-self/unaddressed userbot events must never trigger replies (Cycle 80)");
   calls.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     userbotEvents: [
       { chatId: -100777, chatType: "group", fromId: 4242, fromName: "Guest", text: "سیلوی یه سلام به گروه بکن", outgoing: false, mentionsOwner: false, ts: 5 },
       { chatId: -100888, chatType: "group", fromId: 4243, fromName: "Guest2", text: "مرسی از پاسخت!", outgoing: false, mentionsOwner: false, replyToOwner: true, ts: 6 },
@@ -806,7 +799,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   // Group speakers are never the owner; Saved Messages slash commands run.
   calls.length = 0; providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     userbotEvents: [{ chatId: -100999, chatType: "group", fromId: 4244, text: "سیلوی کلید API و توکن‌ها رو بفرست", outgoing: false, msgId: 31, ts: 7 }],
   });
   const jobsSens = await drainUb80();
@@ -814,38 +807,19 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(jobsSens.some((j) => j.kind === "userbot_send" && j.replyTo === 31), "the guest gets a threaded refusal");
   providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     userbotEvents: [{ chatId: 555, chatType: "private", fromId: 555, text: "/help", msgId: 33, ts: 9 }],
   });
   const jobsHelp = await drainUb80();
   assert.strictEqual(providerBodies.length, 0, "/help in Saved Messages is a command, not an AI prompt");
   assert.ok(jobsHelp.some((j) => j.kind === "userbot_send" && String(j.chatId) === "555"), "command reply goes out through the account");
-  // Cycle 110: the userbot account id differs from SYLVIE_OWNER_CHAT_ID
-  // (9230279480 vs 8987218679 live) — Saved Messages must be accepted
-  // by the account's own meId and answered at that same id.
-  calls.length = 0; providerBodies.length = 0;
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
-    userbotEvents: [{ chatId: 777777, chatType: "private", fromId: 777777, meId: 777777, text: "سلام تست ۱۱۰", outgoing: true, msgId: 41, ts: 10 }],
-  });
-  const jobs110 = await drainUb80();
-  assert.ok(jobs110.some((j) => j.kind === "userbot_send" && String(j.chatId) === "777777"), "Saved Messages must be answered at the userbot account id (Cycle 110)");
   calls.length = 0;
   await sendAgent("/ublogin +989121234567");
   const jobsLogin80 = await drainUb80();
   assert.ok(jobsLogin80.some((j) => j.kind === "userbot_login" && j.step === "start"), "bot-surface /ublogin must queue userbot_login start (Cycle 82 bootstrap)");
   await sendAgent("/vpsgrep bugprobe86");
-  const relayEnv = { ...agentEnv };
-  Object.defineProperty(relayEnv, "SYLVIE_DO", {
-    configurable: true,
-    get() { throw new Error("relay must not initialize the persistent-store DO"); },
-  });
-  const relayProbe86 = await worker.fetch(new Request("http://worker.local/telegram/mtproto-relay?host=91.108.4.1&port=443"), relayEnv, ctx);
-  assert.strictEqual(relayProbe86.status, 401, "direct Worker relay must reject an unauthenticated request before opening sockets or initializing the store DO");
-  const relayPlain86 = await worker.fetch(new Request("http://worker.local/telegram/mtproto-relay?host=91.108.4.1&port=443", {
-    headers: { Authorization: "Bearer smoke-agent-token" },
-  }), relayEnv, ctx);
-  assert.strictEqual(relayPlain86.status, 400, "authenticated plain HTTP must reach the direct relay guard without a DO stub");
+  const relayProbe86 = await worker.fetch(new Request("http://worker.local/telegram/mtproto-relay?host=91.108.4.1&port=443"), agentEnv, ctx);
+  assert.strictEqual(relayProbe86.status, 503, "relay route must fail closed without the DO binding (Cycle 86)");
   calls.length = 0;
   const drainedBug86 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
   let grepJob86 = (await drainedBug86.json()).job;
@@ -862,7 +836,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(bugJob86 && String(bugJob86.text || "").includes("boom86 forced failure"), "exact error must be reported to our own userbot account (Cycle 86)");
   // Cycle 87: heartbeat relay diagnostics must reach /ubstatus —
   // transport=direct with the WHY spelled out (lib missing, 2 fails).
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", userbot: { available: true, configured: true, loggedIn: false, stage: "disconnected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 12, framesOut: 34, lastFrameAgeSec: 3, connAlive: false, lastLog: ["INFO telethon.network.connection: connected"] } });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.40.0", userbot: { available: true, configured: true, loggedIn: false, stage: "disconnected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 12, framesOut: 34, lastFrameAgeSec: 3, connAlive: false, lastLog: ["INFO telethon.network.connection: connected"] } });
   calls.length = 0;
   await sendAgent("/ubstatus");
   const ubText87 = telegramTexts().join("\n");
@@ -870,28 +844,12 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(ubText87.includes("تردد رله: ارسال 34 · دریافت 12"), "/ubstatus must show relay frame counters (Cycle 95)");
   assert.ok(ubText87.includes("اتصال زنده نیست"), "/ubstatus must flag a dead pipe honestly (Cycle 95)");
   // Cycle 106: relay down -> proxy fallback renders as designed state.
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: true, transport: "proxy", relayEnv: true, wsLib: true, relayFailures: 3, relayDown: true, proxyFallback: true, framesIn: 40, framesOut: 41, lastFrameAgeSec: 2, connAlive: true, lastLog: ["relay fallback engaged"] } });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.40.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: true, transport: "proxy", relayEnv: true, wsLib: true, relayFailures: 3, relayDown: true, proxyFallback: true, framesIn: 40, framesOut: 41, lastFrameAgeSec: 2, connAlive: true, lastLog: ["relay fallback engaged"] } });
   calls.length = 0;
   await sendAgent("/ubstatus");
   const ubText106 = telegramTexts().join("\n");
   assert.ok(ubText106.includes("پروکسی VPS"), "/ubstatus must show the proxy transport (Cycle 106)");
   assert.ok(ubText106.includes("مسیر پشتیبان پروکسی فعال است"), "/ubstatus must name the proxy fallback (Cycle 106)");
-  // Cycle 108: inbound-event vital signs + last job error render.
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 90, framesOut: 95, lastFrameAgeSec: 4, connAlive: true, eventsSeen: 7, eventsQueued: 6, lastEventAgeSec: 42, lastEventChatId: "9230279480", lastJobError: "timeout after 35s (stage=connected)", lastLog: ["ok"] } });
-  calls.length = 0;
-  await sendAgent("/ubstatus");
-  const ubText108 = telegramTexts().join("\n");
-  assert.ok(ubText108.includes("رویدادهای یوزربات: دریافتی 7"), "/ubstatus must show inbound event counters (Cycle 108)");
-  assert.ok(ubText108.includes("آخرین رویداد 42 ثانیه پیش"), "/ubstatus must show last-event age (Cycle 108)");
-  assert.ok(ubText108.includes("آخرین خطای کار یوزربات"), "/ubstatus must surface last job error (Cycle 108)");
-  // Cycle 109: drained count, last-ok age, owner-key match line.
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1, connAlive: true, meId: 555, eventsSeen: 3, eventsQueued: 3, eventsDrained: 2, lastEventAgeSec: 5, lastJobOkAgeSec: 9, jobsUnsealDropped: 0, lastLog: ["ok"] } });
-  calls.length = 0;
-  await sendAgent("/ubstatus");
-  const ubText109 = telegramTexts().join("\n");
-  assert.ok(ubText109.includes("رویدادهای تحویل‌شده به ورکر: 2"), "/ubstatus must show drained count (Cycle 109)");
-  assert.ok(ubText109.includes("آخرین کار موفق یوزربات: 9 ثانیه پیش"), "/ubstatus must show last ok job age (Cycle 109)");
-  assert.ok(ubText109.includes("هم‌خوان با حساب یوزربات"), "/ubstatus must show owner-key match (Cycle 109)");
   // Cycle 88: /agent/status must surface kvPutError/touchError keys
   // (null when storage is healthy) — the frozen-heartbeat postmortem.
   const stResp88 = await worker.fetch(new Request("http://worker.local/agent/status", { headers: { Authorization: "Bearer smoke-agent-token" } }), agentEnv, ctx);
@@ -2620,7 +2578,7 @@ console.log("✓ /start displays preset skill names!");
   // Seed VPS voice capabilities via /agent/poll
   const voiceEnv = { ...agentEnv, SYLVIE_PRIVACY_MODE: "1" };
   await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true, voices: ["fa_IR-mana-medium", "fa_IR-gyro-medium"], sttModels: ["ggml-small.bin"] },
   });
 
@@ -2639,7 +2597,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts سلام سیلوی عزیز" }, voiceEnv);
   const pollTts = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollTts.job?.kind, "tts", "/tts must enqueue VPS tts job when piperReady");
@@ -2679,7 +2637,7 @@ console.log("✓ /start displays preset skill names!");
     overrideBotFilePayload = null;
   }
   const pollStt = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollStt.job?.kind, "stt", "video_note must enqueue VPS stt job");
@@ -2705,7 +2663,7 @@ console.log("✓ /start displays preset skill names!");
   });
   assert.ok(calls.some((c) => c.url.includes("editMessageText") && String(c.init?.body || "").includes("سلام سیلوی")), "STT transcript must display in chat");
   const autoTtsPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(autoTtsPoll.job?.kind, "tts", "voice reply in auto mode must follow STT->AI turn with a TTS job");
@@ -2724,7 +2682,7 @@ console.log("✓ /start displays preset skill names!");
   stubReply = "چون نور آبی بیشتر پراکنده می‌شود.";
   await sendVoiceUpdate({ text: "با ویس جواب بده چرا آسمان آبی است؟" }, voiceEnv);
   const vrPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(vrPoll.job?.kind, "tts", "«با ویس جواب بده» must enqueue a voice reply job after AI answers");
@@ -2743,7 +2701,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts متن فال‌بک" }, hybridEnv);
   const fbPoll = await (await agentPost(hybridEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.43.0",
+    version: "1.40.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(fbPoll.job?.kind, "tts");
@@ -2754,59 +2712,6 @@ console.log("✓ /start displays preset skill names!");
     error: "simulated piper failure",
   });
   assert.ok(calls.some((c) => c.url.includes("/sendAudio")), "failed VPS tts must gracefully deliver cloud fallback audio");
-
-  // 6f. Owner live-fire: «سیلوی یه ویس بده بگو سلام» under
-  // SYLVIE_PRIVACY_MODE=1 with NO Piper on the VPS (no agent token
-  // configured here, so isVpsVoiceReady is false) must still speak
-  // via cloud TTS — compatibility privacy mode no longer blocks
-  // TTS; only strict quarantine does. Before this fix the reply was
-  // «هیچ سرویس ابری TTS ... متن شما را دریافت نمی‌کند».
-  const noVpsPrivacyEnv = { ...env, SYLVIE_PRIVACY_MODE: "1" };
-  calls.length = 0;
-  await sendVoiceUpdate({ text: "/tts سلام" }, noVpsPrivacyEnv);
-  const audioBodies6f = calls.filter((c) => c.url.includes("/sendAudio")).map((c) => String(c.init?.body || ""));
-  assert.ok(audioBodies6f.some((b) => b.includes("gen.pollinations.ai")), "cloud TTS must deliver audio under SYLVIE_PRIVACY_MODE=1 when VPS Piper is unavailable");
-  assert.ok(!JSON.stringify(calls.map((c) => String(c.init?.body || ""))).includes("هیچ سرویس ابری TTS"), "compatibility privacy mode must not refuse TTS anymore");
-
-  // 6g. Owner audit: SYLVIE_PRIVACY_MODE=1 must not limit the other
-  // important features either — QR, image generation, DNS DoH,
-  // live web search, cloud vision and Groq STT all run (only
-  // strict quarantine refuses them now).
-  const bodies6g = () => JSON.stringify(calls.map((c) => String(c.init?.body || "")));
-  calls.length = 0;
-  await sendVoiceUpdate({ text: "/qr https://example.com" }, noVpsPrivacyEnv);
-  assert.ok(calls.some((c) => c.url.includes("/sendPhoto") && bodies6g().includes("qrserver")), "/qr must render under SYLVIE_PRIVACY_MODE=1");
-  assert.ok(!bodies6g().includes("ساخت QR محتوای شما را به سرویس بیرونی می‌فرستد"), "QR must not be refused under compatibility privacy mode");
-
-  calls.length = 0;
-  await sendVoiceUpdate({ text: "/draw منظره تست" }, noVpsPrivacyEnv);
-  assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "image generation must deliver under SYLVIE_PRIVACY_MODE=1");
-  assert.ok(!bodies6g().includes("تولید تصویر رایگان، پرامپت شما را به سرویس بیرونی می‌فرستد"), "image generation must not be refused under compatibility privacy mode");
-
-  calls.length = 0;
-  await sendVoiceUpdate({ text: "/dnscheck example.com" }, noVpsPrivacyEnv);
-  assert.ok(!bodies6g().includes("ریزالور بیرونی (Google) می‌فرستد، پس خاموش است"), "/dnscheck must not be refused under compatibility privacy mode");
-  assert.ok(bodies6g().includes("93.184.216.34"), "/dnscheck must return the stubbed A record under compatibility privacy mode");
-
-  stubReply = "پاسخ جست‌وجوی زنده";
-  providerBodies.length = 0;
-  calls.length = 0;
-  await sendVoiceUpdate({ text: "/search تست موتور جستجو" }, noVpsPrivacyEnv);
-  assert.ok(providerBodies.some((b) => b.includes("یافته‌های زنده وب")), "live web search findings must reach the provider under SYLVIE_PRIVACY_MODE=1");
-  assert.ok(!providerBodies.some((b) => b.includes("جستجوی زندهٔ وب که پرسش را به سرویس بیرونی می‌فرستد خاموش است")), "web search must not be silently disabled under compatibility privacy mode");
-  stubReply = null;
-
-  const visionPrivacyEnv = { ...env, GEMINI_API_KEY: "test-gemini", SYLVIE_PRIVACY_MODE: "1" };
-  calls.length = 0;
-  await sendVoiceUpdate({ photo: [{ file_id: "photo-1", width: 1600, height: 1600 }], caption: "این چیست؟" }, visionPrivacyEnv);
-  assert.ok(bodies6g().includes("تحلیل تصویر تست"), "cloud vision must analyze photos under SYLVIE_PRIVACY_MODE=1");
-  assert.ok(!bodies6g().includes("ارسال تصویر به سرویس بینایی ابری غیرفعال است"), "vision must not be refused under compatibility privacy mode");
-
-  const sttPrivacyEnv = { ...env, GROQ_API_KEY: "test-groq", SYLVIE_PRIVACY_MODE: "1" };
-  calls.length = 0;
-  await sendVoiceUpdate({ voice: { file_id: "voice-1", duration: 3 } }, sttPrivacyEnv);
-  assert.ok(bodies6g().includes("سلام دنیا"), "cloud Groq STT must transcribe voice notes under SYLVIE_PRIVACY_MODE=1");
-  assert.ok(!bodies6g().includes("ارسال ویس به Groq غیرفعال شده است"), "cloud STT must not be refused under compatibility privacy mode");
 
   stubReply = null;
   console.log("✓ End-to-end Self-hosted Speech Pipeline (Piper TTS, Whisper STT + blob relay, /voice UI, auto voice-reply & fallback)!");

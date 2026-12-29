@@ -19,47 +19,12 @@
 //     scrubLogValue — bot tokens, provider keys, bearer tokens,
 //     credential-shaped query parameters, and user-content query
 //     parameters (q=, prompt=, text=...) never reach Workers Logs.
-//   * Privacy mode (SYLVIE_PRIVACY_MODE=1): compatibility flag.
-//     Owner directive (live-fire audits): it must not limit
-//     important features — TTS/cloud voice, live web search,
-//     cloud vision, Groq STT fallback, image generation, QR, DNS
-//     DoH, external screenshots and the t.me probe all run under
-//     this mode; each of those gates now checks
-//     isStrictPrivacyMode instead. The one deliberate exception is
-//     /idcheck (id_exposure.js), which keeps its zero-outbound
-//     guarantee under this flag so the identifier being audited
-//     is never sent to third parties. Only strict quarantine
-//     (SYLVIE_PRIVACY_MODE=strict / SYLVIE_STRICT_PRIVACY=1)
-//     blocks features, fail-closed.
+//   * Privacy mode (SYLVIE_PRIVACY_MODE=1): features whose only
+//     implementation sends user content in a URL to a third party
+//     (QR rendering, keyless/Google TTS, prompt-in-URL image
+//     generation) refuse with an explanation instead of leaking.
 
 const ENC_PREFIX = "enc:v1:";
-const ENC_V2_PREFIX = "enc:v2:";
-const STORE_KEY_V1_PREFIX = "key:v1:";
-const STORE_KEY_V2_PREFIX = "key:v2:";
-const STRICT_PRIVACY_VALUES = new Set(["strict", "zero-knowledge", "zero_knowledge"]);
-
-// Cycle 107: the original privacy flag is kept as a compatibility mode.
-// "strict" (or SYLVIE_STRICT_PRIVACY=1) is the fail-closed mode used for
-// the stronger privacy guarantee: no legacy plaintext records, no
-// plaintext bridge messages, and no VPS job queue.
-export function isStrictPrivacyMode(env) {
-  const mode = String(env?.SYLVIE_PRIVACY_MODE ?? "").trim().toLowerCase();
-  const flag = String(env?.SYLVIE_STRICT_PRIVACY ?? "").trim().toLowerCase();
-  return STRICT_PRIVACY_VALUES.has(mode)
-    || ["1", "true", "yes", "on"].includes(flag);
-}
-
-export function privacyConfigurationErrors(env) {
-  const errors = [];
-  if (!isStrictPrivacyMode(env)) return errors;
-  if (!dataEncryptionEnabled(env)) {
-    errors.push("SYLVIE_DATA_KEY is required in strict privacy mode");
-  }
-  if (!String(env?.SYLVIE_E2E_KEY ?? "").trim()) {
-    errors.push("SYLVIE_E2E_KEY is required in strict privacy mode");
-  }
-  return errors;
-}
 
 // ---------------------------------------------------------------------------
 // Log scrubbing
@@ -81,44 +46,33 @@ const LOG_SCRUB_PATTERNS = [
 ];
 
 export function scrubLogValue(value) {
-  const seen = new WeakSet();
-  const scrub = (item, depth) => {
-    if (typeof item === "string") {
-      let out = item;
-      for (const pattern of LOG_SCRUB_PATTERNS) {
-        out = out.replace(pattern, (match, prefix) => (prefix ? `${prefix}[REDACTED]` : "[REDACTED]"));
-      }
-      return out;
-    }
-    // Structured log fields are often nested objects. Scrubbing only the
-    // top-level string left tokens and prompts inside arrays/objects
-    // untouched. Bound recursion and redact cycles rather than risking a
-    // logging-side exfiltration path.
-    if (item == null || typeof item !== "object") return item;
-    if (depth > 5) return "[REDACTED_DEPTH_LIMIT]";
-    if (seen.has(item)) return "[REDACTED_CIRCULAR]";
-    seen.add(item);
-    if (Array.isArray(item)) return item.map((entry) => scrub(entry, depth + 1));
-    const out = {};
-    for (const [key, entry] of Object.entries(item)) out[key] = scrub(entry, depth + 1);
-    return out;
-  };
-  return scrub(value, 0);
+  if (typeof value !== "string") return value;
+  let out = value;
+  for (const pattern of LOG_SCRUB_PATTERNS) {
+    out = out.replace(pattern, (match, prefix) => (prefix ? `${prefix}[REDACTED]` : "[REDACTED]"));
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
 // Constant-time comparison (hash both sides, XOR-fold the digests so
 // neither length nor content leaks through timing).
 // ---------------------------------------------------------------------------
+const digestCache = new Map();
+
 async function sha256Bytes(str) {
-  // Do not retain the presented/expected secret as a Map key. A digest
-  // cache keyed by the plaintext token would itself be a credential store
-  // in isolate memory; SHA-256 is cheap enough for the bounded poll rate.
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str)));
+  const hit = digestCache.get(str);
+  if (hit) return hit;
+  const out = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str)));
+  if (digestCache.size >= 64) digestCache.clear();
+  digestCache.set(str, out);
+  return out;
 }
 
 export async function timingSafeEqualStr(a, b) {
-  // Hash both sides without retaining either secret in a cache.
+  // Cycle 61: digests of the presented/expected secrets are cached
+  // (isolate-local, bounded) — the agent polls every few seconds and
+  // re-hashing the same token pairs dominated auth CPU.
   const [ua, ub] = await Promise.all([sha256Bytes(String(a ?? "")), sha256Bytes(String(b ?? ""))]);
   let diff = 0;
   for (let i = 0; i < ua.length; i++) diff |= ua[i] ^ ub[i];
@@ -130,57 +84,28 @@ export async function timingSafeEqualStr(a, b) {
 // ---------------------------------------------------------------------------
 export function isPrivacyMode(env) {
   const v = String(env?.SYLVIE_PRIVACY_MODE ?? "").trim().toLowerCase();
-  return v === "1" || v === "true" || v === "yes" || v === "on" || STRICT_PRIVACY_VALUES.has(v)
-    || ["1", "true", "yes", "on"].includes(String(env?.SYLVIE_STRICT_PRIVACY ?? "").trim().toLowerCase());
+  return v === "1" || v === "true" || v === "yes" || v === "on";
 }
 
 export function dataEncryptionEnabled(env) {
   return Boolean(String(env?.SYLVIE_DATA_KEY ?? "").trim());
 }
 
-// Derived keys are cached per isolate by a digest of the secret, never
-// by the secret itself. v1 remains readable for existing deployments;
-// strict mode writes v2 with domain separation and optional AAD.
+// Derived keys cached per isolate, keyed by a hash of the secret so
+// the secret itself is never retained as a cache key.
 const keyCache = new Map();
-const v2KeyCache = new Map();
-const storeHmacCache = new Map();
-const encoder = new TextEncoder();
-
-async function secretDigest(secret) {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(secret)));
-}
-
-function digestId(bytes) {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 async function dataKey(env) {
   const secret = String(env?.SYLVIE_DATA_KEY ?? "").trim();
   if (!secret) return null;
-  const digest = await secretDigest(secret);
-  const cacheId = digestId(digest);
-  let key = keyCache.get(cacheId);
+  // Cycle 61: cache by the secret string (isolate-local only, never
+  // persisted or logged) instead of re-hashing it on every KV op.
+  let key = keyCache.get(secret);
   if (key) return key;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
   key = await crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
   if (keyCache.size >= 16) keyCache.clear();
-  keyCache.set(cacheId, key);
-  return key;
-}
-
-async function dataKeyV2(env) {
-  const secret = String(env?.SYLVIE_DATA_KEY ?? "").trim();
-  if (!secret) return null;
-  const digest = await secretDigest(secret);
-  const cacheId = digestId(digest);
-  let key = v2KeyCache.get(cacheId);
-  if (key) return key;
-  const mac = await crypto.subtle.importKey("raw", digest, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const derived = new Uint8Array(await crypto.subtle.sign(
-    "HMAC", mac, encoder.encode("sylvie/data/v2/aes-gcm"),
-  ));
-  key = await crypto.subtle.importKey("raw", derived, "AES-GCM", false, ["encrypt", "decrypt"]);
-  if (v2KeyCache.size >= 16) v2KeyCache.clear();
-  v2KeyCache.set(cacheId, key);
+  keyCache.set(secret, key);
   return key;
 }
 
@@ -202,123 +127,32 @@ function b64ToBytes(b64) {
   return out;
 }
 
-function b64Url(bytes) {
-  return bytesToB64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-// KV and Durable Object keys are metadata too. In strict mode every
-// logical key is replaced by a keyed, deterministic HMAC; in the
-// compatibility mode only keys containing Telegram scopes are hidden.
-// The HMAC is one-way, so list() is intentionally disabled in strict
-// mode instead of leaking or pretending to reconstruct logical keys.
-const IDENTITY_KEY_PREFIXES = [
-  "sylvie:mem:", "sylvie:knowledge:", "sylvie:dir:", "sylvie:sticky-",
-  "sylvie:mode:", "sylvie:voice-pref:", "sylvie:pending-tts:", "sylvie:presence:",
-];
-
-export function storeKeyContainsIdentity(key) {
-  const value = String(key ?? "");
-  return IDENTITY_KEY_PREFIXES.some((prefix) => value.startsWith(prefix));
-}
-
-async function storeHmacKey(env) {
-  const secret = String(env?.SYLVIE_DATA_KEY ?? "").trim();
-  if (!secret) return null;
-  const digest = await secretDigest(secret);
-  const cacheId = digestId(digest);
-  let key = storeHmacCache.get(cacheId);
-  if (key) return key;
-  key = await crypto.subtle.importKey("raw", digest, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  if (storeHmacCache.size >= 16) storeHmacCache.clear();
-  storeHmacCache.set(cacheId, key);
-  return key;
-}
-
-async function sealStoreKeyForMode(env, key, strict) {
-  const logical = String(key ?? "");
-  const secret = String(env?.SYLVIE_DATA_KEY ?? "").trim();
-  if (!secret || (!strict && !storeKeyContainsIdentity(logical))) return logical;
-  const hmac = await storeHmacKey(env);
-  if (!hmac) return logical;
-  const signature = new Uint8Array(await crypto.subtle.sign(
-    "HMAC", hmac, encoder.encode(`sylvie/store-key/v1\0${logical}`),
-  ));
-  return `${strict ? STORE_KEY_V2_PREFIX : STORE_KEY_V1_PREFIX}${b64Url(signature)}`;
-}
-
-export async function sealStoreKey(env, key) {
-  return sealStoreKeyForMode(env, key, isStrictPrivacyMode(env));
-}
-
-// Compatibility keys remain v1. Strict mode uses this only to delete
-// old records by name; it never reads their values.
-export async function sealCompatibilityStoreKey(env, key) {
-  return sealStoreKeyForMode(env, key, false);
-}
-
-export function storageAad(key) {
-  return `sylvie/store-value/v2\0${String(key ?? "")}`;
-}
-
-// Seal a string value. Compatibility mode keeps the original v1
-// envelope and its plaintext migration behavior. Strict mode always
-// uses v2 and refuses to emit plaintext when the key is missing.
-export async function encryptText(env, plaintext, aad = "") {
+// Seal a string value. Without SYLVIE_DATA_KEY this is a passthrough,
+// so existing deployments and tests keep working unchanged.
+export async function encryptText(env, plaintext) {
   const text = String(plaintext ?? "");
-  if (isStrictPrivacyMode(env)) {
-    const key = await dataKeyV2(env);
-    if (!key) throw new Error("strict privacy mode requires SYLVIE_DATA_KEY");
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ct = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: encoder.encode(String(aad ?? "")) },
-      key,
-      encoder.encode(text),
-    );
-    return `${ENC_V2_PREFIX}${bytesToB64(iv)}:${bytesToB64(new Uint8Array(ct))}`;
-  }
   const key = await dataKey(env);
   if (!key) return text;
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(text));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(text));
   return `${ENC_PREFIX}${bytesToB64(iv)}:${bytesToB64(new Uint8Array(ct))}`;
 }
 
-// Open a sealed value. Strict mode accepts only v2 ciphertext: legacy
-// plaintext and v1 records are not silently trusted during migration.
-// Wrong keys, wrong AAD, tampering and malformed envelopes all return
-// null, never partial plaintext.
-export async function decryptText(env, stored, aad = "") {
+// Open a sealed value. Legacy plaintext (no prefix) passes through so
+// pre-encryption data migrates transparently. A sealed value that
+// cannot be opened (wrong/rotated key, tampering) returns null —
+// callers treat that as missing/corrupt, never as plaintext.
+export async function decryptText(env, stored) {
   const text = String(stored ?? "");
-  const strict = isStrictPrivacyMode(env);
-  if (text.startsWith(ENC_V2_PREFIX)) {
-    const key = await dataKeyV2(env);
-    if (!key) return null;
-    try {
-      const parts = text.slice(ENC_V2_PREFIX.length).split(":");
-      if (parts.length !== 2) return null;
-      const iv = b64ToBytes(parts[0]);
-      if (iv.length !== 12) return null;
-      const pt = await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv, additionalData: encoder.encode(String(aad ?? "")) },
-        key,
-        b64ToBytes(parts[1]),
-      );
-      return new TextDecoder().decode(pt);
-    } catch {
-      return null;
-    }
-  }
-  if (strict) return null;
   if (!text.startsWith(ENC_PREFIX)) return text;
   const key = await dataKey(env);
   if (!key) return null;
   try {
-    const parts = text.slice(ENC_PREFIX.length).split(":");
-    if (parts.length !== 2) return null;
-    const iv = b64ToBytes(parts[0]);
-    if (iv.length !== 12) return null;
+    const [ivB64, ctB64] = text.slice(ENC_PREFIX.length).split(":");
     const pt = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv }, key, b64ToBytes(parts[1]),
+      { name: "AES-GCM", iv: b64ToBytes(ivB64) },
+      key,
+      b64ToBytes(ctB64),
     );
     return new TextDecoder().decode(pt);
   } catch {
@@ -406,11 +240,10 @@ const sealKeyCache = new Map();
 
 async function deriveSealKeys(secret, domain) {
   const enc = new TextEncoder();
-  const master = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(secret)));
-  // Cache by a digest/domain pair, never by the secret string itself.
-  const cacheId = `${digestId(master)}\0${domain}`;
+  const cacheId = secret + "\0" + domain;
   let hit = sealKeyCache.get(cacheId);
   if (hit) return hit;
+  const master = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(secret)));
   const hmac = async (keyBytes, label) => {
     const k = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     return new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(label)));

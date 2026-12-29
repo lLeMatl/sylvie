@@ -21,10 +21,6 @@ compatibility_date = "2025-01-01"
 #   SYLVIE_PRIVACY_MODE  (optional, "1") refuses features that would
 #                        send user content in a URL to a third party
 #                        (QR render, keyless/Google TTS, free image gen).
-#                        "strict" is a fail-closed quarantine mode: it
-#                        refuses Telegram/VPS routes rather than claiming
-#                        zero knowledge (see PRIVACY_ARCHITECTURE.md).
-#   SYLVIE_STRICT_PRIVACY (optional, "1") enables the same quarantine.
 #   SYLVIE_E2E_KEY       (optional) seals Worker<->VPS-agent bridge
 #                        payloads at the application layer (Cycle 60,
 #                        sylvie/security.js): poll info, jobs and
