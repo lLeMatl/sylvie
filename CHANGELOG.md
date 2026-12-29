@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.101.0] - 2026-12-29
+
+### Userbot no-reply: stop faking send success, gate-stage trace, owner-key match (Cycle 109)
+Owner live-fire after Cycle 108 instrumentation: `/ubstatus` showed «دریافتی ۱ · در صف ۱» — the test message dispatched and queued on the agent — yet still no reply, and (owner's theory) blame on the Iranian VPS/Telegram filtering. Static audit of the delivery path found the real silence class:
+
+- **`sendHtmlSafe` faked success**: when the `userbot_send` job ran on the agent and *failed* (`rec.ok === false`), it still returned pseudo-`ok` ("queued" treated as "sent"), so the pipeline never fell back and never reported. Now: a failed job (or nothing queueable) reports via the bug-loop and **falls through to the Bot API** — the owner always gets the reply (in the bot chat) instead of silence. Still-queued jobs keep the optimistic path.
+- **`_call` only recorded exceptions**: `ok:False` *returns* (peer not resolvable, floodwait…) vanished — `/ubstatus` looked clean while every send failed. `_call` now records those into `lastJobError` and stamps `lastJobOkAt` on success.
+- **Resolve-to-self hardened**: `_resolve` special-cases our own id via `get_me()` and `_after_login` seeds the self peer — Saved Messages sends no longer depend on session-cache luck.
+- **Gate-stage trace**: `handleUserbotEvent80` reports its exit stage (`owner-mismatch`, `echo`, `accepted-pipeline`, …); the poll handler persists the last one to `sylvie:diag:ub_last_event`.
+- **`/ubstatus` answers the remaining questions in one screenshot**: drained count («تحویل‌شده به ورکر»), last ok job age, sealed-job unseal drops, Worker seen-vs-gate-dropped counters, last gate stage, and whether `SYLVIE_OWNER_CHAT_ID` matches the userbot account id («هم‌خوان/ناهم‌خوان») — the one mismatch that silently eats self-chat events at the gate.
+
+Note on the relay architecture (owner's filtering theory): in relay mode the VPS never talks to Telegram directly — the Cloudflare DO dials the DC; frames + dispatched events already prove that leg works. Worker 1.101.0, agent 1.42.0.
+
 ## [1.100.0] - 2026-12-29
 
 ### Userbot inbound observability: event counters, loop liveness, last job error (Cycle 108)
