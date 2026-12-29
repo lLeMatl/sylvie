@@ -299,3 +299,24 @@ bundled artifact and the actual runtime's globals — `globalThis.X`
 presence differs between Node, service-worker format, and
 module Workers, and a fallback that silently degrades in prod
 is worse than a loud failure.
+
+## Cycle 95 follow-up (relay CONNECTED — send_code wedged behind stale stage)
+
+Owner live-fire after the green deploy: `/ubstatus` =
+transport=relay ✅, stage=connected ✅ — the Cloudflare relay
+carries real MTProto (auth-key DH + is_user_authorized over WS
+worked). But `/ublogin` → `timeout after 60s (stage=connected)`:
+`_run` parked forever after first connect, so an idle-dead pipe
+(DO/DC eviction) kept reporting "connected", fooled
+`_wait_connected`, and wedged the invoke with no diagnostics.
+
+Fixes: post-connect monitor (5s `is_connected` + 45s invoke
+keepalive, fresh client on death, honest stages), login invoke
+retry-once-after-forced-reconnect (monitor yields via
+`_login_reconnecting`), relay frame counters + Telethon log
+tail in heartbeat/status, diagnostics-bearing timeout errors.
+
+Lesson #15: "connected" must be a monitored invariant, not a
+one-time event — park-forever on first success is how stale
+state lies to every downstream timeout. Watch the pipe, keep
+it warm, and ship its vital signs in every heartbeat.

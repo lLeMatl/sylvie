@@ -22,10 +22,12 @@ the manager reports ``available/configured=False`` and the agent
 behaves exactly as before.
 """
 import asyncio
+import logging
 import os
 import queue
 import threading
 import time
+from collections import deque
 
 
 def _env(name, default=""):
@@ -38,6 +40,61 @@ def _strip_tags(text):
 
 
 _RELAY_CONN_CLS = None
+
+# Cycle 95: relay traffic counters (module-level: one userbot per
+# process) + a bounded Telethon log tail. When the owner live-fire
+# showed stage=connected but send_code wedged for 60s, NOTHING in
+# status said whether a single frame had moved — these fields are
+# the pipe's vital signs, shipped in every heartbeat.
+_RELAY_STATS = {"in": 0, "out": 0, "lastIn": 0.0, "lastOut": 0.0, "opens": 0}
+
+
+def _relay_stats_snapshot():
+    last = max(_RELAY_STATS["lastIn"], _RELAY_STATS["lastOut"])
+    return {
+        "framesIn": int(_RELAY_STATS["in"]),
+        "framesOut": int(_RELAY_STATS["out"]),
+        "lastFrameAgeSec": int(time.time() - last) if last else None,
+        "relayOpens": int(_RELAY_STATS["opens"]),
+    }
+
+
+_RECENT_LOGS = deque(maxlen=40)
+
+
+class _RecentLogHandler(logging.Handler):
+    def emit(self, record):
+        try:
+            msg = record.getMessage()
+            if len(msg) > 180:
+                msg = msg[:180]
+            _RECENT_LOGS.append("%s %s: %s" % (record.levelname, record.name, msg))
+        except Exception:
+            pass
+
+
+_LOG_CAPTURE_READY = False
+
+
+def _ensure_log_capture():
+    global _LOG_CAPTURE_READY
+    if _LOG_CAPTURE_READY:
+        return
+    _LOG_CAPTURE_READY = True
+    try:
+        lg = logging.getLogger("telethon")
+        lg.addHandler(_RecentLogHandler(level=logging.INFO))
+        if lg.level == logging.NOTSET or lg.level > logging.INFO:
+            lg.setLevel(logging.INFO)
+    except Exception:
+        pass
+
+
+def _recent_logs(n=3):
+    try:
+        return list(_RECENT_LOGS)[-n:]
+    except Exception:
+        return []
 
 
 def _relay_url(relay, ip, port):
@@ -111,6 +168,7 @@ def _relay_connection_class():
                         websockets.connect(url, extra_headers=headers, **kw),
                         timeout=budget)
             self._ws = ws
+            _RELAY_STATS["opens"] += 1
             self._reader = asyncio.StreamReader(limit=2 ** 24)
             self._codec = self.packet_codec(self)
             self._init_conn()
@@ -124,6 +182,8 @@ def _relay_connection_class():
             try:
                 async for msg in self._ws:
                     if isinstance(msg, (bytes, bytearray)):
+                        _RELAY_STATS["in"] += 1
+                        _RELAY_STATS["lastIn"] = time.time()
                         self._reader.feed_data(bytes(msg))
             except asyncio.CancelledError:
                 raise
@@ -140,6 +200,8 @@ def _relay_connection_class():
                 while self._connected:
                     data = await self._send_queue.get()
                     await self._ws.send(self._codec.encode_packet(data))
+                    _RELAY_STATS["out"] += 1
+                    _RELAY_STATS["lastOut"] = time.time()
             except asyncio.CancelledError:
                 pass
             except Exception as exc:
@@ -187,6 +249,8 @@ class UserbotManager:
         self._sent_ids = set()
         self._action_tasks = {}
         self._relay_failures = 0
+        self._login_reconnecting = False
+        _ensure_log_capture()
         self._proxy = self._proxy_tuple()
         self.state = {"started": False, "loggedIn": False, "meId": None,
                       "meUsername": None, "error": None, "stage": "idle",
@@ -247,6 +311,13 @@ class UserbotManager:
             "relayEnv": bool(_env("SYLVIE_MT_RELAY")),
             "wsLib": _ws_lib_ok(),
             "relayFailures": int(getattr(self, "_relay_failures", 0) or 0),
+            # Cycle 95: pipe vital signs (is the relay actually
+            # flowing? is the stage honest? what did Telethon say?)
+            "connAlive": self.state.get("stage") == "connected",
+            "framesIn": _relay_stats_snapshot()["framesIn"],
+            "framesOut": _relay_stats_snapshot()["framesOut"],
+            "lastFrameAgeSec": _relay_stats_snapshot()["lastFrameAgeSec"],
+            "lastLog": _recent_logs(3),
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -300,10 +371,58 @@ class UserbotManager:
             self.state["started"] = False
             self.state["loggedIn"] = False
 
+    def _client_alive(self, client):
+        # Cycle 95: Telethon's own liveness flag. Test doubles
+        # without is_connected() are assumed alive (the traffic
+        # counters + keepalive invoke still watch the pipe).
+        fn = getattr(client, "is_connected", None)
+        if not callable(fn):
+            return True
+        try:
+            return bool(fn())
+        except Exception:
+            return False
+
+    async def _force_reconnect(self):
+        # Cycle 95: bounded disconnect+connect on the SAME client
+        # (session auth key persists). Used when a login invoke
+        # wedges on a stale pipe; the _run monitor yields while
+        # _login_reconnecting is set so the two never fight over
+        # the client lifecycle.
+        self._login_reconnecting = True
+        self.state["stage"] = "reconnecting"
+        try:
+            disc = getattr(self.client, "disconnect", None) if self.client is not None else None
+            if callable(disc):
+                try:
+                    await asyncio.wait_for(disc(), timeout=10)
+                except Exception:
+                    pass
+            if self.client is not None:
+                await asyncio.wait_for(self.client.connect(), timeout=20)
+            self.state["stage"] = "connected"
+        finally:
+            self._login_reconnecting = False
+
+    async def _invoke_retry(self, make_coro, timeout=25):
+        # Cycle 95: one forced reconnect + retry when an invoke
+        # times out on a stale connection. Non-timeout errors
+        # (wrong code, flood, password-needed…) propagate untouched.
+        try:
+            return await asyncio.wait_for(make_coro(), timeout=timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            await self._force_reconnect()
+            return await asyncio.wait_for(make_coro(), timeout=timeout)
+
     async def _run(self):
         # Cycle 84: bounded connect attempts with backoff + stage
-        # reporting. A hung DC connection used to wedge the thread
-        # (and every login job) with no visible state.
+        # reporting. Cycle 95: NEVER park forever after the first
+        # connect — owner live-fire showed stage=connected while
+        # send_code wedged for the full 60s: the stage was stale
+        # (connection died idle behind DO/DC eviction) and nothing
+        # watched liveness. Now: monitor loop (5s liveness checks +
+        # 45s invoke keepalive that also keeps the DO warm) and a
+        # fresh client whenever death is detected.
         delay = 3
         while True:
             client = self._make_client()
@@ -313,12 +432,14 @@ class UserbotManager:
                 client.add_event_handler(self._on_event, _events.NewMessage())
             except Exception:
                 pass
+            died = False
             try:
                 self.state["stage"] = "connecting"
                 self.state["error"] = None
                 await asyncio.wait_for(client.connect(), timeout=30)
                 self.state["stage"] = "connected"
                 self.state["started"] = True
+                delay = 3
                 try:
                     if await asyncio.wait_for(client.is_user_authorized(), timeout=15):
                         me = await asyncio.wait_for(client.get_me(), timeout=15)
@@ -328,19 +449,46 @@ class UserbotManager:
                     self.state["error"] = None
                 except Exception as exc:
                     self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
-                break
+                last_keep = time.time()
+                while True:
+                    await asyncio.sleep(5)
+                    if getattr(self, "_login_reconnecting", False):
+                        continue
+                    if not self._client_alive(client):
+                        died = True
+                        break
+                    if time.time() - last_keep >= 45:
+                        last_keep = time.time()
+                        try:
+                            await asyncio.wait_for(client.is_user_authorized(), timeout=10)
+                        except Exception:
+                            died = True
+                            break
+                    self.state["stage"] = "connected"
             except Exception as exc:
                 self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
                 self.state["stage"] = "connect_failed"
                 if self.state.get("transport") == "relay":
-                    # Cycle 86: a broken relay (e.g. TCP connect not
-                    # available on this plan) must not wedge the
+                    # Cycle 86: a broken relay must not wedge the
                     # userbot — after 2 failures fall back to
                     # proxy/direct for subsequent attempts.
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
-        await asyncio.Future()  # park forever; the loop thread is daemon
+            if died:
+                self.state["stage"] = "disconnected"
+                self.state["error"] = "connection lost (watchdog); reconnecting"
+                if self.state.get("transport") == "relay":
+                    self._relay_failures = getattr(self, "_relay_failures", 0) + 1
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 60)
+            try:
+                _disc = getattr(client, "disconnect", None)
+                if callable(_disc):
+                    await asyncio.wait_for(_disc(), timeout=10)
+            except Exception:
+                pass
+
 
     # -- inbound serialization ---------------------------------------------
     async def _on_event(self, event):
@@ -468,7 +616,8 @@ class UserbotManager:
             return fut.result(timeout=timeout)
         except Exception as exc:
             if type(exc).__name__ == "TimeoutError":
-                return {"ok": False, "error": "timeout after %ss (stage=%s)" % (timeout, self.state.get("stage") or "?")}
+                _snap = _relay_stats_snapshot()
+                return {"ok": False, "error": "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])}
             return {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
 
     async def _resolve(self, bot_id, username=None):
@@ -606,7 +755,7 @@ class UserbotManager:
                 return {"ok": False, "stage": "error", "error": "phone required"}
             if not await self._wait_connected(20):
                 return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
-            await asyncio.wait_for(self.client.send_code_request(phone), timeout=25)
+            await self._invoke_retry(lambda: self.client.send_code_request(phone))
             self._pending_phone = phone
             return {"ok": True, "stage": "code_sent"}
 
@@ -616,7 +765,7 @@ class UserbotManager:
             if not await self._wait_connected(20):
                 return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
             try:
-                await asyncio.wait_for(self.client.sign_in(phone=self._pending_phone, code=str(value or "").strip()), timeout=25)
+                await self._invoke_retry(lambda: self.client.sign_in(phone=self._pending_phone, code=str(value or "").strip()))
             except Exception as exc:
                 if type(exc).__name__ == "SessionPasswordNeededError":
                     return {"ok": True, "stage": "password_needed"}
@@ -627,7 +776,7 @@ class UserbotManager:
             if not await self._wait_connected(20):
                 return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
             try:
-                await asyncio.wait_for(self.client.sign_in(password=str(value or "")), timeout=25)
+                await self._invoke_retry(lambda: self.client.sign_in(password=str(value or "")))
             except Exception as exc:
                 return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:140])}
             return await self._after_login()

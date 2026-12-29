@@ -1654,6 +1654,46 @@ check("relay url strips trailing slash (no double-slash 404)",
 check("relay url joins existing query with &",
       _ub87._relay_url("wss://h.example/x?a=1", "1.2.3.4", 80)
       == "wss://h.example/x?a=1&host=1.2.3.4&port=80")
+# Cycle 95: pipe vital signs + honest liveness + forced reconnect.
+# Owner live-fire: stage=connected (stale) while send_code wedged
+# 60s — _run used to park forever after first connect.
+_st95 = _mgr80.status()
+check("userbot status carries relay traffic diagnostics",
+      _st95.get("framesIn") == 0 and _st95.get("framesOut") == 0
+      and _st95.get("lastFrameAgeSec") is None and isinstance(_st95.get("lastLog"), list))
+check("userbot status connAlive mirrors stage",
+      _st95.get("connAlive") == (_mgr80.state.get("stage") == "connected"))
+_snap95 = _ub87._relay_stats_snapshot()
+check("relay stats snapshot shape",
+      _snap95["framesIn"] == _st95["framesIn"] and _snap95["framesOut"] == _st95["framesOut"]
+      and _snap95["lastFrameAgeSec"] is None and _snap95["relayOpens"] >= 0)
+class _Stub95:
+    def __init__(self):
+        self.disc = 0
+        self.conn = 0
+        self.alive = True
+    async def disconnect(self):
+        self.disc += 1
+        self.alive = False
+    async def connect(self, *a, **k):
+        self.conn += 1
+        self.alive = True
+    def is_connected(self):
+        return self.alive
+_stub95 = _Stub95()
+_prev_client95 = _mgr80.client
+_mgr80.client = _stub95
+import asyncio as _aio95
+_aio95.run(_mgr80._force_reconnect())
+check("forced reconnect cycles disconnect+connect, restores stage",
+      _stub95.disc == 1 and _stub95.conn == 1
+      and _mgr80.state.get("stage") == "connected" and _mgr80._login_reconnecting is False)
+check("client alive probe honors is_connected true", _mgr80._client_alive(_stub95) is True)
+_stub95.alive = False
+check("client alive probe detects death", _mgr80._client_alive(_stub95) is False)
+check("client alive probe assumes alive without is_connected",
+      _mgr80._client_alive(_FakeUbClient("p", 1, "h")) is True)
+_mgr80.client = _prev_client95
 _mgr80.state["stage"] = "connected"
 if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80

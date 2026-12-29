@@ -510,12 +510,18 @@ function normalizeAgentUserbotHb(u) {
       relayEnv: u.relayEnv === undefined ? null : Boolean(u.relayEnv),
       wsLib: u.wsLib === undefined ? null : Boolean(u.wsLib),
       relayFailures: u.relayFailures == null ? null : Math.min(99, Math.max(0, Number(u.relayFailures) || 0)),
+      // Cycle 95: relay pipe vital signs (null = old agent).
+      framesIn: u.framesIn == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesIn)) || 0)),
+      framesOut: u.framesOut == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesOut)) || 0)),
+      lastFrameAgeSec: u.lastFrameAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastFrameAgeSec)) || 0)),
+      connAlive: u.connAlive === undefined ? null : Boolean(u.connAlive),
+      lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
   } catch {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastLog: null };
   }
 }
 
@@ -1015,7 +1021,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.86.0";
+const RELEASE_VERSION = "1.87.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2510,7 +2516,7 @@ async function ubStatusText80(env) {
   t += `موتور یوزربات نصب است: ${yn(u.available)}\n`;
   t += `کلیدهای API تنظیم شده‌اند: ${yn(u.configured)}\n`;
   t += `وارد حساب شده است: ${yn(u.loggedIn)}`;
-  const stageFa84 = { connecting: "در حال اتصال به تلگرام…", connected: "متصل به تلگرام", connect_failed: "اتصال ناموفق — تلاش مجدد خودکار ادامه دارد" }[u.stage || ""] || "";
+  const stageFa84 = { connecting: "در حال اتصال به تلگرام…", connected: "متصل به تلگرام", connect_failed: "اتصال ناموفق — تلاش مجدد خودکار ادامه دارد", disconnected: "اتصال قطع شده — اتصال مجدد خودکار ادامه دارد", reconnecting: "در حال اتصال مجدد…" }[u.stage || ""] || "";
   if (stageFa84) t += `\nوضعیت اتصال: ${stageFa84}`;
   t += `\nاتصال از طریق پروکسی VPS: ${yn(u.proxyUsed)}`;
   const trFa86 = u.transport === "relay" ? "رلهٔ کلودفلر ✅" : u.transport === "proxy" ? "پروکسی VPS" : u.transport === "direct" ? "مستقیم (بدون واسطه)" : "";
@@ -2525,6 +2531,16 @@ async function ubStatusText80(env) {
     if (u.relayFailures) bits87.push(`تلاش‌های ناموفق رله: ${u.relayFailures}`);
     if (bits87.length) t += `\nرلهٔ کلودفلر: ${bits87.join(" · ")}`;
   }
+  // Cycle 95: pipe vital signs — frames actually moving?
+  if (u.framesIn !== null || u.framesOut !== null || u.lastFrameAgeSec !== null || u.connAlive !== null) {
+    const bits95 = [];
+    if (u.framesOut !== null) bits95.push(`ارسال ${u.framesOut}`);
+    if (u.framesIn !== null) bits95.push(`دریافت ${u.framesIn}`);
+    if (u.lastFrameAgeSec !== null) bits95.push(`آخرین فریم ${u.lastFrameAgeSec} ثانیه پیش`);
+    if (u.connAlive === false) bits95.push("اتصال زنده نیست ❌");
+    if (bits95.length) t += `\nتردد رله: ${bits95.join(" · ")}`;
+  }
+  if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(u.lastLog[u.lastLog.length - 1]).slice(0, 160)}`;
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
   if (u.meId) t += `\nشناسهٔ عددی حساب: ${escapeHtml(u.meId)}`;
   if (u.error) t += `\nخطای اخیر: ${escapeHtml(u.error)}`;
@@ -2570,6 +2586,7 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
   if (/flood/i.test(errTxt80)) return "❌ تلگرام فعلاً محدودیت گذاشته است؛ چند دقیقهٔ دیگر دوباره تلاش کنید.";
   if (/ApiIdInvalid|api_id|API_ID/i.test(errTxt80)) return "❌ کلیدهای API نامعتبرند. TELEGRAM_API_ID و TELEGRAM_API_HASH را در Secrets بررسی کنید و ایجنت را دوباره مستقر کنید.";
   if (/userbot unavailable|module missing|No module named/i.test(errTxt80)) return "❌ ماژول یوزربات روی ایجنت نیست یا بارگذاری نشده است. «Deploy VPS agent» را دوباره اجرا کنید." + repair86;
+  if (/framesIn=/.test(errTxt80)) return `❌ ورود یوزربات در مهلت مقرر کامل نشد. جزئیات فنی: ${escapeHtml(errTxt80).slice(0, 180)}` + repair86;
   if (/disconnected|not connected/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام برقرار نیست و در تلاش مجدد است؛ چند لحظه صبر کنید و دوباره /ublogin بفرستید. وضعیت لحظه‌ای را با /ubstatus ببینید." + repair86;
   if (/timeout/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام در مهلت مقرر برقرار نشد. با /ubstatus «وضعیت اتصال» و «ترانسپورت یوزربات» را ببینید." + repair86;
   if (/cannot start|telethon|credentials/i.test(errTxt80)) return "❌ موتور یوزربات روی ایجنت آماده نیست (Telethon یا کلیدها نیستند). «Deploy VPS agent» را دوباره اجرا کنید و با /ubstatus چک کنید." + repair86;
