@@ -532,13 +532,19 @@ function normalizeAgentUserbotHb(u) {
       framesOut: u.framesOut == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesOut)) || 0)),
       lastFrameAgeSec: u.lastFrameAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastFrameAgeSec)) || 0)),
       connAlive: u.connAlive === undefined ? null : Boolean(u.connAlive),
+      // Cycle 108: inbound-event observability (null = old agent).
+      eventsSeen: u.eventsSeen == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.eventsSeen)) || 0)),
+      eventsQueued: u.eventsQueued == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.eventsQueued)) || 0)),
+      lastEventAgeSec: u.lastEventAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastEventAgeSec)) || 0)),
+      lastEventChatId: u.lastEventChatId == null ? null : String(u.lastEventChatId).slice(0, 24),
+      lastJobError: u.lastJobError == null ? null : String(u.lastJobError).slice(0, 160),
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
   } catch {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastLog: null };
   }
 }
 
@@ -1038,7 +1044,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.99.0";
+const RELEASE_VERSION = "1.100.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2619,6 +2625,14 @@ async function ubStatusText80(env) {
     if (u.connAlive === false) bits95.push("اتصال زنده نیست ❌");
     if (bits95.length) t += `\nتردد رله: ${bits95.join(" · ")}`;
   }
+  // Cycle 108: inbound-event vital signs — did messages even arrive?
+  if (u.eventsSeen !== null && u.eventsSeen !== undefined) {
+    const bits108 = [`دریافتی ${u.eventsSeen}`];
+    if (u.eventsQueued !== null && u.eventsQueued !== undefined) bits108.push(`در صف ${u.eventsQueued}`);
+    if (u.lastEventAgeSec !== null && u.lastEventAgeSec !== undefined) bits108.push(`آخرین رویداد ${u.lastEventAgeSec} ثانیه پیش`);
+    t += `\nرویدادهای یوزربات: ${bits108.join(" · ")}`;
+  }
+  if (u.lastJobError) t += `\nآخرین خطای کار یوزربات: ${escapeHtml(u.lastJobError)}`;
   if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(u.lastLog[u.lastLog.length - 1]).slice(0, 160)}`;
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
   if (u.meId) t += `\nشناسهٔ عددی حساب: ${escapeHtml(u.meId)}`;
@@ -3020,7 +3034,9 @@ async function handleUserbotEvent80(env, ev) {
         }
         if (Array.isArray(info.userbotEvents) && info.userbotEvents.length) {
           for (const ev80 of info.userbotEvents.slice(0, 20)) {
-            ctx.waitUntil(handleUserbotEvent80(env, ev80).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
+            // Cycle 108: inbound-event counters (seen vs gate-dropped).
+            bumpDiagCounter(env, "ub_events_seen").catch(() => {});
+            ctx.waitUntil(handleUserbotEvent80(env, ev80).then((ok80) => { if (!ok80) bumpDiagCounter(env, "ub_event_dropped").catch(() => {}); }).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
           }
         }
         const queue = await loadAgentQueue(env);

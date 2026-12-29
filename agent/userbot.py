@@ -393,6 +393,8 @@ class UserbotManager:
         # their NewMessage echoes must never re-enter the pipeline
         # (self-chat loop prevention, agent-side layer).
         self._sent_ids = {}  # insertion-ordered
+        self._events_seen = 0  # Cycle 108: inbound dispatch observability
+        self._events_queued = 0
         self._action_tasks = {}
         self._send_lock = None  # created on the userbot loop
         self._relay_failures = 0
@@ -405,7 +407,7 @@ class UserbotManager:
         self._proxy = self._proxy_tuple()
         self.state = {"started": False, "loggedIn": False, "meId": None,
                       "meUsername": None, "error": None, "stage": "idle",
-                      "transport": None}
+                      "transport": None, "lastEventAt": None, "lastEventChat": None, "lastJobError": None}
 
     @staticmethod
     def _proxy_tuple(raw=None):
@@ -489,6 +491,13 @@ class UserbotManager:
             "relayDown": int(getattr(self, "_relay_failures", 0) or 0) >= 3,
             "proxyFallback": bool(getattr(self, "_proxy", None) or getattr(self, "_proxy_provider", None)),
             "stallSec": _RELAY_STALL_SEC,
+            # Cycle 108: inbound-event vital signs — did the
+            # owner's Saved Messages even dispatch?
+            "eventsSeen": int(getattr(self, "_events_seen", 0) or 0),
+            "eventsQueued": int(getattr(self, "_events_queued", 0) or 0),
+            "lastEventAgeSec": (int(time.time() - self.state["lastEventAt"]) if self.state.get("lastEventAt") else None),
+            "lastEventChatId": self.state.get("lastEventChat"),
+            "lastJobError": self.state.get("lastJobError"),
             # Cycle 95: pipe vital signs (is the relay actually
             # flowing? is the stage honest? what did Telethon say?)
             "connAlive": (self.state.get("stage") == "connected"
@@ -909,11 +918,26 @@ class UserbotManager:
                     if not self._client_alive(client):
                         died = True
                         break
+                    # Cycle 108: a dead Telethon update loop (task
+                    # done) stops ALL dispatch while the sender
+                    # still looks connected — rebuild instead of
+                    # idling forever behind a healthy stage.
+                    _uh108 = getattr(client, "_updates_handle", None)
+                    try:
+                        _uh_done108 = _uh108 is not None and hasattr(_uh108, "done") and _uh108.done()
+                    except Exception:
+                        _uh_done108 = False
+                    if _uh_done108:
+                        _uerr108 = getattr(client, "_updates_error", None)
+                        self.state["error"] = ("update loop died: %s: %s" % (type(_uerr108).__name__, str(_uerr108)[:140])) if _uerr108 is not None else "update loop ended while connected (Cycle 108)"
+                        died = True
+                        break
                     if time.time() - last_keep >= 45:
                         last_keep = time.time()
                         try:
                             await self._ping(client, 10)
                             self._relay_failures = 0  # Cycle 106: round trip proven
+                            self.state["error"] = None  # Cycle 108: pipe proven — clear stale probe errors
                         except _TRANSPORT_ERRORS:
                             if self._login_busy or self.client is not client:
                                 continue  # a login took over meanwhile
@@ -978,6 +1002,7 @@ class UserbotManager:
     # -- inbound serialization ---------------------------------------------
     async def _on_event(self, event):
         try:
+            self._events_seen = getattr(self, "_events_seen", 0) + 1  # Cycle 108
             if getattr(event, "out", False):
                 async with self._sending():
                     pass
@@ -1001,14 +1026,21 @@ class UserbotManager:
                     ev.update(media)
             except Exception:
                 pass
+            _put108 = False
             try:
                 self.events.put_nowait(ev)
+                _put108 = True
             except queue.Full:
                 try:
                     self.events.get_nowait()
                     self.events.put_nowait(ev)
+                    _put108 = True
                 except Exception:
                     pass
+            if _put108:
+                self._events_queued = getattr(self, "_events_queued", 0) + 1
+                self.state["lastEventAt"] = time.time()
+                self.state["lastEventChat"] = ev.get("chatId")
         except Exception:
             pass
 
@@ -1268,6 +1300,7 @@ class UserbotManager:
     # -- blocking job wrappers (called from the agent poll thread) ----------
     def _call(self, factory, timeout=35):
         if self.loop is None or self.client is None:
+            self.state["lastJobError"] = "userbot not running"  # Cycle 108
             return {"ok": False, "error": "userbot not running"}
         fut = asyncio.run_coroutine_threadsafe(factory(), self.loop)
         try:
@@ -1280,8 +1313,12 @@ class UserbotManager:
             # empty) gets the generic snapshot text.
             if type(exc).__name__ == "TimeoutError" and not str(exc):
                 _snap = _relay_stats_snapshot()
-                return {"ok": False, "error": "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])}
-            return {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
+                _msg108 = "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])
+                self.state["lastJobError"] = _msg108  # Cycle 108
+                return {"ok": False, "error": _msg108}
+            _msg108 = "%s: %s" % (type(exc).__name__, str(exc)[:160])
+            self.state["lastJobError"] = _msg108  # Cycle 108
+            return {"ok": False, "error": _msg108}
 
     async def _resolve(self, bot_id, username=None):
         bot_id = _peer_key(bot_id)
