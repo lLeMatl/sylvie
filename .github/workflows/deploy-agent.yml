@@ -112,6 +112,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          set +e
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "printf 'DIAGNOSTIC_SSH_OK\\n'"
+          if [ $? -ne 0 ]; then
+            echo "::error::relay diagnostic SSH connection failed"
+            exit 1
+          fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "bash -s" <<'EOS'
           set +e
           VPY=/opt/sylvie-agent/venv/bin/python3
@@ -138,7 +144,7 @@ jobs:
               try:
                   with urllib.request.urlopen(worker_url + "/health/live", timeout=10) as response:
                       health = json.load(response)
-                  print("::notice::relay diagnostic: live health HTTP=%d version=%s strictPrivacy=%s" % (
+                  print("::warning::relay diagnostic: live health HTTP=%d version=%s strictPrivacy=%s" % (
                       response.status, health.get("version"), health.get("strictPrivacy")))
               except Exception as e:
                   print("::error::relay diagnostic: live health failed: %s" % type(e).__name__)
@@ -204,6 +210,11 @@ jobs:
               sys.exit(1)
           PYEOF
           EOS
+          probe_rc=$?
+          if [ "$probe_rc" -ne 0 ]; then
+            echo "::error::relay diagnostic remote probe exited $probe_rc"
+          fi
+          exit "$probe_rc"
 
   deploy-agent:
     if: inputs.diagnostic_only != true
