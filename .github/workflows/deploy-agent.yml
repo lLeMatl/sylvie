@@ -786,7 +786,31 @@ jobs:
           except SystemExit:
               raise
           except Exception as e:
-              print("::error::relay handshake failed:", type(e).__name__, str(e)[:240])
+              # Keep the diagnostic useful without ever printing credentials.
+              # websockets exposes the rejected HTTP response differently across
+              # releases; read it defensively and allow only known, non-secret
+              # Worker error strings in the log.
+              detail = str(e)
+              if token:
+                  detail = detail.replace(token, "[redacted]")
+              print("::error::relay handshake failed:", type(e).__name__, detail[:240])
+              response = getattr(e, "response", None)
+              status = getattr(response, "status_code", getattr(e, "status_code", None))
+              if status is not None:
+                  print("relay HTTP status:", status)
+              body = getattr(response, "body", b"") or b""
+              if isinstance(body, str):
+                  body = body.encode("utf-8", "replace")
+              text = body.decode("utf-8", "replace").strip() if isinstance(body, (bytes, bytearray)) else ""
+              safe_bodies = {
+                  "relay error", "unauthorized", "websocket required", "bad target",
+                  "tcp connect unavailable", "connect failed",
+                  "strict privacy mode: MTProto relay disabled",
+              }
+              if text in safe_bodies:
+                  print("relay error body:", text)
+              elif text:
+                  print("relay error body length:", len(body), "(unrecognized body withheld)")
               sys.exit(1)
           PYEOF
           EOS
