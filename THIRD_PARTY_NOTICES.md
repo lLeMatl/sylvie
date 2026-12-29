@@ -2,6 +2,27 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
+## Cycle 109 Telegram Numeric ID Exposure & Security Auditing (2026-12-28)
+
+- **yasinfadayiee/telegram-id-creation-date-table** (MIT License) — 56-point
+  Telegram numeric user-ID anchor table and monotonic linear interpolation
+  estimator embedded in `worker/sylvie/id_exposure.js` (`estimateTelegramAccountAge`).
+- **stufently/telegram-antispam** (MIT License) — documented direct numeric
+  `user_id` REST contracts for Combot Anti-Spam (`api.cas.chat`) and LOLS
+  anti-spam/scam (`api.lols.bot`).
+- **RanaKhan77/Exposure-Check-OSINT** (Apache-2.0 License) — architectural
+  patterns for isolated keyless OSINT lanes (HudsonRock Cavalier, LeakLens
+  MCP with `degraded => unavailable` honesty, ProxyNova COMB count-only,
+  Keybase verified identity graph), PII masking (`maskPhone`/`maskEmail`),
+  and weighted risk scoring.
+- **HackUnderway/HudsonRock** (MIT License) — HudsonRock Cavalier JSON v2
+  username/infostealer metadata schema.
+- **r4venrudy/rudy-breach-checker** (MIT License) — byte-capped streaming
+  JSON reader, header-based optional `BREACH_API_KEY` client contract, and
+  per-lookup cooldown guard.
+- **rosyidesemka/rexsint-bot** (MIT License) — optional owner-configured
+  LeakOSINT JSON POST client specification.
+
 ## Cycle 107 Pro Telegram ID Inspector, UI Cards & Multi-Surface Parity (2026-12-29)
 
 - **MasterGroosha/my-id-bot** (MIT License) — patterns for

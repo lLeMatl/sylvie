@@ -38,6 +38,7 @@ import {
   extractUserbotEventIdentities,
   observeChatIdentitiesMem,
   persistChatIdentities,
+  loadChatDirectory,
   parseIdCommandQuery,
   resolveTargetIdentity,
   buildIdentityGroundingLines,
@@ -47,6 +48,7 @@ import {
   normalizeUsername,
   validTelegramId,
 } from "./sylvie/identity.js";
+import { analyzeIdExposure } from "./sylvie/id_exposure.js";
 
 // Constant-time secret comparison and log scrubbing live in
 // sylvie/security.js (Cycle 59): timingSafeEqualStr is imported
@@ -2896,7 +2898,7 @@ async function handleUserbotEvent80(env, ev) {
       return true;
     }
     const ubNaturalPv = detectNaturalCommandIntent(text);
-    if (ubNaturalPv && ubNaturalPv.command === "/id") {
+    if (ubNaturalPv && (ubNaturalPv.command === "/id" || ubNaturalPv.command === "/info" || ubNaturalPv.command === "/idcheck")) {
       await ubDispatchCommand(env, chatId, ownerId, ev, ubNaturalPv.rewritten);
       return true;
     }
@@ -2916,14 +2918,15 @@ async function handleUserbotEvent80(env, ev) {
       return true;
     }
   }
-  // Deterministic /id or /info (slash or natural intent) on Userbot groups too
+  // Deterministic /id, /info, or /idcheck (slash or natural intent) on Userbot groups too
   if (inGroup && !ev.forwarded) {
     const trimmedGrp = text.trim();
     const idParsed = parseIdCommandQuery(trimmedGrp);
     const natGrp = !idParsed.isCommand ? detectNaturalCommandIntent(trimmedGrp) : null;
-    const grpNatHit = natGrp && (natGrp.command === "/id" || natGrp.command === "/info");
+    const grpNatHit = natGrp && (natGrp.command === "/id" || natGrp.command === "/info" || natGrp.command === "/idcheck");
     const grpIdQuery = idParsed.isCommand ? idParsed.query : (grpNatHit ? natGrp.args : null);
     const grpDetailed = idParsed.isCommand ? (idParsed.cmd === "info") : (natGrp?.command === "/info");
+    const grpExposure = idParsed.isCommand ? (idParsed.cmd === "idcheck" || idParsed.cmd === "leakcheck") : (natGrp?.command === "/idcheck");
     if (idParsed.isCommand || grpNatHit) {
       await executeIdLookupReply({
         env,
@@ -2932,6 +2935,7 @@ async function handleUserbotEvent80(env, ev) {
         identities: ubIdentities,
         query: grpIdQuery || "",
         detailed: Boolean(grpDetailed),
+        checkExposure: Boolean(grpExposure),
         isPrivate: false,
         isGroup: true,
         callerIsOwner: Boolean(ownerId && speakerId === ownerId),
@@ -3529,8 +3533,8 @@ async function handleUserbotEvent80(env, ev) {
           ctx.waitUntil(sendHtmlSafe(token, chatId, "✅ کیبورد انتخاب بسته شد.", { replyMarkup: { remove_keyboard: true } }));
           return okResponse();
         }
-        // Allow "سیلوی /id ..." in groups as well as bare "/id ..."
-        text = text.replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info)\b)/i, "");
+        // Allow "سیلوی /id ..." or "سیلوی /idcheck ..." in groups as well as bare "/id ..."
+        text = text.replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info|idcheck|leakcheck)\b)/i, "");
 
         // Natural-language intent (Cycle 19): confident natural
         // phrasings rewrite to canonical slash commands so every
@@ -3628,7 +3632,7 @@ async function handleUserbotEvent80(env, ev) {
           return okResponse();
         }
 
-        // Telegram numeric ID lookup (/id, /myid, /info, and natural ID asks)
+        // Telegram numeric ID lookup & exposure audit (/id, /myid, /info, /idcheck, /leakcheck)
         {
           const idCmd = parseIdCommandQuery(text);
           if (idCmd.isCommand) {
@@ -3639,6 +3643,7 @@ async function handleUserbotEvent80(env, ev) {
               identities: identities67,
               query: idCmd.query,
               detailed: idCmd.cmd === "info",
+              checkExposure: idCmd.cmd === "idcheck" || idCmd.cmd === "leakcheck",
               isPrivate: !isGroup81,
               isGroup: isGroup81,
               callerIsOwner: isOwnerUserId(env, fromId),
@@ -5502,12 +5507,12 @@ async function handleUserbotEvent80(env, ev) {
         return okResponse();
       }
 
-      // 3b. Captioned forwarded media asking for numeric ID (/id, /info, or "آیدی...")
+      // 3b. Captioned forwarded media asking for numeric ID (/id, /info, /idcheck, or "آیدی...")
       if (!message.text && message.caption) {
-        const capRaw = String(message.caption).trim().replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info)\b)/i, "");
+        const capRaw = String(message.caption).trim().replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info|idcheck|leakcheck)\b)/i, "");
         const capCmd = parseIdCommandQuery(capRaw);
         const capNat = !capCmd.isCommand ? detectNaturalCommandIntent(capRaw) : null;
-        const capNatHit = capNat && (capNat.command === "/id" || capNat.command === "/info");
+        const capNatHit = capNat && (capNat.command === "/id" || capNat.command === "/info" || capNat.command === "/idcheck");
         if (capCmd.isCommand || capNatHit) {
           ctx.waitUntil(executeIdLookupReply({
             env,
@@ -5516,6 +5521,7 @@ async function handleUserbotEvent80(env, ev) {
             identities: identities67,
             query: capCmd.isCommand ? capCmd.query : (capNat.args || ""),
             detailed: capCmd.isCommand ? (capCmd.cmd === "info") : (capNat?.command === "/info"),
+            checkExposure: capCmd.isCommand ? (capCmd.cmd === "idcheck" || capCmd.cmd === "leakcheck") : (capNat?.command === "/idcheck"),
             isPrivate: !isGroup81,
             isGroup: isGroup81,
             callerIsOwner: isOwnerUserId(env, fromId),
@@ -5952,6 +5958,10 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const idViewToggle = (rawToggleTarget === "self" || /^id:-?\d{1,20}$/.test(rawToggleTarget))
     ? { detailed: data.startsWith("id_detail_"), target: rawToggleTarget }
     : null;
+  const rawLeakTarget = data.startsWith("id_leak_") ? data.slice(8) : "";
+  const idLeakAction = (rawLeakTarget === "self" || /^id:-?\d{1,20}$/.test(rawLeakTarget) || /^user:[A-Za-z][A-Za-z0-9_]{2,63}$/.test(rawLeakTarget))
+    ? { target: rawLeakTarget }
+    : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
@@ -5977,6 +5987,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         : regDelIdx53 !== null ? "در حال حذف از VPS…"
         : null)
     : skillAllNavPage54 !== null ? null
+    : idLeakAction !== null ? "🔎 در حال بررسی نشت و امنیت آیدی…"
     : (regPage51 !== null || regInfoIdx51 !== null || regInfoSearchIdx54 !== null || idViewToggle !== null) ? null
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
@@ -6154,6 +6165,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
       `تحلیل قطعی و محلی؛ فقط روی سایت‌ها و داده‌هایی که مال خودتان یا مجاز به بررسی‌شان هستید:\n\n` +
       lines.join("\n") +
+      `\n▫️ <code>/idcheck [آیدی/@کاربر]</code> : ممیزی نشت و ریسک آیدی عددی تلگرام` +
       `\n\n<i>برای هر ابزار، دستور را تایپ کنید و ورودی را بعدش بفرستید؛ مثال: ‏<code>/headers https://example.com</code></i>`;
     await editMessageWithKeyboard(token, chatId, messageId, secHelp, {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
@@ -6394,6 +6406,77 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       detailed: idViewToggle.detailed,
     });
     await editHtmlSafe(token, chatId, messageId, resolved.html, resolved.inlineKeyboard || null);
+  } else if (idLeakAction !== null) {
+    const cbChatObj = callbackQuery.message?.chat || { id: chatId, type: "private" };
+    const cbIdent = extractMessageIdentities({
+      chat: cbChatObj,
+      from: callbackQuery.from,
+    });
+    const isCbPrivate = isPrivateChatType(cbChatObj.type);
+    const callerOwner = isOwnerUserId(env, cbUserId);
+    let targetId = "";
+    let targetUsername = "";
+    let targetName = "";
+    let targetProfile = null;
+    if (idLeakAction.target === "self") {
+      targetId = validTelegramId(cbUserId) || "";
+      targetUsername = normalizeUsername(callbackQuery.from?.username || "");
+      targetName = sanitizeDisplayLabel([callbackQuery.from?.first_name, callbackQuery.from?.last_name].filter(Boolean).join(" "), 40);
+      if (targetId && isCbPrivate && token) {
+        const selfResolved = await resolveTargetIdentity({
+          env, token, identities: cbIdent, query: "", chatId, isPrivate: true, isGroup: false, callerIsOwner: callerOwner, isUserbotSurface: false, detailed: true,
+        }).catch(() => null);
+        targetProfile = selfResolved?.matches?.[0] || null;
+      }
+    } else if (idLeakAction.target.startsWith("user:")) {
+      targetId = null;
+      targetUsername = normalizeUsername(idLeakAction.target.slice(5));
+    } else {
+      targetId = idLeakAction.target.slice(3);
+      const resolved = await resolveTargetIdentity({
+        env,
+        token,
+        identities: cbIdent,
+        query: targetId,
+        chatId,
+        isPrivate: isCbPrivate,
+        isGroup: !isCbPrivate,
+        callerIsOwner: callerOwner,
+        isUserbotSurface: false,
+        lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+        detailed: true,
+      }).catch(() => null);
+      const rec = resolved?.matches?.[0];
+      if (rec) {
+        targetUsername = normalizeUsername(rec.username || "");
+        targetName = sanitizeDisplayLabel(rec.name || "", 40);
+        targetProfile = rec;
+      } else {
+        const dirEntries = await loadChatDirectory(env, chatId).catch(() => []);
+        const hit = dirEntries.find((e) => e.id === targetId);
+        if (hit) {
+          targetUsername = normalizeUsername(hit.username || "");
+          targetName = sanitizeDisplayLabel(hit.name || "", 40);
+          targetProfile = hit;
+        }
+      }
+    }
+    const exposure = await analyzeIdExposure({
+      env,
+      targetId,
+      username: targetUsername,
+      targetName,
+      profile: targetProfile,
+      isPrivate: isCbPrivate,
+      callerIsOwner: callerOwner,
+      searchWebFn: searchWeb,
+      forceRefresh: true,
+    });
+    await sendHtmlSafe(token, chatId, exposure.html, {
+      ...(messageId ? { replyToMessageId: messageId } : {}),
+      ...(!isCbPrivate ? { disableNotification: true } : {}),
+      ...(exposure.inlineKeyboard ? { replyMarkup: exposure.inlineKeyboard } : {}),
+    });
   } else if (data === "id_open_picker") {
     if (!isPrivateChatType(callbackQuery.message?.chat?.type)) {
       await sendHtmlSafe(token, chatId, "ℹ️ دکمهٔ انتخاب مستقیم کاربر فقط در گفتگوی خصوصی در دسترس است. در گروه روی پیام فرد موردنظر ریپلای بزنید و <code>/id</code> بفرستید.", { replyToMessageId: messageId });
@@ -9036,6 +9119,7 @@ async function executeIdLookupReply({
   identities,
   query = "",
   detailed = false,
+  checkExposure = false,
   isPrivate = false,
   isGroup = false,
   callerIsOwner = false,
@@ -9053,8 +9137,44 @@ async function executeIdLookupReply({
     callerIsOwner,
     isUserbotSurface,
     lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
-    detailed,
+    detailed: detailed || checkExposure,
   });
+  if (checkExposure && res?.action === "resolved" && Array.isArray(res.matches) && res.matches.length) {
+    const primary = res.matches[0];
+    const exposure = await analyzeIdExposure({
+      env,
+      targetId: primary.id,
+      username: primary.username || "",
+      targetName: primary.name || "",
+      profile: primary,
+      isPrivate,
+      callerIsOwner,
+      searchWebFn: searchWeb,
+    });
+    const extraExp = { ...(replyExtra || {}) };
+    if (exposure.inlineKeyboard && !isUserbotSurface) {
+      extraExp.replyMarkup = exposure.inlineKeyboard;
+    }
+    await sendHtmlSafe(token, chatId, exposure.html, extraExp);
+    return exposure;
+  }
+  if (checkExposure && isPrivate && !isUserbotSurface) {
+    const rawUname = normalizeUsername(query);
+    if (rawUname && rawUname.length >= 4) {
+      const exposure = await analyzeIdExposure({
+        env,
+        targetId: null,
+        username: rawUname,
+        isPrivate: true,
+        callerIsOwner,
+        searchWebFn: searchWeb,
+      });
+      const extraExp = { ...(replyExtra || {}) };
+      if (exposure.inlineKeyboard) extraExp.replyMarkup = exposure.inlineKeyboard;
+      await sendHtmlSafe(token, chatId, exposure.html, extraExp);
+      return exposure;
+    }
+  }
   const extra = { ...(replyExtra || {}) };
   if (res.removeKeyboard && isPrivate && !isUserbotSurface) {
     extra.replyMarkup = { remove_keyboard: true };

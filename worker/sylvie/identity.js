@@ -1048,6 +1048,7 @@ export function buildIdActionKeyboard(items = [], {
   detailTarget = null,
   includePicker = false,
   fileIdToCopy = null,
+  leakTarget = null,
 } = {}) {
   const rows = [];
   const seenCopy = new Set();
@@ -1087,13 +1088,19 @@ export function buildIdActionKeyboard(items = [], {
     navRow.push({ text: "👤 انتخاب از تلگرام", callback_data: "id_open_picker" });
   }
   if (navRow.length) rows.push(navRow);
+  if (leakTarget) {
+    const leakCb = `id_leak_${leakTarget}`;
+    if (Buffer.byteLength(leakCb, "utf8") <= 64) {
+      rows.push([{ text: "🛡 بررسی نشت و امنیت اکانت", callback_data: leakCb }]);
+    }
+  }
   return rows.length ? { inline_keyboard: rows } : null;
 }
 
 // ── /id Query Parser & Multi-Target Splitter ────────────────────────
 export function parseIdCommandQuery(rawText) {
   const txt = String(rawText || "").trim();
-  const m = txt.match(/^\/(?:id|myid|info)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i);
+  const m = txt.match(/^\/(?:id|myid|info|idcheck|leakcheck)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i);
   if (!m) return { isCommand: false, cmd: null, query: "" };
   const cmd = txt.slice(1).split(/[\s@]/)[0].toLowerCase();
   const query = String(m[1] || "").trim();
@@ -1160,6 +1167,84 @@ function profileAnchorHtml(rec) {
   return `<b>${safeName}</b>`;
 }
 
+// ── Telegram ID Creation-Era Anchor Table (yasinfadayiee/telegram-id-creation-date-table MIT) ─
+const TELEGRAM_ID_ANCHORS = [
+  [2768409, 1383264000], [7679610, 1388448000], [11538514, 1391126400], [15835244, 1392854400],
+  [23646077, 1393372800], [38015510, 1393632000], [44634663, 1399248000], [46145305, 1400112000],
+  [54845238, 1411171200], [63263518, 1414368000], [101260938, 1425600000], [101323197, 1426118400],
+  [103151531, 1433376000], [103258382, 1432684800], [109393468, 1438992000], [112594714, 1439596800],
+  [124872445, 1439856000], [125828524, 1443916800], [133909606, 1444176000], [143445125, 1448928000],
+  [148670295, 1452124800], [152079341, 1453334400], [171295414, 1457395200], [181783990, 1460160000],
+  [222021233, 1465344000], [225034354, 1466208000], [278941742, 1473379200], [285253072, 1476748800],
+  [294851037, 1479600000], [297621225, 1481760000], [328594461, 1482883200], [337808429, 1487635200],
+  [341546272, 1487721600], [352940995, 1487808000], [369669043, 1490832000], [400169472, 1501372800],
+  [805158066, 1563148800], [1974255900, 1633996800], [5027000000, 1639526400], [5170000000, 1644883200],
+  [5351000000, 1652572800], [5469000000, 1660521600], [5720000000, 1668470400], [5870000000, 1676419200],
+  [6001000000, 1684108800], [6523000000, 1692057600], [6647000000, 1699920000], [6718000000, 1707955200],
+  [7095000000, 1715731200], [7358000000, 1723680000], [7665000000, 1731628800], [7908000000, 1743379200],
+  [8190000000, 1755216000], [8355000000, 1763164800],
+];
+
+function formatPersianMonthYear(unixSec) {
+  if (!Number.isFinite(unixSec)) return "";
+  try {
+    return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+      timeZone: "Asia/Tehran",
+      year: "numeric",
+      month: "long",
+    }).format(new Date(unixSec * 1000));
+  } catch {
+    return "";
+  }
+}
+
+export function estimateTelegramAccountAge(rawId) {
+  const idStr = validTelegramId(rawId);
+  if (!idStr) return { valid: false, status: "invalid" };
+  if (idStr.startsWith("-")) {
+    return { valid: true, isGroupOrChannel: true, id: idStr, status: "chat_peer", scraperEraRisk: false, legacyShortId: false };
+  }
+  const num = Number(idStr);
+  if (!Number.isSafeInteger(num) || num <= 0) return { valid: false, status: "invalid" };
+  const scraperEraRisk = num <= 2100000000;
+  const legacyShortId = idStr.length <= 8;
+  const first = TELEGRAM_ID_ANCHORS[0];
+  const last = TELEGRAM_ID_ANCHORS[TELEGRAM_ID_ANCHORS.length - 1];
+  if (num <= first[0]) {
+    const ym = new Date(first[1] * 1000).toISOString().slice(0, 7);
+    return {
+      valid: true, isGroupOrChannel: false, id: idStr, status: "before_or_at_first_anchor",
+      estimatedYm: ym, estimatedPersian: formatPersianMonthYear(first[1]),
+      unixTimestamp: first[1], scraperEraRisk: true, legacyShortId: true,
+    };
+  }
+  if (num > last[0]) {
+    const ym = new Date(last[1] * 1000).toISOString().slice(0, 7);
+    return {
+      valid: true, isGroupOrChannel: false, id: idStr, status: "above_last_anchor",
+      estimatedYm: `after ${ym}`, estimatedPersian: `بعد از ${formatPersianMonthYear(last[1])}`,
+      unixTimestamp: null, scraperEraRisk: false, legacyShortId: false,
+    };
+  }
+  for (let i = 0; i < TELEGRAM_ID_ANCHORS.length - 1; i++) {
+    const [id0, ts0] = TELEGRAM_ID_ANCHORS[i];
+    const [id1, ts1] = TELEGRAM_ID_ANCHORS[i + 1];
+    if (num >= id0 && num <= id1) {
+      const ratio = id1 === id0 ? 0 : (num - id0) / (id1 - id0);
+      const estTs = Math.round(ts0 + ratio * (ts1 - ts0));
+      return {
+        valid: true, isGroupOrChannel: false, id: idStr, status: "interpolated",
+        estimatedYm: new Date(estTs * 1000).toISOString().slice(0, 7),
+        estimatedPersian: formatPersianMonthYear(estTs),
+        windowStart: new Date(ts0 * 1000).toISOString().slice(0, 7),
+        windowEnd: new Date(ts1 * 1000).toISOString().slice(0, 7),
+        unixTimestamp: estTs, scraperEraRisk, legacyShortId,
+      };
+    }
+  }
+  return { valid: false, status: "unmatched" };
+}
+
 function formatRecordHtml(label, rec, detailed = false) {
   if (!rec) return "";
   if (rec.hiddenPrivacy) {
@@ -1203,6 +1288,12 @@ function formatRecordHtml(label, rec, detailed = false) {
     }
     if (rec.bio) {
       lines.push(`├ <b>بیو / معرفی:</b> ${escapeIdentityHtml(rec.bio)}`);
+    }
+    if (rec.id && !String(rec.id).startsWith("-") && !rec.isSystemProxy) {
+      const age = estimateTelegramAccountAge(rec.id);
+      if (age.valid && !age.isGroupOrChannel && age.estimatedYm) {
+        lines.push(`├ <b>تخمین ساخت:</b> <code>${escapeIdentityHtml(age.estimatedYm)}</code>${age.estimatedPersian ? ` (${escapeIdentityHtml(age.estimatedPersian)})` : ""}${age.scraperEraRisk ? " · ⚠️ بازهٔ اسکرپ ۲۰۱۳–۲۰۲۱" : ""}`);
+      }
     }
   }
   // Replace last branch "├" with clean "└"
@@ -1669,6 +1760,8 @@ export async function resolveTargetIdentity({
 
     const canToggleSelf = !identities?.reply && !identities?.forward && !identities?.contact && !identities?.mentions?.length;
     const detailTarget = canToggleSelf ? "self" : null;
+    const primaryLeakId = copyTargets[0]?.id ? validTelegramId(copyTargets[0].id) : null;
+    const leakTarget = canToggleSelf ? "self" : (primaryLeakId ? `id:${primaryLeakId}` : null);
     return {
       action: "resolved",
       matches: copyTargets,
@@ -1679,6 +1772,7 @@ export async function resolveTargetIdentity({
             detailTarget,
             includePicker: isPrivate && !identities?.reply && !identities?.forward,
             fileIdToCopy,
+            leakTarget,
           })
         : null,
     };
@@ -1748,6 +1842,8 @@ export async function resolveTargetIdentity({
     lookupViaUserbot,
     detailed,
   });
+  const singlePrimaryId = single?.matches?.[0]?.id ? validTelegramId(single.matches[0].id) : null;
+  const singleLeakTarget = single?.detailTarget || (singlePrimaryId ? `id:${singlePrimaryId}` : null);
   return {
     ...single,
     html: truncateTelegramHtmlSafe(single.html),
@@ -1756,6 +1852,7 @@ export async function resolveTargetIdentity({
           detailed,
           detailTarget: single.detailTarget || null,
           includePicker: isPrivate && single.action !== "resolved",
+          leakTarget: singleLeakTarget,
         }))
       : null,
   };
@@ -1849,6 +1946,13 @@ export async function buildIdentityGroundingLines({
 
   if (visible.length) {
     lines.push(`[افراد و شناسه‌های واقعیِ قابل‌مشاهده در همین پیام و همین چت:\n- ${visible.join("\n- ")}]`);
+  }
+  if (turnText && /(?:قدمت|تاریخ\s*ساخت|کی\s*ساخته|چند\s*ساله|نشت|افشا|لورفته|لو\s*رفته|leak|breach|expos|created)/i.test(turnText)) {
+    const primaryAgeId = identities?.reply?.sender?.id || identities?.forward?.id || identities?.sender?.id;
+    const age = primaryAgeId ? estimateTelegramAccountAge(primaryAgeId) : null;
+    if (age?.valid && !age.isGroupOrChannel && age.estimatedYm) {
+      lines.push(`[تخمین قدمت آیدی عددی ${age.id}: حدود ${age.estimatedYm}${age.estimatedPersian ? ` (${age.estimatedPersian})` : ""}${age.scraperEraRisk ? " — ساخته‌شده در بازهٔ تاریخی ۲۰۱۳ تا اواخر ۲۰۲۱ (دورهٔ موج‌های اسکرپ شماره↔آیدی)" : ""}]`);
+    }
   }
   return lines;
 }
