@@ -50,8 +50,11 @@ partly encrypted bot as private.
 - Deployment order is fail-closed: `deploy.yml` with `strict_privacy` removes
   and verifies the Telegram webhook before secret upload/deployment, and
   `deploy-agent.yml` verifies a healthy strict live Worker before rotating
-  Worker secrets. The agent workflow repeats the webhook deletion check as a
-  final safety net. No legacy-data purge is performed by either workflow.
+  Worker secrets. If the GitHub copy of `SYLVIE_E2E_KEY` is absent, `deploy.yml`
+  checks only Cloudflare secret names and preserves an existing key without
+  reading its value; missing keys from both sources still refuse deployment.
+  The agent workflow repeats the webhook deletion check as a final safety net.
+  No legacy-data purge is performed by either workflow.
 
 ## Required design for a genuine zero-knowledge deployment
 

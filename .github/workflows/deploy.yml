@@ -141,6 +141,36 @@ jobs:
             printf '1' > /tmp/sylvie-strict-mode
           fi
 
+          # deploy-agent.yml may already have provisioned a key directly in
+          # Cloudflare. Check only secret names through the Cloudflare API;
+          # never fetch or print secret values. This preserves a healthy
+          # strict configuration while missing GitHub copies still fail closed.
+          cloudflare_secret_present() {
+            local key="$1" script_name response
+            script_name="$(sed -n 's/^name = "\([^"]*\)"/\1/p' wrangler.toml | head -n 1)"
+            script_name="${script_name:-telegram-bot}"
+            response="$(curl -sS --fail --max-time 20 \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$script_name/secrets?per_page=100" 2>/dev/null)" || return 1
+            printf '%s' "$response" | python3 -c '
+          import json, sys
+          try:
+              result = json.load(sys.stdin).get("result") or []
+              if isinstance(result, dict):
+                  result = result.get("secrets") or []
+              wanted = sys.argv[1]
+              sys.exit(0 if any(isinstance(item, dict) and (item.get("name") == wanted or item.get("secret_name") == wanted) for item in result) else 1)
+          except Exception:
+              sys.exit(1)
+          ' "$key" 2>/dev/null
+          }
+          if [ "$STRICT_MODE" = "true" ] && [ -z "${SYLVIE_E2E_KEY:-}" ] && [ ! -f /tmp/sylvie-e2e-key-present ]; then
+            if cloudflare_secret_present SYLVIE_E2E_KEY; then
+              printf '1' > /tmp/sylvie-e2e-key-present
+              echo "SYLVIE_E2E_KEY already exists in Cloudflare; preserving it"
+            fi
+          fi
+
           delete_telegram_webhook() {
             if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
               echo "::error::TELEGRAM_BOT_TOKEN is required to verify strict webhook removal"
