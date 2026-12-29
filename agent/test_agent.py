@@ -2566,5 +2566,19 @@ check("strict dynamic logs are suppressed", "DO-NOT-LOG-107" not in _log_buffer.
 agent.STRICT_PRIVACY = False
 agent.WORKSPACE = TMP.resolve()
 
+# Adaptive free-tier polling & instant userbot wake tests
+_lo_idle = agent.IDLE_POLL_INTERVAL * 0.75
+_hi_idle = agent.IDLE_POLL_INTERVAL * 1.25
+check("idle poll interval exceeds active poll interval for Cloudflare free tier",
+      agent.IDLE_POLL_INTERVAL >= max(5.0, agent.POLL_INTERVAL))
+check("adaptive idle poll jitter stays within bounds",
+      all(_lo_idle - 1e-9 <= agent._next_poll_sleep(active=False) <= _hi_idle + 1e-9 for _ in range(40)))
+check("adaptive active poll matches fast burst bounds",
+      all(agent.POLL_INTERVAL * 0.75 - 1e-9 <= agent._next_poll_sleep(active=True) <= agent.POLL_INTERVAL * 1.25 + 1e-9 for _ in range(40)))
+agent._POLL_WAKE_EVENT.clear()
+agent.wake_agent_poll()
+check("wake_agent_poll sets _POLL_WAKE_EVENT immediately", agent._POLL_WAKE_EVENT.is_set())
+agent._POLL_WAKE_EVENT.clear()
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

@@ -1046,6 +1046,45 @@ __resetIdentityStoresForTests();
     await Promise.allSettled(pending2.splice(0));
     const botFallbackMsg = proCalls.find((c) => c.method === "sendMessage" && String(c.body.chat_id) === "9230279480");
     assert.ok(botFallbackMsg?.body?.text?.includes("777001") || botFallbackMsg?.body?.text?.includes("9230279480"), "when KV.put fails under quota, userbot send must fall back to Bot API instead of hanging silently, and Saved Messages /id must pass allowlist");
+
+    // DO free-tier quota cooldown: when SYLVIE_DO throws a quota error and raw KV is bound,
+    // subsequent store reads/writes within cooldown skip hammering DO and go directly to raw KV.
+    let doQuotaCalls = 0;
+    const rawMapQuota = new Map();
+    const doFailQuotaEnv = {
+      TELEGRAM_BOT_TOKEN: "tok-pro",
+      SYLVIE_AGENT_TOKEN: "ag-tok",
+      SYLVIE_DO: {
+        idFromName(n) { return n; },
+        get() {
+          return {
+            async kvGet() { doQuotaCalls += 1; throw new Error("Exceeded daily free tier quota"); },
+            async kvPut() { doQuotaCalls += 1; throw new Error("Exceeded daily free tier quota"); },
+            async kvDelete() { doQuotaCalls += 1; throw new Error("Exceeded daily free tier quota"); },
+          };
+        },
+      },
+      SYLVIE_KV: {
+        async get(k) { return rawMapQuota.get(k) ?? null; },
+        async put(k, v) { rawMapQuota.set(k, v); return true; },
+        async delete(k) { rawMapQuota.delete(k); },
+      },
+    };
+    const rDoQ1 = await worker.fetch(new Request("http://worker.local/agent/poll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer ag-tok" },
+      body: JSON.stringify({ version: "1.43.0" }),
+    }), doFailQuotaEnv, ctx2);
+    assert.strictEqual(rDoQ1.status, 200);
+    const callsAfterFirst = doQuotaCalls;
+    assert.ok(callsAfterFirst >= 1, "first request detects DO quota error");
+    const rDoQ2 = await worker.fetch(new Request("http://worker.local/agent/poll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer ag-tok" },
+      body: JSON.stringify({ version: "1.43.0" }),
+    }), doFailQuotaEnv, ctx2);
+    assert.strictEqual(rDoQ2.status, 200);
+    assert.strictEqual(doQuotaCalls, callsAfterFirst, "DO quota cooldown must bypass dead DO RPCs when raw KV is bound");
   } finally {
     globalThis.fetch = realFetch2;
   }

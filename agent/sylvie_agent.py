@@ -43,6 +43,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import zlib
@@ -75,11 +76,32 @@ WORKSPACE = Path(
 ).expanduser().resolve()
 PROXY = _env("SYLVIE_AGENT_PROXY")
 try:
-    # Cycle 76: default poll 3s -> 1.2s — every VPS TTS/STT job
-    # waited up to a full poll cycle before pickup.
+    # Cycle 76: active poll burst stays responsive (1.2s), while idle
+    # polls back off to IDLE_POLL_INTERVAL (default 8.0s) so Workers &
+    # Durable Objects stay comfortably inside the Cloudflare Free tier
+    # (~10,800 idle req/day instead of 72,000+ req/day).
     POLL_INTERVAL = max(0.5, float(_env("SYLVIE_AGENT_POLL_INTERVAL", "1.2") or 1.2))
 except ValueError:
     POLL_INTERVAL = 1.2
+try:
+    IDLE_POLL_INTERVAL = max(POLL_INTERVAL, float(_env("SYLVIE_AGENT_IDLE_POLL_INTERVAL", "8.0") or 8.0))
+except ValueError:
+    IDLE_POLL_INTERVAL = max(POLL_INTERVAL, 8.0)
+try:
+    ACTIVE_POLL_WINDOW_SEC = max(5.0, float(_env("SYLVIE_AGENT_ACTIVE_WINDOW_SEC", "35.0") or 35.0))
+except ValueError:
+    ACTIVE_POLL_WINDOW_SEC = 35.0
+
+_POLL_WAKE_EVENT = threading.Event()
+_LAST_CYCLE_ACTIVE = False
+
+
+def wake_agent_poll():
+    """Interrupt idle poll sleep immediately (e.g. inbound userbot event)."""
+    try:
+        _POLL_WAKE_EVENT.set()
+    except Exception:
+        pass
 TERM_ALLOWLIST = [p.strip() for p in _env("SYLVIE_AGENT_TERM_ALLOWLIST").split(",") if p.strip()]
 try:
     TERM_TIMEOUT = max(1, int(_env("SYLVIE_AGENT_TERM_TIMEOUT", "15") or 15))
@@ -617,6 +639,12 @@ def _poll_sleep():
     # Cycle 61: jittered poll interval (±25%) so the agent's traffic
     # rhythm is not a metronome fingerprint for network observers.
     return max(0.5, POLL_INTERVAL * (0.75 + random.random() * 0.5))
+
+
+def _next_poll_sleep(active=True):
+    """Return active burst interval (~1.2s) or free-tier idle interval (~8s)."""
+    base = POLL_INTERVAL if active else IDLE_POLL_INTERVAL
+    return max(0.5, base * (0.75 + random.random() * 0.5))
 
 
 def _read_state_json(path):
@@ -4008,7 +4036,7 @@ def _userbot_manager():
     _USERBOT_LAST_TRY = now
     try:
         import userbot as _ubmod
-        _USERBOT = _ubmod.UserbotManager(WORKSPACE, proxy_provider=_ub_proxy_provider)
+        _USERBOT = _ubmod.UserbotManager(WORKSPACE, proxy_provider=_ub_proxy_provider, on_event=wake_agent_poll)
         _USERBOT_ERROR = None
     except Exception as exc:
         _USERBOT_ERROR = "%s: %s" % (type(exc).__name__, str(exc)[:120])
@@ -4481,7 +4509,8 @@ def _strict_poll_once():
 
 
 def poll_once():
-    global _UB_JOB_UNSEAL_DROPS
+    global _UB_JOB_UNSEAL_DROPS, _LAST_CYCLE_ACTIVE
+    _LAST_CYCLE_ACTIVE = False
     if STRICT_PRIVACY:
         return _strict_poll_once()
     _b = find_browser()
@@ -4512,6 +4541,7 @@ def poll_once():
         _ub_events = _userbot_drain()
         if _ub_events:
             payload["userbotEvents"] = _ub_events
+            _LAST_CYCLE_ACTIVE = True
     except Exception:
         pass
     try:
@@ -4689,7 +4719,9 @@ def main():
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
+    active_until = time.monotonic() + ACTIVE_POLL_WINDOW_SEC
     while not stopped["flag"]:
+        _POLL_WAKE_EVENT.clear()
         try:
             ran = run_cycle()
         except urllib.error.URLError as exc:
@@ -4698,7 +4730,7 @@ def main():
                 log_safe("poll failed: " + type(exc).__name__)
             else:
                 log("poll failed:", type(exc).__name__, str(exc)[:200])
-            time.sleep(min(30.0, POLL_INTERVAL * 4))
+            _POLL_WAKE_EVENT.wait(timeout=min(30.0, POLL_INTERVAL * 4))
             continue
         except Exception as exc:
             note_poll_result(False)
@@ -4706,7 +4738,7 @@ def main():
                 log_safe("poll failed: " + type(exc).__name__)
             else:
                 log("poll failed:", type(exc).__name__, str(exc)[:200])
-            time.sleep(_poll_sleep())
+            _POLL_WAKE_EVENT.wait(timeout=_next_poll_sleep(time.monotonic() < active_until))
             continue
         _pm = note_poll_result(True)
         if _pm:
@@ -4714,8 +4746,12 @@ def main():
                 log_safe(_pm)
             else:
                 log(_pm, "worker=", worker_host())
-        if not ran:
-            time.sleep(_poll_sleep())
+        if ran or _LAST_CYCLE_ACTIVE or _POLL_WAKE_EVENT.is_set():
+            active_until = time.monotonic() + ACTIVE_POLL_WINDOW_SEC
+        if not ran and not _POLL_WAKE_EVENT.is_set():
+            woke = _POLL_WAKE_EVENT.wait(timeout=_next_poll_sleep(time.monotonic() < active_until))
+            if woke:
+                active_until = time.monotonic() + ACTIVE_POLL_WINDOW_SEC
     log_safe("stopped")
     return 0
 

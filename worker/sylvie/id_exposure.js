@@ -1264,7 +1264,7 @@ function buildExposureMeaningLines(hits, ageInfo, hasUsername, privacyBlocked, d
       lines.push("• <b>۴ مسیر اصلی نشت آیدی تلگرام:</b> ۱) اسکرپ شماره↔آیدی (۲۰۱۳–۲۰۲۱) ۲) فوروارد پیام به ربات‌ها یا اسکرپ گروه‌های عمومی ۳) سرقت <code>tdata</code>/کوکی توسط Infostealer ۴) ارسال <code>initData</code> به مینی‌اپ‌های ناشناس.");
     }
     if (!deepKeysPresent && !privacyBlocked) {
-      lines.push("• <b>حد پوشش:</b> آرشیوهای پولی/تخصصی شماره↔آیدی تلگرام و HIBP به کلید اختصاصی (<code>LEAKOSINT_API_KEY</code>، <code>LEAKCHECK_API_KEY</code>، <code>HIBP_API_KEY</code> یا <code>BREACH_API_KEY</code> در پی‌وی مالک) نیاز دارند.");
+      lines.push("• <b>هزینهٔ صفر (منابع آزاد):</b> تمام بررسی‌های هسته‌ای رایگان و بدون کلید انجام شدند؛ اتصال به آرشیوهای تخصصی خارجی فقط در صورت تنظیم کلید دلخواه (<code>LEAKOSINT_API_KEY</code>، <code>LEAKCHECK_API_KEY</code>، <code>HIBP_API_KEY</code> یا <code>BREACH_API_KEY</code>) فعال می‌شود.");
     }
   }
   return lines;

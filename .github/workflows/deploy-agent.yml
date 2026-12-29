@@ -72,7 +72,7 @@ concurrency:
 jobs:
   relay-diagnostic:
     if: inputs.diagnostic_only == true
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.SYLVIE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Diagnostic marker
@@ -331,7 +331,7 @@ jobs:
 
   deploy-agent:
     if: inputs.diagnostic_only != true
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.SYLVIE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

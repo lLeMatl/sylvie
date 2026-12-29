@@ -390,7 +390,7 @@ def _relay_connection_class():
 
 
 class UserbotManager:
-    def __init__(self, workspace, client_factory=None, proxy_provider=None):
+    def __init__(self, workspace, client_factory=None, proxy_provider=None, on_event=None):
         self.workspace = workspace
         self.strict_privacy = _strict_privacy()
         # A Telethon session is an account credential and a datastore of
@@ -408,6 +408,7 @@ class UserbotManager:
         self.client = None
         self._client_factory = client_factory
         self._proxy_provider = proxy_provider  # Cycle 106: harvested-proxy fallback source (callable or None)
+        self._wake_callback = on_event  # Instant wake callback for adaptive free-tier polling
         self._pending_phone = None
         self._pending_hash = None  # Cycle 98: survives client rebuilds
         self._entity_cache = {}
@@ -1086,6 +1087,11 @@ class UserbotManager:
                 self._events_queued = getattr(self, "_events_queued", 0) + 1
                 self.state["lastEventAt"] = time.time()
                 self.state["lastEventChat"] = ev.get("chatId")
+                if callable(getattr(self, "_wake_callback", None)):
+                    try:
+                        self._wake_callback()
+                    except Exception:
+                        pass
         except Exception:
             pass
 
