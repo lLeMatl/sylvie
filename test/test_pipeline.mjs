@@ -1527,7 +1527,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.73.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.74.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.24.0"']) {
@@ -1543,7 +1543,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.73.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.74.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.24.0"']) {
@@ -2702,7 +2702,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // Test 80: Cycle 80 — Sylvie as a Telegram userbot (MTProto) beside the bot.
 {
   const w80 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w80.includes('RELEASE_VERSION = "1.73.0"'), "worker version bumped for Cycle 80");
+  assert.ok(w80.includes('RELEASE_VERSION = "1.74.0"'), "worker version bumped for Cycle 80");
   assert.ok(w80.includes("handleUserbotEvent80"), "userbot events enter the shared pipeline");
   assert.ok(w80.includes('"/telegram/userbot-events"'), "sealed userbot-events endpoint exists");
   assert.ok(w80.includes("userbotEvents"), "poll piggyback consumes userbotEvents");
@@ -2740,7 +2740,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // Test 81: Cycle 81 — userbot completeness pass (media in, typing, addressing).
 {
   const w81 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w81.includes('RELEASE_VERSION = "1.73.0"'), "worker version bumped for Cycle 81");
+  assert.ok(w81.includes('RELEASE_VERSION = "1.74.0"'), "worker version bumped for Cycle 81");
   assert.ok(w81.includes("handleUserbotMedia80"), "MTProto inbound media enters voice/vision pipelines");
   assert.ok(w81.includes("photoBytes"), "vision pipeline accepts raw MTProto photo bytes");
   assert.ok(w81.includes("postChatAction80"), "chat actions ride the active transport");
@@ -2767,7 +2767,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // Test 82: Cycle 82 — userbot login bootstrap (bot surface) + venv interpreter fix.
 {
   const w82 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w82.includes('RELEASE_VERSION = "1.73.0"'), "worker version bumped for Cycle 82");
+  assert.ok(w82.includes('RELEASE_VERSION = "1.74.0"'), "worker version bumped for Cycle 82");
   assert.ok(w82.includes("handleUbLoginText80"), "shared ub command handler for both surfaces");
   assert.ok(w82.includes("isOwnerUserId(env, message.from?.id ?? chatId)"), "bot-surface ub commands are owner-only");
   assert.ok(w82.includes("receives NO dialog events"), "bootstrap rationale documented at the gate");

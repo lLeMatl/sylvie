@@ -45,10 +45,14 @@ Compression uses the runtime-native CompressionStream (gzip).
   placeholder, no token-drip edits in groups, single clean final
   edit, `reply_to_message_id` threading) was reimplemented; these
   are documentation references, not code.
-- Bot API 9.3 `sendMessageDraft` native streaming was reviewed and
-  deliberately NOT wired: it needs per-bot opt-in and could not be
-  live-tested from this workspace; tracked as future work instead
-  of shipping an untested path.
+- Bot API 9.3/10.x `sendMessageDraft` native streaming: wired
+  (Cycle 84, 2026-12-29) behind the non-secret flag
+  `SYLVIE_DRAFT_PREVIEW` (default off, private chats only, hard
+  fallback to the edit path on any error). Reviewed against the
+  Bot API timeline (9.3 drafts introduced, 9.5 opened to all bots,
+  10.0 empty-text drafts, 10.1 rich-message drafts). A live
+  round trip could not be performed from this workspace, so the
+  flag ships disabled until the owner verifies one real chat.
 
 ## Cycle 38 multi-repo additions (2026-12-28)
 

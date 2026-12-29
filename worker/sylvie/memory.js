@@ -15,10 +15,18 @@ import { terms, termCounts, cosineCounts, normalize } from "./fastpath.js";
 const MAX_PER_SCOPE = 200;
 const MAX_TEXT_CHARS = 2000;
 const MAX_LOCAL_SCOPES = 1000;
+// Cycle 84: per-isolate parse cache for the KV-backed path — the
+// knowledge store already caches for 30s (knowledge.js); recall() ran
+// a full KV get + JSON.parse of up to 200 entries (~400 KB) on every
+// single turn. KV is eventually consistent anyway, so a bounded 30s
+// isolate cache changes nothing observable beyond that staleness.
+const MEMORY_CACHE_TTL_MS = 30000;
+const MAX_MEMORY_CACHE_SCOPES = 200;
 
 // Shared in-isolate fallback storage (Workers isolates are ephemeral;
 // the Map lives as long as the isolate does).
 const local = new Map();
+const memoryCache = new Map();
 
 // Per-chat skill preference (the sticky skill chosen via buttons or
 // /skill). Same storage rule as memory entries: KV when bound,
@@ -31,13 +39,25 @@ export function createMemoryStore(env = {}) {
   const keyOf = (scope) => `sylvie:mem:${scope}`;
 
   async function load(scope) {
+    const cacheKey = String(scope);
+    const hit = memoryCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts < MEMORY_CACHE_TTL_MS) return hit.entries;
     if (kv) {
       try {
         const raw = await kv.get(keyOf(scope));
         if (raw) {
           let parsed = null;
           try { parsed = JSON.parse(raw); } catch { parsed = null; }
-          if (Array.isArray(parsed)) return parsed;
+          if (Array.isArray(parsed)) {
+            // Refresh recency + evict the oldest cached scope beyond
+            // the cap so a long-lived isolate cannot accumulate.
+            memoryCache.delete(cacheKey);
+            memoryCache.set(cacheKey, { entries: parsed, ts: Date.now() });
+            while (memoryCache.size > MAX_MEMORY_CACHE_SCOPES) {
+              memoryCache.delete(memoryCache.keys().next().value);
+            }
+            return parsed;
+          }
           // Corrupt or wrong-shape payload: quarantine a copy, delete
           // the poisoned key, then fall back (self-repair, Cycle 14).
           await quarantineValue(env, keyOf(scope), raw);
@@ -50,10 +70,17 @@ export function createMemoryStore(env = {}) {
   }
 
   async function save(scope, entries) {
+    const cacheKey = String(scope);
+    const stored = entries.slice(-MAX_PER_SCOPE);
     // Refresh recency, then evict oldest scopes beyond the cap so a
     // long-lived isolate cannot accumulate unbounded per-chat copies.
     local.delete(scope);
-    local.set(scope, entries);
+    local.set(scope, stored);
+    memoryCache.delete(cacheKey);
+    memoryCache.set(cacheKey, { entries: stored, ts: Date.now() });
+    while (memoryCache.size > MAX_MEMORY_CACHE_SCOPES) {
+      memoryCache.delete(memoryCache.keys().next().value);
+    }
     while (local.size > MAX_LOCAL_SCOPES) {
       const oldest = local.keys().next().value;
       if (oldest === scope) break;
@@ -61,7 +88,7 @@ export function createMemoryStore(env = {}) {
     }
     if (kv) {
       try {
-        await kv.put(keyOf(scope), JSON.stringify(entries));
+        await kv.put(keyOf(scope), JSON.stringify(stored));
       } catch {
         // KV write failures must never break the conversation flow.
       }
@@ -154,6 +181,7 @@ export function createMemoryStore(env = {}) {
 
     async clear(scope) {
       local.delete(scope);
+      memoryCache.delete(String(scope));
       if (kv) {
         try {
           await kv.delete(keyOf(scope));
