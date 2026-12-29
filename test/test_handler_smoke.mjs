@@ -2105,3 +2105,97 @@ console.log("✓ /start displays preset skill names!");
 }
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");
+
+// === Reply-context capability tests ===
+{
+  console.log("\n--- Reply-context tests ---");
+  providerBodies.length = 0;
+  // Send a message that replies to another user's text message in a group
+  seq += 1;
+  const replyReq = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: {
+        message_id: seq,
+        chat: { id: 555 },
+        text: "این موضوع چیه؟",
+        reply_to_message: {
+          message_id: 999,
+          text: "سینس‌درجه در فصل سرد چیه؟",
+          from: { id: 777, first_name: "امیر", last_name: "" },
+          chat: { id: 555 },
+        },
+      },
+    }),
+  });
+  const before = pending.length;
+  await worker.fetch(replyReq, env, ctx);
+  await Promise.allSettled(pending.splice(before));
+  assert.ok(providerBodies.length >= 1, "reply message must call a provider");
+  assert.ok(providerBodies[0].includes("امیر"), "reply sender name must be in prompt");
+  assert.ok(providerBodies[0].includes("سینس‌درجه"), "reply quote content must be in prompt");
+  assert.ok(providerBodies[0].includes("در پاسخ به پیام"), "reply context marker must be present");
+  console.log("✓ reply to another user's message includes sender + quote in prompt");
+
+  // Reply to bot's own message
+  providerBodies.length = 0;
+  seq += 1;
+  const botReplyReq = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: {
+        message_id: seq,
+        chat: { id: 555 },
+        text: "توضیح بیشتر بده",
+        reply_to_message: {
+          message_id: 998,
+          text: "پاسخِ سیلوی دربارهٔ موضوع",
+          from: { id: 555, first_name: "سیلوی", is_bot: true },
+          chat: { id: 555 },
+        },
+      },
+    }),
+  });
+  const before2 = pending.length;
+  await worker.fetch(botReplyReq, env, ctx);
+  await Promise.allSettled(pending.splice(before2));
+  assert.ok(providerBodies.length >= 1, "reply to bot must call a provider");
+  assert.ok(providerBodies[0].includes("بات"), "reply to bot must label sender as bot");
+  assert.ok(providerBodies[0].includes("پاسخِ سیلوی"), "bot reply quote must be in prompt");
+  console.log("✓ reply to bot's own message includes bot label + quote");
+
+  // Reply to photo (no caption)
+  providerBodies.length = 0;
+  seq += 1;
+  const photoReplyReq = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: {
+        message_id: seq,
+        chat: { id: 555 },
+        text: "این عکس چیه؟",
+        reply_to_message: {
+          message_id: 997,
+          photo: [{ file_id: "abc" }],
+          from: { id: 888, username: "someuser" },
+          chat: { id: 555 },
+        },
+      },
+    }),
+  });
+  const before3 = pending.length;
+  await worker.fetch(photoReplyReq, env, ctx);
+  await Promise.allSettled(pending.splice(before3));
+  assert.ok(providerBodies.length >= 1, "photo reply must call a provider");
+  assert.ok(providerBodies[0].includes("عکس"), "photo reply must note kind");
+  assert.ok(providerBodies[0].includes("@someuser"), "photo reply must include sender username");
+  console.log("✓ reply to photo includes kind + sender username");
+
+  console.log("✓ ALL REPLY-CONTEXT TESTS PASSED");
+}

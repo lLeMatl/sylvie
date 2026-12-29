@@ -102,6 +102,41 @@ function ownerGateReply(gate) {
 const OWNER_LIST_CAPS = { selfrules: { max: 20, chars: 300 }, proposals: { max: 50, chars: 500 } };
 const localOwnerLists = new Map();
 
+// Reply-context extraction: when a user replies to or quotes a message,
+// Telegram ships the full quoted message in reply_to_message. Capture its
+// text/caption, sender, and kind, and inject a compact, sanitized prefix
+// into the prompt so the LLM answers with full reference context —
+// especially in groups where the replied-to message may be from another
+// user and isn't in the bot's own history. Capped at 500 chars.
+function buildReplyContext(message) {
+  const reply = message?.reply_to_message;
+  if (!reply) return null;
+  const quote = String(reply.text || reply.caption || reply.audio?.title || "").trim();
+  const sender = reply.from || {};
+  let senderLabel = "ناشناس";
+  if (sender.first_name || sender.last_name) {
+    senderLabel = `${sender.first_name || ""} ${sender.last_name || ""}`.trim();
+  } else if (sender.username) {
+    senderLabel = `@${sender.username}`;
+  } else if (sender.id) {
+    senderLabel = `کاربر${sender.id}`;
+  }
+  if (sender.is_bot) senderLabel += " (بات)";
+  const kind = reply.text ? "متن"
+    : reply.caption ? "متن+صدا"
+    : reply.photo ? "عکس"
+    : reply.voice ? "صدا"
+    : reply.video ? "ویدیو"
+    : reply.audio ? "صوت"
+    : reply.document ? "سند"
+    : "پیام";
+  const cappedQuote = quote.length > 500 ? quote.slice(0, 500) + " …[تکمیلِ پیشین]" : quote;
+  if (!cappedQuote) {
+    return `[در پاسخ به پیامِ ${kind} از ${senderLabel}]`;
+  }
+  return `[در پاسخ به پیامِ ${kind} از ${senderLabel}: «${cappedQuote}»]`;
+}
+
 // Skill body cache: stripSkillFrontmatter runs on the same static bodies
 // every turn during system-prompt assembly. Memoize the stripped results
 // (bounded LRU, capped at 128 entries) so repeated injections skip the
@@ -3142,7 +3177,8 @@ export default {
           return okResponse();
         }
 
-        ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, text, env));
+        const replyCtx = buildReplyContext(message);
+        ctx.waitUntil(handleUnifiedAiPipeline(token, chatId, text, env, null, replyCtx));
         return okResponse();
       }
 
@@ -4161,7 +4197,7 @@ async function handleWebSearchPipeline(token, chatId, query, env) {
 
 // Capability prompt is generated from the skills.js catalog (buildCapabilitiesPrompt).
 
-async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMessageId = null) {
+async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMessageId = null, replyContext = null) {
   if (!tryAcquireAiSlot(chatId)) {
     await sendMessage(token, chatId, "⏳ <b>محدودیت موقت نرخ درخواست:</b> کمی صبر کنید و دوباره تلاش کنید.");
     return;
@@ -4198,6 +4234,15 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     systemPrompt += `\n\n[Skill routing: ${activeSkill} selected by ${resolvedSkill.source} for this turn.]`;
   }
   const stablePrefixLength = systemPrompt.length;
+
+  // Reply context: when the user replies to a message (in a group or to
+  // another user's message), inject the quoted content + sender so the
+  // LLM answers with full reference context. Placed after the stable
+  // prefix to preserve prompt-caching while keeping the dynamic context
+  // at the tail.
+  if (replyContext) {
+    systemPrompt += "\n\n" + replyContext;
+  }
 
   // Sylvie long-term memory: recall relevant context, then store this turn.
   const memoryStore = createMemoryStore(env);
