@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.98.0] - 2026-12-29
+
+### Relay half-open black hole fixed; proxy fallback for the VPS userbot (Cycle 106)
+Owner live-fire: the VPS agent errored on every userbot job (`timeout after 35s (stage=connected framesIn=92 framesOut=150 lastFrameAge=34s)`) while `/ubstatus` claimed connected. Root cause: the Cloudflare relay DO's TCP socket to the Telegram DC died half-open (no FIN/RST) — reads hung forever, agent writes vanished into kernel buffers, and WS ping/pong at the edge stayed green, so nothing ever noticed.
+
+- **DO watchdog** (`MtprotoRelayDO`): the DC-socket pump races each read against a 15s tick and closes the WS after 180s of read silence (healthy cadence is ~60s); `socket.closed` fast-paths FIN/error. The agent reconnects onto a fresh socket instead of starving.
+- **Agent pump stall teardown**: `_pump_frames` bounds every `ws.recv()` with `_RELAY_STALL_SEC` (default 150s, `SYLVIE_MT_STALL_SEC` env) — silence tears the pipe down (EOF) so invokes fail fast and the watchdog/`_invoke_retry` rebuild immediately, instead of burning full 35s job budgets behind a corpse connection.
+- **Proxy fallback (the "VPN" path)**: after 3 consecutive relay failures (the counter now resets only on proven round trips — ping/probe success — not on bare WS handshakes), the userbot switches to a proxy bypass: `SYLVIE_AGENT_PROXY` env (already provisioned by the deploy workflow from `$PROXY`) or the egress pool's healthy pick via the injected `proxy_provider`. If the proxy dies too, the counter resets and the paths alternate under backoff. Direct is still never chosen while a relay is configured; `/ubstatus` shows relay/proxy state honestly.
+- Worker 1.98.0, agent 1.39.0. Coverage: transport-selection matrix + pump stall-EOF unit tests in `agent/test_agent.py`; DO watchdog + fallback rendering in pipeline Test 106 / handler smoke.
+
 ## [1.97.0] - 2026-12-29
 
 ### Real Telegram Numeric ID Awareness & `/id` Lookup (Cycle 105)
