@@ -1578,6 +1578,21 @@ os.environ.pop("SYLVIE_AGENT_REEXEC", None)
 os.environ["SYLVIE_AGENT_VENV_PYTHON"] = sys.executable
 check("venv re-exec suppressed for current interpreter", agent._venv_reexec_target() is None)
 os.environ.pop("SYLVIE_AGENT_VENV_PYTHON", None)
+
+# Cycle 84: MTProto proxy tuple parsing (host/port only, no credentials)
+os.environ["SYLVIE_AGENT_PROXY"] = "http://127.0.0.1:8118"
+check("userbot proxy tuple http", _ub80mod.UserbotManager._proxy_tuple() == ("http", "127.0.0.1", 8118))
+os.environ["SYLVIE_AGENT_PROXY"] = "socks5://user:pass@10.0.0.9:1080"
+_pt84 = _ub80mod.UserbotManager._proxy_tuple()
+check("userbot proxy tuple socks5 strips credentials",
+      _pt84 == ("socks5", "10.0.0.9", 1080) and "pass" not in str(_pt84), str(_pt84))
+os.environ["SYLVIE_AGENT_PROXY"] = "://garbage"
+check("userbot proxy tuple garbage -> None", _ub80mod.UserbotManager._proxy_tuple() is None)
+os.environ.pop("SYLVIE_AGENT_PROXY", None)
+check("userbot proxy tuple unset -> None", _ub80mod.UserbotManager._proxy_tuple() is None)
+_tmo84 = _mgr80._call(lambda: _asyncio80.sleep(3), timeout=1)
+check("userbot call timeout is stage-tagged",
+      _tmo84.get("ok") is False and "timeout after 1s (stage=" in str(_tmo84.get("error")), str(_tmo84))
 if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80
 if _saved_ah80 is not None:

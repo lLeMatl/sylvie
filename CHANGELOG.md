@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.75.0] - 2026-12-29
+
+### MTProto network resilience: proxy + bounded waits (Cycle 84)
+- Live-fire bug #4: `/ublogin` timed out with a bare `TimeoutError:` — the module loaded, but the direct VPS→Telegram-DC connection hung past the 45s job budget with no visible state. Fixes: the Telethon client now rides the agent's existing bypass proxy (`SYLVIE_AGENT_PROXY`, host/port only — credentials never kept or reported; `telethon[socks]` installs python-socks in both the venv and system python), `connect()` runs under a 30s `asyncio.wait_for` with exponential-backoff retries on a fresh client, login calls are time-bounded (25s), and `_call` timeouts return a stage-tagged diagnostic instead of an empty futures error.
+- `/ubstatus` now shows the live connection stage (connecting/connected/connect_failed with auto-retry) and whether MTProto egress uses the VPS proxy; the Worker maps timeout failures to actionable Persian guidance pointing at those lines.
+- Agent 1.26.0.
+
 ## [1.74.0] - 2026-12-29
 
 ### Deploy sync completeness: userbot.py reaches the VPS (Cycle 83)

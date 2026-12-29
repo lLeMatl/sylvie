@@ -58,8 +58,32 @@ class UserbotManager:
         # (self-chat loop prevention, agent-side layer).
         self._sent_ids = set()
         self._action_tasks = {}
+        self._proxy = self._proxy_tuple()
         self.state = {"started": False, "loggedIn": False, "meId": None,
-                      "meUsername": None, "error": None}
+                      "meUsername": None, "error": None, "stage": "idle"}
+
+    @staticmethod
+    def _proxy_tuple():
+        # Cycle 84: MTProto must ride the same bypass as the agent's
+        # HTTP egress — a direct VPS->Telegram-DC path can be slow or
+        # blocked, which presented as a bare futures TimeoutError.
+        # Proxy credentials are parsed for host/port only, never kept.
+        raw = _env("SYLVIE_AGENT_PROXY") or _env("SYLVIE_USERBOT_PROXY")
+        if not raw:
+            return None
+        try:
+            from urllib.parse import urlparse
+            u = urlparse(raw if "://" in raw else "http://" + raw)
+            scheme = (u.scheme or "http").lower()
+            if scheme == "https":
+                scheme = "http"
+            if scheme not in ("http", "socks5", "socks4"):
+                return None
+            if not u.hostname or not u.port:
+                return None
+            return (scheme, u.hostname, int(u.port))
+        except Exception:
+            return None
 
     # -- capability probes -------------------------------------------------
     @property
@@ -84,6 +108,8 @@ class UserbotManager:
             "meId": self.state.get("meId"),
             "meUsername": self.state.get("meUsername"),
             "error": self.state.get("error"),
+            "stage": self.state.get("stage"),
+            "proxyUsed": bool(getattr(self, "_proxy", None)),
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -97,13 +123,17 @@ class UserbotManager:
 
     def _make_client(self):
         if self._client_factory is not None:
-            return self._client_factory(self.session_path, self.api_id, self.api_hash)
+            try:
+                return self._client_factory(self.session_path, self.api_id, self.api_hash, self._proxy)
+            except TypeError:
+                return self._client_factory(self.session_path, self.api_id, self.api_hash)
         from telethon import TelegramClient
         os.makedirs(self._sess_dir, exist_ok=True)
-        return TelegramClient(self.session_path, int(self.api_id), self.api_hash,
-                              device_model="Sylvie Agent", system_version="1",
-                              flood_sleep_threshold=30, connection_retries=5,
-                              retry_delay=2)
+        kwargs = dict(device_model="Sylvie Agent", system_version="1",
+                      flood_sleep_threshold=30, connection_retries=5, retry_delay=2)
+        if self._proxy:
+            kwargs["proxy"] = self._proxy
+        return TelegramClient(self.session_path, int(self.api_id), self.api_hash, **kwargs)
 
     def _thread_main(self):
         self.loop = asyncio.new_event_loop()
@@ -117,24 +147,38 @@ class UserbotManager:
             self.state["loggedIn"] = False
 
     async def _run(self):
-        client = self._make_client()
-        self.client = client
-        try:
-            from telethon import events as _events
-            client.add_event_handler(self._on_event, _events.NewMessage())
-        except Exception:
-            pass
-        await client.connect()
-        self.state["started"] = True
-        try:
-            if await client.is_user_authorized():
-                me = await client.get_me()
-                self.state["loggedIn"] = True
-                self.state["meId"] = getattr(me, "id", None)
-                self.state["meUsername"] = getattr(me, "username", None)
-                self.state["error"] = None
-        except Exception as exc:
-            self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
+        # Cycle 84: bounded connect attempts with backoff + stage
+        # reporting. A hung DC connection used to wedge the thread
+        # (and every login job) with no visible state.
+        delay = 3
+        while True:
+            client = self._make_client()
+            self.client = client
+            try:
+                from telethon import events as _events
+                client.add_event_handler(self._on_event, _events.NewMessage())
+            except Exception:
+                pass
+            try:
+                self.state["stage"] = "connecting"
+                await asyncio.wait_for(client.connect(), timeout=30)
+                self.state["stage"] = "connected"
+                self.state["started"] = True
+                try:
+                    if await asyncio.wait_for(client.is_user_authorized(), timeout=15):
+                        me = await asyncio.wait_for(client.get_me(), timeout=15)
+                        self.state["loggedIn"] = True
+                        self.state["meId"] = getattr(me, "id", None)
+                        self.state["meUsername"] = getattr(me, "username", None)
+                    self.state["error"] = None
+                except Exception as exc:
+                    self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
+                break
+            except Exception as exc:
+                self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
+                self.state["stage"] = "connect_failed"
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 60)
         await asyncio.Future()  # park forever; the loop thread is daemon
 
     # -- inbound serialization ---------------------------------------------
@@ -262,6 +306,8 @@ class UserbotManager:
         try:
             return fut.result(timeout=timeout)
         except Exception as exc:
+            if type(exc).__name__ == "TimeoutError":
+                return {"ok": False, "error": "timeout after %ss (stage=%s)" % (timeout, self.state.get("stage") or "?")}
             return {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
 
     async def _resolve(self, bot_id, username=None):
@@ -385,7 +431,7 @@ class UserbotManager:
             phone = str(value or "").strip()
             if not phone:
                 return {"ok": False, "stage": "error", "error": "phone required"}
-            await self.client.send_code_request(phone)
+            await asyncio.wait_for(self.client.send_code_request(phone), timeout=25)
             self._pending_phone = phone
             return {"ok": True, "stage": "code_sent"}
 
@@ -393,7 +439,7 @@ class UserbotManager:
             if not self._pending_phone:
                 return {"ok": False, "stage": "error", "error": "no pending login; send /ublogin <phone> first"}
             try:
-                await self.client.sign_in(phone=self._pending_phone, code=str(value or "").strip())
+                await asyncio.wait_for(self.client.sign_in(phone=self._pending_phone, code=str(value or "").strip()), timeout=25)
             except Exception as exc:
                 if type(exc).__name__ == "SessionPasswordNeededError":
                     return {"ok": True, "stage": "password_needed"}
@@ -402,7 +448,7 @@ class UserbotManager:
 
         async def go_password():
             try:
-                await self.client.sign_in(password=str(value or ""))
+                await asyncio.wait_for(self.client.sign_in(password=str(value or "")), timeout=25)
             except Exception as exc:
                 return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:140])}
             return await self._after_login()
@@ -436,7 +482,7 @@ class UserbotManager:
 
     async def _after_login(self):
         try:
-            me = await self.client.get_me()
+            me = await asyncio.wait_for(self.client.get_me(), timeout=15)
             self.state["loggedIn"] = True
             self.state["meId"] = getattr(me, "id", None)
             self.state["meUsername"] = getattr(me, "username", None)

@@ -81,3 +81,18 @@ errors carry the import diagnostic, mapped to Persian guidance.
 
 Lesson #3: any new agent module must join the deploy sync list in
 the same commit — presence in the repo proves nothing about the VPS.
+
+## Cycle 84 follow-up (live-fire: bare `TimeoutError:`)
+
+With the module finally present, `/ublogin` hung: the direct
+VPS→Telegram-DC connection never completed inside the job budget
+and the error surfaced as an empty `TimeoutError:`. Fixes: MTProto
+rides `SYLVIE_AGENT_PROXY` (python-socks via `telethon[socks]`,
+credentials parsed away), connect is `wait_for`-bounded with
+backoff retries and a heartbeat-visible stage, login calls are
+time-bounded, and timeouts return stage-tagged diagnostics that
+`/ubstatus` explains in Persian.
+
+Lesson #4: every network call needs a budget AND a visible stage —
+a hang without state looks identical to a hang in code, and only
+one of them is fixed by editing code.
