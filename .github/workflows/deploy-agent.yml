@@ -195,8 +195,12 @@ jobs:
                           value = status_json.get(key)
                           if value:
                               raw = str(value).encode("utf-8", "replace")
-                              print("::warning::relay diagnostic: agent status %s present length=%d sha256=%s" % (
-                                  key, len(raw), hashlib.sha256(raw).hexdigest()))
+                              text = str(value)
+                              pattern = "".join(
+                                  "L" if ch.isalpha() else "D" if ch.isdigit() else "W" if ch.isspace() else "P"
+                                  for ch in text)
+                              print("::warning::relay diagnostic: agent status %s present length=%d sha256=%s pattern=%s" % (
+                                  key, len(raw), hashlib.sha256(raw).hexdigest(), pattern))
                           else:
                               print("::warning::relay diagnostic: agent status %s absent" % key)
               except Exception:
@@ -282,6 +286,8 @@ jobs:
                       keys = sorted(str(k) for k in parsed)
                       if all(k in allowed for k in keys):
                           print("::error::relay JSON keys: %s" % ",".join(keys))
+                          if "errorMessageLength" in parsed:
+                              print("::error::relay JSON exception message length: %s" % parsed["errorMessageLength"])
                           for k, v in parsed.items():
                               if k == "errorType" and isinstance(v, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", v):
                                   print("::error::relay JSON exception class: %s" % v)
