@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.95.0] - 2026-12-29
+
+### Reply path type parity (Cycle 103)
+Owner live-fire after Cycle 101: login succeeded (`logged_in`, `/ubstatus` ✅) but Sylvie never replied. Root cause: Worker userbot jobs carry `chatId` as a **string** (`String(chatId)` in `sendMessageViaUserbot80`) while the agent's entity/echo caches are keyed by **int** (`telethon get_peer_id`) — every `_resolve` missed the cache, `get_entity` fell back to a username lookup for a numeric string, and replies died `peer not resolvable`. The same mismatch silently disabled agent-side echo suppression.
+- `_peer_key` normalization at the manager boundary (`_resolve` + `_remember_sent`): digit-string chatIds become ints before any cache lookup; usernames pass through untouched.
+- Sender-mock S12 reproduces both failures pre-fix (string-id send + leaked echo) and passes post-fix; stub checks cover resolve/remember parity.
+- Agent 1.37.0.
+
 ## [1.94.0] - 2026-12-29
 
 ### Group answers: فوق‌العاده like PV, grounded in reality (Cycle 102)

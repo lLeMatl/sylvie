@@ -41,6 +41,24 @@ def _strip_tags(text):
     return html.unescape(re.sub(r"</?[a-zA-Z][^>]*>", "", str(text or "")))
 
 
+def _peer_key(bot_id):
+    # Cycle 102: Worker jobs carry chatId as a STRING ("9230279480",
+    # "-100123...") while the entity/echo caches here are keyed by
+    # int (telethon get_peer_id). Without normalization every reply
+    # missed the cache, get_entity fell back to a username lookup
+    # for a numeric string, and the send died "peer not resolvable"
+    # (owner live-fire: login OK, replies never arrive; sender-mock
+    # S12 reproduces both the resolve failure and the echo leak).
+    if isinstance(bot_id, str):
+        s = bot_id.strip()
+        if re.fullmatch(r"-?\d{1,20}", s):
+            try:
+                return int(s)
+            except ValueError:
+                return bot_id
+    return bot_id
+
+
 _TL_CACHE = None
 
 
@@ -1050,6 +1068,7 @@ class UserbotManager:
             return {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
 
     async def _resolve(self, bot_id, username=None):
+        bot_id = _peer_key(bot_id)
         if bot_id in self._entity_cache:
             return self._entity_cache[bot_id]
         candidates = []
@@ -1093,6 +1112,7 @@ class UserbotManager:
     def _remember_sent(self, bot_id, msg_id):
         if msg_id is None:
             return
+        bot_id = _peer_key(bot_id)
         self._sent_ids[(bot_id, msg_id)] = True
         while len(self._sent_ids) > 1000:
             self._sent_ids.pop(next(iter(self._sent_ids)))
