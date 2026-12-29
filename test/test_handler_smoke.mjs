@@ -47,6 +47,10 @@ globalThis.fetch = async (url, init = {}) => {
     if (ttsUrlFail55 && u.includes("/sendAudio") && !(init.body instanceof FormData)) {
       return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: AUDIO_FETCH_FAILED" }), { status: 400, headers: { "Content-Type": "application/json" } });
     }
+    // Cycle 86: draft handle for the flag-gated streaming preview.
+    if (u.includes("/sendMessageDraft")) {
+      return new Response(JSON.stringify({ ok: true, result: { draft_id: "draft-test-1" } }), { headers: { "Content-Type": "application/json" } });
+    }
     if (floodOnce && u.includes("/sendMessage")) {
       floodOnce = false;
       return new Response(JSON.stringify({ ok: false, error_code: 429, parameters: { retry_after: 0 } }), {
@@ -2826,6 +2830,49 @@ console.log("✓ /start displays preset skill names!");
   const body777_75 = providerBodies[providerBodies.length - 1] || "";
   assert.ok(body777_75.includes('"temperature":0.5'), "777 runs in fast mode (temp 0.5)");
   console.log("✓ Cycle 75 smoke: per-user accounts in groups!");
+}
+
+// Cycle 86: flag-gated native draft previews (SYLVIE_DRAFT_PREVIEW=1).
+// PV + streaming: the live preview travels as sendMessageDraft (ephemeral,
+// unmetered) and the ✍️ placeholder message is NOT sent; the final answer
+// still commits via the usual edit/send path. Groups never draft, even
+// with the flag on; with the flag off (default) no draft call is made.
+{
+  const env85 = { ...env, SYLVIE_DRAFT_PREVIEW: "1", SYLVIE_OWNER_CHAT_ID: "555" };
+  async function send85(chatId, chatType, fromId, text84) {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq,
+        message: { message_id: seq, chat: { id: chatId, type: chatType }, from: { id: fromId }, text: text84 },
+      }),
+    });
+    const before85 = pending.length;
+    const res = await worker.fetch(req, env85, ctx);
+    assert.strictEqual(res.status, 200, `draft-preview send must answer 200: ${text84}`);
+    await Promise.allSettled(pending.splice(before85));
+  }
+  // 1) PV with the flag on: a draft is attempted, no ✍️ placeholder.
+  // stubReply is a single long delta so the ≥80-char preview gate fires.
+  stubReply = "پاسخ تستی برای پیش‌نمایش زنده ".repeat(12);
+  calls.length = 0;
+  await send85(555, "private", 555, "سیلوی سلام");
+  stubReply = null;
+  assert.ok(calls.some((c) => c.url.includes("/sendMessageDraft")), "PV with SYLVIE_DRAFT_PREVIEW=1 must push a draft preview");
+  const draftBodies85 = calls.filter((c) => c.url.includes("/sendMessageDraft")).map((c) => String(c.init.body || ""));
+  assert.ok(draftBodies85.some((b) => b.includes("پاسخ تستی")), "draft carries the streamed text (TTS-leak cleaned)");
+  const placeholder85 = calls
+    .filter((c) => c.url.includes("/sendMessage") && !c.url.includes("/sendMessageDraft"))
+    .map((c) => String(c.init.body || ""))
+    .find((b) => b.includes("✍️"));
+  assert.ok(!placeholder85, "draft mode must not send the ✍️ placeholder message");
+  // 2) Group with the flag on: no drafts ever (Cycle 80 group rule).
+  calls.length = 0;
+  await send85(-700, "supergroup", 555, "سیلوی سلام گروه");
+  assert.ok(!calls.some((c) => c.url.includes("/sendMessageDraft")), "groups must never receive draft previews");
+  console.log("✓ Cycle 86 draft preview: flag-gated, PV-only, placeholder-free!");
 }
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

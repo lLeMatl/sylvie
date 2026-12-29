@@ -987,7 +987,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.76.0";
+const RELEASE_VERSION = "1.77.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -6701,18 +6701,79 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     return res;
   };
 
+  // Cycle 86: opt-in Bot API 9.3+/10.x native streaming previews.
+  // With SYLVIE_DRAFT_PREVIEW="1" (wrangler [vars]) the live text
+  // preview travels as an ephemeral sendMessageDraft — it renders
+  // incrementally on the client and does NOT consume the per-chat
+  // sendMessage budget — while the persistent message is still
+  // committed exactly once at the end via the usual edit/send path.
+  // Private chats only (groups never see token-drip frames, Cycle 80
+  // rule). Any draft failure flips draft84.failed and the generation
+  // falls back to the pre-85 throttled-edit flow, silently. The flag
+  // defaults OFF: drafts are server-gated and this environment could
+  // not verify a live round trip — the owner enables it after one
+  // real /chat test on a draft-capable Bot API.
+  const DRAFT_PREVIEW_ON_84 = !inGroup80 && String(env?.SYLVIE_DRAFT_PREVIEW ?? "").trim() === "1";
+  const draft84 = { enabled: DRAFT_PREVIEW_ON_84, id: null, lastPush: 0, keepalive: null, failed: false };
+  const plainPreview84 = () => {
+    const shown84 = extractLeakedTtsCommand(accumulatedText);
+    return String(shown84 ? shown84.cleaned : accumulatedText || "").slice(-3900);
+  };
+  const pushDraft84 = async () => {
+    if (!draft84.enabled || draft84.failed) return false;
+    try {
+      const payload = { chat_id: chatId, text: plainPreview84() };
+      if (draft84.id) payload.draft_id = draft84.id;
+      const res = await telegramPost(token, "sendMessageDraft", payload);
+      if (!res || !res.ok) { draft84.failed = true; return false; }
+      const data = await res.json().catch(() => ({}));
+      const id = data?.result?.draft_id ?? data?.result?.id ?? null;
+      if (id != null) {
+        draft84.id = id;
+      } else if (!draft84.id) {
+        // Server accepted the call but returned no draft handle —
+        // without one every push would open a fresh ephemeral
+        // message, which is worse than the edit flow. Fall back.
+        draft84.failed = true;
+        return false;
+      }
+      draft84.lastPush = Date.now();
+      if (!draft84.keepalive) {
+        // Drafts expire ~30s after the last update; re-push the
+        // current cumulative text if the stream goes quiet.
+        draft84.keepalive = setInterval(() => {
+          if (aiTask73.cancelled) return;
+          if (accumulatedText && Date.now() - draft84.lastPush >= 20000) pushDraft84().catch(() => {});
+        }, 10000);
+        try { draft84.keepalive.unref?.(); } catch {}
+      }
+      return true;
+    } catch {
+      draft84.failed = true;
+      return false;
+    }
+  };
+
   // Cycle 80 (battle-tested OSS pattern, deadronos/pi-durable-phoenix
   // & grinev/opencode-telegram-bot): commit stream previews at ≥1s
   // intervals and only when ≥80 new chars accumulated — jitter-free,
   // 429-free, and cheap enough for Telegram's per-chat budget.
   const MIN_EDIT_DELTA_80 = 80;
   const queueEdit = async () => {
-    if (isEditing || !messageId) return;
+    if (isEditing) return;
     // Cycle 80: in a group the room never sees token-drip frames —
     // the placeholder stays a quiet one-line "thinking…" until the
     // final answer replaces it in a single clean edit.
     if (inGroup80) return;
     if (accumulatedText.length - lastEditLen80 < MIN_EDIT_DELTA_80) return;
+    if (draft84.enabled && !draft84.failed) {
+      if (Date.now() - draft84.lastPush < editThrottleMs80) return;
+      lastEditTime = Date.now();
+      lastEditLen80 = accumulatedText.length;
+      if (await pushDraft84()) return;
+      // draft died mid-generation — fall through to the edit path
+    }
+    if (!messageId) return;
     isEditing = true;
     lastEditTime = Date.now();
     lastEditLen80 = accumulatedText.length;
@@ -6799,6 +6860,17 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
             if (inGroup80) {
               // no partial-text message in rooms; keep the placeholder
               lastEditLen80 = accumulatedText.length;
+            } else if (draft84.enabled && !draft84.failed) {
+              // Cycle 86: first ≥15-char preview goes to an ephemeral
+              // draft instead of materializing the ✍️ placeholder.
+              if (await pushDraft84()) {
+                lastEditLen80 = accumulatedText.length;
+              } else {
+                const shownD55 = extractLeakedTtsCommand(accumulatedText);
+                const sendRes = await sendMessageWithKeyboard(token, chatId, styleFaReply(shownD55 ? shownD55.cleaned : accumulatedText, userText, env) + " ✍️", stopMarkup73, groupSendExtra80);
+                const sendData = await sendRes.json().catch(() => ({}));
+                if (sendData?.result?.message_id) { messageId = sendData.result.message_id; aiTask73.messageId = messageId; lastEditLen80 = accumulatedText.length; }
+              }
             } else {
               const shownI55 = extractLeakedTtsCommand(accumulatedText);
               const sendRes = await sendMessageWithKeyboard(token, chatId, styleFaReply(shownI55 ? shownI55.cleaned : accumulatedText, userText, env) + " ✍️", stopMarkup73, groupSendExtra80);
@@ -6812,6 +6884,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       }
     } finally {
       clearTimeout(watchdog);
+      // Cycle 86: stop the draft keepalive with the stream attempt.
+      if (draft84.keepalive) { clearInterval(draft84.keepalive); draft84.keepalive = null; }
     }
     return ttftMs;
   };

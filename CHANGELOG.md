@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.77.0] - 2026-12-29
+
+### Draft previews behind a flag + memory parse-cache + changelog hygiene (Cycle 86)
+- **Opt-in native streaming previews (Bot API 9.3/10.x `sendMessageDraft`).** New non-secret flag `SYLVIE_DRAFT_PREVIEW` in `wrangler.toml [vars]` — default `"0"` (off). When set to `"1"`, the live text preview during AI streaming travels as an ephemeral draft message instead of the throttled ~1-second `editMessageText` commits: it renders incrementally on the client, consumes **none** of the per-chat sendMessage budget, and is replaced atomically by the final persistent message at commit time (unchanged path). Private chats only — groups keep the Cycle-80 no-token-drip rule. Behavior details: cumulative text (tail window, last 3900 chars), draft handle captured from the first response (`draft_id`/`id`), `~20s` keepalive re-push while the stream is alive (drafts expire ~30s), and a hard fallback to the pre-86 throttled-edit flow on any draft error — silently, never user-visible. When the flag is off (default) zero `sendMessageDraft` calls are made; the committed message path is byte-identical to 1.76.0.
+- **Honest scope of verification.** The Worker is wired and unit/smoke-tested against mocked Bot API responses (draft handle parse, PV-only gate, no-✍️-placeholder assertion, group no-draft assertion), but a live round trip against a real draft-capable bot could not be performed from this workspace. The flag therefore stays `"0"` until the owner sets it to `"1"` after a real test. See `docs/cycle86-draft-preview.md`.
+- **Memory recall latency fix.** `createMemoryStore(...).recall/list` previously ran a full KV `get` + `JSON.parse` of up to 200 entries (~400 KB) per turn. The KV-backed read path now keeps a bounded per-isolate parse cache (30s TTL, max 200 scopes, evicted oldest-first, invalidated on `save`/`clear`) — the same pattern the knowledge store already used. Cold invocations behave as before; correctness unchanged.
+- **CHANGELOG parallel-release duplicates disambiguated.** The `[1.52.0]`, `[1.61.0]` and `[1.62.0]` sections were two genuinely parallel releases that shipped under the same tag; both entries are kept (nothing was deleted) but headings now carry a `«… (parallel release A/B of 2)»` qualifier and the in-body notes point at the suffixes.
+- `worker/package-lock.json` root version was stale at `1.43.0`; synced forward through `1.77.0` so the lock no longer drifts from `worker/package.json`.
+- Worker 1.77.0; agent 1.27.0 (userbot resilience merged from main). Numbering note: main's parallel branches claimed the 1.74.0/1.75.0/1.76.0 slots (Cycles 83–85), so this cycle ships as 1.77.0 / Cycle 86.
+
 ## [1.76.0] - 2026-12-29
 
 ### Cloudflare WARP as the MTProto intermediary bridge (Cycle 85)
@@ -207,12 +217,11 @@ links in the Cycle 67/75 chain. Restored and verified:
   carry both, and per-user group budgets still apply.
 - Version collision resolved again: main had shipped the
   per-user-scopes work as 1.62.0, which this branch had already
-  claimed for itself; this merged tag is 1.63.0 (the 1.62.0
-  entries in this file are the two parallel 1.62.0 releases).
+  claimed for itself; this merged tag is 1.63.0 (the two parallel 1.62.0 releases in
+  this file are tagged «… — Cycle 74 merge (parallel release A of 2)»
+  and «… — Cycle 75 per-user accounts (parallel release B of 2)»).
 
-## [1.62.0] - 2026-12-29
-
-### Merge of Cycle 74 into the Cycle 67-refinement merge
+## [1.62.0] - 2026-12-29 — Cycle 74 merge (parallel release A of 2)
 - Merged the parallel main-line Cycle 74 (waiting psychology:
   staged thinking card with a live elapsed ticker, concrete
   retry waits, Hick-trimmed main keyboard with the primary
@@ -223,12 +232,11 @@ links in the Cycle 67/75 chain. Restored and verified:
   owner-only on the user id everywhere.
 - Version collision resolved again: both lines claimed 1.61.0
   (Cycle 74 on main; the Cycle-67 refinement merge here); this
-  merged tag is 1.62.0. The 1.61.0 entries in this file are the
-  two parallel (separate) 1.61.0 releases.
+  merged tag is 1.62.0. The two parallel (separate) 1.61.0 releases
+  in this file are tagged «… — Cycle 67 refinements × Cycles 68–73 merge (parallel release A of 2)»
+  and «… — Cycle 74 UX psychology pass (parallel release B of 2)».
 
-## [1.61.0] - 2026-12-29
-
-### Merged (Cycle 67 refinements × Cycles 68–73)
+## [1.61.0] - 2026-12-29 — Cycle 67 refinements × Cycles 68–73 merge (parallel release A of 2)
 - This release merges the «سیاست پدر» refinement branch (name-call
   groups, «مادر» role, privileged natural-intent interception,
   polite-notice bugfix) with the parallel main-line work
@@ -330,16 +338,12 @@ links in the Cycle 67/75 chain. Restored and verified:
   group rule.
 - README/CHANGELOG updated; version bumped to 1.53.0.
 
-## [1.62.0] - 2026-12-29
-
-### Per-user accounts in groups (Cycle 75)
+## [1.62.0] - 2026-12-29 — Cycle 75 per-user accounts (parallel release B of 2)
 - Every person who talks to Sylvie — PV or group — now has their own account scope keyed by user id: conversation history, long-term memory, learned knowledge, sticky skills/panels, processing mode, voice preferences and pending confirmations are all per-person. Nothing pools under the group chat or the owner anymore.
 - What a member connects (documents, links, /remember facts, voice notes, photos) lands in their own memory/knowledge, and their provider context never contains another member's turns.
 - In PV the account key equals the chat id, so owner behavior is unchanged; anonymous group posters without a user id fall back to a chat bucket (still not the owner's).
 
-## [1.61.0] - 2026-12-29
-
-### UX psychology pass (Cycle 74)
+## [1.61.0] - 2026-12-29 — Cycle 74 UX psychology pass (parallel release B of 2)
 - Staged thinking card: the AI placeholder now walks a visible checklist (درک درخواست → بازیابی حافظه و زمینه → تولید پاسخ) with a live elapsed ticker every 4s until the first token — waiting psychology (Maister): explained, occupied waits feel shorter and fairer than silent ones. The /proxy cold-harvest placeholder ticks elapsed seconds the same way.
 - Concrete waits: the rate-limit reply states the exact seconds until the next slot frees; the all-providers failure ending gives a concrete recovery path (retry, then /doctor) instead of a dead end.
 - Main keyboard Hick's-law trim: only the four primary skills (عمومی، سریع، کد، پژوهش) sit on the first screen, plus the active skill when outside primaries; every other preset stays one tap away under «همهٔ مهارت‌ها».
@@ -424,7 +428,7 @@ links in the Cycle 67/75 chain. Restored and verified:
   handler-smoke updates (flags, age footer, fresh re-harvest);
   all suites green, wrangler dry-run OK.
 
-## [1.52.0] - 2026-12-29
+## [1.52.0] - 2026-12-29 — Cycle 67 ProxyMTProto harvest (parallel release A of 2)
 
 ### Added
 - Cycle 67: /proxy now harvests the ProxyMTProto channel first
@@ -473,7 +477,7 @@ links in the Cycle 67/75 chain. Restored and verified:
   exclusions) and a handler-smoke block (fixture lists with
   junk/dupes, cache no-refetch assertion, zero provider calls).
 
-## [1.52.0] - 2026-12-28
+## [1.52.0] - 2026-12-28 — Cycle 67 «سیاست پدر» access policy (parallel release B of 2)
 
 ### Added
 - Cycle 67: owner-presence-aware access policy «سیاست پدر»
