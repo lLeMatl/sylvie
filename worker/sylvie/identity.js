@@ -7,7 +7,7 @@
 // - RoxyBasicNeedBot (MIT): blockquote card structure & multi-type peer pickers
 // See THIRD_PARTY_NOTICES.md for attribution.
 
-import { isPrivacyMode, isStrictPrivacyMode } from "./security.js";
+import { isStrictPrivacyMode } from "./security.js";
 
 export const MAX_DIRECTORY_ENTRIES = 150;
 export const MAX_LOCAL_DIRECTORY_CHATS = 300;
@@ -936,9 +936,11 @@ export async function resolveUsernameViaBotApi(token, usernameOrId) {
   return enrichChatInfoViaBotApi(token, usernameOrId);
 }
 
-// Public t.me/<username> HTML existence check (strictly disabled in Privacy Mode)
+// Public t.me/<username> HTML existence check. Owner directive:
+// compatibility privacy mode no longer blocks features — only
+// strict quarantine disables this probe.
 export async function probePublicTmeUsername(username, env = null) {
-  if (env && isPrivacyMode(env)) return null;
+  if (env && isStrictPrivacyMode(env)) return null;
   const uname = normalizeUsername(username);
   if (!uname) return null;
   try {
@@ -1537,9 +1539,9 @@ async function resolveSingleTarget({
     }
   }
 
-  // 3g) Public t.me/@username existence check (outside Privacy Mode)
+  // 3g) Public t.me/@username existence check (outside strict quarantine)
   let publicHint = null;
-  if (qUname && !(env && isPrivacyMode(env))) {
+  if (qUname && !(env && isStrictPrivacyMode(env))) {
     publicHint = await probePublicTmeUsername(qUname, env);
   }
   if (publicHint) {

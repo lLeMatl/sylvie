@@ -1423,6 +1423,11 @@ export async function analyzeIdExposure({
   }
 
   // Cooldown guard (from r4venrudy/rudy-breach-checker MIT) for live non-cached runs
+  // Deliberate exception to the owner policy that compatibility
+  // privacy mode blocks no feature: /idcheck keeps its zero-outbound
+  // guarantee under SYLVIE_PRIVACY_MODE=1, because the identifier
+  // being audited must never be sent to the very third parties it
+  // is being checked against. Only local structural analysis runs.
   const privacyBlocked = isPrivacyMode(env);
   const strictPrivacy = isStrictPrivacyMode(env);
   const cacheIdentity = cleanId || (cleanUname ? `user:${cleanUname}` : `email:${cleanEmail}`);

@@ -740,7 +740,9 @@ __resetIdentityStoresForTests();
   assert.strictEqual(actKb.inline_keyboard[1][0].copy_text.text, "FILE123");
   assert(actKb.inline_keyboard[2].some((b) => b.callback_data === "id_detail_self"));
 
-  // 8e. Privacy mode blocks external t.me/<username> fetch!
+  // 8e. Compatibility privacy mode no longer blocks the external
+  // t.me/<username> fetch (owner directive: important features are
+  // not limited by SYLVIE_PRIVACY_MODE=1); strict quarantine does.
   let externalFetchHit = false;
   const prevFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -748,9 +750,13 @@ __resetIdentityStoresForTests();
     return new Response('<html><meta property="og:title" content="Public User"><div class="tgme_page_extra">10 subscribers</div></html>', { status: 200 });
   };
   try {
-    const blockedHint = await probePublicTmeUsername("some_pub", { SYLVIE_PRIVACY_MODE: "1" });
-    assert.strictEqual(blockedHint, null);
-    assert.strictEqual(externalFetchHit, false, "SYLVIE_PRIVACY_MODE=1 MUST prevent outbound t.me fetches");
+    const compatHint = await probePublicTmeUsername("some_pub", { SYLVIE_PRIVACY_MODE: "1" });
+    assert.strictEqual(compatHint.title, "Public User", "SYLVIE_PRIVACY_MODE=1 must NOT block the t.me public probe anymore");
+    assert.strictEqual(externalFetchHit, "https://t.me/some_pub");
+
+    const strictHint = await probePublicTmeUsername("some_pub", { SYLVIE_PRIVACY_MODE: "strict" });
+    assert.strictEqual(strictHint, null);
+    assert.strictEqual(externalFetchHit, "https://t.me/some_pub", "strict quarantine MUST prevent outbound t.me fetches");
 
     const openHint = await probePublicTmeUsername("some_pub", { SYLVIE_PRIVACY_MODE: "0" });
     assert.strictEqual(openHint.title, "Public User");
