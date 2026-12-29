@@ -68,3 +68,18 @@ _His complaint, delivered to حسین کرمی, quoted honestly:_
 ## 8. Verification
 - `npm test` (all five suites, incl. new Cycle 102 source/behavior tests): **311 checks green**.
 - Jalali correctness asserted against CLDR via node Intl for Nowruz anchors and 2026-12-29.
+
+
+## Follow-up — Cycle 104 (leaked /fetch executes)
+
+Live-fire: «برو ببین تازه ترین خبر ها چی هستن» →
+`/fetch https://www.bbc.com/persian` as the literal reply.
+Diagnosis: detectSearchIntent's anchored patterns missed
+verb-led freshness+news phrasings, so the request reached the
+LLM; the model answered with a tool command as text (the
+pipeline only intercepted leaked /tts commands). Fixes:
+freshness+خبر anywhere forces live search; whole-reply
+`/fetch <url>` leaks execute via the shared
+executeFetchCommand104 (also now backing the webhook /fetch).
+Lesson: every tool the model can name in text needs a leak
+interceptor, or its command syntax becomes user-visible noise.

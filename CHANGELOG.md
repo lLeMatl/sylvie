@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.96.0] - 2026-12-29
+
+### Leaked /fetch commands execute; verb-led news intent (Cycle 104)
+Owner live-fire: «برو ببین تازه ترین خبر ها چی هستن» was answered with the literal text `/fetch https://www.bbc.com/persian` — the model emitted a tool command as its reply and nothing executed it.
+- `detectSearchIntent` missed verb-led freshness+news phrasings (anchored patterns only), so the request fell through to the LLM with no live sources. Freshness word + خبر/اخبار anywhere now forces live headlines.
+- The pipeline intercepts leaked `/tts` commands (Cycle 55) but not leaked `/fetch` ones. `extractLeakedFetchCommand` + the shared `executeFetchCommand104` (SSRF-guarded `fetchPublicText`, knowledge ingest, Cycle 102 honest failure reasons) now execute bare `/fetch <url>` model replies for real; the webhook `/fetch` handler uses the same helper.
+- Smoke-verified end to end: stub model reply `/fetch <url>` fetches and delivers content; the raw command never reaches the chat.
+- Worker 1.96.0 (agent unchanged 1.37.0).
+
 ## [1.95.0] - 2026-12-29
 
 ### Reply path type parity (Cycle 103)
