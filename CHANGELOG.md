@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.86.0] - 2026-12-29
+
+### The base class lives in `cloudflare:workers`, not globalThis (Cycle 94)
+Layer five, again named by `storeAdapterError` within one deploy: after the `super()` fix, production returned to *"does not support RPC … not declared with `extends DurableObject`"* — because module-format Workers do not expose the DurableObject base as `globalThis.DurableObject`, so the Cycle 91–93 expression silently degraded to a plain class in production (while Node harnesses used the same fallback by design). The base now resolves via dynamic `import("cloudflare:workers")` with a plain-class fallback for Node tests. Bundle-verified locally: wrangler preserves the runtime import (the same mechanism `cloudflare:sockets` already relies on in the relay DO).
+
 ## [1.85.0] - 2026-12-29
 
 ### `super(ctx, env)` — layer four of the DO path (Cycle 93)

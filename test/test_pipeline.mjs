@@ -1530,7 +1530,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.85.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.86.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
   for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.29.0"']) {
@@ -1546,7 +1546,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.85.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.86.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
   for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.29.0"']) {
@@ -2705,7 +2705,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // Test 80: Cycle 80 — Sylvie as a Telegram userbot (MTProto) beside the bot.
 {
   const w80 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w80.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 80");
+  assert.ok(w80.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 80");
   assert.ok(w80.includes("handleUserbotEvent80"), "userbot events enter the shared pipeline");
   assert.ok(w80.includes('"/telegram/userbot-events"'), "sealed userbot-events endpoint exists");
   assert.ok(w80.includes("userbotEvents"), "poll piggyback consumes userbotEvents");
@@ -2743,7 +2743,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // Test 81: Cycle 81 — userbot completeness pass (media in, typing, addressing).
 {
   const w81 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w81.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 81");
+  assert.ok(w81.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 81");
   assert.ok(w81.includes("handleUserbotMedia80"), "MTProto inbound media enters voice/vision pipelines");
   assert.ok(w81.includes("photoBytes"), "vision pipeline accepts raw MTProto photo bytes");
   assert.ok(w81.includes("postChatAction80"), "chat actions ride the active transport");
@@ -2770,7 +2770,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // Test 82: Cycle 82 — userbot login bootstrap (bot surface) + venv interpreter fix.
 {
   const w82 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w82.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 82");
+  assert.ok(w82.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 82");
   assert.ok(w82.includes("handleUbLoginText80"), "shared ub command handler for both surfaces");
   assert.ok(w82.includes("isOwnerUserId(env, message.from?.id ?? chatId)"), "bot-surface ub commands are owner-only");
   assert.ok(w82.includes("receives NO dialog events"), "bootstrap rationale documented at the gate");
@@ -2787,7 +2787,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // Test 83: Cycle 83 — deploy sync completeness + manager retry.
 {
   const w83 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w83.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 83");
+  assert.ok(w83.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 83");
   assert.ok(w83.includes("ماژول یوزربات روی ایجنت نیست"), "missing-module error mapped to Persian guidance");
   const a83 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
   assert.ok(a83.includes('VERSION = "1.29.0"'), "agent version bumped for Cycle 83");
@@ -2801,7 +2801,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // Test 84: Cycle 84 — MTProto network resilience (proxy + bounded waits).
 {
   const w84 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w84.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 84");
+  assert.ok(w84.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 84");
   assert.ok(w84.includes("proxyUsed"), "heartbeat carries proxy usage");
   assert.ok(w84.includes("در مهلت مقرر برقرار نشد"), "timeout errors mapped to actionable Persian");
   assert.ok(w84.includes("وضعیت اتصال"), "/ubstatus shows connection stage");
@@ -2819,7 +2819,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // Test 85: Cycle 85 — Cloudflare WARP as the MTProto intermediary bridge.
 {
   const w85 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w85.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 85");
+  assert.ok(w85.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 85");
   assert.ok(w85.includes("در تلاش مجدد است؛ چند لحظه صبر کنید"), "disconnected login errors mapped to Persian");
   const ub85 = await readFile(new URL("../agent/userbot.py", import.meta.url), "utf8");
   assert.ok(ub85.includes("_wait_connected"), "login waits for the connection window");
@@ -2837,7 +2837,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // internal bugs report to the userbot itself, mother/owner isolation.
 {
   const w86 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w86.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 86");
+  assert.ok(w86.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 86");
   assert.ok(w86.includes("class MtprotoRelayDO"), "relay DO class exported");
   assert.ok(w86.includes('"/telegram/mtproto-relay"'), "relay route exists");
   assert.ok(w86.includes("cloudflare:sockets"), "relay opens TCP via the Workers sockets API");
@@ -2867,7 +2867,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // interpreter that actually runs, live relay smoke at deploy time.
 {
   const w87 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w87.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 87");
+  assert.ok(w87.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 87");
   assert.ok(w87.includes("ubWaitResult80(env, jobId, 55000)"), "login wait covers the agent budget (was 12s — the Cycles 84-86 «ایجنت پاسخ نداد» lie)");
   assert.ok(w87.includes("ctx.waitUntil(handleUbLoginText80"), "login handling runs off the Telegram webhook clock");
   assert.ok(w87.includes("relayEnv:"), "heartbeat carries relayEnv diagnostic");
@@ -2900,7 +2900,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // budget), and diag-counter writes are coalesced per minute.
 {
   const w88 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w88.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 88");
+  assert.ok(w88.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 88");
   assert.ok(w88.includes("userbotStableKey88"), "heartbeat change-detection uses a stable projection");
   assert.ok(w88.includes("lastTouchError88"), "touch put errors are captured, not swallowed");
   assert.ok(w88.includes("kvPutError"), "/agent/status surfaces the KV put error text");
@@ -2917,7 +2917,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // writes no longer depend on the tiny KV write budget.
 {
   const w89 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w89.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 89");
+  assert.ok(w89.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 89");
   assert.ok(w89.includes("doFusedKv"), "fused DO-preferred store exists");
   assert.ok(w89.includes("SYLVIE_STORE_DO"), "store kill-switch documented in code");
   assert.ok(w89.includes("lazy migration"), "KV read-fallback migration semantics documented");
@@ -2931,7 +2931,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // storeAdapterError.
 {
   const w90 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w90.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 90");
+  assert.ok(w90.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 90");
   assert.ok(w90.includes("lastDoAdapterError90"), "DO adapter records its real errors");
   assert.ok(w90.includes("storeAdapterError"), "/agent/status surfaces the adapter error");
   assert.ok(w90.includes("store put returned false"), "probe treats false-return as failure");
@@ -2944,8 +2944,8 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // a Node-harness-safe global fallback).
 {
   const w91 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w91.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 91");
-  assert.ok(w91.includes("class SylvieStore extends (globalThis.DurableObject"), "SylvieStore extends DurableObject (RPC-enabled)");
+  assert.ok(w91.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 91");
+  assert.ok(w91.includes("class SylvieStore extends DurableObjectBase94"), "SylvieStore extends DurableObject (RPC-enabled; Cycle 94 import form)");
   console.log("✓ Cycle 91 SylvieStore extends DurableObject (RPC works)!");
 }
 
@@ -2957,7 +2957,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // fusion is idempotent within a request.
 {
   const w92 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w92.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 92");
+  assert.ok(w92.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 92");
   assert.ok(!w92.includes("doKvByBinding"), "DO adapter must not be cached across requests");
   assert.ok(!w92.includes("doFusedByBinding"), "fused store must not be cached across requests");
   assert.ok(w92.includes("!env.SYLVIE_KV?.__sylvieDoStore"), "withStore fusion is idempotent per request");
@@ -2969,11 +2969,26 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 // 'this'". SylvieStore's constructor now calls super(ctx, env).
 {
   const w93 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
-  assert.ok(w93.includes('RELEASE_VERSION = "1.85.0"'), "worker version bumped for Cycle 93");
+  assert.ok(w93.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 93");
   const ctor93 = w93.slice(w93.indexOf("class SylvieStore"), w93.indexOf("class SylvieStore") + 700);
   assert.ok(ctor93.includes("super(ctx, env)"), "SylvieStore constructor calls super(ctx, env) before this");
   assert.ok(ctor93.indexOf("super(ctx, env)") < ctor93.indexOf("this.storage"), "super() precedes this-access");
   console.log("✓ Cycle 93 super(ctx, env) in SylvieStore constructor!");
+}
+
+// Test 94: Cycle 94 — after super(), production returned to
+// "does not support RPC": module Workers do not expose the
+// DurableObject base as globalThis.DurableObject, so the Cycle
+// 91-93 expression degraded to a plain class. The base now comes
+// from a dynamic import("cloudflare:workers") (bundle-verified:
+// preserved as a runtime import, same as cloudflare:sockets),
+// with a plain-class fallback for Node test harnesses.
+{
+  const w94 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(w94.includes('RELEASE_VERSION = "1.86.0"'), "worker version bumped for Cycle 94");
+  assert.ok(w94.includes('await import("cloudflare:workers")'), "DurableObject base imported from cloudflare:workers");
+  assert.ok(w94.includes("class SylvieStore extends DurableObjectBase94"), "SylvieStore extends the imported base");
+  console.log("✓ Cycle 94 DurableObject base from cloudflare:workers import!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
