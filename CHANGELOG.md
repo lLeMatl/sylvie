@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.99.0] - 2026-12-29
+## [1.100.0] - 2026-12-29
 
-### Userbot inbound observability: event counters, loop liveness, last job error (Cycle 107)
+### Userbot inbound observability: event counters, loop liveness, last job error (Cycle 108)
 Owner live-fire: «جواب نمیده یوزربات» — `/ubstatus` showed connected/logged-in/relay with frames moving, yet Saved Messages got no replies. Offline reproduction with real Telethon 1.46 objects proved the agent's serialize/queue path correct for outgoing self-chat events (the `NewMessage()` filter passes everything), so the break is in live dispatch/delivery state that was previously invisible. This cycle makes every layer boundary self-reporting instead of guessing:
 
 - **Agent counters**: `_events_seen`/`_events_queued` increment in `_on_event`; `lastEventAt`/`lastEventChat` stamped on queue; exposed via heartbeat (`eventsSeen`, `eventsQueued`, `lastEventAgeSec`, `lastEventChatId`).
@@ -18,7 +18,7 @@ Owner live-fire: «جواب نمیده یوزربات» — `/ubstatus` showed c
 - **Stale error hygiene**: monitor ping success clears `state.error` (the bare `TimeoutError:` from a slow post-connect probe used to stick forever).
 - **Worker**: heartbeat passthrough for the new fields; `/ubstatus` renders «رویدادهای یوزربات: دریافتی N · در صف M · آخرین رویداد …» and «آخرین خطای کار یوزربات»; poll handler bumps `ub_events_seen`/`ub_event_dropped` diag counters so gate drops are countable.
 
-Worker 1.99.0, agent 1.40.0.
+Worker 1.100.0, agent 1.41.0.
 
 ## [1.98.0] - 2026-12-29
 

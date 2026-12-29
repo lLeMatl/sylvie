@@ -1684,14 +1684,14 @@ _tmo84 = _mgr80._call(lambda: _asyncio80.sleep(3), timeout=1)
 check("userbot call timeout is stage-tagged",
       _tmo84.get("ok") is False and "timeout after 1s (stage=" in str(_tmo84.get("error")), str(_tmo84))
 
-# Cycle 107: inbound-event counters + lastJobError observability
-import queue as _queue107
-import types as _types107
+# Cycle 108: inbound-event counters + lastJobError observability
+import queue as _queue108
+import types as _types108
 
 
-def _bare_mgr107():
+def _bare_mgr108():
     m = object.__new__(_ub80mod.UserbotManager)
-    m.events = _queue107.Queue()
+    m.events = _queue108.Queue()
     m._sent_ids = {}
     m._entity_cache = {}
     m._send_lock = None
@@ -1700,31 +1700,31 @@ def _bare_mgr107():
     return m
 
 
-def _fake_event107(chat_id, sender_id, text, mid, *, out=False, private=True):
-    chat = _types107.SimpleNamespace(id=chat_id)
-    sender = _types107.SimpleNamespace(id=sender_id, first_name="FOOL", last_name="", bot=False, username="fool")
-    message = _types107.SimpleNamespace(id=mid, message=text, text=text, reply_to_msg_id=None, fwd_from=None, entities=[], file=None, photo=None)
-    return _types107.SimpleNamespace(
+def _fake_event108(chat_id, sender_id, text, mid, *, out=False, private=True):
+    chat = _types108.SimpleNamespace(id=chat_id)
+    sender = _types108.SimpleNamespace(id=sender_id, first_name="FOOL", last_name="", bot=False, username="fool")
+    message = _types108.SimpleNamespace(id=mid, message=text, text=text, reply_to_msg_id=None, fwd_from=None, entities=[], file=None, photo=None)
+    return _types108.SimpleNamespace(
         chat=chat, sender=sender, message=message, out=out,
         is_private=private, is_group=not private, is_channel=False,
         sender_id=sender_id)
 
 
-_mgr107 = _bare_mgr107()
-_asyncio80.run(_mgr107._on_event(_fake_event107(9230279480, 9230279480, "سلام تست", 555)))
+_mgr108 = _bare_mgr108()
+_asyncio80.run(_mgr108._on_event(_fake_event108(9230279480, 9230279480, "سلام تست", 555)))
 check("on_event counts dispatch + queues self-chat",
-      _mgr107._events_seen == 1 and _mgr107._events_queued == 1 and _mgr107.events.qsize() == 1
-      and _mgr107.state.get("lastEventChat") == 9230279480)
-_q107 = _mgr107.events.get_nowait()
+      _mgr108._events_seen == 1 and _mgr108._events_queued == 1 and _mgr108.events.qsize() == 1
+      and _mgr108.state.get("lastEventChat") == 9230279480)
+_q108 = _mgr108.events.get_nowait()
 check("self-chat event serializes private fields",
-      _q107.get("chatType") == "private" and _q107.get("fromId") == 9230279480 and _q107.get("text") == "سلام تست")
-_mgr107._sent_ids[(9230279480, 556)] = True
-_asyncio80.run(_mgr107._on_event(_fake_event107(9230279480, 9230279480, "اکو", 556, out=True)))
+      _q108.get("chatType") == "private" and _q108.get("fromId") == 9230279480 and _q108.get("text") == "سلام تست")
+_mgr108._sent_ids[(9230279480, 556)] = True
+_asyncio80.run(_mgr108._on_event(_fake_event108(9230279480, 9230279480, "اکو", 556, out=True)))
 check("own echo suppressed but dispatch counted",
-      _mgr107._events_seen == 2 and _mgr107._events_queued == 1)
-_asyncio80.run(_mgr107._on_event(_fake_event107(-100999, 555000111, "گروه تست", 777, private=False)))
+      _mgr108._events_seen == 2 and _mgr108._events_queued == 1)
+_asyncio80.run(_mgr108._on_event(_fake_event108(-100999, 555000111, "گروه تست", 777, private=False)))
 check("group incoming queues with group type",
-      _mgr107._events_queued == 2 and _mgr107.events.get_nowait().get("chatType") == "group")
+      _mgr108._events_queued == 2 and _mgr108.events.get_nowait().get("chatType") == "group")
 check("lastJobError recorded on job timeout", "timeout after 1s" in str(_mgr80.state.get("lastJobError") or ""))
 
 # Cycle 106: relay-stall teardown + proxy-fallback transport selection

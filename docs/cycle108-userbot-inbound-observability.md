@@ -1,4 +1,4 @@
-# Cycle 107 — userbot no-reply: inbound observability
+# Cycle 108 — userbot no-reply: inbound observability
 
 ## Owner live-fire
 
@@ -20,7 +20,7 @@ So the break lives in live dispatch/delivery state that previously reported noth
 - **Stale error hygiene**: monitor ping success clears `state.error` (the bare `TimeoutError:` from a slow probe used to stick forever).
 - **Worker**: passthrough + fail-soft keys; `/ubstatus` renders «رویدادهای یوزربات: دریافتی N · در صف M · آخرین رویداد …» and «آخرین خطای کار یوزربات: …»; poll handler bumps `ub_events_seen`/`ub_event_dropped` diag counters (gate drops become countable).
 
-Versions: Worker 1.99.0, agent 1.40.0. Coverage: agent unit checks (dispatch counting, echo suppression still counted, group queueing, lastJobError), pipeline Test 107, handler-smoke `/ubstatus` rendering.
+Versions: Worker 1.99.0, agent 1.40.0. Coverage: agent unit checks (dispatch counting, echo suppression still counted, group queueing, lastJobError), pipeline Test 108, handler-smoke `/ubstatus` rendering.
 
 ## Reading the next `/ubstatus` (decision table)
 
