@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, analyzeDnsRecords, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, extractLeakedFetchCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, analyzeDnsRecords, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, providerTimeoutProfile, getCircuitStatus, buildProviders } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
@@ -1033,7 +1033,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.96.0";
+const RELEASE_VERSION = "1.97.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -5140,30 +5140,7 @@ async function handleUserbotEvent80(env, ev) {
         // Sylvie web fetch tool (SSRF-guarded) (/fetch <url>)
         if (text.startsWith("/fetch ")) {
           const fetchUrl = text.slice("/fetch ".length).trim();
-          ctx.waitUntil((async () => {
-            try {
-              const body = await fetchPublicText(fetchUrl, { maxChars: 60000 });
-              const readable = htmlToText(body, 60000);
-              const learnResult = await knowledgeStore.ingest(acctKey, {
-                text: readable, source: "website", title: fetchUrl.slice(0, 160),
-              }).catch(() => ({ added: 0, duplicates: 0, chunks: 0, total: 0 }));
-              const learnedNote = learnResult.added
-                ? `\n📚 یاد گرفتم: ${learnResult.added} بخش تازه (مجموع ${learnResult.total})؛ بعداً می‌توانید از من بپرسید.`
-                : learnResult.chunks ? "\n📚 این صفحه قبلاً یاد گرفته شده بود." : "";
-              await sendMessage(token, chatId, `🌐 <b>محتوای صفحه:</b>\n<pre><code>${escapeHtml(readable.slice(0, 3500))}</code></pre>${learnedNote}`);
-            } catch (err) {
-              // Cycle 102: honest failure — name the real reason, never
-              // a vague shrug, so nobody has to guess what happened.
-              const raw = String(err?.message || err || "");
-              const http = raw.match(/HTTP (\d{3})/);
-              const reason = http ? `خطای HTTP ${http[1]} از سرور مقصد`
-                : /abort/i.test(raw) ? "مهلت ۱۰ ثانیه‌ای اتصال تمام شد"
-                : /getaddrinfo|dns|ENOTFOUND|EAI_AGAIN/i.test(raw) ? "دامنه پیدا نشد (DNS)"
-                : /private|local|metadata|محلی/i.test(raw) ? "این نشانی اجازهٔ دریافت ندارد (هدف خصوصی است)"
-                : raw.slice(0, 120) || "خطای ناشناخته";
-              await sendMessage(token, chatId, `⚠️ <b>خطا در دریافت صفحه:</b> ${escapeHtml(reason)}. دوباره تلاش کنید یا لینک دیگری بفرستید.`);
-            }
-          })());
+          ctx.waitUntil(executeFetchCommand104(token, chatId, fetchUrl, env, acctKey));
           return okResponse();
         }
 
@@ -6810,6 +6787,34 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}, op
 }
 
 
+// Cycle 104: shared /fetch execution — the webhook command and
+// leaked model-issued "/fetch <url>" replies run the exact same
+// SSRF-guarded fetch + knowledge ingest + honest failure reasons
+// (Cycle 102 wording). owner live-fire: «تازه ترین خبرها» was
+// answered with the literal command text and nothing executed.
+async function executeFetchCommand104(token, chatId, fetchUrl, env, acctKey) {
+  try {
+    const body = await fetchPublicText(fetchUrl, { maxChars: 60000 });
+    const readable = htmlToText(body, 60000);
+    const learnResult = await createKnowledgeStore(env).ingest(acctKey, {
+      text: readable, source: "website", title: fetchUrl.slice(0, 160),
+    }).catch(() => ({ added: 0, duplicates: 0, chunks: 0, total: 0 }));
+    const learnedNote = learnResult.added
+      ? `\n📚 یاد گرفتم: ${learnResult.added} بخش تازه (مجموع ${learnResult.total})؛ بعداً می‌توانید از من بپرسید.`
+      : learnResult.chunks ? "\n📚 این صفحه قبلاً یاد گرفته شده بود." : "";
+    await sendMessage(token, chatId, `🌐 <b>محتوای صفحه:</b>\n<pre><code>${escapeHtml(readable.slice(0, 3500))}</code></pre>${learnedNote}`);
+  } catch (err) {
+    const raw = String(err?.message || err || "");
+    const http = raw.match(/HTTP (\d{3})/);
+    const reason = http ? `خطای HTTP ${http[1]} از سرور مقصد`
+      : /abort/i.test(raw) ? "مهلت ۱۰ ثانیه‌ای اتصال تمام شد"
+      : /getaddrinfo|dns|ENOTFOUND|EAI_AGAIN/i.test(raw) ? "دامنه پیدا نشد (DNS)"
+      : /private|local|metadata|محلی/i.test(raw) ? "این نشانی اجازهٔ دریافت ندارد (هدف خصوصی است)"
+      : raw.slice(0, 120) || "خطای ناشناخته";
+    await sendMessage(token, chatId, `⚠️ <b>خطا در دریافت صفحه:</b> ${escapeHtml(reason)}. دوباره تلاش کنید یا لینک دیگری بفرستید.`);
+  }
+}
+
 async function handleWebSearchPipeline(token, chatId, query, env, accountKey = null, opts = {}) {
   const searchOpts81 = opts || {};
   const searchExtra81 = groupExtras81(searchOpts81);
@@ -7501,6 +7506,14 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     // Cycle 55: execute a leaked "/tts ..." line as real TTS instead
     // of showing the raw command to the user.
     const leak55 = extractLeakedTtsCommand(accumulatedText.trim());
+    // Cycle 104: a reply that IS a bare "/fetch <url>" command
+    // executes for real (shared helper) instead of being echoed
+    // to the user as raw command text (owner live-fire).
+    const leakFetch104 = extractLeakedFetchCommand(accumulatedText.trim());
+    if (leakFetch104) {
+      await executeFetchCommand104(token, chatId, leakFetch104.url, env, acct75);
+      return;
+    }
     let finalReply55 = leak55 ? leak55.cleaned : accumulatedText.trim();
     // Cycle 77: teach the final Persian reply the polite-colloquial
     // register algorithmically (mirrors the user's own formality:

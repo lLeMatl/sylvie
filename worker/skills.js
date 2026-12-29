@@ -738,12 +738,16 @@ export function detectSearchIntent(rawText) {
   // یا مرده؟») demand live sources, not the model's recall. Detect the
   // shape and force the web pipeline so the answer carries real,
   // citable findings instead of a confident guess.
+  const newsAnywhere = /(تازه\s*ترین|آخرین|جدیدترین|به\s*روزترین)/.test(text) && /(خبر|اخبار)/.test(text);
   const live = /(زنده\s*(است|هستند|هست|س)|مرده\s*(است|هست|س)?|فوت\s*شده|درگذشت|آخرین\s*وضعیت|جدیدترین|به‌روزترین|تازه‌ترین\s*(وضعیت|خبر|اخبار)|latest\s+(status|news)|breaking\s+news|status\s+of)/i.test(text);
   if (news) return /[\u0600-\u06FF]/.test(text) ? "آخرین اخبار ایران و جهان" : "top news today";
   if (match) {
     const topic = topicClean(match?.[1] || "");
     return topic || (/[\u0600-\u06FF]/.test(text) ? "آخرین اخبار ایران و جهان" : "top news today");
   }
+  // Cycle 104: verb-led freshness+news («برو ببین تازه ترین خبرها
+  // چیه») — anchored patterns miss it; route to live headlines.
+  if (newsAnywhere) return /[\u0600-\u06FF]/.test(text) ? "آخرین اخبار ایران و جهان" : "top news today";
   if (live) return topicClean(text) || (/[\u0600-\u06FF]/.test(text) ? "آخرین اخبار" : "latest news");
   return null;
 }
@@ -902,6 +906,16 @@ export function isMp3AudioBytes(bytes) {
 // visible text, and let the caller run real TTS on `spoken`.
 export function extractLeakedTtsCommand(text) {
   return extractLeakedTtsCommandEnhanced(text);
+}
+
+// Cycle 104: a model reply that IS a bare "/fetch <url>" command
+// (owner live-fire: «تازه ترین خبرها» answered with the literal
+// command text). Whole-reply match only — prose mentioning a
+// fetch is left untouched.
+export function extractLeakedFetchCommand(text) {
+  const t = String(text || "").trim();
+  const m = t.match(/^\/fetch\s+(https?:\/\/[^\s]+)\s*$/i);
+  return m ? { url: m[1] } : null;
 }
 
 /**

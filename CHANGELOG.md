@@ -7,15 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.96.0] - 2026-12-29
+## [1.97.0] - 2026-12-29
 
-### Real Telegram Numeric ID Awareness & `/id` Lookup (Cycle 104)
+### Real Telegram Numeric ID Awareness & `/id` Lookup (Cycle 105)
 - **Full identity grounding across every turn**: `worker/sylvie/identity.js` extracts numeric Telegram IDs from `from`, `sender_chat`, `chat`, `message_thread_id`, Bot API 7.0+ `forward_origin` (`user`/`channel`/`chat`/`hidden_user`), legacy forwards, `reply_to_message` / `external_reply`, `text_mention`, `tg://user?id=`, `@mention`, `contact`, `via_bot`, `users_shared`/`chat_shared`, and Telethon userbot events, and feeds real observed IDs into `buildNowGroundingBlock102` on text, search, document, voice, and userbot pipelines (never hallucinating IDs).
 - **Multi-tier `/id`, `/myid`, `/info`, & natural-language lookup**: resolves self, replied/forwarded sender, original forward author/channel, `@username` (Bot API `getChat`), chat-scoped participant directory (`sylvie:dir:v1:${chatId}`, RAM LRU + 45s debounced encrypted KV/DO persistence), `getChatAdministrators` in groups, and live MTProto `userbot_lookup` (`agent/userbot.py` + `agent/sylvie_agent.py`) when connected.
 - **PV native Telegram picker & media/contact parity**: private chats expose `KeyboardButtonRequestUsers` / `KeyboardButtonRequestChat` (`users_shared` / `chat_shared`) for instant guaranteed ID extraction even when forward privacy is on, plus `contact` card, forwarded sticker, and captioned forwarded media handling; `hidden_user` forwards report Telegram's privacy lock honestly without inventing digits.
 - **Strict privacy & access isolation**: directories are strictly scoped per `chatId`; unaddressed group turns stay 100% silent with zero AI/KV writes; `userbot_lookup` enforces `groupOnly: true` in groups (never scanning owner's private dialogs for group queries); father-absent groups and stranger PVs leak zero identities.
-- **Security, UI/UX & verification**: display names sanitized against prompt injection and escaped cleanly for HTML (`sendHtmlSafe`); comprehensive `test/test_identity.mjs` + Python tests in `agent/test_agent.py`; attribution added in `THIRD_PARTY_NOTICES.md`; `docs/cycle104-telegram-id-lookup.md`.
+- **Security, UI/UX & verification**: display names sanitized against prompt injection and escaped cleanly for HTML (`sendHtmlSafe`); comprehensive `test/test_identity.mjs` + Python tests in `agent/test_agent.py`; attribution added in `THIRD_PARTY_NOTICES.md`; `docs/cycle105-telegram-id-lookup.md`.
 - Agent 1.38.0.
+
+## [1.96.0] - 2026-12-29
+
+### Leaked /fetch commands execute; verb-led news intent (Cycle 104)
+Owner live-fire: «برو ببین تازه ترین خبر ها چی هستن» was answered with the literal text `/fetch https://www.bbc.com/persian` — the model emitted a tool command as its reply and nothing executed it.
+- `detectSearchIntent` missed verb-led freshness+news phrasings (anchored patterns only), so the request fell through to the LLM with no live sources. Freshness word + خبر/اخبار anywhere now forces live headlines.
+- The pipeline intercepts leaked `/tts` commands (Cycle 55) but not leaked `/fetch` ones. `extractLeakedFetchCommand` + the shared `executeFetchCommand104` (SSRF-guarded `fetchPublicText`, knowledge ingest, Cycle 102 honest failure reasons) now execute bare `/fetch <url>` model replies for real; the webhook `/fetch` handler uses the same helper.
+- Smoke-verified end to end: stub model reply `/fetch <url>` fetches and delivers content; the raw command never reaches the chat.
+- Worker 1.96.0 (agent unchanged 1.37.0).
 
 ## [1.95.0] - 2026-12-29
 
