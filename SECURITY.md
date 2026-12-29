@@ -31,17 +31,6 @@ test → merge → deploy pipeline on `main`.
   (`SYLVIE_PRIVACY_MODE=1`), log scrubbing, and the honest limits of
   hiding content from platform operators are documented in
   [`SECURITY_HARDENING.md`](SECURITY_HARDENING.md).
-- **Strict privacy is currently a fail-closed quarantine mode, not a
-  zero-knowledge Telegram assistant.** Telegram delivers plaintext bot
-  updates and metadata to the Worker; a Worker-held encryption key does not
-  change that trust boundary. Read [`PRIVACY_ARCHITECTURE.md`](PRIVACY_ARCHITECTURE.md)
-  before enabling strict mode or claiming end-to-end privacy. Strict deploys
-  remove the Telegram webhook and disable VPS execution; legacy data still
-  requires an explicit purge/migration. Strict mode is enabled only with the
-  explicit `strict_privacy=true` deploy input. To return a quarantined Worker
-  to normal Telegram service, dispatch `deploy.yml` with
-  `strict_privacy=false` and `exit_strict_privacy=true`; recovery verifies
-  both Worker health and the registered webhook rather than assuming success.
 - Credentials live only in environment secrets (`wrangler secret put` or
   GitHub Actions secrets). Never commit tokens or API keys.
 - Set `TELEGRAM_WEBHOOK_SECRET` so Telegram webhook requests are

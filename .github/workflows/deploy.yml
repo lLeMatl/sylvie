@@ -1,26 +1,6 @@
 name: deploy-bot
 on:
   workflow_dispatch:
-    inputs:
-      strict_privacy:
-        description: "Quarantine mode: remove the Telegram webhook and refuse plaintext processing"
-        required: false
-        default: false
-        type: boolean
-      exit_strict_privacy:
-        description: "Explicitly leave quarantine, clear strict flags, and restore the Telegram webhook (requires strict_privacy=false)"
-        required: false
-        default: false
-        type: boolean
-      runner:
-        description: "Workflow runner (auto uses SYLVIE_RUNNER repo var or ubuntu-24.04; self-hosted is 100% free)"
-        required: false
-        default: "auto"
-        type: choice
-        options:
-          - auto
-          - ubuntu-24.04
-          - self-hosted
   push:
     branches: [main]
 
@@ -35,7 +15,7 @@ concurrency:
 jobs:
   deploy:
     name: Deploy Sylvie (Telegram Bot + AI Core) to Cloudflare Worker
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner != '' && inputs.runner != 'auto') && inputs.runner || vars.SYLVIE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,12 +33,9 @@ jobs:
           node test/test_pipeline.mjs
           node test/test_sylvie_core.mjs
           node test/test_identity.mjs
-          node test/test_id_exposure.mjs
           node test/test_handler_smoke.mjs
           node test/test_security_hardening.mjs
           node test/test_access_policy.mjs
-          node test/test_strict_privacy.mjs
-          node test/test_deploy_recovery.mjs
           for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: Deploy Worker and Register Webhook
         env:
@@ -76,10 +53,6 @@ jobs:
           OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
           OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
           SYLVIE_OWNER_CHAT_ID: ${{ secrets.SYLVIE_OWNER_CHAT_ID }}
-          SYLVIE_USERBOT_ID: ${{ secrets.SYLVIE_USERBOT_ID }}
-          SYLVIE_USERBOT_ME_ID: ${{ secrets.SYLVIE_USERBOT_ME_ID }}
-          USERBOT_ID: ${{ secrets.USERBOT_ID }}
-          SYLVIE_USERBOT_REPORT_CHAT_ID: ${{ secrets.SYLVIE_USERBOT_REPORT_CHAT_ID }}
           SYLVIE_MOTHER_CHAT_ID: ${{ secrets.SYLVIE_MOTHER_CHAT_ID }}
           SYLVIE_MASTER_ENV: ${{ secrets.SYLVIE_MASTER_ENV }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
@@ -90,160 +63,13 @@ jobs:
           CROWLLM_API_KEY_4: ${{ secrets.CROWLLM_API_KEY_4 }}
           SYLVIE_DATA_KEY: ${{ secrets.SYLVIE_DATA_KEY }}
           SYLVIE_PRIVACY_MODE: ${{ secrets.SYLVIE_PRIVACY_MODE }}
-          SYLVIE_STRICT_PRIVACY: ${{ secrets.SYLVIE_STRICT_PRIVACY }}
           SYLVIE_E2E_KEY: ${{ secrets.SYLVIE_E2E_KEY }}
-          LEAKOSINT_API_KEY: ${{ secrets.LEAKOSINT_API_KEY }}
-          BREACH_API_URL: ${{ secrets.BREACH_API_URL }}
-          BREACH_API_KEY: ${{ secrets.BREACH_API_KEY }}
-          BREACH_API_KEY_HEADER: ${{ secrets.BREACH_API_KEY_HEADER }}
-          LEAKCHECK_API_KEY: ${{ secrets.LEAKCHECK_API_KEY }}
-          HIBP_API_KEY: ${{ secrets.HIBP_API_KEY }}
-          SYLVIE_GITHUB_OSINT_TOKEN: ${{ secrets.SYLVIE_GITHUB_OSINT_TOKEN }}
-          STRICT_DEPLOY: ${{ inputs.strict_privacy }}
-          EXIT_STRICT_DEPLOY: ${{ inputs.exit_strict_privacy }}
         run: |
-          set -euo pipefail
           cd worker
           # Locked local Wrangler (package-lock.json), never a floating
           # global install: the deployed bundle must be reproducible.
           export PATH="$PWD/node_modules/.bin:$PATH"
           wrangler --version
-
-          # Resolve quarantine before any secret upload or deploy command.
-          # A failed upload must never leave the plaintext Telegram webhook
-          # active while a strict deployment is being attempted.
-          rm -f /tmp/sylvie-strict-mode /tmp/sylvie-master-strict
-          STRICT_MODE="$(printf '%s' "${STRICT_DEPLOY:-false}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-          case "$STRICT_MODE" in
-            1|true|yes|on) STRICT_MODE=true ;;
-            *) STRICT_MODE=false ;;
-          esac
-          EXIT_STRICT_MODE="$(printf '%s' "${EXIT_STRICT_DEPLOY:-false}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-          case "$EXIT_STRICT_MODE" in
-            1|true|yes|on) EXIT_STRICT_MODE=true ;;
-            *) EXIT_STRICT_MODE=false ;;
-          esac
-          if [ "$EXIT_STRICT_MODE" = "true" ] && [ "$STRICT_MODE" = "true" ]; then
-            echo "::error::strict_privacy and exit_strict_privacy cannot both be true"
-            exit 1
-          fi
-          if [ "$EXIT_STRICT_MODE" = "true" ]; then
-            # This is the deliberate, audited way out of quarantine. Strict
-            # mode is requested explicitly; old config cannot turn this
-            # standard recovery back into a silent Telegram outage.
-            STRICT_MODE=false
-            echo "Explicit strict-quarantine exit requested; standard recovery follows"
-          fi
-          PRIVACY_MODE_NORM="$(printf '%s' "${SYLVIE_PRIVACY_MODE:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-          STRICT_FLAG_NORM="$(printf '%s' "${SYLVIE_STRICT_PRIVACY:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-          STRICT_CONFIG_PRESENT=false
-          case "$PRIVACY_MODE_NORM" in
-            strict|zero-knowledge|zero_knowledge) STRICT_CONFIG_PRESENT=true ;;
-          esac
-          case "$STRICT_FLAG_NORM" in
-            1|true|yes|on) STRICT_CONFIG_PRESENT=true ;;
-          esac
-          if [ -n "${SYLVIE_MASTER_ENV:-}" ]; then
-            python3 - <<'PYEOF'
-          import os
-          strict_values = {"strict", "zero-knowledge", "zero_knowledge"}
-          flag_values = {"1", "true", "yes", "on"}
-          strict = False
-          for raw_line in os.environ.get("SYLVIE_MASTER_ENV", "").splitlines():
-              line = raw_line.strip()
-              if not line or line.startswith("#") or "=" not in line:
-                  continue
-              key, value = line.split("=", 1)
-              key = key.strip()
-              value = value.strip().rstrip("\r").strip('"').strip("'").lower()
-              if key == "SYLVIE_PRIVACY_MODE" and value in strict_values:
-                  strict = True
-              if key == "SYLVIE_STRICT_PRIVACY" and value in flag_values:
-                  strict = True
-          if strict:
-              with open("/tmp/sylvie-master-strict", "w", encoding="utf-8") as fh:
-                  fh.write("1")
-          PYEOF
-            if [ -f /tmp/sylvie-master-strict ]; then STRICT_CONFIG_PRESENT=true; fi
-          fi
-          if [ "$STRICT_MODE" != "true" ] && [ "$EXIT_STRICT_MODE" != "true" ]; then
-            # A live strict Worker is a fail-closed preflight, not an
-            # instruction to silently deploy another strict worker. The
-            # operator must explicitly choose standard recovery.
-            SUB="$(curl -s --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("result", {}).get("subdomain", ""))' 2>/dev/null || true)"
-            if [ -n "$SUB" ]; then
-              LIVE_HEALTH="$(curl -s --max-time 15 "https://telegram-bot.${SUB}.workers.dev/health/live" || true)"
-              if printf '%s' "$LIVE_HEALTH" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("strictPrivacy") is True else 1)' 2>/dev/null; then
-                echo "::error::live Worker is in strict quarantine; use exit_strict_privacy=true for the deliberate standard recovery"
-                exit 1
-              fi
-            fi
-          fi
-          if [ "$STRICT_MODE" = "true" ]; then
-            printf '1' > /tmp/sylvie-strict-mode
-          elif [ "$EXIT_STRICT_MODE" = "true" ]; then
-            echo "Standard mode requested; strict Worker flags will be cleared"
-          fi
-
-          # deploy-agent.yml may already have provisioned a key directly in
-          # Cloudflare. Check only secret names through the Cloudflare API;
-          # never fetch or print secret values. This preserves a healthy
-          # strict configuration while missing GitHub copies still fail closed.
-          cloudflare_secret_present() {
-            local key="$1" script_name response
-            script_name="$(sed -n 's/^name = "\([^"]*\)"/\1/p' wrangler.toml | head -n 1)"
-            script_name="${script_name:-telegram-bot}"
-            response="$(curl -sS --fail --max-time 20 \
-              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$script_name/secrets?per_page=100" 2>/dev/null)" || return 1
-            printf '%s' "$response" | python3 -c '
-          import json, sys
-          try:
-              result = json.load(sys.stdin).get("result") or []
-              if isinstance(result, dict):
-                  result = result.get("secrets") or []
-              wanted = sys.argv[1]
-              sys.exit(0 if any(isinstance(item, dict) and (item.get("name") == wanted or item.get("secret_name") == wanted) for item in result) else 1)
-          except Exception:
-              sys.exit(1)
-          ' "$key" 2>/dev/null
-          }
-          if [ "$STRICT_MODE" = "true" ] && [ -z "${SYLVIE_E2E_KEY:-}" ] && [ ! -f /tmp/sylvie-e2e-key-present ]; then
-            if cloudflare_secret_present SYLVIE_E2E_KEY; then
-              printf '1' > /tmp/sylvie-e2e-key-present
-              echo "SYLVIE_E2E_KEY already exists in Cloudflare; preserving it"
-            fi
-          fi
-
-          delete_telegram_webhook() {
-            if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
-              echo "::error::TELEGRAM_BOT_TOKEN is required to verify strict webhook removal"
-              return 1
-            fi
-            local response info
-            response="$(curl -sS --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/deleteWebhook" \
-              -H 'Content-Type: application/json' \
-              -d '{"drop_pending_updates":true}')" || {
-                echo "::error::Telegram deleteWebhook request failed; strict deployment stopped"
-                return 1
-              }
-            printf '%s' "$response" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") is True else 1)' || {
-              echo "::error::Telegram rejected deleteWebhook; strict deployment stopped"
-              return 1
-            }
-            info="$(curl -sS --fail "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")" || {
-              echo "::error::could not verify Telegram webhook state"
-              return 1
-            }
-            printf '%s' "$info" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") is True and not d.get("result", {}).get("url") else 1)' || {
-              echo "::error::Telegram webhook is still registered; strict deployment stopped"
-              return 1
-            }
-            echo "Telegram webhook deletion verified."
-          }
-          if [ "$STRICT_MODE" = "true" ]; then
-            delete_telegram_webhook
-          fi
 
           # Inject secrets into the Cloudflare Worker (only when set, so
           # forks without optional AI keys still deploy with keyless
@@ -273,10 +99,8 @@ jobs:
               "POLLINATIONS_BASE_URL", "POLLINATIONS_MODEL",
               "KILO_BASE_URL", "KILO_MODEL",
               "SYLVIE_GODMODE", "SYLVIE_ALLOWED_CHAT_IDS",
-              "SYLVIE_AGENT_TOKEN", "SYLVIE_OWNER_CHAT_ID", "SYLVIE_MOTHER_CHAT_ID", "SYLVIE_USERBOT_ID", "SYLVIE_USERBOT_ME_ID", "USERBOT_ID", "SYLVIE_USERBOT_REPORT_CHAT_ID",
-              "SYLVIE_DATA_KEY", "SYLVIE_PRIVACY_MODE", "SYLVIE_STRICT_PRIVACY", "SYLVIE_E2E_KEY",
-              "LEAKOSINT_API_KEY", "BREACH_API_URL", "BREACH_API_KEY", "BREACH_API_KEY_HEADER",
-              "LEAKCHECK_API_KEY", "HIBP_API_KEY", "SYLVIE_GITHUB_OSINT_TOKEN",
+              "SYLVIE_AGENT_TOKEN", "SYLVIE_OWNER_CHAT_ID", "SYLVIE_MOTHER_CHAT_ID",
+              "SYLVIE_DATA_KEY", "SYLVIE_PRIVACY_MODE", "SYLVIE_E2E_KEY",
           }
           parsed = {}
           for raw_line in os.environ.get("SYLVIE_MASTER_ENV", "").splitlines():
@@ -290,17 +114,6 @@ jobs:
                   parsed[key] = value
           with open("secrets.json", "w", encoding="utf-8") as fh:
               json.dump(parsed, fh)
-          mode = str(parsed.get("SYLVIE_PRIVACY_MODE", "")).strip().lower()
-          strict_flag = str(parsed.get("SYLVIE_STRICT_PRIVACY", "")).strip().lower()
-          if mode in {"strict", "zero-knowledge", "zero_knowledge"} or strict_flag in {"1", "true", "yes", "on"}:
-              with open("/tmp/sylvie-strict-mode", "w", encoding="utf-8") as marker:
-                  marker.write("1")
-          # Presence markers let the shell preflight validate strict
-          # configuration without printing or persisting secret values.
-          for key, marker in (("SYLVIE_DATA_KEY", "/tmp/sylvie-data-key-present"), ("SYLVIE_E2E_KEY", "/tmp/sylvie-e2e-key-present")):
-              if parsed.get(key):
-                  with open(marker, "w", encoding="utf-8") as fh:
-                      fh.write("1")
           print(f"SYLVIE_MASTER_ENV: {len(parsed)} allow-listed keys parsed")
           PYEOF
             if [ -s secrets.json ] && [ "$(cat secrets.json)" != "{}" ]; then
@@ -308,48 +121,11 @@ jobs:
             fi
             rm -f secrets.json
           fi
-          for secret_name in TELEGRAM_WEBHOOK_SECRET SYLVIE_ALLOWED_CHAT_IDS GROQ_API_KEY GEMINI_API_KEY CROWLLM_API_KEY CROWLLM_API_KEY_2 CROWLLM_API_KEY_3 CROWLLM_API_KEY_4 KITANI_API_KEY INFERCOM_API_KEY AI_API_KEY AI_BASE_URL AI_MODEL OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL SYLVIE_OWNER_CHAT_ID SYLVIE_MOTHER_CHAT_ID SYLVIE_USERBOT_ID SYLVIE_USERBOT_ME_ID USERBOT_ID SYLVIE_USERBOT_REPORT_CHAT_ID SYLVIE_DATA_KEY SYLVIE_PRIVACY_MODE SYLVIE_STRICT_PRIVACY SYLVIE_E2E_KEY LEAKOSINT_API_KEY BREACH_API_URL BREACH_API_KEY BREACH_API_KEY_HEADER LEAKCHECK_API_KEY HIBP_API_KEY SYLVIE_GITHUB_OSINT_TOKEN; do
+          for secret_name in TELEGRAM_WEBHOOK_SECRET SYLVIE_ALLOWED_CHAT_IDS GROQ_API_KEY GEMINI_API_KEY CROWLLM_API_KEY CROWLLM_API_KEY_2 CROWLLM_API_KEY_3 CROWLLM_API_KEY_4 KITANI_API_KEY INFERCOM_API_KEY AI_API_KEY AI_BASE_URL AI_MODEL OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL SYLVIE_OWNER_CHAT_ID SYLVIE_MOTHER_CHAT_ID SYLVIE_DATA_KEY SYLVIE_PRIVACY_MODE SYLVIE_E2E_KEY; do
             if [ -n "${!secret_name:-}" ]; then
               echo "${!secret_name}" | wrangler secret put "$secret_name"
             fi
           done
-
-          # STRICT_MODE was resolved and the webhook was removed before
-          # any secret upload or deploy command could fail. Enforce the
-          # mode after individual/MASTER_ENV secrets so an older compatibility
-          # value cannot accidentally turn quarantine back off.
-          echo "strict privacy deploy: $STRICT_MODE"
-          if [ "$STRICT_MODE" = "true" ]; then
-            printf '%s' 'strict' | wrangler secret put SYLVIE_PRIVACY_MODE
-            printf '%s' '1' | wrangler secret put SYLVIE_STRICT_PRIVACY
-            # Cycle 111: SYLVIE_E2E_KEY (and possibly SYLVIE_DATA_KEY)
-            # are provisioned directly on the Worker by deploy-agent
-            # (generated fresh per dispatch) and persist across
-            # deploys — they normally do NOT exist as GitHub secrets.
-            # Requiring the GitHub copy made every deploy-bot run
-            # refuse ("strict mode requires SYLVIE_E2E_KEY"). Accept
-            # env, MASTER_ENV marker, or an already-provisioned
-            # Worker secret; refuse only when the key exists nowhere.
-            EXISTING_SECRETS111="$(wrangler secret list 2>/dev/null || true)"
-            if [ -z "${SYLVIE_DATA_KEY:-}" ] && [ ! -f /tmp/sylvie-data-key-present ] && ! printf '%s' "$EXISTING_SECRETS111" | grep -q 'SYLVIE_DATA_KEY'; then
-              echo "::error::strict mode requires SYLVIE_DATA_KEY (GitHub secret or existing Worker secret); refusing deployment"
-              exit 1
-            fi
-            if [ -z "${SYLVIE_E2E_KEY:-}" ] && [ ! -f /tmp/sylvie-e2e-key-present ] && ! printf '%s' "$EXISTING_SECRETS111" | grep -q 'SYLVIE_E2E_KEY'; then
-              echo "::error::strict mode requires SYLVIE_E2E_KEY (GitHub secret or existing Worker secret); refusing deployment"
-              exit 1
-            fi
-          else
-            # Standard deploys always clear the quarantine flag. If an old
-            # strict value came from GitHub or MASTER_ENV, convert it to the
-            # compatibility privacy mode (1) instead of leaving a strict
-            # value behind or disabling the compatibility protections.
-            printf '%s' '0' | wrangler secret put SYLVIE_STRICT_PRIVACY
-            if [ "$EXIT_STRICT_MODE" = "true" ] || [ "$STRICT_CONFIG_PRESENT" = "true" ]; then
-              printf '%s' '1' | wrangler secret put SYLVIE_PRIVACY_MODE
-            fi
-            echo "Standard deployment verified; strict quarantine flag cleared"
-          fi
 
           # Ensure the SYLVIE_KV namespace exists and inject its id
           # into wrangler.toml for this deploy. The repo keeps the
@@ -359,10 +135,6 @@ jobs:
           # isolate heap maps and vanished on cold starts.
           python3 - <<'PYEOF'
           import json, os, urllib.request
-          # The deploy runner may inject an HTTP proxy. Cloudflare's API
-          # must be reached directly; otherwise a proxy-specific 403 can
-          # silently disable the KV binding and leave the Worker KV-less.
-          direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
           acct = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
           tok = os.environ.get("CLOUDFLARE_API_TOKEN", "")
           title = "sylvie-kv"
@@ -373,7 +145,7 @@ jobs:
                   method=method,
                   data=json.dumps(body).encode() if body is not None else None,
                   headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
-              with direct_opener.open(req, timeout=30) as resp:
+              with urllib.request.urlopen(req, timeout=30) as resp:
                   return json.load(resp)
           if acct and tok:
               try:
@@ -387,11 +159,7 @@ jobs:
                       ns_id = (created.get("result") or {}).get("id") or ""
                   print("KV namespace ready" if ns_id else "KV namespace: provisioning returned no id (continuing KV-less)")
               except Exception as exc:
-                  # Do not print response bodies or credentials. The class
-                  # and HTTP status are enough to diagnose permissions or
-                  # transport failures without exposing secret material.
-                  print("::warning::KV namespace ensure failed (continuing KV-less): type=%s status=%s" % (
-                      type(exc).__name__, getattr(exc, "code", None) or "none"))
+                  print("KV namespace ensure failed (continuing KV-less): %s" % exc)
           else:
               print("KV namespace: Cloudflare credentials missing (continuing KV-less)")
           if ns_id:
@@ -415,52 +183,9 @@ jobs:
           # Extract worker domain
           WORKER_URL=$(echo "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.[a-zA-Z0-9-]+\.workers\.dev|https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)
           if [ -z "$WORKER_URL" ]; then
-            # Never substitute the account id for the workers.dev subdomain:
-            # that produces an unreachable URL and can misdirect webhook setup.
-            if [ -z "${SUB:-}" ]; then
-              SUB="$(curl -s --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("result", {}).get("subdomain", ""))' 2>/dev/null || true)"
-            fi
-            if [ -n "$SUB" ]; then
-              WORKER_URL="https://telegram-bot.${SUB}.workers.dev"
-            else
-              echo "::error::could not resolve the Worker URL after deploy; refusing webhook setup"
-              exit 1
-            fi
+            WORKER_URL="https://telegram-bot.${CLOUDFLARE_ACCOUNT_ID}.workers.dev"
           fi
           echo "Worker URL: $WORKER_URL"
-
-          # The requested mode came from the explicit dispatch input. Do
-          # not infer a mode change from a stale health response after the
-          # secrets have already been uploaded; the health checks below
-          # verify the actual deployed state instead.
-          if [ "$STRICT_MODE" = "true" ]; then
-            delete_telegram_webhook
-            HEALTH_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "${WORKER_URL}/health/live" || true)"
-            LIVE_HEALTH="$(curl -s --max-time 20 "${WORKER_URL}/health/live" || true)"
-            if [ "$HEALTH_CODE" != "200" ] || ! printf '%s' "$LIVE_HEALTH" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("strictPrivacy") is True else 1)' 2>/dev/null; then
-              echo "::error::strict privacy Worker is not healthy/strict (HTTP $HEALTH_CODE); check SYLVIE_DATA_KEY, SYLVIE_E2E_KEY, and strict mode secrets"
-              exit 1
-            fi
-            echo "Strict privacy deploy healthy; Telegram webhook remains deleted."
-          else
-          # A successful wrangler deploy is not enough: wait until the
-          # live health endpoint proves the requested mode is actually
-          # active before Telegram is allowed to send updates again.
-          NORMAL_HEALTH_OK=""
-          for attempt in 1 2 3 4 5 6 7 8; do
-            HEALTH_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "${WORKER_URL}/health/live" || true)"
-            LIVE_HEALTH="$(curl -s --max-time 20 "${WORKER_URL}/health/live" || true)"
-            if [ "$HEALTH_CODE" = "200" ] && printf '%s' "$LIVE_HEALTH" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("strictPrivacy") is False else 1)' 2>/dev/null; then
-              NORMAL_HEALTH_OK=1
-              break
-            fi
-            sleep 5
-          done
-          if [ -z "$NORMAL_HEALTH_OK" ]; then
-            echo "::error::standard Worker did not become healthy with strictPrivacy=false; webhook was not registered"
-            exit 1
-          fi
-          echo "Standard Worker health verified; strictPrivacy=false."
 
           # Set Telegram Webhook (with secret_token when configured, so
           # the Worker can verify the X-Telegram-Bot-Api-Secret-Token
@@ -470,25 +195,9 @@ jobs:
           else
             WEBHOOK_BODY="{\"url\": \"${WORKER_URL}\", \"drop_pending_updates\": true, \"allowed_updates\": [\"message\", \"edited_message\", \"callback_query\", \"inline_query\", \"chat_member\", \"my_chat_member\"]}"
           fi
-          WEBHOOK_RESPONSE="$(curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+          curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
             -H "Content-Type: application/json" \
-            -d "$WEBHOOK_BODY" 2>/dev/null)" || {
-              echo "::error::Telegram setWebhook request failed; deployment is not reported as recovered"
-              exit 1
-            }
-          printf '%s' "$WEBHOOK_RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") is True and d.get("result") is True else 1)' 2>/dev/null || {
-            echo "::error::Telegram rejected setWebhook; deployment is not reported as recovered"
-            exit 1
-          }
-          WEBHOOK_INFO="$(curl -s --fail "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo" 2>/dev/null)" || {
-            echo "::error::could not verify Telegram webhook after registration"
-            exit 1
-          }
-          printf '%s' "$WEBHOOK_INFO" | EXPECTED_URL="$WORKER_URL" python3 -c 'import json,os,sys; d=json.load(sys.stdin); url=str(d.get("result", {}).get("url", "")); sys.exit(0 if d.get("ok") is True and url.rstrip("/") == os.environ["EXPECTED_URL"].rstrip("/") else 1)' 2>/dev/null || {
-            echo "::error::Telegram webhook is not registered to the deployed Worker"
-            exit 1
-          }
-          echo "Telegram webhook registration verified."
+            -d "$WEBHOOK_BODY"
 
           # Register the Telegram-native command menu from the catalog
           # (cwd is worker/ at this point in the run block)
@@ -502,5 +211,4 @@ jobs:
           BOT_COMMANDS_EN=$(node --input-type=module -e "import('./skills.js').then((m) => process.stdout.write(JSON.stringify({ commands: m.buildBotCommands('en'), language_code: 'en' })))")
           curl -s --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setMyCommands" \
             -H "Content-Type: application/json" \
-            -d "$BOT_COMMANDS_EN" || echo "⚠️ English setMyCommands registration failed (non-fatal; /help remains available)"
-          fi
+            -d "$BOT_COMMANDS_EN" || echo "⚠️ English setMyCommands registration failed (non-fatal; fallback menu remains available)"

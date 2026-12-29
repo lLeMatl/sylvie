@@ -1,9 +1,5 @@
 name: test
-on:
-  pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
+on: [push, pull_request]
 permissions:
   contents: read
 
@@ -14,9 +10,7 @@ concurrency:
 
 jobs:
   test:
-    # Free tier: set repository variable SYLVIE_RUNNER=self-hosted to run
-    # unlimited CI on your VPS at zero GitHub Actions minutes cost.
-    runs-on: ${{ vars.SYLVIE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,16 +29,10 @@ jobs:
         run: node test/test_handler_smoke.mjs
       - name: Telegram identity & /id lookup tests
         run: node test/test_identity.mjs
-      - name: Telegram numeric ID breach/exposure & hardening tests
-        run: node test/test_id_exposure.mjs
       - name: Security hardening tests (encryption, scrubbing, privacy mode)
         run: node test/test_security_hardening.mjs
       - name: Access policy tests («پدر»/«مادر», group name-call, sensitive gate)
         run: node test/test_access_policy.mjs
-      - name: Strict privacy quarantine tests
-        run: node test/test_strict_privacy.mjs
-      - name: Deployment mode transition tests (synthetic shell harness)
-        run: node test/test_deploy_recovery.mjs
       - name: Syntax check (Worker entry and Sylvie modules)
         run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: VPS agent unit tests (stdlib python, no network)

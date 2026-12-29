@@ -34,7 +34,6 @@
  */
 import { getCircuitStatus, resetAllCircuits } from "./router.js";
 import { getDiagSnapshot, clearDiagErrors, readQuarantineCount } from "./memory.js";
-import { isStrictPrivacyMode } from "./security.js";
 
 const LEDGER_KEY = "sylvie:selfheal:ledger:v1";
 const MAX_SIGS = 140;
@@ -46,7 +45,6 @@ const OUTCOME_WINDOW_MS = 15 * 60000;
 const FLUSH_MIN_GAP_MS = 30000;
 
 let envRef = null;
-let strictPrivacyActive = false;
 let hooks = {};
 let memLedger = null;
 let dirty = false;
@@ -56,23 +54,11 @@ let lastPackedBytes = 0;
 let lastPlainBytes = 0;
 
 export function bindSelfHeal78(env, hooksIn = {}) {
-  strictPrivacyActive = isStrictPrivacyMode(env);
-  if (strictPrivacyActive) {
-    // Drop the old ledger and escalation hook before any strict request.
-    // A background flush from compatibility mode must not survive the
-    // transition into quarantine. Keep the strict flag after reset so
-    // later log events cannot re-enable learning with a null envRef.
-    resetSelfHealForTest78();
-    strictPrivacyActive = true;
-    envRef = env;
-    return;
-  }
   if (env) envRef = env;
   if (hooksIn && Object.keys(hooksIn).length) hooks = { ...hooks, ...hooksIn };
 }
 
 export function selfHealEnabled78(env) {
-  if (strictPrivacyActive || isStrictPrivacyMode(env || envRef)) return false;
   const src = env || envRef || {};
   return String(src.SYLVIE_SELF_HEAL || "").trim().toLowerCase() !== "off";
 }
@@ -163,11 +149,6 @@ export async function unpackValue78(stored) {
 }
 
 export async function loadLedger78(env) {
-  if (strictPrivacyActive || isStrictPrivacyMode(env || envRef)) {
-    memLedger = emptyLedger();
-    dirty = false;
-    return memLedger;
-  }
   if (memLedger) return memLedger;
   const kv = env?.SYLVIE_KV || envRef?.SYLVIE_KV;
   if (!kv) { memLedger = emptyLedger(); return memLedger; }
@@ -208,12 +189,6 @@ function evaluateOutcomes78(ledger, now) {
 }
 
 export async function flushLedger78(force = false) {
-  if (strictPrivacyActive || isStrictPrivacyMode(envRef)) {
-    memLedger = emptyLedger();
-    dirty = false;
-    dirtyCount = 0;
-    return false;
-  }
   const kv = envRef?.SYLVIE_KV;
   if (!kv || !memLedger || !dirty) return false;
   const now = Date.now();
@@ -233,7 +208,7 @@ export async function flushLedger78(force = false) {
 }
 
 function maybeScheduleFlush78() {
-  if (strictPrivacyActive || !envRef?.SYLVIE_KV) return;
+  if (!envRef?.SYLVIE_KV) return;
   const now = Date.now();
   if (dirty && (now - lastFlushAt >= FLUSH_MIN_GAP_MS || dirtyCount >= 10)) {
     void flushLedger78().catch(() => {});
@@ -241,7 +216,6 @@ function maybeScheduleFlush78() {
 }
 
 export function noteFailure78(raw, meta = {}) {
-  if (strictPrivacyActive || isStrictPrivacyMode(envRef)) return null;
   try {
     if (!memLedger) memLedger = emptyLedger();
     const fp = fingerprintError78(raw);
@@ -276,7 +250,7 @@ async function collectProbes78(env) {
   try { probes.circuitsOpen = Object.entries(getCircuitStatus()).filter(([, v]) => v.open).map(([k]) => k); } catch { probes.circuitsOpen = []; }
   try { probes.kv = Boolean(env?.SYLVIE_KV); } catch { probes.kv = false; }
   try { probes.quarantined = await readQuarantineCount(env).catch(() => null); } catch { probes.quarantined = null; }
-  try { probes.recentDiag = getDiagSnapshot(env).recentErrors.slice(0, 5).map((e) => e.code); } catch { probes.recentDiag = []; }
+  try { probes.recentDiag = getDiagSnapshot().recentErrors.slice(0, 5).map((e) => e.code); } catch { probes.recentDiag = []; }
   return probes;
 }
 
@@ -317,7 +291,6 @@ function pickAction78(ledger, sig, candidates) {
 }
 
 async function applyAction78(env, action, sig, ledger) {
-  if (strictPrivacyActive || isStrictPrivacyMode(env || envRef)) return { ok: false, detail: "strict privacy mode" };
   if (action === "reset_circuits") {
     const before = Object.values(getCircuitStatus()).filter((v) => v.open).length;
     resetAllCircuits();
@@ -349,7 +322,7 @@ async function applyAction78(env, action, sig, ledger) {
   }
   if (action === "clear_diag") {
     try {
-      const codes = getDiagSnapshot(env).recentErrors.map((e) => e.code).filter((c) => String(c).includes(sig.family) || sig.sample.split(" ").some((w) => w.length > 3 && String(c).includes(w)));
+      const codes = getDiagSnapshot().recentErrors.map((e) => e.code).filter((c) => String(c).includes(sig.family) || sig.sample.split(" ").some((w) => w.length > 3 && String(c).includes(w)));
       clearDiagErrors(codes);
       return { ok: true, detail: `cleared ${codes.length} diag entries` };
     } catch (e) { return { ok: false, detail: String(e?.message || e).slice(0, 80) }; }
@@ -358,7 +331,6 @@ async function applyAction78(env, action, sig, ledger) {
 }
 
 export async function diagnoseAndHeal78(env, sigId, opts = {}) {
-  if (strictPrivacyActive || isStrictPrivacyMode(env || envRef)) return { skipped: "strict-privacy" };
   if (!selfHealEnabled78(env)) return { skipped: "off" };
   const kv = env?.SYLVIE_KV;
   if (!kv) return { skipped: "no-kv" };
@@ -394,7 +366,7 @@ export async function diagnoseAndHeal78(env, sigId, opts = {}) {
     sig.escalatedAt = now;
     escalated = true;
     try {
-      if (!strictPrivacyActive) hooks.onEscalate?.({
+      hooks.onEscalate?.({
         __env: env,
         sigId, family: sig.family, count: sig.count, sample: sig.sample,
         actions: [...sig.actions],
@@ -408,16 +380,11 @@ export async function diagnoseAndHeal78(env, sigId, opts = {}) {
 }
 
 export function learnedTimeoutMult78(providerId) {
-  if (strictPrivacyActive || isStrictPrivacyMode(envRef)) return 1;
   const m = memLedger?.learned?.[providerId]?.mult;
   return typeof m === "number" && m >= 0.7 && m <= 2 ? m : 1;
 }
 
-export function getSelfHealSnapshot78(env = null) {
-  if (strictPrivacyActive || isStrictPrivacyMode(env || envRef)) return {
-    enabled: false, sigCount: 0, top: [], learned: {}, actions: {}, lessons: [],
-    totalActions: 0, lastActionAt: 0, packedBytes: 0, plainBytes: 0,
-  };
+export function getSelfHealSnapshot78() {
   const ledger = memLedger || emptyLedger();
   const sigs = Object.values(ledger.sigs).sort((a, b) => b.count - a.count).slice(0, 8)
     .map((s) => ({ id: s.n, family: s.family, count: s.count, actions: [...(s.actions || [])], eff: s.eff || null, pending: Boolean(s.pending), providerId: s.providerId || null }));
@@ -444,5 +411,4 @@ export function resetSelfHealForTest78() {
   lastPlainBytes = 0;
   envRef = null;
   hooks = {};
-  strictPrivacyActive = false;
 }
