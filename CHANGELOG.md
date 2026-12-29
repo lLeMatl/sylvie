@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.85.0] - 2026-12-29
+
+### `super(ctx, env)` — layer four of the DO path (Cycle 93)
+Each instrumentation cycle has named the next production-only runtime requirement exactly once: KV quota → RPC requires `extends DurableObject` → no cross-request stub reuse → derived constructors must call `super()` before touching `this`. `SylvieStore`'s constructor now calls `super(ctx, env)` first (harmless for the Node-harness fallback base). Four layers, four one-line-ish fixes, zero guessing — the Cycle 90 error recorder has been the MVP of this entire saga.
+
 ## [1.84.0] - 2026-12-29
 
 ### Fresh DO stub per request — no cross-request I/O (Cycle 92)
