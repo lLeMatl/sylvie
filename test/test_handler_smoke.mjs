@@ -2718,7 +2718,7 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ Access-model smoke: family PV + name-call groups + user gates!");
 }
 
-// Cycle 81: long-running media pipelines in groups follow the same
+// Cycle 83: long-running media pipelines in groups follow the same
 // quiet-guest contract as the AI pipeline — one silent, threaded,
 // single-line placeholder; no token chatter; the answer still lands.
 {
@@ -2759,7 +2759,7 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(pvProgress, "PV TTS must send the progress placeholder");
   assert.ok(!pvProgress.disable_notification, "PV progress placeholder stays audible");
   assert.ok(!pvProgress.reply_to_message_id, "PV placeholder does not force a reply thread");
-  console.log("✓ Cycle 81 quiet-guest media: silent threaded single-line placeholder in groups!");
+  console.log("✓ Cycle 83 quiet-guest media: silent threaded single-line placeholder in groups!");
 }
 
 
