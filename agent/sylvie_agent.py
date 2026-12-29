@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.41.0"
+VERSION = "1.42.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -4246,6 +4246,7 @@ def execute_job(job):
 
 
 _poll_state = {"ok": 0, "fail_streak": 0}
+_UB_JOB_UNSEAL_DROPS = 0  # Cycle 109: sealed jobs dropped at unseal
 
 
 def worker_host():
@@ -4281,6 +4282,7 @@ def note_poll_result(ok):
 
 
 def poll_once():
+    global _UB_JOB_UNSEAL_DROPS
     _b = find_browser()
     payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED),
                "browser": os.path.basename(_b) if _b else ""}
@@ -4302,7 +4304,10 @@ def poll_once():
         pass
     _ub_events = []
     try:
-        payload["userbot"] = _userbot_status()
+        _ubs109 = _userbot_status()
+        if isinstance(_ubs109, dict):
+            _ubs109["jobsUnsealDropped"] = int(_UB_JOB_UNSEAL_DROPS or 0)  # Cycle 109
+        payload["userbot"] = _ubs109
         _ub_events = _userbot_drain()
         if _ub_events:
             payload["userbotEvents"] = _ub_events
@@ -4332,6 +4337,7 @@ def poll_once():
         if sealed_job:
             job = unseal_json(E2E_KEY, sealed_job)
             if not isinstance(job, dict):
+                _UB_JOB_UNSEAL_DROPS += 1  # Cycle 109
                 log("sealed job failed to unseal - dropping it")
                 return None
             return job

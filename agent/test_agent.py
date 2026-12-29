@@ -1727,6 +1727,21 @@ check("group incoming queues with group type",
       _mgr108._events_queued == 2 and _mgr108.events.get_nowait().get("chatType") == "group")
 check("lastJobError recorded on job timeout", "timeout after 1s" in str(_mgr80.state.get("lastJobError") or ""))
 
+# Cycle 109: _call records ok:False RETURNS (not just exceptions)
+# + drain_events counter. The ok:False class (peer not resolvable,
+# floodwait) used to vanish silently — /ubstatus looked clean
+# while every userbot_send failed.
+_r109 = _mgr80._call(lambda: _asyncio80.sleep(0, result={"ok": False, "error": "peer not resolvable: 9230279480"}), timeout=5)
+check("call records ok:False return into lastJobError",
+      _r109.get("ok") is False and "peer not resolvable" in str(_mgr80.state.get("lastJobError") or ""))
+_r109b = _mgr80._call(lambda: _asyncio80.sleep(0, result={"ok": True}), timeout=5)
+check("call stamps lastJobOkAt on success",
+      _r109b.get("ok") is True and bool(_mgr80.state.get("lastJobOkAt")))
+_asyncio80.run(_mgr108._on_event(_fake_event108(9230279480, 9230279480, "تست درین", 888)))
+_d109 = _mgr108.drain_events()
+check("drain_events returns + counts drained events",
+      len(_d109) == 1 and getattr(_mgr108, "_events_drained", 0) == 1)
+
 # Cycle 106: relay-stall teardown + proxy-fallback transport selection
 def _bare_mgr106(**kw):
     m = object.__new__(_ub80mod.UserbotManager)

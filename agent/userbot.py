@@ -407,7 +407,7 @@ class UserbotManager:
         self._proxy = self._proxy_tuple()
         self.state = {"started": False, "loggedIn": False, "meId": None,
                       "meUsername": None, "error": None, "stage": "idle",
-                      "transport": None, "lastEventAt": None, "lastEventChat": None, "lastJobError": None}
+                      "transport": None, "lastEventAt": None, "lastEventChat": None, "lastJobError": None, "lastJobOkAt": None}
 
     @staticmethod
     def _proxy_tuple(raw=None):
@@ -495,6 +495,8 @@ class UserbotManager:
             # owner's Saved Messages even dispatch?
             "eventsSeen": int(getattr(self, "_events_seen", 0) or 0),
             "eventsQueued": int(getattr(self, "_events_queued", 0) or 0),
+            "eventsDrained": int(getattr(self, "_events_drained", 0) or 0),  # Cycle 109
+            "lastJobOkAgeSec": (int(time.time() - self.state["lastJobOkAt"]) if self.state.get("lastJobOkAt") else None),
             "lastEventAgeSec": (int(time.time() - self.state["lastEventAt"]) if self.state.get("lastEventAt") else None),
             "lastEventChatId": self.state.get("lastEventChat"),
             "lastJobError": self.state.get("lastJobError"),
@@ -1283,6 +1285,8 @@ class UserbotManager:
                 out.append(self.events.get_nowait())
             except queue.Empty:
                 break
+        if out:
+            self._events_drained = getattr(self, "_events_drained", 0) + len(out)  # Cycle 109
         return out
 
     def requeue_events(self, events):
@@ -1304,7 +1308,20 @@ class UserbotManager:
             return {"ok": False, "error": "userbot not running"}
         fut = asyncio.run_coroutine_threadsafe(factory(), self.loop)
         try:
-            return fut.result(timeout=timeout)
+            _res109 = fut.result(timeout=timeout)
+            # Cycle 109: ok:False RETURNS (peer not resolvable,
+            # floodwait, ...) used to vanish silently — only
+            # exceptions were recorded, so /ubstatus looked
+            # clean while every userbot_send failed.
+            try:
+                if isinstance(_res109, dict):
+                    if _res109.get("ok") is True:
+                        self.state["lastJobOkAt"] = time.time()
+                    elif _res109.get("ok") is False and _res109.get("error"):
+                        self.state["lastJobError"] = str(_res109["error"])[:160]
+            except Exception:
+                pass
+            return _res109
         except Exception as exc:
             fut.cancel()  # do not let an abandoned job act later
             # Cycle 98: a phase-tagged TimeoutError raised inside
@@ -1324,6 +1341,21 @@ class UserbotManager:
         bot_id = _peer_key(bot_id)
         if bot_id in self._entity_cache:
             return self._entity_cache[bot_id]
+        # Cycle 109: sending to ourselves (Saved Messages) must
+        # never depend on session-cache luck — get_me always
+        # resolves the self peer.
+        try:
+            _me_id109 = self.state.get("meId")
+        except Exception:
+            _me_id109 = None
+        if _me_id109 is not None and str(bot_id) == str(_peer_key(_me_id109)):
+            try:
+                _me109 = await self.client.get_me()
+                if _me109 is not None:
+                    self._entity_cache[bot_id] = _me109
+                    return _me109
+            except Exception:
+                pass
         candidates = []
         for cand in (bot_id, username and ("@%s" % username)):
             if cand is not None and cand not in candidates:
@@ -1660,6 +1692,11 @@ class UserbotManager:
             self.state["loggedIn"] = True
             self.state["meId"] = getattr(me, "id", None)
             self.state["meUsername"] = getattr(me, "username", None)
+            try:
+                if getattr(me, "id", None) is not None:
+                    self._entity_cache[me.id] = me  # Cycle 109: seed self peer
+            except Exception:
+                pass
         except Exception:
             pass
         self._pending_phone = None
