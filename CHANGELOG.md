@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.71.0] - 2026-12-29
+## [1.72.0] - 2026-12-29
 
-### Userbot completeness pass (Cycle 81)
+### Userbot completeness pass (Cycle 83)
 - **Inbound media over MTProto:** photos and voice/audio sent to the owner's account now reach the pipelines — the agent downloads the bytes (6 MiB cap, sealed poll transport) and the Worker feeds photos into the vision pipeline through a new raw-bytes adapter (`opts.photoBytes`, Bot API path untouched) and voice/audio into VPS Whisper via the existing blob+`stt` relay with the full `_meta` contract (voice-pref, reply mode, speaker/account scoping). Oversize or unsupported files answer with a clear Persian note instead of silence.
 - **Group addressing parity:** userbot group messages trigger on @mention, on reply to the account's own message (agent-side `replyToOwner` from sent-message tracking), or on the same name-address rule the bot uses (`isSylvieAddressed`) — Cycle 80 required the @mention only.
 - **Typing indicators ride the active transport:** all four `sendChatAction` sites go through `postChatAction80` (MTProto `userbot_action` jobs, coalesced per chat; Bot API otherwise). Media-by-URL sends skip the doomed Bot-API attempt on the userbot path and upload bytes through the account directly; the `userbot_file` payload cap rises to 6M base64 chars.
@@ -17,6 +17,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Resilience:** Telethon client auto-sleeps through minor floods (`flood_sleep_threshold=30`) and retries connections (`connection_retries=5`).
 - Agent 1.23.0. Telethon re-verified as the right dependency (★12k, active 2026; Pyrogram archived 2024).
 
+## [1.71.0] - 2026-12-29
+
+### Quiet-guest media pipelines + completion pass (Cycle 82)
+Cycle 80 made the AI reply a quiet one-liner in groups; every
+*other* long-running pipeline still posted its verbose task card
+(TTS, image generation, web search, document ingest, vision,
+voice/STT, VPS screenshot/browse). All of them now follow the
+same quiet-guest contract in groups:
+
+- One silent, `reply_to`-threaded, single-line placeholder
+  («🗣 در حال تبدیل متن به گفتار صوتی…» — title kept verbatim,
+  progress bar/checklist/caller re-quote gone), via a shared
+  `taskCardHtml73({ compact: true })` + `progressCard81`.
+- The audio/photo/document/voice **answer itself is still a normal
+  audible, threaded message** — only the interim card is silent.
+- `sendTelegramFileBytes` now tolerates explicit `null` opts
+  (defense-in-depth; a dropped-opts caller can no longer throw).
+- Fixed a Cycle 82 self-inflicted scope bug: a `groupExtras81`
+  call inside `deliverCloudTtsFallback` referenced an out-of-scope
+  `opts` — runtime ReferenceError swallowed by `catch {}`, silently
+  downgrading keyless TTS to the error fallback. Caught by the
+  handler-smoke suite (exit-code verified this time) and fixed by
+  threading `groupOpts` through properly.
+- `.env.example` added at the repo root: every allow-listed secret
+  with placeholders and Persian/English comments — including the
+  family pair `SYLVIE_OWNER_CHAT_ID` / `SYLVIE_MOTHER_CHAT_ID`
+  (registered by the operator on 2026-12-29; the families's
+  «پدر/مادر» policy goes live on the next Worker deploy).
+- New handler-smoke coverage: group TTS placeholder is a single
+  line, silent, threaded, carries no bar/checklist; PV contrast
+  keeps the audible, thread-free placeholder; the audio answer
+  still lands.
+- Version 1.71.0.
+
+Merged on top of Cycle 81 (userbot, 1.70.0): both cycles shared the
+1.70.0 slot until this resolution; the userbot cycle keeps 1.70.0.
 ## [1.70.0] - 2026-12-29
 
 ### Sylvie is also a userbot (MTProto) (Cycle 81)
