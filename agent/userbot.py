@@ -39,6 +39,21 @@ def _strip_tags(text):
     return re.sub(r"</?[a-zA-Z][^>]*>", "", str(text or ""))
 
 
+_TL_CACHE = None
+
+
+def _telethon_tl():
+    # Cycle 100: lazy (functions, types, password) triple for the
+    # raw-invoke login path. Telethon stays optional at import
+    # time; the test suite injects fakes via sys.modules.
+    global _TL_CACHE
+    if _TL_CACHE is None:
+        from telethon import functions, types
+        import telethon.password as _pwd100
+        _TL_CACHE = (functions, types, _pwd100)
+    return _TL_CACHE
+
+
 _RELAY_CONN_CLS = None
 
 # Cycle 95: relay traffic counters (module-level: one userbot per
@@ -637,6 +652,82 @@ class UserbotManager:
             raise ConnectionError("%s failed after reconnect: %s: %s (%s)" % (
                 phase, type(exc).__name__, str(exc)[:100], self._login_diag())) from None
 
+    def _mark_authorized(self, user):
+        # Cycle 100: the two synchronous lines of Telethon's
+        # _on_login (entity cache + authorized flag) so status and
+        # probes see the authorization IMMEDIATELY after a raw
+        # SignIn/CheckPassword success; the GetState/GetDifference
+        # tail runs detached (_finish_login_bg).
+        try:
+            cache = getattr(self.client, "_mb_entity_cache", None)
+            if cache is not None and user is not None:
+                cache.set_self_user(user.id, user.bot, user.access_hash)
+        except Exception:
+            pass
+        try:
+            self.client._authorized = True
+        except Exception:
+            pass
+
+    async def _finish_login_bg(self, user):
+        # Cycle 100: Telethon's _on_login tail (updates.GetState +
+        # GetDifference + message-box load) DETACHED, hard-bounded.
+        # client.sign_in() awaits this tail inline — on a slow pipe
+        # the tail alone burned the whole login budget even though
+        # SignInRequest had already succeeded (owner live-fire:
+        # "sign_in timed out after 18s (attempts=2 …)" while frames
+        # flowed; sender-mock S7 reproduces the 30s-tail burn).
+        # Authorization never depends on it: raw success marks
+        # _authorized synchronously; a timed-out tail is harmless
+        # (connect-time init + the update loop recover the box).
+        try:
+            on_login = getattr(self.client, "_on_login", None)
+            if callable(on_login):
+                await asyncio.wait_for(on_login(user), timeout=45)
+                return
+        except Exception:
+            pass
+        self._mark_authorized(user)
+
+    def _schedule_finish(self, user):
+        try:
+            self._finish_task = asyncio.ensure_future(self._finish_login_bg(user))
+        except Exception:
+            pass
+
+    async def _sign_in_code_raw(self, phone, code_hash, code):
+        # Cycle 100: raw auth.SignInRequest — ONE invoke, one
+        # budget. client.sign_in(phone, code) bundles get_me +
+        # SignIn + _on_login's two updates invokes into a single
+        # await, so ANY slow tail invoke (or the pre-get_me on a
+        # wedged pipe) consumed the entire wait_for budget and the
+        # retry composition could not tell "SignIn landed" from
+        # "nothing happened".
+        functions, types, _pwd = _telethon_tl()
+        request = functions.auth.SignInRequest(phone, code_hash, str(code))
+        result = await self.client(request)
+        if isinstance(result, types.auth.AuthorizationSignUpRequired):
+            try:
+                from telethon import errors as _tlerrs100
+                raise _tlerrs100.PhoneNumberUnoccupiedError(request=request)
+            except ImportError:
+                raise RuntimeError("PhoneNumberUnoccupiedError: phone not registered (sign-up required)")
+        user = getattr(result, "user", None)
+        if user is not None:
+            self._mark_authorized(user)
+            self._schedule_finish(user)
+        return user if user is not None else result
+
+    async def _check_password_raw(self, secret):
+        # Cycle 100: raw auth.CheckPasswordRequest — one invoke.
+        functions, types, _pwd = _telethon_tl()
+        result = await self.client(functions.auth.CheckPasswordRequest(secret))
+        user = getattr(result, "user", None)
+        if user is not None:
+            self._mark_authorized(user)
+            self._schedule_finish(user)
+        return user if user is not None else result
+
     async def _run(self):
         # Cycle 84: bounded connect attempts with backoff + stage
         # reporting. Cycle 95: NEVER park forever after the first
@@ -1009,38 +1100,63 @@ class UserbotManager:
         async def go_code():
             if not self._pending_phone:
                 return {"ok": False, "stage": "error", "error": "no pending login; send /ublogin <phone> first"}
-            if not await self._wait_connected(5):
+            if not await self._wait_connected(4):
                 return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
+            # Cycle 100: already authorized? (an earlier attempt may
+            # have landed server-side with its response lost —
+            # resubmitting the consumed code only earns
+            # PhoneCodeInvalid). Probe first, like go_start.
+            if await self._probe_authorized(timeout=5):
+                return await self._after_login()
             try:
-                _si_res = await self._invoke_retry(
-                    lambda: self.client.sign_in(phone=self._pending_phone, code=str(value or "").strip(),
-                                                  phone_code_hash=self._pending_hash),
-                    timeout=10, retry_timeout=18, phase="sign_in",
+                # Cycle 100: raw single-invoke SignInRequest (see
+                # _sign_in_code_raw). Composition fits the ~55s
+                # worker wait: 4 + 5 + 10 + 5 + (3+10) + 5 + 12 = 54;
+                # the healthy path is ~2-3s total.
+                _si_user = await self._invoke_retry(
+                    lambda: self._sign_in_code_raw(self._pending_phone, self._pending_hash, str(value or "").strip()),
+                    timeout=10, retry_timeout=12, phase="sign_in",
                     is_done=lambda: self._probe_authorized(),
-                    disc_timeout=4, conn_timeout=18, probe_timeout=10)
+                    disc_timeout=3, conn_timeout=10, probe_timeout=5)
             except Exception as exc:
                 if type(exc).__name__ == "SessionPasswordNeededError":
                     return {"ok": True, "stage": "password_needed"}
                 return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}
-            # Cycle 98: True = the probe found the session already
-            # authorized (attempt 1 landed server-side, its response
-            # was lost) — never resubmit the single-use code.
-            if _si_res is not True and getattr(_si_res, "id", None) is None:
+            # Cycle 98/100: True = the probe found the session
+            # already authorized (attempt 1 landed server-side, its
+            # response was lost) — never resubmit the single-use code.
+            if _si_user is not True and getattr(_si_user, "id", None) is None:
                 return {"ok": False, "stage": "error", "error": "sign_in returned no user (%s)" % self._login_diag()}
             return await self._after_login()
 
         async def go_password():
-            if not await self._wait_connected(5):
+            if not await self._wait_connected(4):
                 return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
+            if await self._probe_authorized(timeout=5):
+                return await self._after_login()
             try:
-                _pw_res = await self._invoke_retry(
-                    lambda: self.client.sign_in(password=str(value or "")),
-                    timeout=10, retry_timeout=18, phase="sign_in_password",
-                    is_done=lambda: self._probe_authorized(),
-                    disc_timeout=4, conn_timeout=18, probe_timeout=10)
+                # Cycle 100: GetPassword (read-only, own retry) +
+                # local SRP compute_check (Cycle 98 g=2 patch) +
+                # raw CheckPassword with probe recovery — each a
+                # single bounded invoke instead of Telethon's
+                # bundled sign_in(password=…) chain.
+                functions, _types100, pwd_mod100 = _telethon_tl()
+                pwd = await self._invoke_retry(
+                    lambda: self.client(functions.account.GetPasswordRequest()),
+                    timeout=6, retry_timeout=8, phase="sign_in_password_get",
+                    disc_timeout=2, conn_timeout=8)
+                secret = pwd_mod100.compute_check(pwd, str(value or ""))
             except Exception as exc:
                 return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}
-            if _pw_res is not True and getattr(_pw_res, "id", None) is None:
+            try:
+                _pw_user = await self._invoke_retry(
+                    lambda: self._check_password_raw(secret),
+                    timeout=8, retry_timeout=10, phase="sign_in_password",
+                    is_done=lambda: self._probe_authorized(),
+                    disc_timeout=2, conn_timeout=8, probe_timeout=5)
+            except Exception as exc:
+                return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}
+            if _pw_user is not True and getattr(_pw_user, "id", None) is None:
                 return {"ok": False, "stage": "error", "error": "sign_in(password) returned no user (%s)" % self._login_diag()}
             return await self._after_login()
 
