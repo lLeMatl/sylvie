@@ -2175,5 +2175,107 @@ _again = _m.drain_events()
 _m.requeue_events(_again)
 check("a failed poll requeues an event exactly once", len(_again) == 1 and not _m.drain_events())
 
+# ── Cycle 103: Userbot identity extraction, lookup_target & group_only privacy ──
+_pb_u = _types80.SimpleNamespace(user_id=555111)
+_pb_c = _types80.SimpleNamespace(chat_id=777222)
+_pb_ch = _types80.SimpleNamespace(channel_id=888333)
+check("_peer_bot_id converts int/PeerUser/PeerChat/PeerChannel cleanly",
+      _mgr80._peer_bot_id(123) == 123
+      and _mgr80._peer_bot_id(-100999) == -100999
+      and _mgr80._peer_bot_id(_pb_u) == 555111
+      and _mgr80._peer_bot_id(_pb_c) == -777222
+      and _mgr80._peer_bot_id(_pb_ch) == -100888333)
+
+_es_u = _mgr80._entity_summary(_types80.SimpleNamespace(id=9911, first_name="Ali", last_name="R", username="ali_r", bot=False))
+check("_entity_summary formats Telethon user cleanly",
+      _es_u["id"] == 9911 and _es_u["name"] == "Ali R" and _es_u["username"] == "ali_r" and _es_u["kind"] == "user")
+_es_c = _mgr80._entity_summary(_types80.SimpleNamespace(channel_id=3344, title="NewsCh", username="news_ch", broadcast=True))
+check("_entity_summary formats Telethon channel cleanly",
+      _es_c["id"] == -1003344 and _es_c["name"] == "NewsCh" and _es_c["kind"] == "channel")
+
+_ev_enriched = _types80.SimpleNamespace(
+    chat=_types80.SimpleNamespace(id=-100999, title="Grp", username=None),
+    chat_id=-100999,
+    is_private=False,
+    is_group=True,
+    is_channel=False,
+    sender_id=1001,
+    sender=_types80.SimpleNamespace(id=1001, first_name="پدر", last_name="", username="father_dev", bot=False),
+    message=_types80.SimpleNamespace(
+        id=88,
+        message="/id NoUname",
+        reply_to_msg_id=77,
+        fwd_from=_types80.SimpleNamespace(from_id=_types80.SimpleNamespace(user_id=998877), from_name=None),
+        entities=[_types80.SimpleNamespace(user_id=665544, offset=4, length=7)],
+    ),
+)
+async def _get_reply_msg():
+    return _types80.SimpleNamespace(
+        sender=_types80.SimpleNamespace(id=223344, first_name="Sara", last_name="", username="sara_d", bot=False),
+        fwd_from=_types80.SimpleNamespace(from_id=_types80.SimpleNamespace(channel_id=555), from_name=None),
+    )
+_ev_enriched.get_reply_message = _get_reply_msg
+_ser103 = _mgr80.serialize_event(_ev_enriched)
+_aio.run_coroutine_threadsafe(_mgr80._enrich_event_identities(_ev_enriched, _ser103), _mgr80.loop).result(5)
+check("serialize_event + _enrich_event_identities surface reply, forward & text_mention IDs",
+      _ser103["replyToFromId"] == 223344
+      and _ser103["replyToFromName"] == "Sara"
+      and _ser103["replyToFwdId"] == -100555
+      and _ser103["forwardFromId"] == 998877
+      and len(_ser103["mentions"]) == 1 and _ser103["mentions"][0]["id"] == 665544,
+      str(_ser103))
+
+class _LookupClientStub:
+    def __init__(self):
+        self.dialog_searched = False
+        self.entities_asked = []
+    async def get_entity(self, target):
+        self.entities_asked.append(target)
+        if isinstance(target, int) and target == -100999:
+            return _types80.SimpleNamespace(id=999, title="Grp")
+        if target == "@public_u":
+            return _types80.SimpleNamespace(id=777888, first_name="Pub", last_name="", username="public_u", bot=False)
+        raise ValueError("not found")
+    async def get_participants(self, ent, search="", limit=15):
+        if "بهرام" in search or "bahram" in search.lower():
+            return [_types80.SimpleNamespace(id=98989898, first_name="بهرام", last_name="", username="bahram_dev", bot=False)]
+        return []
+    async def iter_dialogs(self, limit=80):
+        self.dialog_searched = True
+        if False:
+            yield None
+
+_m103 = type(_mgr80)(_mgr80.workspace, client_factory=lambda *a: None)
+_loop103 = _aio.new_event_loop()
+_t103 = _th.Thread(target=_loop103.run_forever, daemon=True)
+_t103.start()
+_m103.loop = _loop103
+_m103.client = _LookupClientStub()
+_m103.state["loggedIn"] = True
+
+# String bot_id coerced to int cleanly in _resolve!
+_res_int = _aio.run_coroutine_threadsafe(_m103._resolve("-100999"), _loop103).result(5)
+check("_resolve coerces string peer ID to int", _res_int is not None and -100999 in _m103.client.entities_asked)
+
+# Group lookup finds participant & NEVER searches owner's personal dialogs when group_only=True
+_lu_grp = _m103.lookup_target("-100999", "بهرام", group_only=True)
+check("lookup_target resolves group participant without touching personal dialogs",
+      _lu_grp.get("ok") and _lu_grp["matches"][0]["id"] == 98989898 and not _m103.client.dialog_searched,
+      str(_lu_grp))
+
+_lu_miss = _m103.lookup_target("-100999", "UnknownName", group_only=True)
+check("lookup_target group_only=True blocks personal dialog enumeration on name miss",
+      _lu_miss.get("ok") and _lu_miss["matches"] == [] and not _m103.client.dialog_searched)
+
+_lu_uname = _m103.lookup_target("-100999", "@public_u", group_only=True)
+check("lookup_target resolves explicit @username via get_entity",
+      _lu_uname.get("ok") and _lu_uname["matches"][0]["id"] == 777888, str(_lu_uname))
+
+_loop103.call_soon_threadsafe(_loop103.stop)
+_t103.join(timeout=5)
+
+check("userbot_lookup registered in JOB_HANDLERS and blocked in _PLAN_FORBIDDEN",
+      "userbot_lookup" in agent.JOB_HANDLERS and "userbot_lookup" in agent._PLAN_FORBIDDEN)
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

@@ -2,6 +2,17 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
+## Cycle 103 Telegram ID & identity lookup references (2026-12-29)
+
+- **EvilNeko/TGID_bot** (MIT License, Copyright (c) 2026 EvilNeko) —
+  `worker/sylvie/identity.js` adapts its Bot API 7.0+ `forward_origin`
+  (`MessageOrigin`: `user`/`channel`/`chat`/`hidden_user`) + legacy
+  forward metadata extraction patterns, `reply_to_message` identity
+  formatting, HTML escaping, and plain-text fallback strategy.
+- **Telegram Bot API (`KeyboardButtonRequestUsers`, `KeyboardButtonRequestChat`, `users_shared`, `chat_shared`, `getChat`, `getChatAdministrators`)** —
+  official Bot API patterns for private-chat native user/group/channel
+  picker selection and live admin/public-handle resolution.
+
 ## Cycle 80 userbot transport (2026-12-29)
 
 - **LonamiWebs/Telethon** (MIT License) — the VPS agent's optional

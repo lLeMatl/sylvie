@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.37.0"
+VERSION = "1.38.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -2900,7 +2900,7 @@ def run_skilldelete(job):
 # instead of starting over. Plans are data, never shell: each step is
 # one existing guarded job kind.
 PLAN_MAX_STEPS = 10
-_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete", "userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login", "userbot_action"}
+_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete", "userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login", "userbot_action", "userbot_lookup"}
 
 
 def _plan_path(pid):
@@ -3973,6 +3973,19 @@ def run_userbot_login(job):
     return _err(r.get("error") or "userbot login failed")
 
 
+def run_userbot_lookup(job):
+    mgr = _userbot_manager()
+    if mgr is None:
+        return _userbot_err()
+    r = mgr.lookup_target(job.get("chatId"), str(job.get("query") or ""), group_only=bool(job.get("groupOnly")))
+    if r.get("ok"):
+        matches = r.get("matches") or []
+        res = _ok(json.dumps(matches, ensure_ascii=False))
+        res["meta"] = {"matches": matches}
+        return res
+    return _err(r.get("error") or "userbot lookup failed")
+
+
 JOB_HANDLERS = {
     "term": lambda j: run_term(j.get("cmd") or ""),
     "ls": lambda j: run_ls(j.get("path") or "."),
@@ -3986,6 +3999,7 @@ JOB_HANDLERS = {
     "userbot_file": lambda j: run_userbot_file(j),
     "userbot_login": lambda j: run_userbot_login(j),
     "userbot_action": lambda j: run_userbot_action(j),
+    "userbot_lookup": lambda j: run_userbot_lookup(j),
     "write": lambda j: run_write(j.get("path") or "", j.get("content")),
     "shot": lambda j: run_shot(j.get("url") or "", int(j.get("waitSec") or 0)),
     "skills": lambda j: run_skills_list(),
