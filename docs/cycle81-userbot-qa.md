@@ -67,3 +67,17 @@ not see (fake Telethon client + string needles):
 Lesson recorded: string-needle tests prove presence, not runtime
 wiring; the venv/system-python split and the event-availability
 ordering are exactly the class of bug only a live login catches.
+
+## Cycle 83 follow-up (live-fire: «userbot unavailable»)
+
+`/ublogin` answered with VPS errors `userbot unavailable` — the
+manager was `None` because `import userbot` failed on the VPS:
+**`agent/userbot.py` was missing from the deploy workflow's scp
+list** and had never been synced since Cycle 80. Local tests could
+not see it (the file exists in the repo). Fixes: sync list now
+includes `userbot.py` (needle-pinned), the manager retries a failed
+import every 60s instead of caching the failure forever, and job
+errors carry the import diagnostic, mapped to Persian guidance.
+
+Lesson #3: any new agent module must join the deploy sync list in
+the same commit — presence in the repo proves nothing about the VPS.

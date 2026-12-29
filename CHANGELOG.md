@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.74.0] - 2026-12-29
+
+### Deploy sync completeness: userbot.py reaches the VPS (Cycle 83)
+- Live-fire bug #3 («userbot unavailable» on `/ublogin`): `agent/userbot.py` was never in the deploy workflow's scp file list, so it never reached the VPS — every deploy since Cycle 80 ran an agent whose `import userbot` failed. The sync list now includes it (pinned by a pipeline needle), and the suites gained a deploy-completeness check.
+- The agent's userbot manager no longer caches an import failure forever: it retries at most every 60s (a module healed by a later deploy recovers without a restart) and job errors carry the actual diagnostic (`No module named 'userbot'` etc.), which the Worker maps to Persian guidance.
+- Agent 1.25.0. Lesson #3 recorded in `docs/cycle81-userbot-qa.md`: a new agent module must be added to the deploy sync list in the same commit, or the feature silently does not exist in production.
+
 ## [1.73.0] - 2026-12-29
 
 ### Userbot login bootstrap + venv interpreter fix (Cycle 82)

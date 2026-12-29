@@ -1546,6 +1546,18 @@ check("userbot inbound photo downloaded as media payload",
       len(_dm80) == 1 and _dm80[0].get("mediaKind") == "photo" and bool(_dm80[0].get("mediaB64")), str(_dm80)[:200])
 agent._USERBOT = None
 agent._USERBOT_TRIED = False
+agent._USERBOT_LAST_TRY = 0.0
+
+# Cycle 83: a failed userbot import is retried after a throttle window,
+# not cached forever (the missing-module deploy bug stayed invisible)
+agent._USERBOT_TRIED = True
+agent._USERBOT_LAST_TRY = __import__("time").time()
+check("userbot manager throttles immediate retry after failure", agent._userbot_manager() is None)
+agent._USERBOT_LAST_TRY = 0.0
+check("userbot manager retries after the throttle window", agent._userbot_manager() is not None)
+agent._USERBOT = None
+agent._USERBOT_TRIED = False
+agent._USERBOT_LAST_TRY = 0.0
 
 _saved_aid80 = os.environ.pop("TELEGRAM_API_ID", None)
 _saved_ah80 = os.environ.pop("TELEGRAM_API_HASH", None)
