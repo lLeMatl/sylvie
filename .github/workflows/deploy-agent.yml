@@ -190,6 +190,12 @@ jobs:
               text = body.decode("utf-8", "replace").strip()
               print("::error::relay diagnostic: type=%s HTTP=%s" % (type(e).__name__, status))
               print("::error::relay body sha256: %s" % hashlib.sha256(body).hexdigest())
+              print("::error::relay body lengths: raw=%d text=%d text_sha256=%s" % (
+                  len(body), len(text), hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()))
+              classes = "".join(
+                  "L" if ch.isalpha() else "D" if ch.isdigit() else "W" if ch.isspace()
+                  else "P" if not ch.isalnum() else "U" for ch in text)
+              print("::error::relay body class pattern: %s" % classes)
               try:
                   parsed = json.loads(text)
                   if isinstance(parsed, dict):
