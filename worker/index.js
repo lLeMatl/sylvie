@@ -1015,7 +1015,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.84.0";
+const RELEASE_VERSION = "1.85.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1517,6 +1517,11 @@ function buildMainKeyboard(currentSkillKey, currentModeKey, guest = false) {
 // in the real runtime globalThis.DurableObject is always present.
 export class SylvieStore extends (globalThis.DurableObject || class {}) {
   constructor(ctx, env) {
+    // Cycle 93: derived-class constructors must call super() before
+    // touching `this` (production-named: "Must call super constructor
+    // in derived class before accessing 'this'"). Harmless for the
+    // Node-harness fallback base.
+    super(ctx, env);
     this.storage = ctx.storage;
   }
   async kvGet(key) {

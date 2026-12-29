@@ -263,3 +263,21 @@ Lesson #12: in Workers, request-scoped objects (stubs, streams,
 request bodies) must never be cached across handlers. Fresh per
 request is cheap; stale across requests is a runtime error —
 and, if caught-and-swallowed, a silent store freeze.
+
+## Cycle 93 follow-up ("Must call super constructor in derived class")
+
+Layer four of the DO path, again named verbatim by
+`storeAdapterError`: derived-class constructors must call
+`super()` before accessing `this`. The full chain of
+production-only requirements for the DO store path:
+(1) KV daily write quota → DO-preferred store (89);
+(2) RPC needs `extends DurableObject` (91);
+(3) stubs cannot cross request handlers — fresh per request (92);
+(4) derived constructors need `super(ctx, env)` first (93).
+Node fakes reproduce none of these; production named each in
+one deploy because the adapter finally recorded its errors.
+
+Lesson #13: when a dormant fallback becomes primary, expect a
+chain of latent runtime-shape bugs; instrument the adapter to
+record errors and fix layer by layer — each deploy buys the
+next exact error message.
