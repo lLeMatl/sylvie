@@ -77,3 +77,13 @@ class_name = "SylvieStore"
 [[migrations]]
 tag = "v1-store"
 new_sqlite_classes = ["SylvieStore"]
+
+# Cycle 86: MTProto relay DO (WebSocket <-> Telegram DC TCP pipe).
+# NEVER edit/remove existing migrations — add a new tagged block.
+[[durable_objects.bindings]]
+name = "MT_RELAY_DO"
+class_name = "MtprotoRelayDO"
+
+[[migrations]]
+tag = "v2-mtproto-relay"
+new_sqlite_classes = ["MtprotoRelayDO"]

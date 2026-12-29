@@ -114,3 +114,22 @@ Lesson #5: when direct egress is the problem, diagnostics must
 distinguish *which hop* fails (stage + proxyUsed did exactly
 that) — and the fix should reuse the egress machinery the agent
 already trusts rather than inventing a second path.
+
+## Cycle 86 follow-up (owner: «کل یوزربات روی خود کلودفلر باشه»)
+
+WARP never verified on this VPS (proxyUsed stayed false), and the
+owner escalated: the whole userbot should ride Cloudflare. Built
+the real thing: a Durable-Object WebSocket↔TCP relay
+(`/telegram/mtproto-relay`, token-gated, IPv4+MTProto-port targets)
+with a custom Telethon transport on the agent (FullPacketCodec
+framing verified against real Telethon 1.46 with a local mock
+relay). Automatic fallback to proxy/direct after repeated relay
+failures; `/ubstatus` shows the live transport. The same cycle
+adds the bug-report self-loop (exact errors to the userbot's own
+Saved Messages + self-repair notice to the affected user) and the
+mother/owner distinctness guard (fail-closed if the ids collide,
+role no longer mentioned in guest-facing copy).
+
+Lesson #6: when the transport path itself is the bug, move the
+path — don't keep tuning the broken one. And verify transports
+against the real library, not a stub of your own imagination.

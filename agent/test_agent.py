@@ -1609,6 +1609,26 @@ check("userbot wait_connected joins when connection lands", _joined85 is True)
 _mgr80.state["stage"] = "connect_failed"
 _never85 = _asyncio80.run_coroutine_threadsafe(_mgr80._wait_connected(1), _mgr80.loop).result(timeout=10)
 check("userbot wait_connected times out cleanly", _never85 is False)
+# Cycle 86: transport selection (cloudflare relay > proxy > direct)
+os.environ["SYLVIE_MT_RELAY"] = "wss://worker.example.invalid/telegram/mtproto-relay"
+_fake_ws86 = type(_types80)("websockets")
+import importlib.machinery as _mach86
+_fake_ws86.__spec__ = _mach86.ModuleSpec("websockets", None)
+sys.modules["websockets"] = _fake_ws86
+check("userbot transport prefers cloudflare relay", _mgr80._transport_kind() == "relay")
+sys.modules["websockets"] = None  # deterministic ImportError on next import
+check("userbot transport falls back without websockets library",
+      _mgr80._transport_kind() == ("proxy" if _mgr80._proxy else "direct"))
+sys.modules.pop("websockets", None)
+os.environ.pop("SYLVIE_MT_RELAY", None)
+_mgr80._relay_failures = 2
+os.environ["SYLVIE_MT_RELAY"] = "wss://worker.example.invalid/telegram/mtproto-relay"
+sys.modules["websockets"] = _fake_ws86
+check("userbot transport abandons relay after repeated failures",
+      _mgr80._transport_kind() == ("proxy" if _mgr80._proxy else "direct"))
+sys.modules.pop("websockets", None)
+os.environ.pop("SYLVIE_MT_RELAY", None)
+_mgr80._relay_failures = 0
 _mgr80.state["stage"] = "connected"
 if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80

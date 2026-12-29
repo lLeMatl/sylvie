@@ -716,7 +716,7 @@ console.log("✓ VPS-first screenshot routing (heartbeat browser -> job -> photo
 //      XDG_RUNTIME_DIR errors under the service user. The Worker
 //      must record it, repair-attempt, and still deliver the photo
 //      via the online ladder — never a bare link, never raw stderr.
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.27.0", browser: "chromium" });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.28.0", browser: "chromium" });
 calls.length = 0;
 await sendAgent("/shot https://example.com/79fix");
 const drained79 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
@@ -736,7 +736,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
 //      outgoing group messages, third-party PV messages, and
 //      unaddressed group messages must never trigger (loop prevention).
 {
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.27.0", browser: "chromium", egress: "direct" });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.28.0", browser: "chromium", egress: "direct" });
   for (let i = 0; i < 15; i++) {
     const d0 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
     if (!(await d0.json()).job) break;
@@ -767,7 +767,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   };
   calls.length = 0; providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.27.0",
+    version: "1.28.0",
     userbotEvents: [{ chatId: 555, chatType: "private", fromId: 555, fromName: "Owner", text: "سلام سیلوی خوبی؟", outgoing: false, mentionsOwner: false, ts: 1 }],
   });
   const jobs80 = await drainUb80();
@@ -776,7 +776,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(!calls.some((c) => c.url.includes("/sendMessage")), "userbot replies must not use the Bot API sendMessage (Cycle 80)");
   calls.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.27.0",
+    version: "1.28.0",
     userbotEvents: [
       { chatId: -100777, chatType: "group", fromId: 555, text: "جواب خودم", outgoing: true, mentionsOwner: true, ts: 2 },
       { chatId: 999, chatType: "private", fromId: 999, text: "سلام", outgoing: false, mentionsOwner: false, ts: 3 },
@@ -787,7 +787,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(!jobsNeg80.some((j) => j.kind === "userbot_send"), "outgoing/non-self/unaddressed userbot events must never trigger replies (Cycle 80)");
   calls.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.27.0",
+    version: "1.28.0",
     userbotEvents: [
       { chatId: -100777, chatType: "group", fromId: 4242, fromName: "Guest", text: "سیلوی یه سلام به گروه بکن", outgoing: false, mentionsOwner: false, ts: 5 },
       { chatId: -100888, chatType: "group", fromId: 4243, fromName: "Guest2", text: "مرسی از پاسخت!", outgoing: false, mentionsOwner: false, replyToOwner: true, ts: 6 },
@@ -800,6 +800,23 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   await sendAgent("/ublogin +989121234567");
   const jobsLogin80 = await drainUb80();
   assert.ok(jobsLogin80.some((j) => j.kind === "userbot_login" && j.step === "start"), "bot-surface /ublogin must queue userbot_login start (Cycle 82 bootstrap)");
+  await sendAgent("/vpsgrep bugprobe86");
+  const relayProbe86 = await worker.fetch(new Request("http://worker.local/telegram/mtproto-relay?host=91.108.4.1&port=443"), agentEnv, ctx);
+  assert.strictEqual(relayProbe86.status, 503, "relay route must fail closed without the DO binding (Cycle 86)");
+  calls.length = 0;
+  const drainedBug86 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+  let grepJob86 = (await drainedBug86.json()).job;
+  for (let t86 = 0; grepJob86 && grepJob86.kind !== "grep" && t86 < 30; t86++) {
+    const dMore86 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+    const nxt86 = (await dMore86.json()).job;
+    if (nxt86) grepJob86 = nxt86;
+  }
+  assert.ok(grepJob86 && grepJob86.kind === "grep", "grep job must queue for the bug-report scenario (Cycle 86)");
+  await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: grepJob86.id, ok: false, error: "boom86 forced failure" });
+  assert.ok(telegramTexts().join("\n").includes("ترمیمش می‌کنم"), "failed job must tell the user self-repair is on it (Cycle 86)");
+  const bugJobs86 = await drainUb80();
+  const bugJob86 = bugJobs86.find((j) => j.kind === "userbot_send" && String(j.chatId) === "9230279480");
+  assert.ok(bugJob86 && String(bugJob86.text || "").includes("boom86 forced failure"), "exact error must be reported to our own userbot account (Cycle 86)");
   console.log("✓ Cycle 80 userbot events -> pipeline -> userbot_send jobs (loop-safe)!");
 }
 
@@ -873,7 +890,14 @@ console.log("✓ VPS shot failure -> honest Persian fallback + online attempt!")
 providerBodies.length = 0; calls.length = 0;
 await sendAgent("/vpsgrep handleShot");
 const d27a = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.3.0", browser: "chromium" });
-const j27a = (await d27a.json()).job;
+let j27a = (await d27a.json()).job;
+// Leftover heartbeat jobs may sit ahead in the queue (Cycle 86 bug
+// flood); drain until the grep job surfaces.
+for (let tries86 = 0; j27a && j27a.kind !== "grep" && tries86 < 30; tries86++) {
+  const dNext = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.3.0", browser: "chromium" });
+  const nxt = (await dNext.json()).job;
+  if (nxt) j27a = nxt;
+}
 assert.ok(j27a && j27a.kind === "grep" && j27a.pattern === "handleShot" && j27a.path === "sylvie-src", "grep job must default to the own-code snapshot");
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: j27a.id, ok: true, output: "sylvie-src/worker/index.js:42:handleShotneedle" });
 assert.ok(telegramTexts().join("\n").includes("handleShotneedle"), "grep matches must relay to chat");
@@ -2494,7 +2518,7 @@ console.log("✓ /start displays preset skill names!");
   // Seed VPS voice capabilities via /agent/poll
   const voiceEnv = { ...agentEnv, SYLVIE_PRIVACY_MODE: "1" };
   await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.27.0",
+    version: "1.28.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true, voices: ["fa_IR-mana-medium", "fa_IR-gyro-medium"], sttModels: ["ggml-small.bin"] },
   });
 
@@ -2513,7 +2537,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts سلام سیلوی عزیز" }, voiceEnv);
   const pollTts = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.27.0",
+    version: "1.28.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollTts.job?.kind, "tts", "/tts must enqueue VPS tts job when piperReady");
@@ -2553,7 +2577,7 @@ console.log("✓ /start displays preset skill names!");
     overrideBotFilePayload = null;
   }
   const pollStt = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.27.0",
+    version: "1.28.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollStt.job?.kind, "stt", "video_note must enqueue VPS stt job");
@@ -2579,7 +2603,7 @@ console.log("✓ /start displays preset skill names!");
   });
   assert.ok(calls.some((c) => c.url.includes("editMessageText") && String(c.init?.body || "").includes("سلام سیلوی")), "STT transcript must display in chat");
   const autoTtsPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.27.0",
+    version: "1.28.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(autoTtsPoll.job?.kind, "tts", "voice reply in auto mode must follow STT->AI turn with a TTS job");
@@ -2598,7 +2622,7 @@ console.log("✓ /start displays preset skill names!");
   stubReply = "چون نور آبی بیشتر پراکنده می‌شود.";
   await sendVoiceUpdate({ text: "با ویس جواب بده چرا آسمان آبی است؟" }, voiceEnv);
   const vrPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.27.0",
+    version: "1.28.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(vrPoll.job?.kind, "tts", "«با ویس جواب بده» must enqueue a voice reply job after AI answers");
@@ -2617,7 +2641,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts متن فال‌بک" }, hybridEnv);
   const fbPoll = await (await agentPost(hybridEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.27.0",
+    version: "1.28.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(fbPoll.job?.kind, "tts");
