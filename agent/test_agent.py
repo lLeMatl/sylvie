@@ -1363,7 +1363,7 @@ class SessionPasswordNeededError(Exception):
 class _FakeUbClient:
     def __init__(self, path, aid, ah):
         self.path, self.aid, self.ah = path, aid, ah
-        self.sent, self.edited, self.deleted, self.files = [], [], [], []
+        self.sent, self.edited, self.deleted, self.files, self.actions = [], [], [], [], []
         self._mid = 700
         self._authorized = False
         self._need_pw = False
@@ -1399,6 +1399,20 @@ class _FakeUbClient:
 
     async def delete_messages(self, ent, mids):
         self.deleted.append((ent, list(mids)))
+
+    def action(self, ent, name):
+        import contextlib as _ctx80
+
+        @_ctx80.asynccontextmanager
+        async def _cm():
+            self.actions.append((ent, name))
+
+            async def _send():
+                pass
+
+            yield _send
+
+        return _cm()
 
     async def send_code_request(self, phone):
         self._phone = phone
@@ -1449,7 +1463,14 @@ _ser80 = _mgr80.serialize_event(_ev80)
 check("userbot serialize group mention event",
       _ser80 is not None and _ser80["chatId"] == -100999 and _ser80["chatType"] == "group"
       and _ser80["mentionsOwner"] is True and _ser80["fromId"] == 555001, str(_ser80))
-_mgr80._on_event(_ev80)
+import asyncio as _asyncio80
+
+
+def _fire80(ev):
+    return _asyncio80.run_coroutine_threadsafe(_mgr80._on_event(ev), _mgr80.loop).result(timeout=10)
+
+
+_fire80(_ev80)
 _drained80 = _mgr80.drain_events()
 check("userbot event queue drain", len(_drained80) == 1 and _drained80[0]["text"].startswith("سلام"), str(_drained80))
 
@@ -1490,9 +1511,39 @@ agent._USERBOT_TRIED = True
 _st80 = agent._userbot_status()
 check("poll userbot status piggyback",
       _st80.get("loggedIn") is True and _st80.get("meUsername") == "sylvieowner", str(_st80))
-_mgr80._on_event(_ev80)
+_fire80(_ev80)
 _pd80 = agent._userbot_drain()
 check("poll userbot events drain", len(_pd80) == 1 and _pd80[0]["chatId"] == -100999, str(_pd80))
+
+# Cycle 81: typing action, reply-to-owner flag, inbound photo download
+_r80a = _mgr80.action(-100999, "typing")
+check("userbot action typing via fake client",
+      _r80a.get("ok") is True and _fake_client80.actions and _fake_client80.actions[-1][1] == "typing", str(_r80a))
+check("userbot_action registered + plan-banned",
+      "userbot_action" in agent.JOB_HANDLERS and "userbot_action" in agent._PLAN_FORBIDDEN)
+_evR80 = _types80.SimpleNamespace(
+    chat=_types80.SimpleNamespace(id=-100999, title="", username=None),
+    sender=_types80.SimpleNamespace(id=42, first_name="مهمان", username=None),
+    message=_types80.SimpleNamespace(message="مرسی!", id=999, reply_to_msg_id=_r80.get("messageId"), file=None),
+    is_private=False, is_channel=False, is_group=True, out=False)
+_serR80 = _mgr80.serialize_event(_evR80)
+check("userbot replyToOwner flag on reply to our sent message",
+      _serR80 is not None and _serR80.get("replyToOwner") is True, str(_serR80))
+
+
+async def _dl80():
+    return b"\xff\xd8\xffIMGDATA"
+
+
+_evM80 = _types80.SimpleNamespace(
+    chat=_types80.SimpleNamespace(id=555001, title="", username=None),
+    sender=_types80.SimpleNamespace(id=555001, first_name="امیر", username="sylvieowner"),
+    message=_types80.SimpleNamespace(message="این عکس رو ببین", id=88, reply_to_msg_id=None, file=None, photo=object()),
+    is_private=True, is_channel=False, is_group=False, out=True, download_media=_dl80)
+_fire80(_evM80)
+_dm80 = _mgr80.drain_events()
+check("userbot inbound photo downloaded as media payload",
+      len(_dm80) == 1 and _dm80[0].get("mediaKind") == "photo" and bool(_dm80[0].get("mediaB64")), str(_dm80)[:200])
 agent._USERBOT = None
 agent._USERBOT_TRIED = False
 

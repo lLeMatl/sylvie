@@ -57,6 +57,7 @@ class UserbotManager:
         # their NewMessage echoes must never re-enter the pipeline
         # (self-chat loop prevention, agent-side layer).
         self._sent_ids = set()
+        self._action_tasks = {}
         self.state = {"started": False, "loggedIn": False, "meId": None,
                       "meUsername": None, "error": None}
 
@@ -100,7 +101,9 @@ class UserbotManager:
         from telethon import TelegramClient
         os.makedirs(self._sess_dir, exist_ok=True)
         return TelegramClient(self.session_path, int(self.api_id), self.api_hash,
-                              device_model="Sylvie Agent", system_version="1")
+                              device_model="Sylvie Agent", system_version="1",
+                              flood_sleep_threshold=30, connection_retries=5,
+                              retry_delay=2)
 
     def _thread_main(self):
         self.loop = asyncio.new_event_loop()
@@ -135,11 +138,17 @@ class UserbotManager:
         await asyncio.Future()  # park forever; the loop thread is daemon
 
     # -- inbound serialization ---------------------------------------------
-    def _on_event(self, event):
+    async def _on_event(self, event):
         try:
             ev = self.serialize_event(event)
             if ev is None:
                 return
+            try:
+                media = await self._fetch_media(event)
+                if media:
+                    ev.update(media)
+            except Exception:
+                pass
             try:
                 self.events.put_nowait(ev)
             except queue.Full:
@@ -150,6 +159,42 @@ class UserbotManager:
                     pass
         except Exception:
             pass
+
+    async def _fetch_media(self, event):
+        # Cycle 81: pull inbound media bytes through MTProto so the
+        # Worker can run its voice/vision pipelines on them. Capped
+        # at 6 MiB (the sealed poll is the transport); oversize items
+        # flow as text-only events and the Worker explains politely.
+        msg = getattr(event, "message", None)
+        if msg is None:
+            return None
+        f = getattr(msg, "file", None)
+        photo = getattr(msg, "photo", None)
+        if not f and not photo:
+            return None
+        size = getattr(f, "size", None) if f else None
+        if size and size > 6 * 1024 * 1024:
+            return None
+        try:
+            raw = await event.download_media()
+        except Exception:
+            return None
+        if not raw or len(raw) > 6 * 1024 * 1024:
+            return None
+        import base64
+        mime = (getattr(f, "mime_type", None) if f else None) or ""
+        name = (getattr(f, "name", None) if f else None) or ""
+        if photo:
+            kind = "photo"
+            mime = mime or "image/jpeg"
+        elif mime.startswith("video/"):
+            kind = "voice"  # STT ladder accepts video containers
+        elif mime.startswith("audio/"):
+            kind = "voice" if mime == "audio/ogg" and not name else "audio"
+        else:
+            kind = "document"
+        return {"mediaB64": base64.b64encode(raw).decode(), "mediaKind": kind,
+                "mediaMime": mime, "mediaName": name}
 
     def serialize_event(self, event):
         chat = getattr(event, "chat", None)
@@ -195,8 +240,9 @@ class UserbotManager:
             "msgId": getattr(msg, "id", None),
             "replyTo": reply_to,
             "mentionsOwner": mentions,
+            "replyToOwner": bool(reply_to and (bot_chat_id, reply_to) in self._sent_ids),
             "ts": int(time.time()),
-            "hasMedia": bool(getattr(msg, "file", None)),
+            "hasMedia": bool(getattr(msg, "file", None) or getattr(msg, "photo", None)),
         }
 
     def drain_events(self, limit=20):
@@ -299,6 +345,28 @@ class UserbotManager:
                 await self.client.edit_message(ent, int(msg_id), text)
             return {"ok": True, "messageId": int(msg_id)}
         return self._call(go)
+
+    def action(self, bot_id, action="typing", username=None):
+        async def go():
+            ent = await self._resolve(bot_id, username)
+            if ent is None:
+                return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
+            name = {"typing": "typing", "record_voice": "record",
+                    "upload_photo": "photo"}.get(str(action or "typing"), "typing")
+            key = (str(bot_id), name)
+            old = self._action_tasks.pop(key, None)
+            if old is not None:
+                old.cancel()
+            async def _hold():
+                try:
+                    async with self.client.action(ent, name) as act:
+                        await act()
+                        await asyncio.sleep(6)
+                except Exception:
+                    pass
+            self._action_tasks[key] = asyncio.ensure_future(_hold())
+            return {"ok": True}
+        return self._call(go, timeout=10)
 
     def delete_message(self, bot_id, msg_id, username=None):
         async def go():

@@ -985,7 +985,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.71.0";
+const RELEASE_VERSION = "1.72.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2313,10 +2313,11 @@ async function ubStatusText80(env) {
   if (!u) return "🤖 <b>یوزربات</b>\nاطلاعاتی از ایجنت نرسیده است.";
   const yn = (b) => (b ? "✅" : "❌");
   let t = "🤖 <b>وضعیت یوزربات</b>\n";
-  t += `Telethon نصب است: ${yn(u.available)}\n`;
+  t += `موتور یوزربات نصب است: ${yn(u.available)}\n`;
   t += `کلیدهای API تنظیم شده‌اند: ${yn(u.configured)}\n`;
   t += `وارد حساب شده است: ${yn(u.loggedIn)}`;
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
+  if (u.meId) t += `\nشناسهٔ عددی حساب: ${escapeHtml(u.meId)}`;
   if (u.error) t += `\nخطای اخیر: ${escapeHtml(u.error)}`;
   if (!u.loggedIn && u.configured && u.available) t += "\nبرای ورود بفرستید:\n/ublogin +98…";
   if (!u.available) t += "\nایجنت هنوز Telethon ندارد؛ بعد از استقرار بعدی فعال می‌شود.";
@@ -2342,7 +2343,70 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
     if (stage === "logged_out") return "👋 یوزربات از حساب خارج شد.";
     return "✅ انجام شد.";
   }
-  return `❌ خطا: ${escapeHtml(String(rec?.error || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.")).slice(0, 200)}`;
+  const errTxt80 = String(rec?.error || "");
+  if (/PhoneCodeInvalid/i.test(errTxt80)) return "❌ کد تأیید اشتباه است. با /ublogin دوباره شروع کنید.";
+  if (/PhoneCodeExpired/i.test(errTxt80)) return "❌ کد تأیید منقضی شده است. با /ublogin یک کد تازه بگیرید.";
+  if (/PasswordHashInvalid|password.*invalid|invalid.*password/i.test(errTxt80)) return "❌ رمز دومرحله‌ای اشتباه است. دوباره بفرستید: /ubpass …";
+  if (/flood/i.test(errTxt80)) return "❌ تلگرام فعلاً محدودیت گذاشته است؛ چند دقیقهٔ دیگر دوباره تلاش کنید.";
+  if (/ApiIdInvalid|api_id|API_ID/i.test(errTxt80)) return "❌ کلیدهای API نامعتبرند. TELEGRAM_API_ID و TELEGRAM_API_HASH را در Secrets بررسی کنید و ایجنت را دوباره مستقر کنید.";
+  return `❌ خطا: ${escapeHtml(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200)}`;
+}
+
+async function handleUserbotMedia80(env, chatId, ev) {
+  // Cycle 81: MTProto inbound media — bytes rode the sealed poll from
+  // the agent. Photos enter the vision pipeline via its bytes adapter;
+  // voice/audio go to the VPS Whisper STT job (same _meta shape the
+  // bot voice pipeline uses, minus the cloud-first hop: no Bot API
+  // file_id exists for MTProto media, and the VPS path is the
+  // privacy-safest one).
+  const token = env.TELEGRAM_BOT_TOKEN;
+  const ownerId = String(env.SYLVIE_OWNER_CHAT_ID || chatId);
+  const accountKey = `ub80:${chatId}:${ownerId}`;
+  let bytes;
+  try {
+    bytes = Uint8Array.from(atob(String(ev.mediaB64 || "")), (c) => c.charCodeAt(0));
+  } catch { return false; }
+  if (!bytes.length) return false;
+  const kind = String(ev.mediaKind || "");
+  const mime = String(ev.mediaMime || "");
+  if (kind === "photo" || mime.startsWith("image/")) {
+    await handleVisionPipeline(token, chatId, "", String(ev.text || "").trim() || "این تصویر را با جزییات کامل، استدلال دقیق و ساختاربندی تمیز تحلیل کن.", env, accountKey, { photoBytes: bytes, photoMime: mime || "image/jpeg" });
+    return true;
+  }
+  if (kind === "voice" || kind === "audio" || mime.startsWith("audio/") || mime.startsWith("video/")) {
+    const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🎙", title: "صوت دریافت شد؛ در حال پیاده‌سازی متن…" })).catch(() => null);
+    const fileName = String(ev.mediaName || (kind === "voice" ? "voice.ogg" : "audio.ogg")).slice(0, 80) || "voice.ogg";
+    const blobId = `stub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    await storeAgentBlob(env, blobId, bytes, { fileName, mime: mime || "audio/ogg" }).catch(() => null);
+    const voicePref = await loadVoicePref(env, accountKey).catch(() => DEFAULT_VOICE_PREF);
+    const vpsSttReady = await isVpsVoiceReady(env, "stt").catch(() => false);
+    const vpsTtsReady = await isVpsVoiceReady(env, "tts").catch(() => false);
+    const wantVoiceReply = voicePref.replyMode === "on" ||
+      (voicePref.replyMode === "auto" && (vpsTtsReady || Boolean((env?.POLLINATIONS_API_KEY || "").trim()) || Boolean((env?.GROQ_API_KEY || "").trim())));
+    await enqueueAgentJob(env, {
+      kind: "stt",
+      blobId,
+      fileName,
+      language: "fa",
+      model: voicePref.model === "auto" ? "" : voicePref.model,
+      chatId: String(chatId),
+      _meta: {
+        progressMessageId,
+        blobId,
+        fileName,
+        mimeType: mime || "audio/ogg",
+        originalCaption: String(ev.text || ""),
+        replyToMessageId: ev.msgId || null,
+        wantVoiceReply,
+        voicePref,
+        speakerId: ownerId,
+        accountKey,
+      },
+    }).catch(() => null);
+    return true;
+  }
+  await sendMessage(token, chatId, "📎 این نوع فایل از راه یوزربات هنوز پشتیبانی نمی‌شود؛ از راه بات بفرستید تا بررسی کنم.").catch(() => {});
+  return true;
 }
 
 async function handleUserbotEvent80(env, ev) {
@@ -2351,8 +2415,9 @@ async function handleUserbotEvent80(env, ev) {
   if (!/^-?\d{1,20}$/.test(chatId) || chatId === "0") return false;
   const chatType = ["private", "group", "channel"].includes(ev.chatType) ? ev.chatType : "group";
   const text = String(ev.text || "").slice(0, 4000);
-  if (!text.trim()) return false;
-  if (ev.outgoing && ubIsEcho80(chatId, text)) return false;
+  const hasMedia80 = typeof ev.mediaB64 === "string" && ev.mediaB64.length > 0;
+  if (!text.trim() && !hasMedia80) return false;
+  if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return false;
   const ownerId = String(env.SYLVIE_OWNER_CHAT_ID || "");
   const fromId = String(ev.fromId || "");
   if (chatType === "private") {
@@ -2364,9 +2429,20 @@ async function handleUserbotEvent80(env, ev) {
     // Loop prevention + addressed-only: the account's own outgoing
     // messages never trigger, and incoming ones need an @mention.
     if (ev.outgoing) return false;
-    if (!ev.mentionsOwner) return false;
+    if (!ev.mentionsOwner && !ev.replyToOwner && !isSylvieAddressed(text)) return false;
   }
   ubMark80(chatId);
+  if (!hasMedia80 && ev.hasMedia && chatType === "private" && !text.trim()) {
+    await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, "📎 این فایل برای ارسال از راه یوزربات بزرگ است (بیش از ۶ مگابایت). از راه بات بفرستید تا کامل بررسی کنم.").catch(() => {});
+    return true;
+  }
+  if (hasMedia80) {
+    if (chatType === "private") {
+      await handleUserbotMedia80(env, chatId, ev).catch(() => {});
+      return true;
+    }
+    if (!text.trim()) return false;
+  }
   if (chatType === "private") {
     const cmdM = text.trim().match(/^\/(ublogin|ubcode|ubpass|ublogout|ubstatus)(?:\s+([\s\S]+))?$/);
     if (cmdM) {
@@ -3164,6 +3240,7 @@ async function handleUserbotEvent80(env, ev) {
             `▫️ موتور صدای VPS: ${hb && hb.voice ? `Piper ${hb.voice.piperReady ? "✅" : hb.voice.piper ? "⚠️" : "➖"} · Whisper ${hb.voice.whisperReady ? "✅" : hb.voice.whisper ? "⚠️" : "➖"} · ffmpeg ${hb.voice.ffmpeg ? "✅" : "➖"}` : "— (تنظیمات: /voice)"}\n` +
             `▫️ کرون VPS: ${hb && hb.cronJobs != null ? `${hb.cronJobs} کار فعال` : "—"}\n` +
             `▫️ اسکیل‌های VPS: ${hb && hb.skillsCount != null ? `${hb.skillsCount} اسکیل (SKILL.md)` : "—"}\n` +
+            (hb && hb.userbot ? `▫️ یوزربات (MTProto): ${hb.userbot.loggedIn ? `✅ متصل${hb.userbot.meUsername ? ` (@${escapeHtml(hb.userbot.meUsername)})` : ""}` : hb.userbot.configured ? "⚠️ تنظیم شده ولی وارد حساب نشده — در Saved Messages بفرستید: ‏<code>/ublogin</code>" : "➖ تنظیم نشده (TELEGRAM_API_ID/HASH)"}\n` : "") +
             (hb && hb.egress ? `▫️ خروجی VPS: ${escapeHtml(hb.egress)}\n` : "") +
             `▫️ خروجی مستقیم Worker: IPهای اشتراکی کلودفلر — انتخاب/چرخش توسط کد ممکن نیست؛ چرخش در VPS با ‏<code>/egress</code>\n` +
             (hb && hb.seedError ? `▫️ ⚠️ خطای ساخت اسکیل‌ها در VPS: ${escapeHtml(hb.seedError)}\n` : "") +
@@ -4119,11 +4196,7 @@ async function handleUserbotEvent80(env, ev) {
             // placeholder land immediately; the harvest runs behind
             // them and the placeholder is edited in place into the
             // final reply (no orphan messages, no silent wait).
-            fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ chat_id: chatId, action: "typing" }),
-            }).catch(() => {});
+            postChatAction80(token, chatId, "typing");
             const placeholderP = sendMessage(token, chatId, "🔍 <i>در حال گرفتن و تست پروکسی‌های تازه...</i>")
               .then((r) => r.json().catch(() => ({})))
               .catch(() => ({}));
@@ -6002,11 +6075,7 @@ async function deliverCloudTtsFallback(token, chatId, clean, voice49 = "nova", a
 }
 
 async function handleTtsPipeline(token, chatId, text, apiKey = "", env = {}, opts = {}) {
-  fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, action: "record_voice" })
-  }).catch(() => {});
+  postChatAction80(token, chatId, "record_voice");
 
   const quiet = Boolean(opts.quiet);
   const progressExtra = groupExtras81(opts);
@@ -6055,11 +6124,7 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}, op
     await sendMessage(token, chatId, "🔒 حالت حریم خصوصی فعال است: تولید تصویر رایگان، پرامپت شما را به سرویس بیرونی می‌فرستد، پس خاموش است. برای تولید تصویر موقتاً SYLVIE_PRIVACY_MODE را از Secrets بردارید.").catch(() => {});
     return;
   }
-  fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, action: "upload_photo" })
-  }).catch(() => {});
+  postChatAction80(token, chatId, "upload_photo");
 
   const imageOpts81 = opts || {};
   const imageExtra81 = groupExtras81(imageOpts81);
@@ -6318,11 +6383,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   const stopTypingTicker80 = () => {
     if (typingTicker80) { clearInterval(typingTicker80); typingTicker80 = null; }
   };
-  const postTyping = () => fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, action: "typing" })
-  }).catch(() => {});
+  const postTyping = () => postChatAction80(token, chatId, "typing");
   let typingTicks80 = 0;
   postTyping(); // immediate, so the room sees typing from second zero
   typingTicker80 = setInterval(() => {
@@ -6973,28 +7034,36 @@ async function handleVisionPipeline(token, chatId, fileId, caption, env, account
   const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(opts, { icon: "👁", title: "تصویر دریافت شد؛ در حال پردازش بینایی ماشین…" }), visExtra81);
 
   try {
-    const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
-    const filePath = fileInfo?.result?.file_path;
-    if (!filePath) {
-      await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت تصویر از تلگرام.");
-      return;
+    // Cycle 81: MTProto inbound photos arrive as raw bytes from the
+    // agent (no Bot API file_id exists for them) — opts.photoBytes
+    // skips the getFile download entirely.
+    let imageBytes = null;
+    let visionMime76 = opts.photoMime || "image/jpeg";
+    if (opts.photoBytes && opts.photoBytes.length) {
+      imageBytes = opts.photoBytes;
+    } else {
+      const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
+      const filePath = fileInfo?.result?.file_path;
+      if (!filePath) {
+        await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت تصویر از تلگرام.");
+        return;
+      }
+      if (Number(fileInfo?.result?.file_size || 0) > 20 * 1024 * 1024) {
+        await replaceProgressMessage(token, chatId, progressMessageId, "⚠️ حجم تصویر بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است.");
+        return;
+      }
+      const imageResp = await fetchWithTimeout(`https://api.telegram.org/file/bot${token}/${filePath}`, {}, 30000);
+      if (!imageResp.ok) {
+        await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت تصویر از تلگرام.");
+        return;
+      }
+      imageBytes = await readBytesCapped(imageResp, 20 * 1024 * 1024);
+      const imgExt76 = String(filePath.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toLowerCase();
+      visionMime76 = imgExt76 === "png" ? "image/png" : imgExt76 === "webp" ? "image/webp" : imgExt76 === "gif" ? "image/gif" : "image/jpeg";
     }
-
-    if (Number(fileInfo?.result?.file_size || 0) > 20 * 1024 * 1024) {
-      await replaceProgressMessage(token, chatId, progressMessageId, "⚠️ حجم تصویر بیش از حد مجاز تلگرام بات (۲۰ مگابایت) است.");
-      return;
-    }
-    const imageResp = await fetchWithTimeout(`https://api.telegram.org/file/bot${token}/${filePath}`, {}, 30000);
-    if (!imageResp.ok) {
-      await replaceProgressMessage(token, chatId, progressMessageId, "خطا در دریافت تصویر از تلگرام.");
-      return;
-    }
-    const imageBytes = await readBytesCapped(imageResp, 20 * 1024 * 1024);
     // Cycle 76: slice the exact view (readBytesCapped may return a
     // view into a larger buffer) and send the real mime type.
     const base64Image = arrayBufferToBase64(imageBytes.buffer.slice(imageBytes.byteOffset, imageBytes.byteOffset + imageBytes.byteLength));
-    const imgExt76 = String(filePath.match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toLowerCase();
-    const visionMime76 = imgExt76 === "png" ? "image/png" : imgExt76 === "webp" ? "image/webp" : imgExt76 === "gif" ? "image/gif" : "image/jpeg";
 
     const geminiKey = env.GEMINI_API_KEY;
     if (!geminiKey) {
@@ -7610,7 +7679,7 @@ async function sendTelegramFileBytes(token, chatId, bytes, filename, caption = "
   if (CURRENT_ENV80 && ubShould80(chatId)) {
     try {
       const b64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      if (b64.length <= 1500000) {
+      if (b64.length <= 6000000) {
         const jobId = await enqueueAgentJob(CURRENT_ENV80, {
           kind: "userbot_file",
           chatId: String(chatId),
@@ -7666,7 +7735,12 @@ async function sendOneMediaUrl(token, chatId, url, kind) {
   // the URL post gets a realistic 45s budget.
   let res = null;
   try {
-    res = await telegramPost(token, methodByKind[safeKind], { chat_id: chatId, [fieldByKind[safeKind]]: url }, 45000);
+    // Cycle 81: on the userbot path the bot may not even be in the
+    // chat — skip its URL-fetch attempt and go straight to the bytes
+    // fallback below (which uploads through the MTProto account).
+    if (!ubShould80(chatId)) {
+      res = await telegramPost(token, methodByKind[safeKind], { chat_id: chatId, [fieldByKind[safeKind]]: url }, 45000);
+    }
   } catch { res = null; }
   if (res && res.ok) return true;
   // Bytes fallback first (preserves the media type): download via
@@ -7711,6 +7785,30 @@ async function sendPhoto(token, chatId, photoUrl, caption) {
   // receives the QR payload even if the image service is unreachable.
   await sendMessage(token, chatId, caption);
   return null;
+}
+
+const ubLastAction80 = new Map();
+
+function postChatAction80(token, chatId, action) {
+  // Cycle 81: typing/record/upload indicators ride the active
+  // transport — MTProto action via the agent, else the Bot API.
+  // Coalesced per chat: the agent holds the indicator ~6s, so an
+  // enqueue per 4s ticker tick would just churn the job queue.
+  try {
+    if (CURRENT_ENV80 && ubShould80(chatId)) {
+      const key = String(chatId) + "|" + (action || "typing");
+      const now = Date.now();
+      if (now - (ubLastAction80.get(key) || 0) < 5000) return;
+      ubLastAction80.set(key, now);
+      enqueueAgentJob(CURRENT_ENV80, { kind: "userbot_action", chatId: String(chatId), action: action || "typing", _meta: { via: "userbot" } }).catch(() => null);
+      return;
+    }
+  } catch {}
+  fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, action: action || "typing" })
+  }).catch(() => {});
 }
 
 // --- Cycle 80: userbot (MTProto) outbound routing ------------------------
