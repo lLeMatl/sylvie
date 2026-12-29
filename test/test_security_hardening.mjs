@@ -1,8 +1,9 @@
 import assert from "assert";
 
 // Cycle 59 security hardening tests: AES-256-GCM at-rest encryption
-// through the real Worker store path, log scrubbing, privacy-mode
-// refusals, and response hardening headers. Token-shaped fixtures
+// through the real Worker store path, log scrubbing, the
+// compatibility-privacy policy (no feature limits; strict refuses),
+// and response hardening headers. Token-shaped fixtures
 // are built by concatenation so the CI secret scan stays clean.
 
 console.log("--- Running Security Hardening Tests (Cycle 59) ---");
@@ -139,7 +140,9 @@ const authHeaders = { Authorization: `Bearer ${envSecure.SYLVIE_AGENT_TOKEN}`, "
 }
 console.log("✓ Worker store path seals heartbeat + job output at rest (AES-256-GCM)!");
 
-// --- integration: privacy mode refuses URL-leaking QR -----------------
+// --- integration: compatibility privacy mode no longer refuses QR -----
+// Owner directive (privacy audit #2): SYLVIE_PRIVACY_MODE=1 must not
+// limit important features; only strict quarantine refuses QR now.
 {
   telegramCalls.length = 0;
   const before = pending.length;
@@ -147,17 +150,16 @@ console.log("✓ Worker store path seals heartbeat + job output at rest (AES-256
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: 59001,
-      message: { message_id: 59001, chat: { id: 555, type: "private" }, from: { id: 555 }, text: "/qr https://example.com/secret-qr-path-59" },
+      message: { message_id: 59001, chat: { id: 555, type: "private" }, from: { id: 555 }, text: "/qr https://example.com/qr-path-59" },
     }),
   }), envSecure, ctx);
   assert.strictEqual(res.status, 200);
   await Promise.allSettled(pending.splice(before));
   const sentTexts = telegramCalls.filter((c) => c.url.includes("/sendMessage")).map((c) => c.body).join("\n");
-  assert.ok(sentTexts.includes("حالت حریم خصوصی"), "privacy mode explains the QR refusal to the user");
-  assert.ok(!telegramCalls.some((c) => c.url.includes("qrserver")), "no QR request ever leaves the Worker in privacy mode");
-  assert.ok(!telegramCalls.some((c) => c.url.includes("secret-qr-path-59")), "QR content never appears in an outbound URL");
+  assert.ok(!sentTexts.includes("ساخت QR محتوای شما را به سرویس بیرونی می‌فرستد"), "compatibility privacy mode must not refuse QR anymore");
+  assert.ok(telegramCalls.some((c) => c.url.includes("/sendPhoto") && c.body.includes("qrserver")), "QR photo is delivered under SYLVIE_PRIVACY_MODE=1");
 }
-console.log("✓ privacy mode blocks third-party URL leaks (QR) with a clear refusal!");
+console.log("✓ compatibility privacy mode no longer blocks QR (owner directive; strict still refuses)!");
 
 // --- integration: hardening headers on every response ------------------
 {
@@ -327,8 +329,10 @@ console.log("✓ response hardening headers (CSP, Permissions-Policy, HSTS) on A
   console.log("✓ Cycle 61 padding: ciphertext sizes land on power-of-two buckets!");
 }
 
-// Privacy mode now also refuses live web search (query would leave to
-// search engines). envSecure already runs with SYLVIE_PRIVACY_MODE=1.
+// Owner directive (privacy audit #2, supersedes Cycle 61): live web
+// search also runs under compatibility privacy mode — envSecure
+// already runs with SYLVIE_PRIVACY_MODE=1, and the news intent must
+// attempt the search engines instead of silently answering offline.
 {
   telegramCalls.length = 0;
   const before = pending.length;
@@ -336,16 +340,16 @@ console.log("✓ response hardening headers (CSP, Permissions-Policy, HSTS) on A
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       update_id: 61001,
-      message: { message_id: 61001, chat: { id: 555 }, text: "چخبر بیت کوین" },
+      message: { message_id: 61001, chat: { id: 555 }, text: "/search بیت کوین" },
     }),
   }), envSecure, ctx);
   assert.strictEqual(res.status, 200);
   await Promise.allSettled(pending.splice(before));
   const urls = telegramCalls.map((c) => c.url).join("\n");
-  assert.ok(!urls.includes("duckduckgo.com"), "privacy mode: no DuckDuckGo query leaves the Worker");
-  assert.ok(!urls.includes("bing.com"), "privacy mode: no Bing query leaves the Worker");
-  assert.ok(!urls.includes("wikipedia.org"), "privacy mode: no Wikipedia query leaves the Worker");
-  console.log("✓ Cycle 61 privacy: live search is refused in privacy mode (no query leaves)!");
+  assert.ok(urls.includes("duckduckgo.com"), "compatibility privacy mode: live search is attempted (owner directive)");
+  const bodies61 = telegramCalls.map((c) => c.body).join("\n");
+  assert.ok(!bodies61.includes("جستجوی زندهٔ وب که پرسش را به سرویس بیرونی می‌فرستد خاموش است"), "the offline privacy prompt injection is gone");
+  console.log("✓ Privacy audit #2: live search runs under SYLVIE_PRIVACY_MODE=1!");
 }
 
 console.log("🎉 ALL SECURITY HARDENING (CYCLES 59+60+61) TESTS COMPLETED AND FULLY VERIFIED!");

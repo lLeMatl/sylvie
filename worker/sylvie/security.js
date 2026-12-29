@@ -19,17 +19,18 @@
 //     scrubLogValue — bot tokens, provider keys, bearer tokens,
 //     credential-shaped query parameters, and user-content query
 //     parameters (q=, prompt=, text=...) never reach Workers Logs.
-//   * Privacy mode (SYLVIE_PRIVACY_MODE=1): features whose only
-//     implementation sends user content in a URL to a third party
-//     (QR rendering, prompt-in-URL image generation, live web
-//     search, external screenshots/vision/STT) refuse with an
-//     explanation instead of leaking. Exception by owner directive:
-//     TTS is exempt from compatibility privacy mode — explicit
-//     voice requests («یه ویس بده بگو سلام») and voice replies run
-//     on cloud providers (keyed POST, keyless GET, Google fallback)
-//     even when VPS Piper is unavailable. Only strict quarantine
-//     (SYLVIE_PRIVACY_MODE=strict / SYLVIE_STRICT_PRIVACY=1) blocks
-//     cloud TTS, fail-closed.
+//   * Privacy mode (SYLVIE_PRIVACY_MODE=1): compatibility flag.
+//     Owner directive (live-fire audits): it must not limit
+//     important features — TTS/cloud voice, live web search,
+//     cloud vision, Groq STT fallback, image generation, QR, DNS
+//     DoH, external screenshots and the t.me probe all run under
+//     this mode; each of those gates now checks
+//     isStrictPrivacyMode instead. The one deliberate exception is
+//     /idcheck (id_exposure.js), which keeps its zero-outbound
+//     guarantee under this flag so the identifier being audited
+//     is never sent to third parties. Only strict quarantine
+//     (SYLVIE_PRIVACY_MODE=strict / SYLVIE_STRICT_PRIVACY=1)
+//     blocks features, fail-closed.
 
 const ENC_PREFIX = "enc:v1:";
 const ENC_V2_PREFIX = "enc:v2:";
