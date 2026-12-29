@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.71.0] - 2026-12-29
 
-### Quiet-guest media pipelines + completion pass (Cycle 82)
+### Quiet-guest media pipelines + completion pass (Cycle 83)
 Cycle 80 made the AI reply a quiet one-liner in groups; every
 *other* long-running pipeline still posted its verbose task card
 (TTS, image generation, web search, document ingest, vision,
@@ -41,7 +41,7 @@ same quiet-guest contract in groups:
   audible, threaded message** — only the interim card is silent.
 - `sendTelegramFileBytes` now tolerates explicit `null` opts
   (defense-in-depth; a dropped-opts caller can no longer throw).
-- Fixed a Cycle 82 self-inflicted scope bug: a `groupExtras81`
+- Fixed a Cycle 83 self-inflicted scope bug: a `groupExtras81`
   call inside `deliverCloudTtsFallback` referenced an out-of-scope
   `opts` — runtime ReferenceError swallowed by `catch {}`, silently
   downgrading keyless TTS to the error fallback. Caught by the
