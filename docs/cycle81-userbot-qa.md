@@ -340,3 +340,34 @@ Lesson #16: exactly one owner per lifecycle. Two reconnect
 authorities don't add robustness — they add races. And library
 connections reused across reconnects must tear down their own
 remnants, or yesterday's pump feeds tomorrow's reader.
+
+## Cycle 97 follow-up (relay abandoned after 2 failures → direct death)
+
+Post-96 live-fire: /ublogin failed fast with bare
+IncompleteReadError; /ubstatus showed transport=direct,
+relayFailures=2, stage connecting. Telethon source + sender-level
+mock findings: (1) _relay_failures never reset, so after 2
+cumulative transient failures the relay was abandoned for the
+process lifetime and the manager fell back to direct — unreachable
+from the VPS. (2) connection_retries=5 → retry_range yields 6
+attempts inside one client.connect() (~10s handshake budget each),
+blowing the manager's 30s wait_for, which cancelled Telethon
+mid-loop and counted a manufactured failure. (3) With
+auto_reconnect=False, pipe death delivers IncompleteReadError to
+pending invokes via _disconnect(error) — and IncompleteReadError
+is an EOFError, not an OSError, so _invoke_retry never retried.
+Also verified: auto_reconnect does NOT gate the initial-connect
+loop (identical 6 attempts), and the relay DO uses classic
+accept() (no hibernation) but swallowed socket write errors.
+
+Fixes: relay-when-configured (never abandon; counter diagnostic,
+reset on success), connection_retries=0 (manager-owned cadence),
+EOFError in the retry catch, DO write-error → WS close, logged
+handshake failures.
+
+Lesson #17: a fallback to a transport that cannot work is not a
+fallback — it's a coffin. Retry budgets must compose: library
+attempts × per-attempt timeout must fit inside the supervisor's
+bound, or the supervisor manufactures failures. And test at the
+real seam (sender-level with the real library), not only at the
+socket below it.
