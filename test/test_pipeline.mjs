@@ -3050,7 +3050,8 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
 {
   const w97 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
   assert.ok(w97.includes('RELEASE_VERSION = "1.102.0"'), "worker version bumped for Cycle 97");
-  assert.ok(w97.includes("server.close(); } catch {} });  // Cycle 97"), "DO relay closes WS on socket write error (no black-hole)");
+  assert.ok(w97.includes("writer.write(bytes).catch(closer)"), "relay closes WS and TCP on socket write error (no black-hole)");
+  assert.ok(w97.includes("socket.close()"), "relay closer releases the outbound TCP socket");
   const ub97 = await readFile(new URL("../agent/userbot.py", import.meta.url), "utf8");
   assert.ok(!ub97.includes('getattr(self, "_relay_failures", 0) < 2'), "relay never abandoned after failures");
   assert.ok(ub97.includes("connection_retries=0"), "single-attempt Telethon connect; manager owns retries");

@@ -49,6 +49,14 @@ const workerModule = await import("../worker/index.js");
 const worker = workerModule.default;
 const { withStore } = workerModule;
 
+// Both Durable Objects must use Cloudflare's runtime base. A plain relay
+// class can pass a Node mock but fail a production WebSocket upgrade.
+assert.strictEqual(
+  Object.getPrototypeOf(workerModule.MtprotoRelayDO.prototype),
+  Object.getPrototypeOf(workerModule.SylvieStore.prototype),
+  "MTProto relay and persistent store must share the DurableObject runtime base",
+);
+
 // The exported relay binding is a separate entry point from the main
 // Worker route. It must fail before opening a TCP/WebSocket connection.
 {
@@ -308,6 +316,56 @@ assert.strictEqual(storeAccesses, 0, "no strict HTTP route may touch the raw KV 
   const strictSecretWrite = agentDeploy.indexOf("wrangler secret put SYLVIE_DATA_KEY");
   assert.ok(strictPreflight >= 0 && strictSecretWrite > strictPreflight, "strict agent preflight precedes Worker secret rotation");
   assert.ok(agentDeploy.includes("if: always() && inputs.strict_privacy == true"), "final webhook check runs after earlier strict failures");
+  assert.ok(deploy.includes("exit_strict_privacy:"), "standard recovery has an explicit operator input");
+  assert.ok(deploy.includes("EXIT_STRICT_DEPLOY: ${{ inputs.exit_strict_privacy }}"), "recovery input reaches the deploy shell");
+  assert.ok(deploy.includes("printf '%s' '0' | wrangler secret put SYLVIE_STRICT_PRIVACY"), "standard deploys clear the quarantine flag");
+  assert.ok(deploy.includes("Telegram webhook registration verified"), "webhook registration is verified, not assumed from curl success");
+  assert.ok(deploy.includes("live Worker is in strict quarantine"), "ordinary deploys refuse to silently leave a live strict worker");
+  assert.ok(agentDeploy.includes("live Worker is not verified standard"), "standard agent preflight refuses a strict live Worker");
+}
+// A DO quota failure may fall back to the already-normalized KV store in
+// compatibility mode, but it must never turn into a strict-mode plaintext
+// fallback. The values here are synthetic and the DO error is public quota
+// metadata, not user content.
+{
+  const values = new Map();
+  let rawWrites = 0;
+  let doCalls = 0;
+  const quotaError = () => new Error("Exceeded allowed duration in Durable Objects free tier.");
+  const rawKv = {
+    async get(k) { return values.has(k) ? values.get(k) : null; },
+    async put(k, v) { rawWrites += 1; values.set(k, String(v)); },
+    async delete(k) { values.delete(k); },
+  };
+  const failingDo = {
+    idFromName() { doCalls += 1; return "sylvie-main"; },
+    get() {
+      doCalls += 1;
+      return {
+        kvGet: async () => { doCalls += 1; throw quotaError(); },
+        kvPut: async () => { doCalls += 1; throw quotaError(); },
+        kvDelete: async () => { doCalls += 1; throw quotaError(); },
+      };
+    },
+  };
+  const compat = withStore({ SYLVIE_KV: rawKv, SYLVIE_DO: failingDo }).SYLVIE_KV;
+  assert.strictEqual(await compat.put("sylvie:diag:quota-test", "sealed-test-value"), true);
+  assert.strictEqual(rawWrites, 1, "failed DO write must use the real KV binding");
+  assert.strictEqual(values.get("sylvie:diag:quota-test"), "sealed-test-value");
+  assert.strictEqual(await compat.get("sylvie:diag:quota-test"), "sealed-test-value", "DO read failure must also read KV fallback");
+
+  const strictStore = withStore({ ...strictEnv, SYLVIE_KV: rawKv, SYLVIE_DO: failingDo }).SYLVIE_KV;
+  const doCallsBeforeStrict = doCalls;
+  await strictStore.put("sylvie:diag:strict-quota-test", "must-be-encrypted");
+  assert.strictEqual(doCalls, doCallsBeforeStrict, "strict mode must not call the failing DO adapter");
+  const strictKey = await sealStoreKey(strictEnv, "sylvie:diag:strict-quota-test");
+  assert.ok(values.get(strictKey)?.startsWith("enc:v2:"), "strict fallback must remain encrypted");
+  assert.ok(![...values.values()].includes("must-be-encrypted"), "strict mode must never store plaintext");
+
+  const failClosed = withStore({ ...strictEnv, SYLVIE_DATA_KEY: "", SYLVIE_KV: rawKv, SYLVIE_DO: failingDo }).SYLVIE_KV;
+  const writesBeforeStrict = rawWrites;
+  await assert.rejects(() => failClosed.put("sylvie:diag:quota-test", "must-not-write"), /strict privacy/);
+  assert.strictEqual(rawWrites, writesBeforeStrict, "without a key strict mode must not write to raw KV");
 }
 console.log("✓ strict Worker boundary: sealed liveness, no heartbeat writes, no Telegram/VPS route side effects!");
 console.log("🎉 ALL STRICT PRIVACY TESTS COMPLETED AND FULLY VERIFIED!");

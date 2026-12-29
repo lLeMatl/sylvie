@@ -37,6 +37,8 @@ jobs:
         run: node test/test_access_policy.mjs
       - name: Strict privacy quarantine tests
         run: node test/test_strict_privacy.mjs
+      - name: Deployment mode transition tests (synthetic shell harness)
+        run: node test/test_deploy_recovery.mjs
       - name: Syntax check (Worker entry and Sylvie modules)
         run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: VPS agent unit tests (stdlib python, no network)

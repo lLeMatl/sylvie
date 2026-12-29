@@ -828,8 +828,17 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   const jobsLogin80 = await drainUb80();
   assert.ok(jobsLogin80.some((j) => j.kind === "userbot_login" && j.step === "start"), "bot-surface /ublogin must queue userbot_login start (Cycle 82 bootstrap)");
   await sendAgent("/vpsgrep bugprobe86");
-  const relayProbe86 = await worker.fetch(new Request("http://worker.local/telegram/mtproto-relay?host=91.108.4.1&port=443"), agentEnv, ctx);
-  assert.strictEqual(relayProbe86.status, 503, "relay route must fail closed without the DO binding (Cycle 86)");
+  const relayEnv = { ...agentEnv };
+  Object.defineProperty(relayEnv, "SYLVIE_DO", {
+    configurable: true,
+    get() { throw new Error("relay must not initialize the persistent-store DO"); },
+  });
+  const relayProbe86 = await worker.fetch(new Request("http://worker.local/telegram/mtproto-relay?host=91.108.4.1&port=443"), relayEnv, ctx);
+  assert.strictEqual(relayProbe86.status, 401, "direct Worker relay must reject an unauthenticated request before opening sockets or initializing the store DO");
+  const relayPlain86 = await worker.fetch(new Request("http://worker.local/telegram/mtproto-relay?host=91.108.4.1&port=443", {
+    headers: { Authorization: "Bearer smoke-agent-token" },
+  }), relayEnv, ctx);
+  assert.strictEqual(relayPlain86.status, 400, "authenticated plain HTTP must reach the direct relay guard without a DO stub");
   calls.length = 0;
   const drainedBug86 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
   let grepJob86 = (await drainedBug86.json()).job;

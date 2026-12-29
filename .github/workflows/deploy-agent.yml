@@ -56,6 +56,11 @@ on:
         required: false
         default: false
         type: boolean
+      diagnostic_only:
+        description: "Read-only relay diagnostics using the current VPS agent configuration; no install, restart, or token rotation"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -65,7 +70,267 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  relay-diagnostic:
+    if: inputs.diagnostic_only == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Diagnostic marker
+        run: echo "::error::relay diagnostic marker"
+      - name: Resolve VPS settings for read-only diagnostics
+        id: cfg
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER_SECRET: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          INPUT_USER: ${{ inputs.vps_user }}
+        run: |
+          set -euo pipefail
+          RESOLVED_USER="${INPUT_USER:-$VPS_USER_SECRET}"
+          if [ -z "$RESOLVED_USER" ] || [ -z "$VPS_HOST" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "::error::VPS diagnostic credentials are incomplete"
+            exit 1
+          fi
+          echo "user=$RESOLVED_USER" >> "$GITHUB_OUTPUT"
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then echo "host_key_mode=checked" >> "$GITHUB_OUTPUT"; else echo "host_key_mode=accept-new" >> "$GITHUB_OUTPUT"; fi
+      - name: Prepare SSH for read-only diagnostics
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_key && chmod 600 ~/.ssh/id_key
+          if [ -n "$VPS_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+          fi
+      - name: Probe current relay without changing the agent
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+        run: |
+          echo "::error::relay diagnostic step entered"
+          set -euo pipefail
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          set +e
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "printf 'DIAGNOSTIC_SSH_OK\\n'"
+          ssh_rc=$?
+          echo "::error::relay diagnostic SSH check returned $ssh_rc"
+          if [ "$ssh_rc" -ne 0 ]; then
+            echo "::error::relay diagnostic SSH connection failed"
+            exit 1
+          fi
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "bash -s" <<'EOS'
+          set +e
+          VPY=/opt/sylvie-agent/venv/bin/python3
+          [ -x "$VPY" ] || VPY=python3
+          "$VPY" - <<'PYEOF'
+          import asyncio, hashlib, json, os, re, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request
+          try:
+              import websockets
+          except Exception as e:
+              print("::error::relay diagnostic: websockets unavailable: %s" % type(e).__name__)
+              sys.exit(1)
+          env = {}
+          try:
+              for line in open("/opt/sylvie-agent/agent.env"):
+                  line = line.strip()
+                  if "=" in line:
+                      k, v = line.split("=", 1)
+                      env[k] = v
+          except Exception as e:
+              print("::error::relay diagnostic: cannot read agent.env: %s" % type(e).__name__)
+              sys.exit(1)
+          def curl_probe(url, token=None):
+              with tempfile.NamedTemporaryFile() as tmp:
+                  command = ["curl", "--noproxy", "*", "-sS", "--max-time", "10", "-o", tmp.name, "-w", "%{http_code}", url]
+                  if token:
+                      command.extend(["-H", "Authorization: Bearer " + token])
+                  result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+                  tmp.seek(0)
+                  body = tmp.read()
+                  return result.returncode, result.stdout.strip(), body
+
+          worker_url = env.get("SYLVIE_WORKER_URL", "").rstrip("/")
+          direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          if worker_url:
+              parsed_url = urllib.parse.urlsplit(worker_url)
+              print("::warning::relay diagnostic: worker URL scheme=%s host=%s path=%s proxy_env=%s" % (
+                  parsed_url.scheme, parsed_url.hostname or "", parsed_url.path or "/",
+                  any(k in os.environ for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"))))
+              curl_rc, curl_code, curl_body = curl_probe(worker_url + "/health/live")
+              print("::warning::relay diagnostic: curl live health rc=%d HTTP=%s body_bytes=%d sha256=%s" % (
+                  curl_rc, curl_code or "none", len(curl_body), hashlib.sha256(curl_body).hexdigest()))
+              try:
+                  with direct_opener.open(worker_url + "/health/live", timeout=10) as response:
+                      health = json.load(response)
+                  print("::warning::relay diagnostic: direct live health HTTP=%d version=%s strictPrivacy=%s" % (
+                      response.status, health.get("version"), health.get("strictPrivacy")))
+              except urllib.error.HTTPError as e:
+                  body = e.read()
+                  print("::warning::relay diagnostic: live health HTTP=%s content_type=%s body_bytes=%d sha256=%s" % (
+                      e.code, e.headers.get("Content-Type", "unknown"), len(body), hashlib.sha256(body).hexdigest()))
+                  try:
+                      parsed = json.loads(body.decode("utf-8", "replace"))
+                      if isinstance(parsed, dict):
+                          print("::warning::relay diagnostic: live health JSON keys: %s" % ",".join(sorted(str(k) for k in parsed)))
+                  except Exception:
+                      pass
+              except Exception as e:
+                  print("::error::relay diagnostic: live health failed: %s" % type(e).__name__)
+          if worker_url:
+              status_rc, status_code, status_body = curl_probe(worker_url + "/agent/status", env.get("SYLVIE_AGENT_TOKEN", ""))
+              print("::warning::relay diagnostic: curl agent status rc=%d HTTP=%s body_bytes=%d sha256=%s" % (
+                  status_rc, status_code or "none", len(status_body), hashlib.sha256(status_body).hexdigest()))
+              try:
+                  status_json = json.loads(status_body.decode("utf-8", "replace"))
+                  if isinstance(status_json, dict):
+                      print("::warning::relay diagnostic: agent status storeKind=%s rawKvBound=%s storeFallback=%s storeWriteOk=%s workerVersion=%s heartbeatAgeSec=%s" % (
+                          status_json.get("storeKind"), status_json.get("rawKvBound"), status_json.get("storeFallback"),
+                          status_json.get("storeWriteOk"), status_json.get("workerVersion"), status_json.get("heartbeatAgeSec")))
+                      for key in ("kvPutError", "touchError", "storeAdapterError"):
+                          value = status_json.get(key)
+                          if value:
+                              raw = str(value).encode("utf-8", "replace")
+                              text = str(value)
+                              pattern = "".join(
+                                  "L" if ch.isalpha() else "D" if ch.isdigit() else "W" if ch.isspace() else "P"
+                                  for ch in text)
+                              print("::warning::relay diagnostic: agent status %s present length=%d sha256=%s pattern=%s" % (
+                                  key, len(raw), hashlib.sha256(raw).hexdigest(), pattern))
+                              if key == "storeAdapterError":
+                                  tokens = text.split()
+                                  token_parts = []
+                                  for index, token in enumerate(tokens):
+                                      token_raw = token.encode("utf-8", "replace")
+                                      core = "".join(ch for ch in token if ch.isalnum())
+                                      token_parts.append("%d:%d:%s:%s" % (
+                                          index, len(token_raw), hashlib.sha256(token_raw).hexdigest(),
+                                          hashlib.sha256(core.encode("utf-8", "replace")).hexdigest()))
+                                  print("::warning::relay diagnostic: adapter token_count=%d tokens=%s" % (
+                                      len(tokens), ";".join(token_parts)))
+                          else:
+                              print("::warning::relay diagnostic: agent status %s absent" % key)
+              except Exception:
+                  pass
+          relay = env.get("SYLVIE_MT_RELAY", "").rstrip("/")
+          token = env.get("SYLVIE_AGENT_TOKEN", "")
+          if not relay or not token:
+              print("::error::relay diagnostic: relay URL or agent token missing")
+              sys.exit(1)
+
+          # A plain HTTP request reaches the DO fetch method but stops before
+          # its WebSocket/TCP branch. This distinguishes DO construction and
+          # routing from the later upgrade, without opening a socket.
+          http_relay = relay.replace("wss://", "https://", 1).replace("ws://", "http://", 1)
+          plain_url = http_relay + ("&" if "?" in http_relay else "?") + "host=91.108.4.1&port=443"
+          curl_rc, curl_code, curl_body = curl_probe(plain_url, token)
+          print("::warning::relay diagnostic: curl plain relay rc=%d HTTP=%s body_bytes=%d sha256=%s" % (
+              curl_rc, curl_code or "none", len(curl_body), hashlib.sha256(curl_body).hexdigest()))
+          try:
+              plain_request = urllib.request.Request(plain_url, headers={"Authorization": "Bearer " + token})
+              with direct_opener.open(plain_request, timeout=10) as response:
+                  plain_body = response.read()
+                  print("::warning::relay diagnostic: plain relay HTTP=%d body_bytes=%d sha256=%s" % (
+                      response.status, len(plain_body), hashlib.sha256(plain_body).hexdigest()))
+          except urllib.error.HTTPError as e:
+              plain_body = e.read()
+              print("::warning::relay diagnostic: plain relay HTTP=%s body_bytes=%d sha256=%s" % (
+                  e.code, len(plain_body), hashlib.sha256(plain_body).hexdigest()))
+              try:
+                  plain_json = json.loads(plain_body.decode("utf-8", "replace"))
+                  if isinstance(plain_json, dict):
+                      print("::warning::relay diagnostic: plain relay JSON keys: %s" % ",".join(sorted(str(k) for k in plain_json)))
+              except Exception:
+                  plain_text = plain_body.decode("utf-8", "replace").strip()
+                  plain_pattern = "".join(
+                      "L" if ch.isalpha() else "D" if ch.isdigit() else "W" if ch.isspace() else "P"
+                      for ch in plain_text)
+                  print("::warning::relay diagnostic: plain relay body class pattern: %s" % plain_pattern)
+          except Exception as e:
+              print("::error::relay diagnostic: plain relay transport failed: %s" % type(e).__name__)
+
+          async def smoke():
+              url = relay + "?host=91.108.4.1&port=443"
+              headers = {"Authorization": "Bearer " + token}
+              try:
+                  ws = await websockets.connect(url, additional_headers=headers, max_size=None, open_timeout=15)
+              except TypeError:
+                  try:
+                      ws = await websockets.connect(url, extra_headers=headers, max_size=None, open_timeout=15)
+                  except TypeError:
+                      ws = await websockets.connect(url, extra_headers=headers, max_size=None)
+              await ws.send(b"smoke")
+              try:
+                  msg = await asyncio.wait_for(ws.recv(), timeout=3)
+                  print("RELAY_SMOKE_OK (echo %d bytes)" % len(msg))
+              except asyncio.TimeoutError:
+                  print("RELAY_SMOKE_OK (handshake + open socket; no echo expected)")
+              await ws.close()
+
+          try:
+              asyncio.run(smoke())
+          except Exception as e:
+              response = getattr(e, "response", None)
+              status = getattr(response, "status_code", getattr(e, "status_code", None))
+              body = getattr(response, "body", b"") or b""
+              if isinstance(body, str):
+                  body = body.encode("utf-8", "replace")
+              if not isinstance(body, (bytes, bytearray)):
+                  body = b""
+              text = body.decode("utf-8", "replace").strip()
+              print("::error::relay diagnostic: type=%s HTTP=%s" % (type(e).__name__, status))
+              print("::error::relay body sha256: %s" % hashlib.sha256(body).hexdigest())
+              print("::error::relay body lengths: raw=%d text=%d text_sha256=%s" % (
+                  len(body), len(text), hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()))
+              classes = "".join(
+                  "L" if ch.isalpha() else "D" if ch.isdigit() else "W" if ch.isspace()
+                  else "P" if not ch.isalnum() else "U" for ch in text)
+              print("::error::relay body class pattern: %s" % classes)
+              try:
+                  parsed = json.loads(text)
+                  if isinstance(parsed, dict):
+                      allowed = {"error", "message", "code", "status", "type", "reason", "errorType", "errorCode", "errorMessageLength"}
+                      keys = sorted(str(k) for k in parsed)
+                      if all(k in allowed for k in keys):
+                          print("::error::relay JSON keys: %s" % ",".join(keys))
+                          if "errorMessageLength" in parsed:
+                              print("::error::relay JSON exception message length: %s" % parsed["errorMessageLength"])
+                          for k, v in parsed.items():
+                              if k == "errorType" and isinstance(v, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", v):
+                                  print("::error::relay JSON exception class: %s" % v)
+                              elif k == "errorCode" and isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,79}", v):
+                                  print("::error::relay JSON exception category: %s" % v)
+                              elif k == "errorMessageLength" and isinstance(v, int):
+                                  print("::error::relay JSON exception message length: %d" % v)
+                              elif isinstance(v, str):
+                                  print("::error::relay JSON field %s: string_length=%d digits=%s" % (
+                                      k, len(v), any(ch.isdigit() for ch in v)))
+                              else:
+                                  print("::error::relay JSON field %s: type=%s" % (k, type(v).__name__))
+                      else:
+                          print("::error::relay JSON keys withheld; field_count=%d" % len(parsed))
+                  else:
+                      print("::error::relay JSON top-level type: %s" % type(parsed).__name__)
+              except Exception:
+                  print("::error::relay body shape: letters=%d digits=%d punctuation=%d whitespace=%d" % (
+                      sum(ch.isalpha() for ch in text), sum(ch.isdigit() for ch in text),
+                      sum(not ch.isalnum() and not ch.isspace() for ch in text),
+                      sum(ch.isspace() for ch in text)))
+              sys.exit(1)
+          PYEOF
+          EOS
+          probe_rc=$?
+          if [ "$probe_rc" -ne 0 ]; then
+            echo "::error::relay diagnostic remote probe exited $probe_rc"
+          fi
+          exit "$probe_rc"
+
   deploy-agent:
+    if: inputs.diagnostic_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -203,6 +468,13 @@ jobs:
             printf '%s' '1' | wrangler secret put SYLVIE_STRICT_PRIVACY
             wrangler secret put SYLVIE_E2E_KEY < /tmp/agent-e2e-key.txt
             echo "Strict Worker preflight passed; strict secrets provisioned."
+          else
+            LIVE_HEALTH="$(curl -s --max-time 15 "$WORKER_URL/health/live" || true)"
+            if ! printf '%s' "$LIVE_HEALTH" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("strictPrivacy") is False else 1)' 2>/dev/null; then
+              echo "::error::live Worker is not verified standard; run deploy-bot with exit_strict_privacy=true before the standard agent"
+              exit 1
+            fi
+            echo "Standard Worker preflight passed; strictPrivacy=false."
           fi
           if [ -n "$OWNER_CHAT_ID" ]; then
             printf '%s' "$OWNER_CHAT_ID" | wrangler secret put SYLVIE_OWNER_CHAT_ID
@@ -779,7 +1051,38 @@ jobs:
           except SystemExit:
               raise
           except Exception as e:
-              print("::error::relay handshake failed:", type(e).__name__, str(e)[:240])
+              # Keep the diagnostic useful without ever printing credentials.
+              # websockets exposes the rejected HTTP response differently across
+              # releases; read it defensively and allow only known, non-secret
+              # Worker error strings in the log.
+              detail = str(e)
+              if token:
+                  detail = detail.replace(token, "[redacted]")
+              print("::error::relay handshake failed:", type(e).__name__, detail[:240])
+              response = getattr(e, "response", None)
+              print("::error::relay diagnostic: response_present=%s status_attr=%s" % (
+                  response is not None, hasattr(e, "status_code")))
+              status = getattr(response, "status_code", getattr(e, "status_code", None))
+              if status is not None:
+                  print("::error::relay HTTP status: %s" % status)
+              body = getattr(response, "body", b"") or b""
+              if isinstance(body, str):
+                  body = body.encode("utf-8", "replace")
+              text = body.decode("utf-8", "replace").strip() if isinstance(body, (bytes, bytearray)) else ""
+              safe_bodies = {
+                  "relay error", "unauthorized", "websocket required", "bad target",
+                  "tcp connect unavailable", "connect failed",
+                  "strict privacy mode: MTProto relay disabled",
+              }
+              public_error = text in safe_bodies
+              if not public_error and text and len(text) <= 100:
+                  lowered = text.lower()
+                  forbidden = ("bearer", "token", "secret", "password", "api_key", "apikey", "http://", "https://", "ws://", "wss://")
+                  public_error = not any(marker in lowered for marker in forbidden) and not any(ch.isdigit() for ch in text)
+              if public_error:
+                  print("::error::relay error body: %s" % text)
+              elif text:
+                  print("::error::relay error body length: %d (unrecognized body withheld)" % len(body))
               sys.exit(1)
           PYEOF
           EOS
