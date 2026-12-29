@@ -1015,7 +1015,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.83.0";
+const RELEASE_VERSION = "1.84.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1540,16 +1540,18 @@ export class SylvieStore extends (globalThis.DurableObject || class {}) {
   }
 }
 
-const doKvByBinding = new WeakMap();
 let lastDoAdapterError90 = null;
 function doKvAdapter(env) {
-  let adapter = doKvByBinding.get(env.SYLVIE_DO);
-  if (adapter) return adapter;
+  // Cycle 92: NEVER cache the adapter/stub across requests — a stub
+  // created in one request handler cannot perform I/O in another
+  // ("Cannot perform I/O on behalf of a different request", named
+  // by storeAdapterError in production). Stub creation is cheap;
+  // build fresh per withStore call (= per request).
   const stub = env.SYLVIE_DO.get(env.SYLVIE_DO.idFromName("sylvie-main"));
   const noteErr90 = (where, e) => {
     lastDoAdapterError90 = where + ": " + String(e?.message || e).slice(0, 200);
   };
-  adapter = {
+  const adapter = {
     __sylvieDoStore: true,
     get: (k) => stub.kvGet(k).catch((e) => { noteErr90("kvGet", e); return null; }),
     put: async (k, v, opts) => {
@@ -1558,7 +1560,6 @@ function doKvAdapter(env) {
     },
     delete: (k) => stub.kvDelete(k).catch((e) => { noteErr90("kvDelete", e); }),
   };
-  doKvByBinding.set(env.SYLVIE_DO, adapter);
   return adapter;
 }
 
@@ -1611,12 +1612,10 @@ async function readDiagCounter(env, kind) {
 // legacy KV as fallback (lazy migration: each key's next write
 // moves it); deletes hit both. Kill-switch: SYLVIE_STORE_DO=off
 // restores KV-primary (note: DO-only writes then become invisible).
-const doFusedByBinding = new WeakMap();
 function doFusedKv(env, rawKv) {
-  let fused = doFusedByBinding.get(env.SYLVIE_DO);
-  if (fused) return fused;
+  // Cycle 92: fresh per request (see doKvAdapter) — no caching.
   const dout = doKvAdapter(env);
-  fused = {
+  return {
     __sylvieDoStore: true,
     get: async (k, opts) => {
       try {
@@ -1636,14 +1635,12 @@ function doFusedKv(env, rawKv) {
       }
     },
   };
-  doFusedByBinding.set(env.SYLVIE_DO, fused);
-  return fused;
 }
 
 function withStore(env) {
   if (!env) return env;
   let base = env;
-  if (env.SYLVIE_DO && String(env.SYLVIE_STORE_DO || "on").toLowerCase() !== "off") {
+  if (env.SYLVIE_DO && !env.SYLVIE_KV?.__sylvieDoStore && String(env.SYLVIE_STORE_DO || "on").toLowerCase() !== "off") {
     try {
       base = { ...env, SYLVIE_KV: doFusedKv(env, env.SYLVIE_KV || null) };
     } catch {

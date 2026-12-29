@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.84.0] - 2026-12-29
+
+### Fresh DO stub per request — no cross-request I/O (Cycle 92)
+With RPC enabled (Cycle 91), the next production error named itself via `storeAdapterError`: *"Cannot perform I/O on behalf of a different request."* The DO kv adapter (and the Cycle 89 fused store) were WeakMap-cached by binding and reused across request handlers — but a Durable Object stub created in one request cannot perform I/O in another. Adapters are now built fresh on every `withStore` call (stub creation is cheap, no I/O), and fusion is idempotent within a request via the `__sylvieDoStore` flag. Invisible to Node test fakes (single-context), fatal in production — the error-recording adapter (Cycle 90) caught it on the first deploy that carried it, again.
+
 ## [1.83.0] - 2026-12-29
 
 ### `extends DurableObject` — the one-line RPC fix (Cycle 91)
