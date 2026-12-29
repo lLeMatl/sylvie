@@ -133,3 +133,30 @@ role no longer mentioned in guest-facing copy).
 Lesson #6: when the transport path itself is the bug, move the
 path — don't keep tuning the broken one. And verify transports
 against the real library, not a stub of your own imagination.
+
+## Cycle 87 follow-up (owner live-fire: transport=direct, login «ایجنت پاسخ نداد»)
+
+Two independent bugs hid behind one symptom pair. (1) The relay
+transport was never even chosen: `websockets` never made it into
+the agent venv — it rode along at the END of a best-effort 300s
+voice-stack pip (`|| true`), while the system-python gate tested
+only `import telethon` and short-circuited. Agent re-execs into
+the venv ⇒ relay silently unavailable ⇒ direct ⇒ hang. (2) Even a
+healthy login would have failed: Worker login wait was 12s vs the
+agent's legitimate ~45s budget (20s wait-connected + 25s
+send-code) ⇒ manufactured «ایجنت پاسخ نداد», identical in Cycles
+84/85/86 and misread as a transport problem each time.
+
+Fixes: critical pair installs first/separately + joint import
+gate; post-start verify in the running interpreter with
+self-heal install + service restart; a REAL relay handshake smoke
+at deploy time that fails the run loudly; 55s login wait under
+`ctx.waitUntil`; heartbeat diagnostics (relayEnv/wsLib/
+relayFailures) surfaced in /ubstatus; URL normalization;
+`open_timeout=10`.
+
+Lesson #7: wait budgets must nest (webhook ∞ via waitUntil >
+Worker wait 55s > agent call 60s budget, ~45s real > stage waits
+20+25s), provisioning only counts when verified in the
+interpreter that actually runs, and a transport must report WHY
+it is not engaged — env/lib/failures — not just what it picked.

@@ -1629,6 +1629,31 @@ check("userbot transport abandons relay after repeated failures",
 sys.modules.pop("websockets", None)
 os.environ.pop("SYLVIE_MT_RELAY", None)
 _mgr80._relay_failures = 0
+# Cycle 87: relay diagnostics in status() + URL normalization. The
+# Cycle 86 live-fire failed blind: transport said "direct" but no
+# field said WHY (env missing? websockets missing in the venv?).
+import importlib as _il87
+_ub87 = _il87.import_module("userbot")
+try:
+    import websockets as _ws_probe87  # noqa: F401
+    _ws_expect87 = True
+except Exception:
+    _ws_expect87 = False
+_st87 = _mgr80.status()
+check("userbot status carries relay diagnostics (relayEnv/wsLib/relayFailures)",
+      _st87.get("relayEnv") is False and _st87.get("wsLib") is _ws_expect87 and _st87.get("relayFailures") == 0)
+os.environ["SYLVIE_MT_RELAY"] = "wss://worker.example.invalid/telegram/mtproto-relay/"
+check("userbot status relayEnv true when env set", _mgr80.status().get("relayEnv") is True)
+_mgr80._relay_failures = 3
+check("userbot status relayFailures tracks attempts", _mgr80.status().get("relayFailures") == 3)
+_mgr80._relay_failures = 0
+os.environ.pop("SYLVIE_MT_RELAY", None)
+check("relay url strips trailing slash (no double-slash 404)",
+      _ub87._relay_url("wss://h.example/telegram/mtproto-relay/", "1.2.3.4", 443)
+      == "wss://h.example/telegram/mtproto-relay?host=1.2.3.4&port=443")
+check("relay url joins existing query with &",
+      _ub87._relay_url("wss://h.example/x?a=1", "1.2.3.4", 80)
+      == "wss://h.example/x?a=1&host=1.2.3.4&port=80")
 _mgr80.state["stage"] = "connected"
 if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80

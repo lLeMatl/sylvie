@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.79.0] - 2026-12-29
+
+### The relay that never engaged gets eyes + a loud deploy gate (Cycle 87)
+Owner live-fire after Cycle 86: `/ubstatus` showed `transport=direct` (relay never chosen) and `/ublogin` answered «ایجنت پاسخ نداد» twice. Root causes found in code, not guesswork:
+- **Provisioning swallow:** the agent runs from a venv, but `websockets` only ever entered it via the heavy best-effort voice pip (`|| true`, 300s timeout over the whole Piper/onnxruntime/pywhispercpp stack) — and the system-python gate checked `import telethon` only, so once telethon existed, websockets was never even attempted there. The critical small pair now installs FIRST and separately, the system gate checks both packages, and a new post-start step verifies the stack *in the interpreter the agent runs*, self-heals (install + restart) if missing, then performs a **live relay smoke** (real WebSocket handshake to the DO with the agent token). Any of it failing turns the deploy red — never again a blind live-fire.
+- **Login wait lie:** the Worker waited 12s for login results while the agent legitimately needs up to ~45s (wait-connected 20s + send-code 25s) — every not-yet-connected login was reported as «ایجنت پاسخ نداد» (the identical symptom of Cycles 84–86). The wait is now 55s and the handler runs under `ctx.waitUntil`, off Telegram's webhook clock.
+- **Diagnostics:** heartbeat/status now carry `relayEnv` / `wsLib` / `relayFailures`, and `/ubstatus` spells out exactly why the relay is not engaged (env missing? websockets missing? N failed attempts?). Relay URL is normalized agent-side (trailing-slash double-path 404 impossible) and the handshake is bounded (`open_timeout=10`) so fallback accounting engages fast.
+- Agent 1.29.0.
+
 ## [1.78.0] - 2026-12-29
 
 ### The whole userbot rides Cloudflare + bug-report self-loop + mother isolation (Cycle 86)

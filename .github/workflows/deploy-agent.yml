@@ -222,7 +222,7 @@ jobs:
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
             "python3 -c 'import cryptography' 2>/dev/null && echo 'cryptography already present' || { command -v pip3 >/dev/null 2>&1 && timeout 180 pip3 install -q --break-system-packages cryptography && echo 'cryptography installed (native ChaCha20 on)' || echo '::warning::cryptography unavailable - pure-Python ChaCha20 fallback will be used'; }" || echo "::warning::crypto accelerator step skipped (agent fallback unaffected)"
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
-            "python3 -c 'import telethon' 2>/dev/null && echo 'telethon already present (system python)' || { command -v pip3 >/dev/null 2>&1 && timeout 240 pip3 install -q --break-system-packages telethon[socks] websockets && echo 'telethon installed (system python)' || echo '::warning::telethon unavailable system-wide - venv re-exec fallback will be used'; }" || echo "::warning::telethon step skipped"
+            "python3 -c 'import telethon, websockets' 2>/dev/null && echo 'telethon+websockets already present (system python)' || { command -v pip3 >/dev/null 2>&1 && timeout 240 pip3 install -q --break-system-packages telethon[socks] websockets && echo 'telethon+websockets installed (system python)' || echo '::warning::telethon/websockets unavailable system-wide - the agent venv is verified post-start (Cycle 87)'; }" || echo "::warning::telethon step skipped"
 
       - name: Sync own-code snapshot into the agent workspace (best-effort)
         env:
@@ -363,6 +363,12 @@ jobs:
           fi
           if [ -x /opt/sylvie-agent/venv/bin/pip ]; then
             $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 180 /opt/sylvie-agent/venv/bin/pip install -q --upgrade pip >/dev/null 2>&1 || true
+            # Cycle 87: telethon+websockets are SMALL and CRITICAL (the
+            # whole userbot rides them). Install FIRST, separately, so
+            # a timeout in the heavy voice stack below can never starve
+            # websockets again — that exact swallow kept the Cloudflare
+            # relay dead through the Cycle 86 live-fire.
+            $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 240 /opt/sylvie-agent/venv/bin/pip install -q "telethon[socks]" websockets >/dev/null 2>&1 || true
             $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime pywhispercpp telethon[socks] websockets >/dev/null 2>&1 || \
               $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime telethon[socks] websockets >/dev/null 2>&1 || true
             if [ -x /opt/sylvie-agent/venv/bin/piper ]; then
@@ -610,6 +616,84 @@ jobs:
           done
           echo "::error::Heartbeat readback FAILED — the agent journal may look fine, but no fresh heartbeat with the expected agent version is visible in THIS Worker's store (see the status JSON above: storeKind / storeWriteOk / agentVersion). Treating this dispatch as NOT connected."
           exit 1
+
+      - name: Verify userbot stack + Cloudflare relay smoke (Cycle 87)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+        run: |
+          set -uo pipefail
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
+            "bash -s" <<'EOS'
+          set +e
+          SUDO=""
+          sudo -n true 2>/dev/null && SUDO="sudo -n"
+          VPY=/opt/sylvie-agent/venv/bin/python3
+          [ -x "$VPY" ] || VPY=python3
+          # Self-heal: if the MTProto stack is missing in the interpreter the
+          # agent ACTUALLY runs (venv after re-exec), install the small
+          # critical pair now and restart into it. Pre-start installs are
+          # best-effort; this post-start check is the hard gate.
+          if ! $VPY -c 'import telethon, websockets' >/dev/null 2>&1; then
+            echo "::error::telethon/websockets missing in agent interpreter ($VPY) — installing critical pair now"
+            $SUDO timeout 240 "$VPY" -m pip install -q --break-system-packages "telethon[socks]" websockets >/dev/null 2>&1 || $SUDO timeout 240 pip3 install -q --break-system-packages "telethon[socks]" websockets >/dev/null 2>&1 || true
+            $SUDO systemctl restart sylvie-agent >/dev/null 2>&1 || true
+            sleep 4
+          fi
+          $VPY - <<'PYEOF'
+          import asyncio, sys
+          try:
+              import telethon, websockets
+          except Exception as e:
+              print("::error::MTProto stack still unavailable in", sys.executable, ":", e)
+              sys.exit(1)
+          print("telethon", telethon.__version__, "| websockets", websockets.__version__, "| python", sys.executable)
+          env = {}
+          try:
+              for line in open("/opt/sylvie-agent/agent.env"):
+                  line = line.strip()
+                  if "=" in line:
+                      k, v = line.split("=", 1)
+                      env[k] = v
+          except Exception as e:
+              print("::error::cannot read /opt/sylvie-agent/agent.env:", e)
+              sys.exit(1)
+          relay = env.get("SYLVIE_MT_RELAY", "").rstrip("/")
+          token = env.get("SYLVIE_AGENT_TOKEN", "")
+          if not relay or not token:
+              print("::error::SYLVIE_MT_RELAY or SYLVIE_AGENT_TOKEN missing in agent.env")
+              sys.exit(1)
+
+          async def smoke():
+              url = relay + "?host=91.108.4.1&port=443"
+              headers = {"Authorization": "Bearer " + token}
+              try:
+                  ws = await websockets.connect(url, additional_headers=headers, max_size=None, open_timeout=15)
+              except TypeError:
+                  ws = await websockets.connect(url, additional_headers=headers, max_size=None)
+              await ws.send(b"smoke")
+              try:
+                  msg = await asyncio.wait_for(ws.recv(), timeout=3)
+                  print("RELAY_SMOKE_OK (echo %d bytes)" % len(msg))
+              except asyncio.TimeoutError:
+                  print("RELAY_SMOKE_OK (handshake + open socket; no echo expected)")
+              except Exception as e:
+                  print("::error::relay socket closed immediately (TCP path suspect):", type(e).__name__, str(e)[:160])
+                  sys.exit(1)
+              await ws.close()
+
+          try:
+              asyncio.run(smoke())
+          except SystemExit:
+              raise
+          except Exception as e:
+              print("::error::relay handshake failed:", type(e).__name__, str(e)[:240])
+              sys.exit(1)
+          PYEOF
+          EOS
 
       - name: Write job summary
         if: always()
