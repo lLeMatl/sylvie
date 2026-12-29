@@ -1351,5 +1351,159 @@ for _k, _v in _saved_venv.items():
 import shutil as _shutil
 _shutil.rmtree(_vtmp, ignore_errors=True)
 
+# --- Cycle 80: userbot (MTProto) manager with a fake Telethon client ---
+import types as _types80
+import userbot as _ub80mod
+
+
+class SessionPasswordNeededError(Exception):
+    pass
+
+
+class _FakeUbClient:
+    def __init__(self, path, aid, ah):
+        self.path, self.aid, self.ah = path, aid, ah
+        self.sent, self.edited, self.deleted, self.files = [], [], [], []
+        self._mid = 700
+        self._authorized = False
+        self._need_pw = False
+
+    def add_event_handler(self, fn, ev):
+        pass
+
+    async def connect(self):
+        pass
+
+    async def is_user_authorized(self):
+        return self._authorized
+
+    async def get_me(self):
+        return _types80.SimpleNamespace(id=555001, username="sylvieowner")
+
+    async def get_entity(self, cand):
+        return ("entity", cand)
+
+    async def send_message(self, ent, text, parse_mode=None, reply_to=None):
+        self._mid += 1
+        self.sent.append((ent, text, parse_mode, reply_to))
+        return _types80.SimpleNamespace(id=self._mid)
+
+    async def send_file(self, ent, data, caption=None, parse_mode=None, reply_to=None, file_name=None):
+        self._mid += 1
+        self.files.append((ent, data, caption, file_name))
+        return _types80.SimpleNamespace(id=self._mid)
+
+    async def edit_message(self, ent, mid, text, parse_mode=None):
+        self.edited.append((ent, mid, text))
+        return _types80.SimpleNamespace(id=mid)
+
+    async def delete_messages(self, ent, mids):
+        self.deleted.append((ent, list(mids)))
+
+    async def send_code_request(self, phone):
+        self._phone = phone
+        return _types80.SimpleNamespace(phone_code_hash="h")
+
+    async def sign_in(self, phone=None, code=None, password=None):
+        if password is not None:
+            self._authorized = True
+            return _types80.SimpleNamespace(id=555001, username="sylvieowner")
+        if self._need_pw:
+            raise SessionPasswordNeededError("2fa")
+        self._authorized = True
+        return _types80.SimpleNamespace(id=555001, username="sylvieowner")
+
+    async def log_out(self):
+        self._authorized = False
+
+
+_fake80 = {}
+
+
+def _factory80(path, aid, ah):
+    c = _FakeUbClient(path, aid, ah)
+    _fake80["client"] = c
+    return c
+
+
+os.environ["TELEGRAM_API_ID"] = "123456"
+os.environ["TELEGRAM_API_HASH"] = "deadbeefcafe"
+_mgr80 = _ub80mod.UserbotManager(str(TMP), client_factory=_factory80)
+check("userbot configured with api credentials", _mgr80.configured is True and _mgr80.available is True)
+check("userbot start spawns thread", _mgr80.start() is True)
+for _ in range(100):
+    if _mgr80.client is not None and _mgr80.loop is not None:
+        break
+    import time as _time80
+    _time80.sleep(0.05)
+_fake_client80 = _fake80.get("client")
+check("userbot fake client created", _fake_client80 is not None)
+
+_mgr80.state["meUsername"] = "sylvieowner"
+_ev80 = _types80.SimpleNamespace(
+    chat=_types80.SimpleNamespace(id=-100999, title="گروه تست", username=None),
+    sender=_types80.SimpleNamespace(id=555001, first_name="امیر", username="sylvieowner"),
+    message=_types80.SimpleNamespace(message="سلام @sylvieowner خوبی؟", id=42, reply_to_msg_id=None, file=None),
+    is_private=False, is_channel=False, is_group=True, out=False)
+_ser80 = _mgr80.serialize_event(_ev80)
+check("userbot serialize group mention event",
+      _ser80 is not None and _ser80["chatId"] == -100999 and _ser80["chatType"] == "group"
+      and _ser80["mentionsOwner"] is True and _ser80["fromId"] == 555001, str(_ser80))
+_mgr80._on_event(_ev80)
+_drained80 = _mgr80.drain_events()
+check("userbot event queue drain", len(_drained80) == 1 and _drained80[0]["text"].startswith("سلام"), str(_drained80))
+
+_r80 = _mgr80.send_message(-100999, "<b>سلام</b>")
+check("userbot send_message via fake client",
+      _r80.get("ok") is True and _fake_client80.sent and _fake_client80.sent[-1][1] == "<b>سلام</b>"
+      and _fake_client80.sent[-1][2] == "html", str(_r80))
+_r80e = _mgr80.edit_message(-100999, 42, "ویرایش شد")
+_ev_echo80 = _types80.SimpleNamespace(
+    chat=_types80.SimpleNamespace(id=-100999, title="", username=None),
+    sender=_types80.SimpleNamespace(id=555001, first_name="", username="sylvieowner"),
+    message=_types80.SimpleNamespace(message="<b>سلام</b>", id=_r80.get("messageId"), reply_to_msg_id=None, file=None),
+    is_private=False, is_channel=False, is_group=True, out=True)
+check("userbot own-sent echo suppressed (loop prevention)",
+      _mgr80.serialize_event(_ev_echo80) is None)
+check("userbot edit_message", _r80e.get("ok") is True and _fake_client80.edited[-1][1] == 42, str(_r80e))
+_r80d = _mgr80.delete_message(-100999, 42)
+check("userbot delete_message", _r80d.get("ok") is True and _fake_client80.deleted[-1][1] == [42], str(_r80d))
+import base64 as _b64_80
+_r80f = _mgr80.send_file(-100999, _b64_80.b64encode(b"PNGDATA").decode(), "shot.png", caption="کپشن")
+check("userbot send_file", _r80f.get("ok") is True and _fake_client80.files[-1][3] == "shot.png", str(_r80f))
+
+_r80l1 = _mgr80.login_step("start", "+989121234567")
+check("userbot login start sends code", _r80l1.get("stage") == "code_sent", str(_r80l1))
+_fake_client80._need_pw = True
+_r80l2 = _mgr80.login_step("code", "54321")
+check("userbot login detects 2fa", _r80l2.get("stage") == "password_needed", str(_r80l2))
+_r80l3 = _mgr80.login_step("password", "secretpw")
+check("userbot login completes with password",
+      _r80l3.get("stage") == "logged_in" and _mgr80.state.get("loggedIn") is True, str(_r80l3))
+
+check("userbot job kinds registered",
+      all(k in agent.JOB_HANDLERS for k in ("userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login")))
+check("userbot kinds banned from skill plans",
+      all(k in agent._PLAN_FORBIDDEN for k in ("userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login")))
+agent._USERBOT = _mgr80
+agent._USERBOT_TRIED = True
+_st80 = agent._userbot_status()
+check("poll userbot status piggyback",
+      _st80.get("loggedIn") is True and _st80.get("meUsername") == "sylvieowner", str(_st80))
+_mgr80._on_event(_ev80)
+_pd80 = agent._userbot_drain()
+check("poll userbot events drain", len(_pd80) == 1 and _pd80[0]["chatId"] == -100999, str(_pd80))
+agent._USERBOT = None
+agent._USERBOT_TRIED = False
+
+_saved_aid80 = os.environ.pop("TELEGRAM_API_ID", None)
+_saved_ah80 = os.environ.pop("TELEGRAM_API_HASH", None)
+_mgr_off80 = _ub80mod.UserbotManager(str(TMP))
+check("userbot inert without credentials", _mgr_off80.configured is False and _mgr_off80.start() is False)
+if _saved_aid80 is not None:
+    os.environ["TELEGRAM_API_ID"] = _saved_aid80
+if _saved_ah80 is not None:
+    os.environ["TELEGRAM_API_HASH"] = _saved_ah80
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

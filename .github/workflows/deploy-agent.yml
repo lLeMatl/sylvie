@@ -361,8 +361,8 @@ jobs:
           fi
           if [ -x /opt/sylvie-agent/venv/bin/pip ]; then
             $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 180 /opt/sylvie-agent/venv/bin/pip install -q --upgrade pip >/dev/null 2>&1 || true
-            $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime pywhispercpp >/dev/null 2>&1 || \
-              $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime >/dev/null 2>&1 || true
+            $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime pywhispercpp telethon >/dev/null 2>&1 || \
+              $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime telethon >/dev/null 2>&1 || true
             if [ -x /opt/sylvie-agent/venv/bin/piper ]; then
               $SUDO ln -sf /opt/sylvie-agent/venv/bin/piper /usr/local/bin/piper || true
             fi
@@ -480,6 +480,8 @@ jobs:
           PROXY: ${{ inputs.proxy || steps.probe.outputs.proxy }}
           WORKER_URL: ${{ steps.prov.outputs.worker_url }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
@@ -489,6 +491,8 @@ jobs:
             echo "SYLVIE_E2E_KEY=$(cat /tmp/agent-e2e-key.txt)"
             echo "SYLVIE_AGENT_WORKSPACE=$WORKSPACE"
             if [ -n "$PROXY" ]; then echo "SYLVIE_AGENT_PROXY=$PROXY"; fi
+            if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID=$TELEGRAM_API_ID"; fi
+            if [ -n "${TELEGRAM_API_HASH:-}" ]; then echo "TELEGRAM_API_HASH=$TELEGRAM_API_HASH"; fi
           } > /tmp/agent.env
           scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 \
             /tmp/agent.env "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/agent.env"
@@ -496,7 +500,7 @@ jobs:
           if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 \
             "$VPS_USER@$VPS_HOST" \
-            "chmod 600 /opt/sylvie-agent/agent.env && $SUDO cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/sylvie-agent.service && $SUDO systemctl daemon-reload && $SUDO systemctl enable sylvie-agent && $SUDO systemctl restart sylvie-agent && sleep 3 && systemctl is-active sylvie-agent"
+            "chmod 600 /opt/sylvie-agent/agent.env && $SUDO install -d -o sylvie -g sylvie -m 700 $WORKSPACE/.userbot && $SUDO cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/sylvie-agent.service && $SUDO systemctl daemon-reload && $SUDO systemctl enable sylvie-agent && $SUDO systemctl restart sylvie-agent && sleep 3 && systemctl is-active sylvie-agent"
 
       - name: Smoke-check agent connectivity from its journal
         env:

@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.70.0] - 2026-12-29
+## [1.71.0] - 2026-12-29
 
-### Quiet-guest media pipelines + completion pass (Cycle 81)
+### Quiet-guest media pipelines + completion pass (Cycle 82)
 Cycle 80 made the AI reply a quiet one-liner in groups; every
 *other* long-running pipeline still posted its verbose task card
 (TTS, image generation, web search, document ingest, vision,
@@ -24,7 +24,7 @@ same quiet-guest contract in groups:
   audible, threaded message** — only the interim card is silent.
 - `sendTelegramFileBytes` now tolerates explicit `null` opts
   (defense-in-depth; a dropped-opts caller can no longer throw).
-- Fixed a Cycle 81 self-inflicted scope bug: a `groupExtras81`
+- Fixed a Cycle 82 self-inflicted scope bug: a `groupExtras81`
   call inside `deliverCloudTtsFallback` referenced an out-of-scope
   `opts` — runtime ReferenceError swallowed by `catch {}`, silently
   downgrading keyless TTS to the error fallback. Caught by the
@@ -39,7 +39,17 @@ same quiet-guest contract in groups:
   line, silent, threaded, carries no bar/checklist; PV contrast
   keeps the audible, thread-free placeholder; the audio answer
   still lands.
-- Version 1.70.0.
+- Version 1.71.0.
+
+Merged on top of Cycle 81 (userbot, 1.70.0): both cycles shared the
+1.70.0 slot until this resolution; the userbot cycle keeps 1.70.0.
+## [1.70.0] - 2026-12-29
+
+### Sylvie is also a userbot (MTProto) (Cycle 81)
+- Sylvie can now operate the owner's Telegram **account** next to the Bot API bot — same brain, same pipeline, second transport («با تمام قابلیت‌ها دقیقا همون ربات ولی یوزربات»). The agent (`agent/userbot.py`, Telethon, MIT) runs an optional MTProto client on its own thread; when `TELEGRAM_API_ID`/`TELEGRAM_API_HASH` secrets are present (written to the agent env by the deploy workflow, never logged), inbound account messages are serialized and piggybacked on the sealed agent poll (or POSTed to the sealed `/telegram/userbot-events` endpoint) and run through the exact same dispatch pipeline — screenshotting, browsing, voice, files, skills, everything.
+- Safety rails are stricter than the bot's, since the sender is the owner himself: in private chats only the owner talking to himself (Saved Messages) can command the account; in groups/channels only messages that @mention the account trigger, and the account's own outgoing messages NEVER trigger (loop prevention). Login is interactive and owner-driven in the self-chat: `/ublogin <phone>` → `/ubcode <code>` → `/ubpass <password>` (2FA), `/ublogout`, `/ubstatus`. The MTProto session file stays on the VPS (0600, workspace `.userbot/`; the hardened unit gained the matching ReadWritePaths entry).
+- Replies on the userbot path leave through the account: `sendMessage`/`editMessage`/`sendMessageWithKeyboard`/`editMessageWithKeyboard`/`deleteTelegramMessage` and file sends (`userbot_file`) route to the agent when the chat is being served from a userbot event (time-boxed, chat-scoped mark; a Bot API update in the same chat clears it — last surface wins). Bot API reply_markup keyboards are dropped on this transport (text still delivered). Flood-wait errors surface instead of looping.
+- Agent 1.22.0. Without credentials or Telethon the feature is fully inert (status reports `available/configured=false` in the heartbeat; `/vpsstatus` unchanged). `SYLVIE_USERBOT=off` disables it outright.
 
 ## [1.69.0] - 2026-12-29
 
