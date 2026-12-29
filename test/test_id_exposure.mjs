@@ -318,6 +318,125 @@ console.log("✓ SYLVIE_PRIVACY_MODE=1 offline audit + zero outbound requests ve
     assert.strictEqual(sseAndHdrRes.lanes.find((l) => l.key === "leaklens")?.status, "hit", "LeakLens SSE event stream must parse cleanly");
     const safeHdrCall = fetchedUrls.find((c) => c.url.startsWith("https://breach-proxy.example.net/check"));
     assert.strictEqual(safeHdrCall?.headers?.["X-API-Key"], "header-only-breach-key", "invalid header name falls back safely to X-API-Key");
+
+    // 6f. Public t.me Bio probe + GitHub commit email + Wayback + Auto-pivot to XposedOrNot/LeakCheck + GitHub Repo fallback + Direct Email mode
+    __resetIdExposureCacheForTests();
+    fetchedUrls.length = 0;
+    const prev6f = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      fetchedUrls.push({ url: u, headers: { ...(init.headers || {}) } });
+      if (u === "https://t.me/alicedev") {
+        return new Response('<html><head><meta property="og:description" content="Reach me at +989120001122 or dev@alicedev.example"></head><body></body></html>', { status: 200 });
+      }
+      if (u.startsWith("https://api.github.com/search/commits")) {
+        return new Response(JSON.stringify({
+          total_count: 2,
+          items: [
+            { commit: { author: { email: "alicedev@users.noreply.github.com" } }, repository: { full_name: "alicedev/safe" } },
+            { commit: { author: { email: "leak.commit@alicedev.example" } }, repository: { full_name: "alicedev/demo" } },
+          ],
+        }), { status: 200 });
+      }
+      if (u.startsWith("https://api.github.com/search/repositories")) {
+        return new Response(JSON.stringify({
+          total_count: 1,
+          items: [{ full_name: "osint-list/alicedev-notes", description: "mention alicedev telegram" }],
+        }), { status: 200 });
+      }
+      if (u.startsWith("https://web.archive.org/cdx/search/cdx")) {
+        return new Response(JSON.stringify([
+          ["timestamp", "statuscode"],
+          ["20210415120000", "200"],
+          ["20230901083000", "200"],
+        ]), { status: 200 });
+      }
+      if (u.startsWith("https://api.xposedornot.com/v1/breach-analytics")) {
+        return new Response(JSON.stringify({
+          BreachesSummary: { site: "Adobe;LinkedIn" },
+          ExposedBreaches: {
+            breaches_details: [
+              { breach: "Adobe", xposed_date: "2013-10-04", xposed_records: 153000000 },
+              { breach: "LinkedIn", xposed_date: "2012-05-05", xposed_records: 164000000 },
+            ],
+          },
+          BreachMetrics: {
+            passwords_strength: [{ PlainText: 1, EasyToCrack: 0 }],
+            risk: [{ risk_label: "High", risk_score: 85 }],
+          },
+        }), { status: 200 });
+      }
+      if (u.startsWith("https://leakcheck.io/api/public")) {
+        return new Response(JSON.stringify({
+          success: true,
+          found: 2,
+          fields: ["email", "password"],
+          sources: [{ name: "Collection #1", date: "2019-01" }],
+        }), { status: 200 });
+      }
+      if (u.startsWith("https://leakcheck.io/api/v2/query/")) {
+        return new Response(JSON.stringify({
+          success: true,
+          found: 1,
+          result: [{ source: { name: "BreachV2", breach_date: "2024-02" }, fields: ["email", "password"] }],
+        }), { status: 200 });
+      }
+      if (u.startsWith("https://haveibeenpwned.com/api/v3/breachedaccount/")) {
+        return new Response(JSON.stringify([
+          { Name: "HibpSample", BreachDate: "2022-03-01", DataClasses: ["Email addresses", "Passwords"] },
+        ]), { status: 200 });
+      }
+      return prev6f(url, init);
+    };
+    const pivotRes = await analyzeIdExposure({
+      env: { SYLVIE_GITHUB_OSINT_TOKEN: "ghp_osint_test_tok" },
+      targetId: null,
+      username: "alicedev",
+      isPrivate: true,
+      callerIsOwner: false,
+      searchWebFn: async () => null,
+    });
+    assert.strictEqual(pivotRes.action, "exposed");
+    assert.ok(pivotRes.lanes.some((l) => l.key === "profile_signals" && l.status === "hit"), "t.me HTML Bio probe must catch PII");
+    assert.ok(pivotRes.lanes.some((l) => l.key === "github_commits" && l.status === "hit"), "GitHub commit email probe must catch non-noreply email");
+    assert.ok(pivotRes.lanes.some((l) => l.key === "wayback_tme" && l.status === "hit"), "Wayback CDX probe must report t.me archive snapshots");
+    assert.ok(pivotRes.lanes.some((l) => l.key === "web_index" && l.status === "hit"), "GitHub Repo fallback must catch mention when searchWeb returns null");
+    assert.ok(pivotRes.lanes.some((l) => l.key === "xposedornot" && l.status === "hit"), "Auto-pivoted bio/commit email must trigger XposedOrNot");
+    assert.ok(pivotRes.lanes.some((l) => l.key === "leakcheck" && l.status === "hit"), "Auto-pivoted bio/commit email must trigger LeakCheck Public");
+    assert.ok(!pivotRes.html.includes("dev@alicedev.example") && !pivotRes.html.includes("leak.commit@alicedev.example") && !pivotRes.html.includes("989120001122"), "Discovered emails/phones must ALWAYS be masked in HTML");
+    assert.ok(!fetchedUrls.some((c) => c.url.includes("haveibeenpwned.com")), "Non-owner guest must NOT call HIBP even if key existed");
+
+    // Owner direct email audit uses HIBP + LeakCheck v2 header + XposedOrNot
+    __resetIdExposureCacheForTests();
+    fetchedUrls.length = 0;
+    const ownerEmailRes = await analyzeIdExposure({
+      env: { LEAKCHECK_API_KEY: "lc-v2-secret", HIBP_API_KEY: "hibp-v3-secret" },
+      targetEmail: "Direct.User@Example.org",
+      isPrivate: true,
+      callerIsOwner: true,
+    });
+    assert.strictEqual(ownerEmailRes.emailOnlyMode, true);
+    assert.strictEqual(ownerEmailRes.action, "exposed");
+    assert.ok(ownerEmailRes.lanes.some((l) => l.key === "hibp" && l.status === "hit"), "Owner PV email mode queries HIBP");
+    assert.ok(ownerEmailRes.lanes.some((l) => l.key === "leakcheck" && l.status === "hit"), "Owner PV email mode queries LeakCheck v2");
+    assert.ok(!ownerEmailRes.html.includes("direct.user@example.org"), "Raw target email must never leak unmasked in HTML");
+    const hibpCall = fetchedUrls.find((c) => c.url.includes("haveibeenpwned.com"));
+    const lcV2Call = fetchedUrls.find((c) => c.url.includes("leakcheck.io/api/v2/"));
+    assert.strictEqual(hibpCall?.headers?.["hibp-api-key"], "hibp-v3-secret");
+    assert.strictEqual(lcV2Call?.headers?.["X-API-Key"], "lc-v2-secret");
+
+    // Group email check MUST refuse cleanly without calling external APIs
+    __resetIdExposureCacheForTests();
+    fetchedUrls.length = 0;
+    const grpEmailRes = await analyzeIdExposure({
+      env: { LEAKCHECK_API_KEY: "lc-v2-secret", HIBP_API_KEY: "hibp-v3-secret" },
+      targetEmail: "Direct.User@Example.org",
+      isPrivate: false,
+      callerIsOwner: true,
+    });
+    assert.strictEqual(grpEmailRes.ok, false);
+    assert.strictEqual(grpEmailRes.action, "pv_required");
+    assert.strictEqual(fetchedUrls.length, 0, "Group email audit must never make outbound requests");
   } finally {
     globalThis.fetch = prevFetch;
   }
@@ -337,6 +456,14 @@ console.log("✓ Multi-lane exposure audit, LeakLens honesty, secret redaction, 
   const tp3 = detectNaturalCommandIntent("چک کن اکانت تلگرام @ali_dev نشت کرده یا نه");
   assert.strictEqual(tp3?.command, "/idcheck");
   assert.strictEqual(tp3?.args, "@ali_dev");
+
+  const tp4 = detectNaturalCommandIntent("ببین ایمیل alice.sec@gmail.com لو رفته یا نشت داشته؟");
+  assert.strictEqual(tp4?.command, "/idcheck");
+  assert.strictEqual(tp4?.args, "alice.sec@gmail.com");
+
+  const tp5 = detectNaturalCommandIntent("بررسی امنیت آیدی 805158066 رو انجام بده");
+  assert.strictEqual(tp5?.command, "/idcheck");
+  assert.strictEqual(tp5?.args, "805158066");
 
   // Regressions MUST stay strictly untouched:
   const codeScan = detectNaturalCommandIntent("این کد رو اسکن کن رمز لورفته توش هست؟\n```js\nconst k='x'\n```");
@@ -484,6 +611,45 @@ console.log("✓ Natural-language /idcheck routing, non-regression guards & acti
     });
     const grpNatOut = tgCalls.find((c) => c.method === "sendMessage");
     assert.ok(grpNatOut && grpNatOut.body.text.includes("805158066") && grpNatOut.body.text.includes("چک‌لیست ضدنشت"), "natural group /idcheck routes cleanly with mention");
+
+    // 8e. Forwarded message with Hidden Sender (hidden_user) MUST NOT audit caller's self ID
+    tgCalls.length = 0;
+    await post({
+      message: {
+        message_id: 14,
+        chat: { id: 777001, type: "private" },
+        from: { id: 777001, first_name: "پدر", username: "father_sec" },
+        forward_origin: { type: "hidden_user", sender_user_name: "Hidden Target", date: 1700000000 },
+        caption: "/idcheck",
+      },
+    });
+    const hiddenOut = tgCalls.find((c) => c.method === "sendMessage");
+    assert.ok(hiddenOut && hiddenOut.body.text.includes("Hidden Sender") && !hiddenOut.body.text.includes("777001"), "hidden_user forward must explain forward privacy & never audit caller self ID");
+
+    // 8f. Direct PV email /idcheck works cleanly, while group email /idcheck refuses safely
+    tgCalls.length = 0;
+    await post({
+      message: {
+        message_id: 15,
+        chat: { id: 777001, type: "private" },
+        from: { id: 777001, first_name: "پدر", username: "father_sec" },
+        text: "/idcheck victim.mail@example.org",
+      },
+    });
+    const pvEmailOut = tgCalls.find((c) => c.method === "sendMessage");
+    assert.ok(pvEmailOut && pvEmailOut.body.text.includes("ممیزی نشت و امنیت ایمیل") && !pvEmailOut.body.text.includes("victim.mail@example.org"), "PV email /idcheck audits safely with masked address");
+
+    tgCalls.length = 0;
+    await post({
+      message: {
+        message_id: 16,
+        chat: { id: -100777888, type: "supergroup", title: "TestGrp" },
+        from: { id: 777001, first_name: "پدر" },
+        text: "/idcheck victim.mail@example.org",
+      },
+    });
+    const grpEmailOut = tgCalls.find((c) => c.method === "sendMessage");
+    assert.ok(grpEmailOut && grpEmailOut.body.text.includes("پی‌وی") && !grpEmailOut.body.text.includes("victim.mail@example.org"), "group email /idcheck must block in public chat");
   } finally {
     globalThis.fetch = prevFetch;
   }

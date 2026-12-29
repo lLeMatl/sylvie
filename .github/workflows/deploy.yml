@@ -232,6 +232,7 @@ jobs:
               "SYLVIE_AGENT_TOKEN", "SYLVIE_OWNER_CHAT_ID", "SYLVIE_MOTHER_CHAT_ID", "SYLVIE_USERBOT_ID", "SYLVIE_USERBOT_ME_ID", "USERBOT_ID", "SYLVIE_USERBOT_REPORT_CHAT_ID",
               "SYLVIE_DATA_KEY", "SYLVIE_PRIVACY_MODE", "SYLVIE_STRICT_PRIVACY", "SYLVIE_E2E_KEY",
               "LEAKOSINT_API_KEY", "BREACH_API_URL", "BREACH_API_KEY", "BREACH_API_KEY_HEADER",
+              "LEAKCHECK_API_KEY", "HIBP_API_KEY", "SYLVIE_GITHUB_OSINT_TOKEN",
           }
           parsed = {}
           for raw_line in os.environ.get("SYLVIE_MASTER_ENV", "").splitlines():
@@ -263,7 +264,7 @@ jobs:
             fi
             rm -f secrets.json
           fi
-          for secret_name in TELEGRAM_WEBHOOK_SECRET SYLVIE_ALLOWED_CHAT_IDS GROQ_API_KEY GEMINI_API_KEY CROWLLM_API_KEY CROWLLM_API_KEY_2 CROWLLM_API_KEY_3 CROWLLM_API_KEY_4 KITANI_API_KEY INFERCOM_API_KEY AI_API_KEY AI_BASE_URL AI_MODEL OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL SYLVIE_OWNER_CHAT_ID SYLVIE_MOTHER_CHAT_ID SYLVIE_USERBOT_ID SYLVIE_USERBOT_ME_ID USERBOT_ID SYLVIE_USERBOT_REPORT_CHAT_ID SYLVIE_DATA_KEY SYLVIE_PRIVACY_MODE SYLVIE_STRICT_PRIVACY SYLVIE_E2E_KEY; do
+          for secret_name in TELEGRAM_WEBHOOK_SECRET SYLVIE_ALLOWED_CHAT_IDS GROQ_API_KEY GEMINI_API_KEY CROWLLM_API_KEY CROWLLM_API_KEY_2 CROWLLM_API_KEY_3 CROWLLM_API_KEY_4 KITANI_API_KEY INFERCOM_API_KEY AI_API_KEY AI_BASE_URL AI_MODEL OPENAI_API_KEY OPENAI_BASE_URL OPENAI_MODEL SYLVIE_OWNER_CHAT_ID SYLVIE_MOTHER_CHAT_ID SYLVIE_USERBOT_ID SYLVIE_USERBOT_ME_ID USERBOT_ID SYLVIE_USERBOT_REPORT_CHAT_ID SYLVIE_DATA_KEY SYLVIE_PRIVACY_MODE SYLVIE_STRICT_PRIVACY SYLVIE_E2E_KEY LEAKOSINT_API_KEY BREACH_API_URL BREACH_API_KEY BREACH_API_KEY_HEADER LEAKCHECK_API_KEY HIBP_API_KEY SYLVIE_GITHUB_OSINT_TOKEN; do
             if [ -n "${!secret_name:-}" ]; then
               echo "${!secret_name}" | wrangler secret put "$secret_name"
             fi
@@ -287,6 +288,10 @@ jobs:
             # Worker secret; refuse only when the key exists nowhere.
             EXISTING_SECRETS111="$(wrangler secret list 2>/dev/null || true)"
             if [ -z "${SYLVIE_DATA_KEY:-}" ] && [ ! -f /tmp/sylvie-data-key-present ] && ! printf '%s' "$EXISTING_SECRETS111" | grep -q 'SYLVIE_DATA_KEY'; then
+              echo "::error::strict mode requires SYLVIE_DATA_KEY (GitHub secret or existing Worker secret); refusing deployment"
+              exit 1
+            fi
+            if [ -z "${SYLVIE_E2E_KEYintf '%s' "$EXISTING_SECRETS111" | grep -q 'SYLVIE_DATA_KEY'; then
               echo "::error::strict mode requires SYLVIE_DATA_KEY (GitHub secret or existing Worker secret); refusing deployment"
               exit 1
             fi

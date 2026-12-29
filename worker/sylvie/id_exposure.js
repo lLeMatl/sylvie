@@ -47,6 +47,27 @@ const WEB_SEARCH_BUDGET_MS = 5500;
 const exposureCache = new Map();
 const lookupCooldown = new Map();
 
+export function validEmailAddress(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (!s || s.length > 254) return "";
+  return /^[a-z0-9._%+-]{1,64}@[a-z0-9.-]+\.[a-z]{2,24}$/.test(s) ? s : "";
+}
+
+function decodeHtmlEntitiesMinimal(s) {
+  return String(s || "")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/&nbsp;/gi, " ");
+}
+
+function extractFirstEmailFromText(raw) {
+  const m = String(raw || "").match(/\b([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,24})\b/);
+  return m ? validEmailAddress(m[1]) : "";
+}
+
 // ── PII Masking & Unverified Content Sanitization ───────────────────
 export function maskPhone(raw) {
   const s = String(raw || "").trim();
@@ -323,7 +344,7 @@ export function parseAndVerifyWebMentions(searchMarkdown, numericId, username = 
   return hits;
 }
 
-async function checkPublicWebIndex(numericId, username, searchWebFn) {
+async function checkPublicWebIndex(numericId, username, searchWebFn, env = null) {
   const absDigits = String(numericId || "").replace(/\D/g, "");
   const base = {
     key: "web_index",
@@ -332,9 +353,6 @@ async function checkPublicWebIndex(numericId, username, searchWebFn) {
     exposureTypes: [],
     details: [],
   };
-  if (typeof searchWebFn !== "function") {
-    return { ...base, status: "unavailable", severity: "info", summary: "موتور جستجوی وب برای بررسی در دسترس نیست." };
-  }
   if (absDigits.length < 7 && (!username || username.length < 4)) {
     return {
       ...base,
@@ -344,38 +362,78 @@ async function checkPublicWebIndex(numericId, username, searchWebFn) {
     };
   }
   try {
-    const query = absDigits.length >= 7
-      ? `"${numericId}" (telegram OR t.me OR leak OR breach OR dump OR database OR نشت OR تلگرام)`
-      : `"t.me/${username}" OR "@${username}" (telegram OR leak OR breach OR dump OR scam OR paste OR نشت)`;
-    let timerId = null;
-    const rawMd = await Promise.race([
-      Promise.resolve().then(() => searchWebFn(query)),
-      new Promise((resolve) => {
-        timerId = setTimeout(() => resolve("__SYLVIE_WEB_TIMEOUT__"), WEB_SEARCH_BUDGET_MS);
-      }),
-    ]).finally(() => {
-      if (timerId !== null) clearTimeout(timerId);
-    });
-    if (rawMd === "__SYLVIE_WEB_TIMEOUT__" || rawMd == null) {
-      return { ...base, status: "unavailable", severity: "info", summary: "جستجوی وب عمومی در این لحظه پاسخ نداد." };
+    let rawMd = null;
+    if (typeof searchWebFn === "function") {
+      const query = absDigits.length >= 7
+        ? `"${numericId}" (telegram OR t.me OR leak OR breach OR dump OR database OR نشت OR تلگرام)`
+        : `"t.me/${username}" OR "@${username}" (telegram OR leak OR breach OR dump OR scam OR paste OR نشت)`;
+      let timerId = null;
+      rawMd = await Promise.race([
+        Promise.resolve().then(() => searchWebFn(query)),
+        new Promise((resolve) => {
+          timerId = setTimeout(() => resolve("__SYLVIE_WEB_TIMEOUT__"), WEB_SEARCH_BUDGET_MS);
+        }),
+      ]).finally(() => {
+        if (timerId !== null) clearTimeout(timerId);
+      });
     }
-    const verified = parseAndVerifyWebMentions(rawMd, numericId, username);
-    if (!verified.length) {
-      return { ...base, status: "clean", severity: "info", summary: "ارجاع تأییدشده‌ای از این شناسه در صفحات عمومی نشت/وب یافت نشد." };
+    if (rawMd !== "__SYLVIE_WEB_TIMEOUT__" && rawMd != null) {
+      const verified = parseAndVerifyWebMentions(rawMd, numericId, username);
+      if (!verified.length) {
+        return { ...base, status: "clean", severity: "info", summary: "ارجاع تأییدشده‌ای از این شناسه در صفحات عمومی نشت/وب یافت نشد." };
+      }
+      const leakHits = verified.filter((h) => h.isLeakContext);
+      const idDirectHits = verified.filter((h) => h.matchedBy === "numeric_id");
+      const sev = leakHits.length && idDirectHits.length ? "high" : "medium";
+      return {
+        ...base,
+        status: "hit",
+        severity: sev,
+        summary: leakHits.length
+          ? `${verified.length} نتیجهٔ عمومی با کلیدواژهٔ نشت/دیتابیس برای این شناسه در ایندکس وب دیده شد.`
+          : `${verified.length} ردپای عمومی (OSINT/ذکر شناسه در وب) برای این شناسه دیده شد.`,
+        details: verified.map((h) => `${h.host} (${h.matchedBy === "numeric_id" ? "تطابق آیدی" : "تطابق یوزرنیم"}): ${h.title}`),
+        exposureTypes: leakHits.length ? ["public_leak_index"] : ["public_web_mention"],
+      };
     }
-    const leakHits = verified.filter((h) => h.isLeakContext);
-    const idDirectHits = verified.filter((h) => h.matchedBy === "numeric_id");
-    const sev = leakHits.length && idDirectHits.length ? "high" : "medium";
-    return {
-      ...base,
-      status: "hit",
-      severity: sev,
-      summary: leakHits.length
-        ? `${verified.length} نتیجهٔ عمومی با کلیدواژهٔ نشت/دیتابیس برای این شناسه در ایندکس وب دیده شد.`
-        : `${verified.length} ردپای عمومی (OSINT/ذکر شناسه در وب) برای این شناسه دیده شد.`,
-      details: verified.map((h) => `${h.host} (${h.matchedBy === "numeric_id" ? "تطابق آیدی" : "تطابق یوزرنیم"}): ${h.title}`),
-      exposureTypes: leakHits.length ? ["public_leak_index"] : ["public_web_mention"],
+
+    // Fallback when DDG/Bing rate-limit Worker egress IPs: keyless GitHub repository search
+    const ghTerm = absDigits.length >= 7 ? `"${numericId}"` : `"${username}" telegram`;
+    const ghToken = String(env?.SYLVIE_GITHUB_OSINT_TOKEN || env?.GITHUB_TOKEN || "").trim();
+    const ghHeaders = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "sylvie-telegram-security-audit",
+      ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
     };
+    const ghRes = await fetchJsonCapped(
+      `https://api.github.com/search/repositories?q=${encodeURIComponent(ghTerm)}&per_page=5`,
+      { headers: ghHeaders, redirect: "error" },
+      4500,
+    ).catch(() => null);
+    if (ghRes?.ok && Array.isArray(ghRes.data?.items)) {
+      const idRe = absDigits.length >= 7 ? new RegExp(`(?<!\\d)${absDigits}(?!\\d)`) : null;
+      const safeU = username ? String(username).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "";
+      const uRe = safeU ? new RegExp(`(?<![A-Za-z0-9_])${safeU}(?![A-Za-z0-9_])`, "i") : null;
+      const matches = [];
+      for (const it of ghRes.data.items.slice(0, 5)) {
+        const hay = `${it?.full_name || ""} ${it?.description || ""}`;
+        if ((idRe && idRe.test(hay)) || (uRe && uRe.test(hay))) {
+          matches.push(`github.com: ${redactSensitiveText(it?.full_name || "", 48)}`);
+        }
+      }
+      if (matches.length) {
+        return {
+          ...base,
+          status: "hit",
+          severity: "medium",
+          summary: `${matches.length} مخزن عمومی در GitHub به این شناسه اشاره داشته است.`,
+          details: matches.slice(0, 3),
+          exposureTypes: ["public_web_mention"],
+        };
+      }
+      return { ...base, status: "clean", severity: "info", summary: "در جستجوی پشتیبان GitHub ارجاعی یافت نشد (موتور وب عمومی پاسخ نداد)." };
+    }
+    return { ...base, status: "unavailable", severity: "info", summary: "جستجوی وب عمومی در این لحظه پاسخ نداد." };
   } catch {
     return { ...base, status: "unavailable", severity: "info", summary: "خطا در جستجوی وب عمومی." };
   }
@@ -711,6 +769,397 @@ async function checkOptionalGenericBreachApi(env, query) {
   }
 }
 
+// 9. Public t.me/<username> Bio Probe (keyless, capped 128 KB HTML, redirect:error)
+async function probePublicTmeBio(username) {
+  const uname = normalizeUsername(username) || "";
+  if (!uname || uname.length < 4) return null;
+  try {
+    const resp = await fetch(`https://t.me/${encodeURIComponent(uname)}`, {
+      method: "GET",
+      redirect: "error",
+      headers: { Accept: "text/html", "User-Agent": "Mozilla/5.0 (compatible; SylvieSecurityAudit/1.0)" },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp || !resp.ok || !resp.body) {
+      try { await resp?.body?.cancel(); } catch {}
+      return null;
+    }
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let total = 0;
+    const CAP = 128 * 1024;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        chunks.push(value);
+        if (total >= CAP) {
+          try { await reader.cancel(); } catch {}
+          break;
+        }
+      }
+    } finally {
+      try { reader.releaseLock(); } catch {}
+    }
+    const merged = new Uint8Array(Math.min(total, CAP));
+    let off = 0;
+    for (const c of chunks) {
+      const slice = off + c.byteLength > CAP ? c.subarray(0, CAP - off) : c;
+      merged.set(slice, off);
+      off += slice.byteLength;
+      if (off >= CAP) break;
+    }
+    const html = new TextDecoder().decode(merged);
+    const descMatch = html.match(/<div[^>]+class="[^"]*tgme_page_description[^"]*"[^>]*>([\s\S]*?)<\/div>/i)
+      || html.match(/<meta[^>]+property="og:description"[^>]+content="([^"]*)"/i);
+    if (!descMatch) return null;
+    const rawBio = decodeHtmlEntitiesMinimal(descMatch[1].replace(/<[^>]*>/g, " "))
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!rawBio || /^(?:If you have Telegram|You can view and join|Telegram: Contact)/i.test(rawBio)) {
+      return null;
+    }
+    return { bio: rawBio.slice(0, 500) };
+  } catch {
+    return null;
+  }
+}
+
+// 10. GitHub Commit Author-Email Exposure (PV only, keyless + optional SYLVIE_GITHUB_OSINT_TOKEN)
+async function checkGitHubCommitEmail(env, username) {
+  const uname = (normalizeUsername(username) || "").toLowerCase();
+  const base = {
+    key: "github_commits",
+    label: `نشت ایمیل در کامیت‌های عمومی GitHub (@${uname})`,
+    scope: "username",
+    exposureTypes: [],
+    details: [],
+  };
+  if (!uname || uname.length > 39 || !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/.test(uname)) {
+    return {
+      lane: { ...base, status: "skipped", severity: "info", summary: "فرمت نام کاربری گیت‌هاب ندارد (خط تیره/حروف مجاز گیت‌هاب)." },
+      discoveredEmail: "",
+    };
+  }
+  try {
+    const ghToken = String(env?.SYLVIE_GITHUB_OSINT_TOKEN || env?.GITHUB_TOKEN || "").trim();
+    const res = await fetchJsonCapped(
+      `https://api.github.com/search/commits?q=${encodeURIComponent("author:" + uname)}&per_page=50&sort=author-date`,
+      {
+        redirect: "error",
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "sylvie-telegram-security-audit",
+          ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
+        },
+      },
+      5500,
+    );
+    // GitHub qualifier-only author:<user> returns 422 when zero commits match
+    if (res.status === 422) {
+      return {
+        lane: { ...base, status: "clean", severity: "info", summary: `کامیت عمومی مرتبط با @${uname} در گیت‌هاب یافت نشد.` },
+        discoveredEmail: "",
+      };
+    }
+    if (!res.ok || !res.data || typeof res.data !== "object") {
+      return {
+        lane: { ...base, status: "unavailable", severity: "info", summary: "بررسی کامیت‌های گیت‌هاب موقتاً با محدودیت نرخ مواجه شد." },
+        discoveredEmail: "",
+      };
+    }
+    const items = Array.isArray(res.data.items) ? res.data.items : [];
+    const total = Number(res.data.total_count ?? items.length);
+    if (total <= 0 || !items.length) {
+      return {
+        lane: { ...base, status: "clean", severity: "info", summary: `کامیت عمومی مرتبط با @${uname} در گیت‌هاب یافت نشد.` },
+        discoveredEmail: "",
+      };
+    }
+    const realEmails = [];
+    const repos = new Set();
+    let noreplyCount = 0;
+    for (const it of items) {
+      const em = validEmailAddress(it?.commit?.author?.email || "");
+      if (!em) continue;
+      if (em.endsWith("@users.noreply.github.com") || em.endsWith(".noreply.github.com")) {
+        noreplyCount += 1;
+        continue;
+      }
+      if (!realEmails.includes(em)) realEmails.push(em);
+      const repo = sanitizeDisplayLabel(it?.repository?.full_name || "", 42);
+      if (repo) repos.add(repo);
+    }
+    if (!realEmails.length) {
+      return {
+        lane: {
+          ...base,
+          status: "clean",
+          severity: "info",
+          summary: noreplyCount > 0
+            ? "کامیت‌ها فقط با نشانی امن noreply گیت‌هاب ثبت شده‌اند."
+            : "ایمیل قابل‌استخراجی در کامیت‌های عمومی این نام کاربری دیده نشد.",
+        },
+        discoveredEmail: "",
+      };
+    }
+    const maskedList = realEmails.slice(0, 3).map((e) => maskEmail(e));
+    return {
+      lane: {
+        ...base,
+        status: "hit",
+        severity: "medium",
+        summary: `${realEmails.length} نشانی ایمیل واقعی در هدر کامیت‌های عمومی گیت‌هاب دیده شد (تغییر‌پذیری احتمالی توسط نویسنده).`,
+        details: [
+          `ایمیل‌ها: ${maskedList.join("، ")}`,
+          repos.size ? `مخازن: ${[...repos].slice(0, 3).join("، ")}` : null,
+        ].filter(Boolean),
+        exposureTypes: ["bio_pii_exposure", "identity_graph"],
+      },
+      discoveredEmail: realEmails[0],
+    };
+  } catch {
+    return {
+      lane: { ...base, status: "unavailable", severity: "info", summary: "خطا در بررسی کامیت‌های گیت‌هاب." },
+      discoveredEmail: "",
+    };
+  }
+}
+
+// 11. Wayback Machine t.me/<username> Historical Archive Check (PV only, keyless)
+async function checkWaybackTmeArchive(username) {
+  const uname = normalizeUsername(username) || "";
+  const base = {
+    key: "wayback_tme",
+    label: `آرشیو تاریخی صفحه عمومی (Wayback · t.me/${uname})`,
+    scope: "username",
+    exposureTypes: [],
+    details: [],
+  };
+  if (!uname || uname.length < 4) {
+    return { ...base, status: "skipped", severity: "info", summary: "یوزرنیم برای بررسی آرشیو کافی نبود." };
+  }
+  try {
+    const res = await fetchJsonCapped(
+      `https://web.archive.org/cdx/search/cdx?url=${encodeURIComponent(`t.me/${uname}`)}&output=json&fl=timestamp,statuscode&limit=5&filter=statuscode:200`,
+      { headers: { Accept: "application/json" }, redirect: "error" },
+      5000,
+    );
+    if (!res.ok || !Array.isArray(res.data)) {
+      return { ...base, status: "unavailable", severity: "info", summary: "آرشیو وب Wayback موقتاً در دسترس نبود." };
+    }
+    const rows = res.data.slice(1).filter((r) => Array.isArray(r) && String(r[0] || "").length >= 8);
+    if (!rows.length) {
+      return { ...base, status: "clean", severity: "info", summary: `نسخهٔ بایگانی‌شده‌ای برای t.me/${uname} در Wayback Machine یافت نشد.` };
+    }
+    const dates = rows.map((r) => {
+      const ts = String(r[0]);
+      return `${ts.slice(0, 4)}-${ts.slice(4, 6)}-${ts.slice(6, 8)}`;
+    }).sort();
+    return {
+      ...base,
+      status: "hit",
+      severity: "low",
+      summary: `${rows.length} نسخهٔ تاریخی از صفحه عمومی t.me/${uname} در Wayback Machine آرشیو شده است (احتمال ماندگاری بیو/نام قدیمی).`,
+      details: [`بازهٔ اسنپ‌شات‌ها: ${dates[0]} تا ${dates[dates.length - 1]}`],
+      exposureTypes: ["archive_snapshot"],
+    };
+  } catch {
+    return { ...base, status: "unavailable", severity: "info", summary: "خطا در بررسی آرشیو Wayback." };
+  }
+}
+
+// 12. XposedOrNot Free Keyless Email Breach Analytics (PV only!)
+async function checkXposedOrNotEmail(email) {
+  const cleanEm = validEmailAddress(email);
+  if (!cleanEm) return null;
+  const masked = maskEmail(cleanEm);
+  const base = {
+    key: "xposedornot",
+    label: `پایگاه نشت ایمیل XposedOrNot (${masked})`,
+    scope: "email",
+    exposureTypes: [],
+    details: [],
+  };
+  try {
+    const res = await fetchJsonCapped(
+      `https://api.xposedornot.com/v1/breach-analytics?email=${encodeURIComponent(cleanEm)}`,
+      { headers: { Accept: "application/json" }, redirect: "error" },
+    );
+    if (res.status === 404) {
+      return { ...base, status: "clean", severity: "info", summary: "در دیتابیس نشت XposedOrNot تطابقی ثبت نشده است." };
+    }
+    if (!res.ok || !res.data || typeof res.data !== "object") {
+      return { ...base, status: "unavailable", severity: "info", summary: "سرویس XposedOrNot موقتاً در دسترس نبود." };
+    }
+    const details = Array.isArray(res.data?.ExposedBreaches?.breaches_details)
+      ? res.data.ExposedBreaches.breaches_details
+      : [];
+    const siteList = String(res.data?.BreachesSummary?.site || "").trim();
+    if (!details.length && !siteList) {
+      return { ...base, status: "clean", severity: "info", summary: "در دیتابیس نشت XposedOrNot تطابقی ثبت نشده است." };
+    }
+    const breachNames = details.length
+      ? details.map((b) => sanitizeDisplayLabel(b?.breach || "", 32)).filter(Boolean)
+      : siteList.split(";").map((s) => sanitizeDisplayLabel(s, 32)).filter(Boolean);
+    const pwStrength = Array.isArray(res.data?.BreachMetrics?.passwords_strength)
+      ? res.data.BreachMetrics.passwords_strength[0]
+      : null;
+    const riskObj = Array.isArray(res.data?.BreachMetrics?.risk)
+      ? res.data.BreachMetrics.risk[0]
+      : null;
+    const weakPw = Number(pwStrength?.PlainText || 0) + Number(pwStrength?.EasyToCrack || 0);
+    const riskScore = Number(riskObj?.risk_score ?? 0);
+    const sev = weakPw > 0 || riskScore >= 80 || breachNames.length >= 6 ? "critical" : "high";
+    const dates = details.map((b) => String(b?.xposed_date || "").slice(0, 10)).filter(Boolean).sort();
+    return {
+      ...base,
+      status: "hit",
+      severity: sev,
+      summary: `ایمیل ${masked} در ${Math.max(breachNames.length, 1)} نشت عمومی شناسایی شد${weakPw > 0 ? " (همراه با ریسک افشای رمز!)" : ""}.`,
+      details: [
+        breachNames.length ? `منابع: ${breachNames.slice(0, 5).join("، ")}${breachNames.length > 5 ? ` (+${breachNames.length - 5})` : ""}` : null,
+        dates.length ? `بازهٔ نشت: ${dates[0]}${dates.length > 1 ? ` تا ${dates[dates.length - 1]}` : ""}` : null,
+        riskObj?.risk_label ? `امتیاز ریسک: ${sanitizeDisplayLabel(riskObj.risk_label, 20)} (${riskScore}/100)` : null,
+      ].filter(Boolean),
+      exposureTypes: weakPw > 0 ? ["email_breach", "credential_combo"] : ["email_breach"],
+    };
+  } catch {
+    return { ...base, status: "unavailable", severity: "info", summary: "خطا در بررسی XposedOrNot." };
+  }
+}
+
+// 13. LeakCheck Public API (keyless email) + Optional LEAKCHECK_API_KEY v2 (Owner PV)
+async function checkLeakCheckEmailOrQuery(env, query, queryType, callerIsOwner, isPrivate) {
+  if (!isPrivate) return null;
+  const v2Key = callerIsOwner ? String(env?.LEAKCHECK_API_KEY || "").trim() : "";
+  const cleanEm = queryType === "email" ? validEmailAddress(query) : "";
+  if (!v2Key && !cleanEm) return null;
+  const displayTarget = cleanEm ? maskEmail(cleanEm) : redactSensitiveText(query, 24);
+  const base = {
+    key: "leakcheck",
+    label: `پایگاه نشت LeakCheck (${displayTarget})`,
+    scope: cleanEm ? "email" : "deep_corpus",
+    exposureTypes: [],
+    details: [],
+  };
+  try {
+    const res = v2Key
+      ? await fetchJsonCapped(`https://leakcheck.io/api/v2/query/${encodeURIComponent(String(query))}`, {
+        headers: { Accept: "application/json", "X-API-Key": v2Key },
+        redirect: "error",
+      })
+      : await fetchJsonCapped(`https://leakcheck.io/api/public?check=${encodeURIComponent(cleanEm)}`, {
+        headers: { Accept: "application/json" },
+        redirect: "error",
+      });
+    if (!res.ok || !res.data || typeof res.data !== "object") {
+      return { ...base, status: "unavailable", severity: "info", summary: "سرویس LeakCheck موقتاً پاسخگو نبود." };
+    }
+    if (res.data.success === false && /not found/i.test(String(res.data.error || ""))) {
+      return { ...base, status: "clean", severity: "info", summary: "در دیتابیس LeakCheck تطابقی یافت نشد." };
+    }
+    if (res.data.success !== true) {
+      return { ...base, status: "unavailable", severity: "info", summary: "سرویس LeakCheck پاسخ نامعتبر برگرداند." };
+    }
+    const found = Number(res.data.found || 0);
+    if (found <= 0) {
+      return { ...base, status: "clean", severity: "info", summary: "در دیتابیس LeakCheck تطابقی یافت نشد." };
+    }
+    const rawRows = Array.isArray(res.data.result) ? res.data.result : [];
+    const rawSources = Array.isArray(res.data.sources) ? res.data.sources : [];
+    const sources = [];
+    const fields = new Set(
+      (Array.isArray(res.data.fields) ? res.data.fields : [])
+        .map((f) => sanitizeDisplayLabel(f, 20))
+        .filter(Boolean),
+    );
+    for (const s of rawSources.slice(0, 6)) {
+      const lbl = sanitizeDisplayLabel(`${s?.name || ""}${s?.date ? ` (${s.date})` : ""}`, 40);
+      if (lbl) sources.push(lbl);
+    }
+    for (const r of rawRows.slice(0, 6)) {
+      const sn = r?.source?.name || r?.source || "";
+      const sd = r?.source?.breach_date || r?.date || "";
+      const lbl = sanitizeDisplayLabel(`${sn}${sd ? ` (${sd})` : ""}`, 40);
+      if (lbl && !sources.includes(lbl)) sources.push(lbl);
+      if (Array.isArray(r?.fields)) {
+        for (const f of r.fields) {
+          const cf = sanitizeDisplayLabel(f, 20);
+          if (cf) fields.add(cf);
+        }
+      }
+    }
+    const hasPw = [...fields].some((f) => /pass|hash|pwd/i.test(f));
+    return {
+      ...base,
+      status: "hit",
+      severity: hasPw ? "critical" : "high",
+      summary: `در ${found} نشت ثبت‌شده در LeakCheck شناسایی شد.`,
+      details: [
+        sources.length ? `منابع: ${sources.slice(0, 4).join("، ")}` : null,
+        fields.size ? `فیلدها: ${[...fields].slice(0, 5).join("، ")}` : null,
+      ].filter(Boolean),
+      exposureTypes: [
+        ...(cleanEm ? ["email_breach"] : ["phone_id_dump"]),
+        ...(hasPw ? ["credential_combo"] : []),
+      ],
+    };
+  } catch {
+    return { ...base, status: "unavailable", severity: "info", summary: "خطا در بررسی LeakCheck." };
+  }
+}
+
+// 14. Optional Owner-Configured HIBP v3 Email Breach Adapter (Owner PV ONLY!)
+async function checkOptionalHibpEmail(env, email) {
+  const apiKey = String(env?.HIBP_API_KEY || "").trim();
+  const cleanEm = validEmailAddress(email);
+  if (!apiKey || !cleanEm) return null;
+  const masked = maskEmail(cleanEm);
+  const base = {
+    key: "hibp",
+    label: `Have I Been Pwned (${masked})`,
+    scope: "deep_corpus",
+    exposureTypes: [],
+    details: [],
+  };
+  try {
+    const res = await fetchJsonCapped(
+      `https://haveibeenpwned.com/api/v3/breachedaccount/${encodeURIComponent(cleanEm)}?truncateResponse=false`,
+      {
+        redirect: "error",
+        headers: {
+          Accept: "application/json",
+          "hibp-api-key": apiKey,
+          "User-Agent": "sylvie-telegram-security-audit",
+        },
+      },
+    );
+    if (res.status === 404) {
+      return { ...base, status: "clean", severity: "info", summary: "در Have I Been Pwned تطابقی ثبت نشده است." };
+    }
+    if (!res.ok || !Array.isArray(res.data)) {
+      return { ...base, status: "unavailable", severity: "info", summary: "سرویس HIBP موقتاً در دسترس نبود." };
+    }
+    if (!res.data.length) {
+      return { ...base, status: "clean", severity: "info", summary: "در Have I Been Pwned تطابقی ثبت نشده است." };
+    }
+    const names = res.data.slice(0, 6).map((b) => sanitizeDisplayLabel(b?.Name || b?.Title || "", 32)).filter(Boolean);
+    const hasPw = res.data.some((b) => Array.isArray(b?.DataClasses) && b.DataClasses.some((c) => /password/i.test(String(c))));
+    return {
+      ...base,
+      status: "hit",
+      severity: hasPw ? "critical" : "high",
+      summary: `ایمیل ${masked} در ${res.data.length} نشت ثبت‌شدهٔ HIBP دیده شد.`,
+      details: [names.length ? `منابع: ${names.join("، ")}` : null].filter(Boolean),
+      exposureTypes: hasPw ? ["email_breach", "credential_combo"] : ["email_breach"],
+    };
+  } catch {
+    return { ...base, status: "unavailable", severity: "info", summary: "خطا در دسترسی به HIBP." };
+  }
+}
+
 function checkLocalProfileSignals(profile) {
   if (!profile || typeof profile !== "object") return null;
   const bio = String(profile.bio || "").trim();
@@ -765,7 +1214,7 @@ function dcRegionLabel(dcId) {
 }
 
 // ── Dynamic "What Was Exposed" + Incident Response & Security Hardening ─
-function buildExposureMeaningLines(hits, ageInfo, hasUsername, privacyBlocked, deepKeysPresent, isPrivate, usernameOnlyMode = false) {
+function buildExposureMeaningLines(hits, ageInfo, hasUsername, privacyBlocked, deepKeysPresent, isPrivate, usernameOnlyMode = false, emailOnlyMode = false) {
   const types = new Set(hits.flatMap((h) => h.exposureTypes || []));
   const lines = [];
 
@@ -773,42 +1222,55 @@ function buildExposureMeaningLines(hits, ageInfo, hasUsername, privacyBlocked, d
     if (types.has("phone_id_dump")) {
       lines.push("• <b>نشت مستقیم شناسه/دیتابیس تلگرام:</b> احتمال تطابق آیدی عددی با شماره تلفن، نام قدیمی یا سوابق چت‌های اسکرپ‌شده وجود دارد. چون آیدی عددی ثابت است، تغییر یوزرنیم به‌تنهایی این ارتباط را پاک نمی‌کند.");
     }
+    if (types.has("email_breach")) {
+      lines.push("• <b>نشت ایمیل در سرویس‌های خارجی:</b> نشانی ایمیل مرتبط در بانک‌های افشاشدهٔ وب دیده شده است؛ در صورت مشترک‌بودن ایمیل بازیابی تلگرام یا تکرار پسورد، خطر تصاحب اکانت وجود دارد.");
+    }
     if (types.has("bio_pii_exposure")) {
-      lines.push("• <b>افشای اطلاعات تماس در بیو (Bio):</b> شماره تلفن یا ایمیل مستقیم داخل بیوی عمومی پروفایل قرار دارد و هر ربات یا اسکرپر به‌سادگی آن را به آیدی عددی پیوند می‌زند.");
+      lines.push("• <b>افشای اطلاعات تماس در بیو یا کامیت عمومی:</b> ایمیل یا شماره تماس به‌صورت عمومی (در Bio یا هدر کامیت GitHub) ثبت شده و برای هر اسکرپر قابل استخراج است.");
     }
     if (types.has("infostealer")) {
       lines.push("• <b>آلودگی Infostealer (روی یوزرنیم):</b> کوکی‌ها، توکن‌های نشست مرورگر، فایل‌های <code>tdata</code> یا رمزهای ذخیره‌شدهٔ دستگاهِ دارندهٔ این یوزرنیم در لاگ بدافزار سرقت اطلاعات دیده شده است (در صورت اشتراک‌داشتن یوزرنیم با تلگرام، ریسک دسترسی به تلگرام وب بسیار بالاست).");
     }
     if (types.has("credential_combo") || types.has("breach_username")) {
-      lines.push("• <b>نشت اعتبارسنجی / COMB:</b> نام کاربری در فهرست‌های قدیمی لو رفتهٔ پسورد دیده شده؛ مهاجمان از این داده‌ها برای <i>Credential Stuffing</i> روی ایمیل ریکاوری یا سرویس‌های مشابه استفاده می‌کنند.");
+      lines.push("• <b>نشت اعتبارسنجی / COMB:</b> نام کاربری یا ایمیل در فهرست‌های قدیمی لو رفتهٔ پسورد دیده شده؛ مهاجمان از این داده‌ها برای <i>Credential Stuffing</i> روی ایمیل ریکاوری یا سرویس‌های مشابه استفاده می‌کنند.");
     }
     if (types.has("scam_flag") || types.has("spam_blocklist")) {
       lines.push("• <b>پرچم ضداسپم/اسکم (CAS/LOLS یا تلگرام):</b> این آیدی عددی در شبکه‌های ضداسپم یا سیستم امنیتی تلگرام گزارش/مسدود شده است (نشانهٔ احتمالی هک‌شدن قبلی، ربات اسپمر یا سوءاستفاده از اکانت).");
     }
     if (types.has("public_leak_index") || types.has("public_web_mention")) {
-      lines.push("• <b>ردپای عمومی در وب/پیست‌ها:</b> این آیدی یا لینک مستقیم آن در صفحات عمومی وب ایندکس شده است و امکان ردیابی متقابل را بالا می‌برد.");
+      lines.push("• <b>ردپای عمومی در وب/پیست‌ها:</b> این آیدی یا لینک مستقیم آن در صفحات عمومی وب یا مخازن ایندکس شده است و امکان ردیابی متقابل را بالا می‌برد.");
+    }
+    if (types.has("archive_snapshot")) {
+      lines.push("• <b>بایگانی تاریخی صفحه عمومی:</b> نسخه‌های قدیمی صفحهٔ <code>t.me</code> در Wayback Machine ذخیره شده و ممکن است بیو یا نام‌های پیشین همچنان قابل بازیابی باشد.");
     }
     if (types.has("identity_graph")) {
-      lines.push("• <b>گراف هویت عمومی (Keybase):</b> یوزرنیم شما به‌طور مستقیم به حساب‌های دیگر (مثل GitHub/X/دامنه) متصل است و هر کسی با یک جستجوی ساده می‌تواند این آیدی را به هویت واقعی شما گره بزند.");
+      lines.push("• <b>گراف هویت عمومی (Keybase/GitHub):</b> یوزرنیم شما به‌طور مستقیم به حساب‌های دیگر (مثل GitHub/X/دامنه) متصل است و هر کسی با یک جستجوی ساده می‌تواند این آیدی را به هویت واقعی شما گره بزند.");
     }
   } else {
+    const scopeDesc = emailOnlyMode
+      ? "XposedOrNot و LeakCheck Public"
+      : (usernameOnlyMode
+        ? "ایندکس عمومی وب، HudsonRock، LeakLens، COMB، Keybase، GitHub و Wayback"
+        : "CAS، LOLS، ایندکس عمومی وب" + (hasUsername && isPrivate ? "، HudsonRock، LeakLens، COMB، Keybase، GitHub، Wayback" : ""));
     lines.push(
       privacyBlocked
         ? "• <b>بررسی خارجی مسدود شد:</b> به‌دلیل فعال‌بودن <code>SYLVIE_PRIVACY_MODE</code>، شناسه‌ای به هیچ سرویس بیرونی ارسال نشد و فقط تحلیل ریسک ساختاری/دوره‌ای انجام گرفت."
-        : "• <b>در منابع آزاد عمومی تطابقی یافت نشد:</b> در بررسی‌های آزاد (" + (usernameOnlyMode ? "ایندکس عمومی وب، HudsonRock، LeakLens، COMB، Keybase" : "CAS، LOLS، ایندکس عمومی وب" + (hasUsername && isPrivate ? "، HudsonRock، LeakLens، COMB، Keybase" : "")) + ") مورد تأییدشده‌ای ثبت نشده بود.",
+        : `• <b>در منابع آزاد عمومی تطابقی یافت نشد:</b> در بررسی‌های آزاد (${scopeDesc}) مورد تأییدشده‌ای ثبت نشده بود.`,
     );
     if (ageInfo?.scraperEraRisk) {
       lines.push("• <b>نکتهٔ مهم تاریخی:</b> چون این آیدی در بازهٔ <b>۲۰۱۳ تا اواخر ۲۰۲۱</b> ساخته شده، در دورهٔ موج‌های بزرگ اسکرپ شماره↔آیدی تلگرام فعال بوده است؛ اگر قبلاً شماره یا فورواردتان باز بوده، ممکن است در آرشیوهای بسته ثبت شده باشد.");
     }
-    lines.push("• <b>۴ مسیر اصلی نشت آیدی تلگرام:</b> ۱) اسکرپ شماره↔آیدی (۲۰۱۳–۲۰۲۱) ۲) فوروارد پیام به ربات‌ها یا اسکرپ گروه‌های عمومی ۳) سرقت <code>tdata</code>/کوکی توسط Infostealer ۴) ارسال <code>initData</code> به مینی‌اپ‌های ناشناس.");
+    if (!emailOnlyMode) {
+      lines.push("• <b>۴ مسیر اصلی نشت آیدی تلگرام:</b> ۱) اسکرپ شماره↔آیدی (۲۰۱۳–۲۰۲۱) ۲) فوروارد پیام به ربات‌ها یا اسکرپ گروه‌های عمومی ۳) سرقت <code>tdata</code>/کوکی توسط Infostealer ۴) ارسال <code>initData</code> به مینی‌اپ‌های ناشناس.");
+    }
     if (!deepKeysPresent && !privacyBlocked) {
-      lines.push("• <b>حد پوشش:</b> آرشیوهای پولی/بستهٔ تطابق شماره↔آیدی تلگرام به کلید اختصاصی (<code>LEAKOSINT_API_KEY</code> یا <code>BREACH_API_KEY</code> در پی‌وی مالک) نیاز دارند.");
+      lines.push("• <b>حد پوشش:</b> آرشیوهای پولی/تخصصی شماره↔آیدی تلگرام و HIBP به کلید اختصاصی (<code>LEAKOSINT_API_KEY</code>، <code>LEAKCHECK_API_KEY</code>، <code>HIBP_API_KEY</code> یا <code>BREACH_API_KEY</code> در پی‌وی مالک) نیاز دارند.");
     }
   }
   return lines;
 }
 
-function buildSecurityActionLines(hits, ageInfo, hasUsername) {
+function buildSecurityActionLines(hits, ageInfo, hasUsername, emailOnlyMode = false) {
   const types = new Set(hits.flatMap((h) => h.exposureTypes || []));
   const immediate = [];
   const permanent = [];
@@ -816,14 +1278,14 @@ function buildSecurityActionLines(hits, ageInfo, hasUsername) {
   if (types.has("infostealer")) {
     immediate.push("1️⃣ <b>اول سیستم را پاکسازی کنید، بعد رمزها را عوض کنید:</b> دستگاه‌های خود (ویندوز/اندروید) را اسکن ضدبدافزار کنید؛ تغییر رمز روی سیستم آلوده بی‌فایده است.");
     immediate.push("2️⃣ <b>بستن تمام نشست‌های ناشناس تلگرام:</b> در <code>Settings → Devices → Terminate All Other Sessions</code> بزنید تا سشن‌های وب/دسکتاپ سرقت‌شده قطع شوند.");
-  } else if (hits.length) {
+  } else if (hits.length && !emailOnlyMode) {
     immediate.push("1️⃣ <b>بازبینی نشست‌های فعال (Devices):</b> <code>Settings → Devices</code> و بخش <code>Logged In with Telegram</code> را چک کرده و دستگاه‌ها یا مینی‌اپ‌های مشکوک را فوراً قطع کنید.");
   }
 
   if (types.has("bio_pii_exposure")) {
-    immediate.push("🧹 <b>حذف شماره/ایمیل از Bio:</b> اطلاعات تماس شخصی را فوراً از بیوی عمومی پروفایل پاک کنید تا پیوند دائمی شماره↔آیدی ادامه پیدا نکند.");
+    immediate.push("🧹 <b>حذف شماره/ایمیل از Bio:</b> اطلاعات تماس شخصی را فوراً از بیوی عمومی پروفایل پاک کنید و در گیت‌هاب از نشانی <code>noreply</code> استفاده کنید تا پیوند دائمی هویت ادامه پیدا نکند.");
   }
-  if (types.has("credential_combo") || types.has("breach_username") || types.has("infostealer")) {
+  if (types.has("credential_combo") || types.has("breach_username") || types.has("email_breach") || types.has("infostealer")) {
     immediate.push("🔐 <b>تغییر رمز Cloud Password و ایمیل ریکاوری:</b> رمز تایید دومرحله‌ای تلگرام و ایمیل بازیابی را فوراً به یک رمز کاملاً یکتا تغییر دهید (تکرار رمز ممنوع).");
   }
   if (types.has("phone_id_dump")) {
@@ -831,6 +1293,13 @@ function buildSecurityActionLines(hits, ageInfo, hasUsername) {
   }
   if (types.has("spam_flag") || types.has("scam_flag")) {
     immediate.push("🧹 <b>رفع پرچم CAS/LOLS:</b> تمام ربات‌های ناشناس و کلاینت‌های غیررسمی را حذف کنید، پسورد دومرحله‌ای بگذارید و در صورت هک قبلی از طریق پشتیبانی رسمی CAS درخواست بازبینی دهید.");
+  }
+
+  if (emailOnlyMode) {
+    permanent.push("🔑 <b>جداسازی رمزها با Password Manager:</b> هر سایت باید رمز کاملاً منحصربه‌فرد داشته باشد؛ پس از نشت، همهٔ سرویس‌های دارای رمز مشترک را عوض کنید.");
+    permanent.push("🛡 <b>ایمیل اختصاصی برای ریکاوری تلگرام:</b> برای تایید دومرحله‌ای تلگرام (Cloud Password) یک ایمیل مجزا با 2FA سخت‌افزاری/اپ احراز هویت بگذارید که در سایت‌های عمومی ثبت نشده باشد.");
+    permanent.push("📧 <b>Alias ایمیل:</b> برای ثبت‌نام در سرویس‌های متفرقه از نشانی مستعار (Email Alias) استفاده کنید تا ایمیل اصلی در نشت‌های آینده افشا نشود.");
+    return { immediate, permanent };
   }
 
   // Always-valuable Telegram numeric-ID hardening playbook
@@ -923,6 +1392,7 @@ export async function analyzeIdExposure({
   env,
   targetId = null,
   username = "",
+  targetEmail = "",
   targetName = "",
   profile = null,
   isPrivate = false,
@@ -932,12 +1402,22 @@ export async function analyzeIdExposure({
 } = {}) {
   const cleanId = validTelegramId(targetId);
   const cleanUname = normalizeUsername(username) || "";
+  const cleanEmail = validEmailAddress(targetEmail);
+  if (!cleanId && !cleanUname && cleanEmail && !isPrivate) {
+    return {
+      ok: false,
+      action: "pv_required",
+      html: "🔒 برای حفظ حریم خصوصی، بررسی نشت ایمیل فقط در <b>پی‌وی (گفتگوی خصوصی)</b> انجام می‌شود تا نشانی ایمیل و سوابق نشت در گروه عمومی نمایش داده نشود.",
+      inlineKeyboard: null,
+    };
+  }
   const usernameOnlyMode = !cleanId && Boolean(cleanUname) && isPrivate;
-  if (!cleanId && !usernameOnlyMode) {
+  const emailOnlyMode = !cleanId && !cleanUname && Boolean(cleanEmail) && isPrivate;
+  if (!cleanId && !usernameOnlyMode && !emailOnlyMode) {
     return {
       ok: false,
       action: "invalid",
-      html: "⚠️ یک <b>آیدی عددی معتبر تلگرام</b> یا <code>@username</code> بدهید یا روی پیام فرد موردنظر ریپلای بزنید و بنویسید <code>/idcheck</code>.",
+      html: "⚠️ یک <b>آیدی عددی معتبر تلگرام</b>، <code>@username</code> (در پی‌وی) یا <b>ایمیل</b> (در پی‌وی) بدهید، یا روی پیام فرد موردنظر ریپلای بزنید و بنویسید <code>/idcheck</code>.",
       inlineKeyboard: null,
     };
   }
@@ -945,7 +1425,7 @@ export async function analyzeIdExposure({
   // Cooldown guard (from r4venrudy/rudy-breach-checker MIT) for live non-cached runs
   const privacyBlocked = isPrivacyMode(env);
   const strictPrivacy = isStrictPrivacyMode(env);
-  const cacheIdentity = cleanId || `user:${cleanUname}`;
+  const cacheIdentity = cleanId || (cleanUname ? `user:${cleanUname}` : `email:${cleanEmail}`);
   const profileSig = profile ? `${profile.isScam ? 1 : 0}${profile.isFake ? 1 : 0}${profile.bio ? profile.bio.length : 0}` : "0";
   const cacheKey = `${cacheIdentity}|${cleanUname}|${profileSig}|${isPrivate ? "pv" : "grp"}|${callerIsOwner ? "o" : "g"}|${privacyBlocked ? "priv" : "live"}`;
   if (!forceRefresh && !strictPrivacy) {
@@ -966,41 +1446,67 @@ export async function analyzeIdExposure({
     lookupCooldown.set(cacheKey, now);
   }
 
-  const ageInfo = cleanId ? estimateTelegramAccountAge(cleanId) : { valid: false, status: "username_only" };
+  const ageInfo = cleanId ? estimateTelegramAccountAge(cleanId) : { valid: false, status: emailOnlyMode ? "email_only" : "username_only" };
   const isPositiveUser = Boolean(cleanId && !cleanId.startsWith("-"));
   const deepKeysPresent = Boolean(
-    String(env?.LEAKOSINT_API_KEY || "").trim() || String(env?.BREACH_API_URL || "").trim(),
+    String(env?.LEAKOSINT_API_KEY || "").trim()
+    || String(env?.BREACH_API_URL || "").trim()
+    || String(env?.LEAKCHECK_API_KEY || "").trim()
+    || String(env?.HIBP_API_KEY || "").trim(),
   );
 
   let lanes = [];
-  const profileSignalLane = checkLocalProfileSignals(profile);
+  let effectiveProfile = profile;
+  let profileSignalLane = checkLocalProfileSignals(effectiveProfile);
   if (profileSignalLane) lanes.push(profileSignalLane);
 
   if (privacyBlocked) {
     lanes.push({
       key: "privacy_mode",
       label: "استعلام‌های بیرونی (وب / ضداسپم / نشت)",
-      scope: cleanId ? "numeric_id" : "username",
+      scope: cleanId ? "numeric_id" : (emailOnlyMode ? "email" : "username"),
       status: "skipped",
       severity: "info",
       summary: "به‌دلیل فعال‌بودن SYLVIE_PRIVACY_MODE=1 هیچ شناسه‌ای به اینترنت ارسال نشد.",
       details: [],
       exposureTypes: [],
     });
+  } else if (emailOnlyMode) {
+    const tasks = [
+      checkXposedOrNotEmail(cleanEmail),
+      checkLeakCheckEmailOrQuery(env, cleanEmail, "email", callerIsOwner, true),
+    ];
+    if (callerIsOwner) {
+      if (String(env?.HIBP_API_KEY || "").trim()) tasks.push(checkOptionalHibpEmail(env, cleanEmail));
+      if (String(env?.LEAKOSINT_API_KEY || "").trim()) tasks.push(checkOptionalLeakOsint(env, cleanEmail));
+      if (String(env?.BREACH_API_URL || "").trim()) tasks.push(checkOptionalGenericBreachApi(env, cleanEmail));
+    }
+    const settled = await Promise.allSettled(tasks);
+    for (const s of settled) {
+      if (s.status === "fulfilled" && s.value) lanes.push(s.value);
+    }
   } else {
     const tasks = [];
     if (isPositiveUser) {
       tasks.push(checkCasBlocklist(cleanId));
       tasks.push(checkLolsBlocklist(cleanId));
     }
-    tasks.push(checkPublicWebIndex(cleanId || "", cleanUname, searchWebFn));
+    tasks.push(checkPublicWebIndex(cleanId || "", cleanUname, searchWebFn, env));
 
-    // Privacy rule: username-level stealer/COMB/Keybase checks ONLY run in Private Chat!
+    let tmeBioPromise = null;
+    if (cleanUname && !effectiveProfile?.bio) {
+      tmeBioPromise = probePublicTmeBio(cleanUname);
+    }
+
+    let ghCommitPromise = null;
+    // Privacy rule: username-level stealer/COMB/Keybase/GitHub/Wayback checks ONLY run in Private Chat!
     if (isPrivate && cleanUname) {
       tasks.push(checkHudsonRockUsername(cleanUname));
       tasks.push(checkLeakLensUsername(cleanUname));
       tasks.push(checkProxyNovaCombUsername(cleanUname));
       tasks.push(checkKeybaseIdentityGraph(cleanUname));
+      ghCommitPromise = checkGitHubCommitEmail(env, cleanUname);
+      tasks.push(checkWaybackTmeArchive(cleanUname));
     }
 
     // Security rule: deep breach API keys ONLY run for Owner in Private Chat!
@@ -1012,11 +1518,54 @@ export async function analyzeIdExposure({
       if (String(env?.BREACH_API_URL || "").trim()) {
         tasks.push(checkOptionalGenericBreachApi(env, deepQuery));
       }
+      if (String(env?.LEAKCHECK_API_KEY || "").trim()) {
+        tasks.push(checkLeakCheckEmailOrQuery(env, deepQuery, "deep_corpus", true, true));
+      }
     }
 
-    const settled = await Promise.allSettled(tasks);
+    const [settled, tmeBioRes, ghCommitRes] = await Promise.all([
+      Promise.allSettled(tasks),
+      tmeBioPromise || Promise.resolve(null),
+      ghCommitPromise || Promise.resolve(null),
+    ]);
+
+    if (tmeBioRes?.bio && !effectiveProfile?.bio) {
+      effectiveProfile = { ...(effectiveProfile || {}), bio: tmeBioRes.bio };
+      const lateBioLane = checkLocalProfileSignals(effectiveProfile);
+      if (lateBioLane) {
+        if (profileSignalLane) {
+          lanes = lanes.map((l) => (l.key === "profile_signals" ? lateBioLane : l));
+        } else {
+          lanes.unshift(lateBioLane);
+        }
+        profileSignalLane = lateBioLane;
+      }
+    }
+
     for (const s of settled) {
       if (s.status === "fulfilled" && s.value) lanes.push(s.value);
+    }
+    if (ghCommitRes?.lane) {
+      lanes.push(ghCommitRes.lane);
+    }
+
+    // Automatic Phase-2 Breach Pivot (PV only) for any email found in Bio or GitHub Commits
+    if (isPrivate) {
+      const pivotedEmail = extractFirstEmailFromText(effectiveProfile?.bio || "")
+        || validEmailAddress(ghCommitRes?.discoveredEmail || "");
+      if (pivotedEmail) {
+        const pivotTasks = [
+          checkXposedOrNotEmail(pivotedEmail),
+          checkLeakCheckEmailOrQuery(env, pivotedEmail, "email", callerIsOwner, true),
+        ];
+        if (callerIsOwner && String(env?.HIBP_API_KEY || "").trim()) {
+          pivotTasks.push(checkOptionalHibpEmail(env, pivotedEmail));
+        }
+        const pivotSettled = await Promise.allSettled(pivotTasks);
+        for (const s of pivotSettled) {
+          if (s.status === "fulfilled" && s.value) lanes.push(s.value);
+        }
+      }
     }
   }
 
@@ -1036,13 +1585,17 @@ export async function analyzeIdExposure({
   const unameTag = cleanUname ? `${cleanId ? " · " : ""}@${escapeIdentityHtml(cleanUname)}` : "";
   const idDisplayLine = cleanId
     ? `🔢 <b>شناسه:</b> <code>${escapeIdentityHtml(cleanId)}</code>${headerName}${unameTag}`
-    : `👤 <b>هدف (ممیزی سطح یوزرنیم):</b> @${escapeIdentityHtml(cleanUname)}\n<i>⚠️ تلگرام آیدی عددی اکانت‌های شخصی را از روی @username به ربات نمی‌دهد؛ بررسی روی نام کاربری انجام شد (برای بررسی آیدی عددی، پیام کاربر را فوروارد یا از دکمهٔ انتخاب استفاده کنید).</i>`;
-  const dcLabel = profile?.dcId ? dcRegionLabel(profile.dcId) : "";
+    : emailOnlyMode
+      ? `📧 <b>هدف (ممیزی ایمیل):</b> <code>${escapeIdentityHtml(maskEmail(cleanEmail))}</code>\n<i>🔒 نشانی ایمیل برای امنیت چت به‌صورت ماسک‌شده نمایش داده شده است.</i>`
+      : `👤 <b>هدف (ممیزی سطح یوزرنیم):</b> @${escapeIdentityHtml(cleanUname)}\n<i>⚠️ تلگرام آیدی عددی اکانت‌های شخصی را از روی @username به ربات نمی‌دهد؛ بررسی روی نام کاربری انجام شد (برای بررسی آیدی عددی، پیام کاربر را فوروارد یا از دکمهٔ انتخاب استفاده کنید).</i>`;
+  const dcLabel = effectiveProfile?.dcId ? dcRegionLabel(effectiveProfile.dcId) : "";
   const ageLine = ageInfo.valid && !ageInfo.isGroupOrChannel
     ? `🗓 <b>بازهٔ تخمینی ساخت اکانت:</b> <code>${escapeIdentityHtml(ageInfo.estimatedYm)}</code>${ageInfo.estimatedPersian ? ` (${escapeIdentityHtml(ageInfo.estimatedPersian)})` : ""}${dcLabel ? ` · 🌐 ${escapeIdentityHtml(dcLabel)}` : ""}${ageInfo.scraperEraRisk ? " · ⚠️ <i>بازهٔ اسکرپ ۲۰۱۳–۲۰۲۱</i>" : ""}`
     : (ageInfo.isGroupOrChannel ? `💬 <b>نوع شناسه:</b> گروه / کانال تلگرام${dcLabel ? ` · 🌐 ${escapeIdentityHtml(dcLabel)}` : ""}` : "");
 
-  const laneLines = lanes.map((l) => {
+  const statusOrder = { hit: 0, clean: 1, unavailable: 2, skipped: 3 };
+  const sortedDisplayLanes = [...lanes].sort((a, b) => (statusOrder[a.status] ?? 4) - (statusOrder[b.status] ?? 4));
+  const laneLines = sortedDisplayLanes.map((l) => {
     const sub = l.details?.length
       ? `\n   └ <i>${l.details.slice(0, 3).map((d) => escapeIdentityHtml(d)).join(" · ")}</i>`
       : "";
@@ -1057,12 +1610,14 @@ export async function analyzeIdExposure({
     deepKeysPresent && isPrivate && callerIsOwner,
     isPrivate,
     usernameOnlyMode,
+    emailOnlyMode,
   );
-  const actions = buildSecurityActionLines(hits, ageInfo, Boolean(cleanUname));
+  const actions = buildSecurityActionLines(hits, ageInfo, Boolean(cleanUname), emailOnlyMode);
 
+  const reportHeading = cleanId ? "آیدی عددی" : (emailOnlyMode ? "ایمیل" : "حساب کاربری");
   const sections = [];
   sections.push(
-    `🛡 <b>ممیزی نشت و امنیت ${cleanId ? "آیدی عددی" : "حساب کاربری"}</b>\n` +
+    `🛡 <b>ممیزی نشت و امنیت ${reportHeading}</b>\n` +
     `<blockquote>${idDisplayLine}\n` +
     (ageLine ? `${ageLine}\n` : "") +
     `📊 <b>وضعیت کلی:</b> ${formatRiskBadge(score, hits)}\n` +
@@ -1094,7 +1649,7 @@ export async function analyzeIdExposure({
     const shortCopy = cleanId.length <= 20 ? cleanId : cleanId.slice(0, 20);
     kbRows.push([{ text: `📋 کپی آیدی: ${shortCopy}`, copy_text: { text: cleanId } }]);
     kbRows.push([{ text: "🔄 بررسی مجدد", callback_data: `id_leak_id:${cleanId}` }]);
-  } else {
+  } else if (usernameOnlyMode) {
     const recCb = `id_leak_user:${cleanUname}`;
     const recRow = [];
     if (Buffer.byteLength(recCb, "utf8") <= 64) {
@@ -1102,15 +1657,19 @@ export async function analyzeIdExposure({
     }
     recRow.push({ text: "👤 انتخاب از تلگرام", callback_data: "id_open_picker" });
     kbRows.push(recRow);
+  } else if (emailOnlyMode) {
+    kbRows.push([{ text: "👤 بررسی آیدی تلگرام از لیست", callback_data: "id_open_picker" }]);
   }
-  const inlineKeyboard = { inline_keyboard: kbRows };
+  const inlineKeyboard = kbRows.length ? { inline_keyboard: kbRows } : null;
 
   const result = {
     ok: true,
     action: hits.length ? "exposed" : (privacyBlocked ? "privacy_offline" : "clear"),
     targetId: cleanId || null,
     username: cleanUname || null,
+    email: cleanEmail ? maskEmail(cleanEmail) : null,
     usernameOnlyMode,
+    emailOnlyMode,
     ageInfo,
     score,
     hitsCount: hits.length,
