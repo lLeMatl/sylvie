@@ -2186,12 +2186,13 @@ check("_peer_bot_id converts int/PeerUser/PeerChat/PeerChannel cleanly",
       and _mgr80._peer_bot_id(_pb_c) == -777222
       and _mgr80._peer_bot_id(_pb_ch) == -100888333)
 
-_es_u = _mgr80._entity_summary(_types80.SimpleNamespace(id=9911, first_name="Ali", last_name="R", username="ali_r", bot=False))
-check("_entity_summary formats Telethon user cleanly",
-      _es_u["id"] == 9911 and _es_u["name"] == "Ali R" and _es_u["username"] == "ali_r" and _es_u["kind"] == "user")
-_es_c = _mgr80._entity_summary(_types80.SimpleNamespace(channel_id=3344, title="NewsCh", username="news_ch", broadcast=True))
+_es_u = _mgr80._entity_summary(_types80.SimpleNamespace(id=9911, first_name="Ali", last_name="R", username="ali_r", bot=False, premium=True, verified=True, phone="989121112233", photo=_types80.SimpleNamespace(dc_id=4)))
+check("_entity_summary formats Telethon user cleanly with non-sensitive badges and NO phone leak",
+      _es_u["id"] == 9911 and _es_u["name"] == "Ali R" and _es_u["username"] == "ali_r" and _es_u["kind"] == "user"
+      and _es_u["isPremium"] is True and _es_u["isVerified"] is True and _es_u.get("dcId") == 4 and "phone" not in _es_u)
+_es_c = _mgr80._entity_summary(_types80.SimpleNamespace(channel_id=3344, title="NewsCh", username="news_ch", broadcast=True, participants_count=2500))
 check("_entity_summary formats Telethon channel cleanly",
-      _es_c["id"] == -1003344 and _es_c["name"] == "NewsCh" and _es_c["kind"] == "channel")
+      _es_c["id"] == -1003344 and _es_c["name"] == "NewsCh" and _es_c["kind"] == "channel" and _es_c.get("memberCount") == 2500)
 
 _ev_enriched = _types80.SimpleNamespace(
     chat=_types80.SimpleNamespace(id=-100999, title="Grp", username=None),
@@ -2266,6 +2267,10 @@ check("lookup_target resolves group participant without touching personal dialog
 _lu_miss = _m103.lookup_target("-100999", "UnknownName", group_only=True)
 check("lookup_target group_only=True blocks personal dialog enumeration on name miss",
       _lu_miss.get("ok") and _lu_miss["matches"] == [] and not _m103.client.dialog_searched)
+
+_lu_num_grp = _m103.lookup_target("-100999", "777888", group_only=True)
+check("lookup_target group_only=True blocks private session lookup by bare numeric ID",
+      777888 not in _m103.client.entities_asked and not _lu_num_grp.get("matches"))
 
 _lu_uname = _m103.lookup_target("-100999", "@public_u", group_only=True)
 check("lookup_target resolves explicit @username via get_entity",

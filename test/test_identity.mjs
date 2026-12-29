@@ -1,6 +1,6 @@
 import assert from "assert";
 
-console.log("--- Running Telegram Identity & /id Resolution Tests (Cycle 103) ---");
+console.log("--- Running Telegram Identity & /id Resolution Tests (Cycle 106 Pro) ---");
 
 const identity = await import("../worker/sylvie/identity.js");
 const skills = await import("../worker/skills.js");
@@ -14,6 +14,7 @@ const {
   normalizeLookupText,
   escapeIdentityHtml,
   extractForwardRecord,
+  extractMediaMeta,
   extractEntitiesMentions,
   extractMessageIdentities,
   extractUserbotEventIdentities,
@@ -22,8 +23,11 @@ const {
   persistChatIdentities,
   searchChatDirectory,
   buildNativePickerReplyKeyboard,
+  buildIdActionKeyboard,
   parseIdCommandQuery,
+  splitMultiIdQueries,
   resolveTargetIdentity,
+  probePublicTmeUsername,
   buildIdentityGroundingLines,
   __resetIdentityStoresForTests,
 } = identity;
@@ -639,7 +643,7 @@ console.log("✓ Natural-language ID intent detector (12 true positives, 8 true 
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer ag-tok" },
       body: JSON.stringify({
-        agentVersion: "1.38.0",
+        agentVersion: "1.39.0",
         userbotEvents: [
           {
             chatId: "-100606060",
@@ -666,4 +670,246 @@ console.log("✓ Natural-language ID intent detector (12 true positives, 8 true 
   }
 }
 console.log("✓ End-to-end Webhook, Callback, Userbot, AI Grounding, and Privacy tests passed!");
+
+// ── 8. Cycle 106 Pro Features: UI Cards, copy_text, /info, Inline, Deep-link, Batch, Proxy-Bot & Privacy Mode ──
+__resetIdentityStoresForTests();
+{
+  // 8a. System proxy bots (1087968824 GroupAnonymousBot) excluded from directory & labeled cleanly
+  const anonMsg = extractMessageIdentities({
+    message_id: 50,
+    chat: { id: -100333444, type: "supergroup", title: "Anon Group" },
+    from: { id: 1087968824, is_bot: true, first_name: "Group", username: "GroupAnonymousBot" },
+    sender_chat: { id: -100333444, type: "supergroup", title: "Anon Group" },
+    text: "/id",
+  });
+  assert.strictEqual(anonMsg.sender.isSystemProxy, true);
+  assert.strictEqual(anonMsg.directoryCandidates.length, 0, "GroupAnonymousBot must not pollute chat directory");
+
+  // 8b. Media & Sticker metadata extraction + forward date/authorSignature
+  const stickerRes = extractMediaMeta({
+    sticker: {
+      file_id: "CAACAgIAAxkBAAIB_sticker_1",
+      file_unique_id: "AgAD_uniq_1",
+      set_name: "PersianCats",
+      emoji: "😺",
+      width: 512,
+      height: 512,
+      file_size: 24576,
+    },
+  });
+  assert.strictEqual(stickerRes.kind, "sticker");
+  assert.strictEqual(stickerRes.fileId, "CAACAgIAAxkBAAIB_sticker_1");
+  assert.strictEqual(stickerRes.stickerSet, "PersianCats");
+
+  const fwdDetailed = extractForwardRecord({
+    forward_origin: {
+      type: "channel",
+      date: 1700000000,
+      author_signature: "سردبیر",
+      chat: { id: -100444555, type: "channel", title: "TechNews", username: "tech_news" },
+      message_id: 99,
+    },
+  });
+  assert.strictEqual(fwdDetailed.originDate, 1700000000);
+  assert.strictEqual(fwdDetailed.authorSignature, "سردبیر");
+  assert.strictEqual(fwdDetailed.originMessageId, 99);
+
+  // 8c. Multi-target splitter preserves Persian multi-word full names while splitting multi-@ / comma / و
+  assert.deepStrictEqual(splitMultiIdQueries("غلام حسین عسکری"), ["غلام حسین عسکری"]);
+  assert.deepStrictEqual(splitMultiIdQueries("@ali @reza"), ["@ali", "@reza"]);
+  assert.deepStrictEqual(splitMultiIdQueries("علی و مهدی"), ["علی", "مهدی"]);
+  assert.deepStrictEqual(splitMultiIdQueries("111222, 333444"), ["111222", "333444"]);
+  const multiNat = detectNaturalCommandIntent("آیدی @ali و @reza رو بده");
+  assert.strictEqual(multiNat?.command, "/id");
+  assert(multiNat.args.includes("@ali") && multiNat.args.includes("@reza"), "multi @username intent must keep all handles");
+  const infoNat = detectNaturalCommandIntent("مشخصات کامل @public_ch چیه؟");
+  assert.strictEqual(infoNat?.command, "/info");
+  assert.strictEqual(detectNaturalCommandIntent("سیلوی یک استراتژی ردتیم طراحی کن با جزئیات کامل"), null, "non-ID 'جزئیات کامل' must NOT trigger /info");
+
+  // 8d. Native copy_text + picker keyboard upgrades
+  const kbPicker = buildNativePickerReplyKeyboard();
+  assert.strictEqual(kbPicker.keyboard[0][0].request_users.max_quantity, 5);
+  assert.strictEqual(kbPicker.keyboard[0][1].request_users.user_is_bot, true);
+  const actKb = buildIdActionKeyboard([{ id: "777001", name: "پدر", kind: "user" }], {
+    detailed: false,
+    detailTarget: "self",
+    includePicker: true,
+    fileIdToCopy: "FILE123",
+  });
+  assert.strictEqual(actKb.inline_keyboard[0][0].copy_text.text, "777001");
+  assert.strictEqual(actKb.inline_keyboard[1][0].copy_text.text, "FILE123");
+  assert(actKb.inline_keyboard[2].some((b) => b.callback_data === "id_detail_self"));
+
+  // 8e. Privacy mode blocks external t.me/<username> fetch!
+  let externalFetchHit = false;
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    externalFetchHit = String(url);
+    return new Response('<html><meta property="og:title" content="Public User"><div class="tgme_page_extra">10 subscribers</div></html>', { status: 200 });
+  };
+  try {
+    const blockedHint = await probePublicTmeUsername("some_pub", { SYLVIE_PRIVACY_MODE: "1" });
+    assert.strictEqual(blockedHint, null);
+    assert.strictEqual(externalFetchHit, false, "SYLVIE_PRIVACY_MODE=1 MUST prevent outbound t.me fetches");
+
+    const openHint = await probePublicTmeUsername("some_pub", { SYLVIE_PRIVACY_MODE: "0" });
+    assert.strictEqual(openHint.title, "Public User");
+    assert.strictEqual(openHint.kindHint, "channel_or_group");
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // 8f. End-to-end: /info rich card, group silent member probe, inline_query, deep-link, copy_text fallback, callbacks
+  const proCalls = [];
+  let rejectCopyOnce = false;
+  const realFetch2 = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith("https://api.telegram.org/bot")) {
+      const method = u.split("/").pop().split("?")[0];
+      let body = {};
+      try { body = init.body ? JSON.parse(String(init.body)) : {}; } catch {}
+      proCalls.push({ method, body });
+      if (rejectCopyOnce && method === "sendMessage" && body.reply_markup?.inline_keyboard?.some((r) => r.some((b) => b.copy_text))) {
+        return new Response(JSON.stringify({ ok: false, description: "Bad Request: copy_text not supported" }), { status: 400, headers: { "Content-Type": "application/json" } });
+      }
+      if (method === "getChatMember") {
+        if (String(body.user_id) === "88881111") {
+          return new Response(JSON.stringify({
+            ok: true,
+            result: { status: "member", user: { id: 88881111, first_name: "کاربر خاموش", username: "silent_u", is_premium: true } },
+          }), { headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ ok: true, result: { status: "administrator", user: { id: 777001, first_name: "پدر", is_premium: true } } }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (method === "getChatMemberCount") {
+        return new Response(JSON.stringify({ ok: true, result: 42 }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (method === "getChat") {
+        if (String(body.chat_id) === "999888777") {
+          return new Response(JSON.stringify({
+            ok: true,
+            result: { id: 999888777, type: "private", first_name: "PrivateDMVictim", username: "dm_victim", bio: "SecretBio" },
+          }), { headers: { "Content-Type": "application/json" } });
+        }
+        if (String(body.chat_id) === "-100777888") {
+          return new Response(JSON.stringify({
+            ok: true,
+            result: { id: -100777888, type: "supergroup", title: "Pro Group", description: "گروه تست پیشرفته", linked_chat_id: -100777999 },
+          }), { headers: { "Content-Type": "application/json" } });
+        }
+        if (String(body.chat_id) === "@public_ch") {
+          return new Response(JSON.stringify({
+            ok: true,
+            result: { id: -100555666777, type: "channel", title: "Public Channel", username: "public_ch" },
+          }), { headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ ok: false, description: "Bad Request: chat not found" }), { status: 400, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 9500 + proCalls.length } }), { headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("ok", { status: 200 });
+  };
+  try {
+    const kv2 = makeMemoryKv();
+    const env2 = { TELEGRAM_BOT_TOKEN: "tok-pro", SYLVIE_OWNER_CHAT_ID: "777001", SYLVIE_KV: kv2, SYLVIE_PRIVACY_MODE: "1" };
+    const pending2 = [];
+    const ctx2 = { waitUntil(p) { pending2.push(Promise.resolve(p).catch(() => {})); } };
+    let seq2 = 500;
+    const post2 = async (payload) => {
+      seq2 += 1;
+      const before = pending2.length;
+      const r = await worker.fetch(new Request("http://worker.local/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ update_id: seq2, ...payload }),
+      }), env2, ctx2);
+      assert.strictEqual(r.status, 200);
+      await Promise.allSettled(pending2.splice(before));
+    };
+
+    // Group silent member numeric ID resolution (/id 88881111 via getChatMember) + inline copy_text in group!
+    proCalls.length = 0;
+    await post2({
+      message: { message_id: 60, chat: { id: -100777888, type: "supergroup", title: "Pro Group" }, from: { id: 777001, first_name: "پدر" }, text: "/id 88881111" },
+    });
+    const silentRes = proCalls.find((c) => c.method === "sendMessage");
+    assert(silentRes.body.text.includes("88881111") && silentRes.body.text.includes("کاربر خاموش") && silentRes.body.text.includes("پریمیوم"));
+    assert(silentRes.body.reply_markup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text?.text === "88881111")), "group /id card MUST carry one-tap copy_text button");
+
+    // Rich /info inside group surfaces member count, linked chat, bio, and sticker file_id
+    proCalls.length = 0;
+    await post2({
+      message: {
+        message_id: 61,
+        chat: { id: -100777888, type: "supergroup", title: "Pro Group" },
+        from: { id: 777001, first_name: "پدر" },
+        reply_to_message: {
+          message_id: 59,
+          from: { id: 88881111, first_name: "کاربر خاموش" },
+          sticker: { file_id: "STK_FILE_99", file_unique_id: "UNIQ_99", set_name: "TestPack", emoji: "🔥" },
+        },
+        text: "/info",
+      },
+    });
+    const infoRes = proCalls.find((c) => c.method === "sendMessage");
+    assert(infoRes.body.text.includes("42") && infoRes.body.text.includes("-100777999") && infoRes.body.text.includes("STK_FILE_99"));
+    assert(infoRes.body.reply_markup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text?.text === "STK_FILE_99")));
+
+    // Deep link /start id_88881111
+    proCalls.length = 0;
+    await post2({
+      message: { message_id: 62, chat: { id: 777001, type: "private" }, from: { id: 777001, first_name: "پدر" }, text: "/start id_88881111" },
+    });
+    const deepRes = proCalls.find((c) => c.method === "sendMessage");
+    assert(deepRes.body.text.includes("88881111"));
+
+    // Inline query empty & "id @public_ch" -> is_personal: true + copy_text!
+    proCalls.length = 0;
+    await post2({ inline_query: { id: "inl-1", from: { id: 777001, first_name: "پدر", username: "father_owner" }, query: "" } });
+    const inlEmpty = proCalls.find((c) => c.method === "answerInlineQuery");
+    assert.strictEqual(inlEmpty.body.is_personal, true);
+    assert(inlEmpty.body.results.some((r) => r.id === "my_tg_id" && r.reply_markup?.inline_keyboard?.[0]?.[0]?.copy_text?.text === "777001"));
+
+    proCalls.length = 0;
+    await post2({ inline_query: { id: "inl-2", from: { id: 777001, first_name: "پدر" }, query: "id @public_ch" } });
+    const inlLookup = proCalls.find((c) => c.method === "answerInlineQuery");
+    assert.strictEqual(inlLookup.body.is_personal, true);
+    assert(inlLookup.body.results[0].input_message_content.message_text.includes("-100555666777"));
+
+    // Callbacks tool_id_card & id_detail_self
+    proCalls.length = 0;
+    await post2({ callback_query: { id: "cb-tool-id", from: { id: 777001, first_name: "پدر" }, data: "tool_id_card", message: { message_id: 63, chat: { id: 777001, type: "private" } } } });
+    const cbAnsTool = proCalls.find((c) => c.method === "answerCallbackQuery");
+    assert(!cbAnsTool?.body?.text?.includes("دیگر در دسترس نیست"), "tool_id_card must be handled");
+    assert(proCalls.some((c) => c.method === "sendMessage" && c.body.text.includes("777001")));
+
+    proCalls.length = 0;
+    await post2({ callback_query: { id: "cb-det-1", from: { id: 777001, first_name: "پدر" }, data: "id_detail_self", message: { message_id: 64, chat: { id: 777001, type: "private" } } } });
+    const cbEdit = proCalls.find((c) => c.method === "editMessageText");
+    assert(cbEdit && cbEdit.body.reply_markup?.inline_keyboard?.some((r) => r.some((b) => b.callback_data === "id_compact_self")));
+
+    // sendHtmlSafe copy_text fallback retry preserves HTML & message delivery if copy_text rejected
+    proCalls.length = 0;
+    rejectCopyOnce = true;
+    await post2({ message: { message_id: 65, chat: { id: 777001, type: "private" }, from: { id: 777001, first_name: "پدر" }, text: "/id" } });
+    rejectCopyOnce = false;
+    const sentFallback = proCalls.filter((c) => c.method === "sendMessage");
+    assert.strictEqual(sentFallback.length, 2, "must retry without copy_text when server rejects copy_text");
+    assert.strictEqual(sentFallback[1].body.parse_mode, "HTML", "fallback preserves rich HTML");
+    assert(!sentFallback[1].body.reply_markup?.inline_keyboard?.some((r) => r.some((b) => b.copy_text)), "fallback strips copy_text");
+
+    // Security: group /id 999888777 (non-member private DM user) MUST NOT call/leak global getChat(userId)
+    proCalls.length = 0;
+    await post2({
+      message: { message_id: 66, chat: { id: -100777888, type: "supergroup", title: "Pro Group" }, from: { id: 777001, first_name: "پدر" }, text: "/id 999888777" },
+    });
+    const leakMsg = proCalls.find((c) => c.method === "sendMessage");
+    assert(!leakMsg.body.text.includes("PrivateDMVictim") && !leakMsg.body.text.includes("SecretBio"), "group lookup MUST NOT leak non-member private DM profile via getChat");
+    assert(!proCalls.some((c) => c.method === "getChat" && String(c.body.chat_id) === "999888777"), "group lookup must not even invoke getChat on external positive userId");
+  } finally {
+    globalThis.fetch = realFetch2;
+  }
+}
+console.log("✓ Cycle 106 Pro ID cards, copy_text, /info, inline_query, deep-link & security verified!");
 console.log("🎉 ALL TELEGRAM IDENTITY & /id TESTS PASSED!");

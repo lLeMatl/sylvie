@@ -1,22 +1,28 @@
 // Telegram numeric ID extraction, chat-scoped participant directory,
-// and multi-tier live identity resolution for Sylvie.
+// live Bot API / Userbot identity enrichment, and Bot API 7.11+ pro UI cards.
 //
-// Patterns for Bot API 7.0+ MessageOrigin (`forward_origin`), legacy
-// forward fallback, reply metadata extraction, HTML escaping, and
-// UTF-8 safe fallback were informed by EvilNeko/TGID_bot (MIT).
+// Design & patterns draw selectively from MIT open-source bots:
+// - EvilNeko/TGID_bot (MIT): Bot API 7.0+ MessageOrigin, media/forward meta, HTML/UTF-8 safety
+// - MasterGroosha/my-id-bot (MIT): inline personal IDs, topic/sender_chat/via_bot/sticker IDs
+// - RoxyBasicNeedBot (MIT): blockquote card structure & multi-type peer pickers
 // See THIRD_PARTY_NOTICES.md for attribution.
+
+import { isPrivacyMode } from "./security.js";
 
 export const MAX_DIRECTORY_ENTRIES = 150;
 export const MAX_LOCAL_DIRECTORY_CHATS = 300;
 const DIR_KEY_PREFIX = "sylvie:dir:v1:";
 const DIR_FLUSH_DEBOUNCE_MS = 45 * 1000;
 const ADMIN_PROBE_TTL_MS = 2 * 60 * 1000;
+const CHAT_INFO_TTL_MS = 90 * 1000;
 const MAX_LOCAL_ADMIN_CHATS = 200;
+const TELEGRAM_PROXY_SENDER_IDS = new Set(["1087968824", "136817688", "777000"]);
 
 // Ephemeral per-isolate caches (strictly bounded, scoped by chatId).
 const localDirectories = new Map(); // chatId -> Map<idStr, entry>
 const dirDirtyMeta = new Map(); // chatId -> { dirty: boolean, lastSaveMs: number, loaded: boolean }
 const adminCacheByChat = new Map(); // chatId -> { ts: number, admins: entry[] }
+const chatInfoCache = new Map(); // chatId -> { ts: number, info: object }
 
 // ── Sanitizers & normalizers ────────────────────────────────────────
 export function validTelegramId(val) {
@@ -67,6 +73,36 @@ export function escapeIdentityHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+function formatBytesShort(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const units = ["B", "KB", "MB", "GB"];
+  const idx = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log(n) / Math.log(1024))));
+  return `${parseFloat((n / (1024 ** idx)).toFixed(1))} ${units[idx]}`;
+}
+
+function formatUnixDateDual(unixSeconds) {
+  const sec = Number(unixSeconds);
+  if (!Number.isFinite(sec) || sec <= 0) return null;
+  const d = new Date(sec * 1000);
+  if (Number.isNaN(d.getTime())) return null;
+  try {
+    const tehran = new Intl.DateTimeFormat("fa-IR", {
+      timeZone: "Asia/Tehran",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(d);
+    const utc = d.toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC");
+    return `${tehran} (${utc})`;
+  } catch {
+    return d.toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC");
+  }
+}
+
 function userRecordFromTgUser(u, source = "user") {
   if (!u || typeof u !== "object") return null;
   const id = validTelegramId(u.id ?? u.user_id);
@@ -82,6 +118,8 @@ function userRecordFromTgUser(u, source = "user") {
     username: username || null,
     isBot: Boolean(u.is_bot),
     isPremium: Boolean(u.is_premium),
+    isSystemProxy: TELEGRAM_PROXY_SENDER_IDS.has(id),
+    languageCode: sanitizeDisplayLabel(u.language_code || "", 12) || null,
     kind: "user",
     source,
   };
@@ -97,14 +135,24 @@ function chatRecordFromTgChat(c, source = "chat") {
   );
   const username = normalizeUsername(c.username);
   const type = sanitizeDisplayLabel(c.type || (id.startsWith("-100") ? "channel" : "chat"), 24) || "chat";
-  return {
+  const rec = {
     id,
     name: title || (username ? `@${username}` : `${type} ${id}`),
     username: username || null,
     isBot: false,
+    isForum: Boolean(c.is_forum),
     kind: type === "private" ? "user" : type,
     source,
   };
+  if (typeof c.description === "string" && c.description.trim()) {
+    rec.bio = sanitizeDisplayLabel(c.description, 220);
+  } else if (typeof c.bio === "string" && c.bio.trim()) {
+    rec.bio = sanitizeDisplayLabel(c.bio, 220);
+  }
+  const linked = validTelegramId(c.linked_chat_id);
+  if (linked) rec.linkedChatId = linked;
+  if (Number.isInteger(c.slow_mode_delay) && c.slow_mode_delay > 0) rec.slowModeDelay = c.slow_mode_delay;
+  return rec;
 }
 
 // ── Bot API 7.0+ MessageOrigin + legacy forward extractor ───────────
@@ -112,16 +160,29 @@ export function extractForwardRecord(msg) {
   if (!msg || typeof msg !== "object") return null;
   const origin = msg.forward_origin;
   if (origin && typeof origin === "object") {
+    const originDate = Number.isFinite(Number(origin.date)) ? Number(origin.date) : null;
+    const sig = sanitizeDisplayLabel(origin.author_signature || "", 64) || null;
     if (origin.type === "user" && origin.sender_user) {
-      return userRecordFromTgUser(origin.sender_user, "forward_user");
+      const rec = userRecordFromTgUser(origin.sender_user, "forward_user");
+      if (rec && originDate) rec.originDate = originDate;
+      return rec;
     }
     if (origin.type === "channel" && origin.chat) {
       const rec = chatRecordFromTgChat({ ...origin.chat, type: origin.chat.type || "channel" }, "forward_channel");
-      if (rec && origin.message_id) rec.originMessageId = Number(origin.message_id) || null;
+      if (rec) {
+        if (origin.message_id) rec.originMessageId = Number(origin.message_id) || null;
+        if (originDate) rec.originDate = originDate;
+        if (sig) rec.authorSignature = sig;
+      }
       return rec;
     }
     if (origin.type === "chat" && origin.sender_chat) {
-      return chatRecordFromTgChat({ ...origin.sender_chat, type: origin.sender_chat.type || "group" }, "forward_chat");
+      const rec = chatRecordFromTgChat({ ...origin.sender_chat, type: origin.sender_chat.type || "group" }, "forward_chat");
+      if (rec) {
+        if (originDate) rec.originDate = originDate;
+        if (sig) rec.authorSignature = sig;
+      }
+      return rec;
     }
     if (origin.type === "hidden_user") {
       return {
@@ -131,15 +192,26 @@ export function extractForwardRecord(msg) {
         isBot: false,
         kind: "hidden_user",
         hiddenPrivacy: true,
+        ...(originDate ? { originDate } : {}),
         source: "forward_hidden",
       };
     }
   }
+  const legDate = Number.isFinite(Number(msg.forward_date)) ? Number(msg.forward_date) : null;
+  const legSig = sanitizeDisplayLabel(msg.forward_signature || "", 64) || null;
   if (msg.forward_from) {
-    return userRecordFromTgUser(msg.forward_from, "forward_user");
+    const rec = userRecordFromTgUser(msg.forward_from, "forward_user");
+    if (rec && legDate) rec.originDate = legDate;
+    return rec;
   }
   if (msg.forward_from_chat) {
-    return chatRecordFromTgChat(msg.forward_from_chat, "forward_chat");
+    const rec = chatRecordFromTgChat(msg.forward_from_chat, "forward_chat");
+    if (rec) {
+      if (msg.forward_from_message_id) rec.originMessageId = Number(msg.forward_from_message_id) || null;
+      if (legDate) rec.originDate = legDate;
+      if (legSig) rec.authorSignature = legSig;
+    }
+    return rec;
   }
   if (msg.forward_sender_name) {
     return {
@@ -149,8 +221,67 @@ export function extractForwardRecord(msg) {
       isBot: false,
       kind: "hidden_user",
       hiddenPrivacy: true,
+      ...(legDate ? { originDate } : {}),
       source: "forward_hidden",
     };
+  }
+  return null;
+}
+
+// ── Media / Sticker File-ID Metadata Extractor ──────────────────────
+export function extractMediaMeta(msg) {
+  if (!msg || typeof msg !== "object") return null;
+  if (msg.sticker && typeof msg.sticker === "object") {
+    return {
+      kind: "sticker",
+      label: "استیکر",
+      fileId: sanitizeDisplayLabel(msg.sticker.file_id || "", 200) || null,
+      fileUniqueId: sanitizeDisplayLabel(msg.sticker.file_unique_id || "", 80) || null,
+      stickerSet: normalizeUsername(msg.sticker.set_name) || sanitizeDisplayLabel(msg.sticker.set_name || "", 64) || null,
+      emoji: sanitizeDisplayLabel(msg.sticker.emoji || "", 12) || null,
+      width: Number(msg.sticker.width) || null,
+      height: Number(msg.sticker.height) || null,
+      isAnimated: Boolean(msg.sticker.is_animated),
+      isVideo: Boolean(msg.sticker.is_video),
+      fileSize: Number(msg.sticker.file_size) || null,
+    };
+  }
+  if (Array.isArray(msg.photo) && msg.photo.length) {
+    const best = msg.photo[msg.photo.length - 1];
+    return {
+      kind: "photo",
+      label: "عکس",
+      fileId: sanitizeDisplayLabel(best?.file_id || "", 200) || null,
+      fileUniqueId: sanitizeDisplayLabel(best?.file_unique_id || "", 80) || null,
+      width: Number(best?.width) || null,
+      height: Number(best?.height) || null,
+      fileSize: Number(best?.file_size) || null,
+    };
+  }
+  const simple = [
+    ["animation", "گیف / انیمیشن"],
+    ["video_note", "ویدیومسیج"],
+    ["video", "ویدیو"],
+    ["voice", "ویس"],
+    ["audio", "فایل صوتی"],
+    ["document", "سند / فایل"],
+  ];
+  for (const [key, label] of simple) {
+    const obj = msg[key];
+    if (obj && typeof obj === "object" && obj.file_id) {
+      return {
+        kind: key,
+        label,
+        fileId: sanitizeDisplayLabel(obj.file_id || "", 200) || null,
+        fileUniqueId: sanitizeDisplayLabel(obj.file_unique_id || "", 80) || null,
+        fileName: sanitizeDisplayLabel(obj.file_name || "", 80) || null,
+        mimeType: sanitizeDisplayLabel(obj.mime_type || "", 64) || null,
+        duration: Number(obj.duration) || null,
+        width: Number(obj.width) || null,
+        height: Number(obj.height) || null,
+        fileSize: Number(obj.file_size) || null,
+      };
+    }
   }
   return null;
 }
@@ -209,14 +340,12 @@ export function extractEntitiesMentions(msg) {
         }
       }
     }
-    // Fallback regex scan for @usernames even when synthetic payloads omit entities.
     for (const m of body.matchAll(/(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{2,63})\b/g)) {
       const uname = normalizeUsername(m[1]);
       if (uname) {
         addRec({ id: null, name: `@${uname}`, username: uname, isBot: false, kind: "mention", source: "mention" });
       }
     }
-    // Fallback regex scan for tg://user?id=123 in plain text.
     for (const m of body.matchAll(/\btg:\/\/user\?id=(\d{1,20})\b/gi)) {
       addRec({ id: m[1], name: `User ${m[1]}`, username: null, isBot: false, kind: "user", source: "tg_link" });
     }
@@ -231,8 +360,10 @@ export function extractMessageIdentities(msg) {
   const senderChat = chatRecordFromTgChat(msg.sender_chat, "sender_chat");
   const chat = chatRecordFromTgChat(msg.chat, "chat");
   const threadId = validTelegramId(msg.message_thread_id);
+  const isTopicMessage = Boolean(msg.is_topic_message);
   const forward = extractForwardRecord(msg);
   const mentions = extractEntitiesMentions(msg);
+  const mediaMeta = extractMediaMeta(msg);
 
   let reply = null;
   if (msg.reply_to_message && typeof msg.reply_to_message === "object") {
@@ -246,6 +377,8 @@ export function extractMessageIdentities(msg) {
     const rViaBot = userRecordFromTgUser(rm.via_bot, "reply_via_bot");
     const rExternalOrigin = rm.external_reply ? extractForwardRecord({ forward_origin: rm.external_reply.origin }) : null;
     const rExternalChat = rm.external_reply?.chat ? chatRecordFromTgChat(rm.external_reply.chat, "external_reply_chat") : null;
+    const rMentions = extractEntitiesMentions(rm);
+    const rMedia = extractMediaMeta(rm);
     reply = {
       messageId: rm.message_id || null,
       sender: rSender,
@@ -253,6 +386,8 @@ export function extractMessageIdentities(msg) {
       forward: rForward || rExternalOrigin || rExternalChat,
       contact: rContact,
       viaBot: rViaBot,
+      mentions: rMentions,
+      mediaMeta: rMedia,
     };
   }
 
@@ -285,12 +420,10 @@ export function extractMessageIdentities(msg) {
     : [];
   const leftMember = userRecordFromTgUser(msg.left_chat_member, "member_leave");
 
-  // Collect every concrete user/peer observed in this message suitable for directory indexing.
   const directoryCandidates = [];
   const pushDir = (rec) => {
-    if (!rec || !rec.id) return;
-    // Never pollute user directory with group/channel IDs except sender_chat? Wait: directory is for users + bots + senderChats.
-    if (rec.kind === "user" || rec.kind === "sender_chat" || rec.source === "forward_user" || rec.source === "users_shared") {
+    if (!rec || !rec.id || rec.isSystemProxy || TELEGRAM_PROXY_SENDER_IDS.has(rec.id)) return;
+    if (rec.kind === "user" || rec.source === "forward_user" || rec.source === "users_shared") {
       directoryCandidates.push(rec);
     }
   };
@@ -299,6 +432,7 @@ export function extractMessageIdentities(msg) {
     pushDir(reply.sender);
     pushDir(reply.contact);
     if (reply.forward && reply.forward.kind === "user") pushDir(reply.forward);
+    for (const rm of (reply.mentions || [])) if (rm.id) pushDir(rm);
   }
   if (forward && forward.kind === "user") pushDir(forward);
   for (const m of mentions) if (m.id) pushDir(m);
@@ -308,10 +442,12 @@ export function extractMessageIdentities(msg) {
   if (leftMember) pushDir(leftMember);
 
   return {
+    messageId: msg.message_id || null,
     sender,
     senderChat,
     chat,
     threadId,
+    isTopicMessage,
     reply,
     forward,
     mentions,
@@ -319,6 +455,7 @@ export function extractMessageIdentities(msg) {
     sharedChat,
     contact,
     viaBot,
+    mediaMeta,
     joinedMembers,
     leftMember,
     directoryCandidates,
@@ -352,6 +489,7 @@ export function extractUserbotEventIdentities(ev) {
         name: fromName || (fromUname ? `@${fromUname}` : `User ${fromId}`),
         username: fromUname || null,
         isBot: Boolean(ev.fromBot),
+        isSystemProxy: TELEGRAM_PROXY_SENDER_IDS.has(fromId),
         kind: "user",
         source: "userbot_sender",
       }
@@ -402,6 +540,8 @@ export function extractUserbotEventIdentities(ev) {
       forward: rFwd,
       contact: null,
       viaBot: null,
+      mentions: [],
+      mediaMeta: null,
     };
   }
 
@@ -458,17 +598,19 @@ export function extractUserbotEventIdentities(ev) {
   }
 
   const directoryCandidates = [];
-  if (sender && sender.id) directoryCandidates.push(sender);
-  if (reply?.sender?.id) directoryCandidates.push(reply.sender);
+  if (sender && sender.id && !sender.isSystemProxy) directoryCandidates.push(sender);
+  if (reply?.sender?.id && !TELEGRAM_PROXY_SENDER_IDS.has(reply.sender.id)) directoryCandidates.push(reply.sender);
   if (reply?.forward?.id && reply.forward.kind === "user") directoryCandidates.push(reply.forward);
   if (forward?.id && forward.kind === "user") directoryCandidates.push(forward);
-  for (const m of mentions) if (m.id) directoryCandidates.push(m);
+  for (const m of mentions) if (m.id && !TELEGRAM_PROXY_SENDER_IDS.has(m.id)) directoryCandidates.push(m);
 
   return {
+    messageId: ev.msgId || null,
     sender,
     senderChat: null,
     chat,
     threadId: null,
+    isTopicMessage: false,
     reply,
     forward,
     mentions,
@@ -476,6 +618,7 @@ export function extractUserbotEventIdentities(ev) {
     sharedChat: null,
     contact: null,
     viaBot: null,
+    mediaMeta: null,
     joinedMembers: [],
     leftMember: null,
     directoryCandidates,
@@ -496,7 +639,6 @@ function ensureLocalMap(chatId) {
       dirDirtyMeta.delete(oldest);
     }
   } else {
-    // Refresh chat recency in LRU map
     localDirectories.delete(key);
     localDirectories.set(key, m);
   }
@@ -506,7 +648,7 @@ function ensureLocalMap(chatId) {
 function mergeCandidatesIntoMap(dirMap, candidates, now = Date.now()) {
   let changedNewOrUpdated = false;
   for (const c of candidates) {
-    if (!c || !c.id) continue;
+    if (!c || !c.id || c.isSystemProxy || TELEGRAM_PROXY_SENDER_IDS.has(String(c.id))) continue;
     const id = String(c.id);
     const prev = dirMap.get(id);
     const cleanName = sanitizeDisplayLabel(c.name || prev?.name || `User ${id}`, 72) || `User ${id}`;
@@ -516,10 +658,17 @@ function mergeCandidatesIntoMap(dirMap, candidates, now = Date.now()) {
       name: cleanName,
       username: cleanUname,
       isBot: Boolean(c.isBot ?? prev?.isBot),
+      isPremium: Boolean(c.isPremium ?? prev?.isPremium),
+      isVerified: Boolean(c.isVerified ?? prev?.isVerified),
       roleHint: c.roleHint || prev?.roleHint || null,
+      dcId: c.dcId || prev?.dcId || null,
       lastSeenMs: now,
     };
-    if (!prev || prev.name !== next.name || prev.username !== next.username || prev.roleHint !== next.roleHint) {
+    if (
+      !prev || prev.name !== next.name || prev.username !== next.username
+      || prev.roleHint !== next.roleHint || prev.isPremium !== next.isPremium
+      || prev.isVerified !== next.isVerified
+    ) {
       changedNewOrUpdated = true;
     }
     dirMap.delete(id);
@@ -559,18 +708,20 @@ export async function loadChatDirectory(env, chatId) {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          // Load stored entries first, then preserve fresher RAM entries on top
           const memSnapshot = [...map.values()];
           map.clear();
           for (const item of parsed.slice(-MAX_DIRECTORY_ENTRIES)) {
             const id = validTelegramId(item?.id);
-            if (!id) continue;
+            if (!id || TELEGRAM_PROXY_SENDER_IDS.has(id)) continue;
             map.set(id, {
               id,
               name: sanitizeDisplayLabel(item.name || `User ${id}`, 72) || `User ${id}`,
               username: normalizeUsername(item.username) || null,
               isBot: Boolean(item.isBot),
+              isPremium: Boolean(item.isPremium),
+              isVerified: Boolean(item.isVerified),
               roleHint: item.roleHint ? sanitizeDisplayLabel(item.roleHint, 24) : null,
+              dcId: Number.isInteger(item.dcId) ? item.dcId : null,
               lastSeenMs: Number(item.lastSeenMs) || 0,
             });
           }
@@ -613,7 +764,10 @@ export async function persistChatIdentities(env, chatId, identities = null, forc
     name: e.name,
     ...(e.username ? { username: e.username } : {}),
     ...(e.isBot ? { isBot: true } : {}),
+    ...(e.isPremium ? { isPremium: true } : {}),
+    ...(e.isVerified ? { isVerified: true } : {}),
     ...(e.roleHint ? { roleHint: e.roleHint } : {}),
+    ...(e.dcId ? { dcId: e.dcId } : {}),
     lastSeenMs: e.lastSeenMs || now,
   }));
   try {
@@ -665,7 +819,7 @@ export function searchChatDirectory(entries, query, limit = 8) {
   return scored.slice(0, limit).map((s) => ({ ...s.entry, matchScore: s.score }));
 }
 
-// ── Bot API live probes (getChatAdministrators, getChat) ─────────────
+// ── Bot API live probes (admins, member-by-ID, chat stats, public t.me) ─
 export async function probeChatAdmins(token, chatId, env = null) {
   const cid = validTelegramId(chatId);
   if (!token || !cid || !cid.startsWith("-")) return [];
@@ -685,6 +839,7 @@ export async function probeChatAdmins(token, chatId, env = null) {
         const rec = userRecordFromTgUser(m?.user, "admin");
         if (!rec) return null;
         rec.roleHint = m.status === "creator" ? "creator" : "admin";
+        if (m.custom_title) rec.customTitle = sanitizeDisplayLabel(m.custom_title, 32);
         return rec;
       })
       .filter(Boolean);
@@ -703,38 +858,144 @@ export async function probeChatAdmins(token, chatId, env = null) {
   }
 }
 
-export async function resolveUsernameViaBotApi(token, usernameOrId) {
-  if (!token || !usernameOrId) return null;
-  const raw = String(usernameOrId).trim();
-  const uname = normalizeUsername(raw);
-  const directId = validTelegramId(raw);
-  const target = uname ? `@${uname}` : directId;
-  if (!target) return null;
+export async function probeGroupMemberById(token, chatId, userId, env = null) {
+  const cid = validTelegramId(chatId);
+  const uid = validTelegramId(userId);
+  if (!token || !cid || !cid.startsWith("-") || !uid || uid.startsWith("-")) return null;
   try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/getChat`, {
+    const res = await fetch(`https://api.telegram.org/bot${token}/getChatMember`, {
       method: "POST",
       signal: AbortSignal.timeout(4500),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: target }),
+      body: JSON.stringify({ chat_id: cid, user_id: Number(uid) || uid }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!data || !data.ok || !data.result) return null;
-    return chatRecordFromTgChat(data.result, "bot_get_chat");
+    if (!data || !data.ok || !data.result?.user) return null;
+    const rec = userRecordFromTgUser(data.result.user, "group_member");
+    if (!rec) return null;
+    const st = String(data.result.status || "");
+    if (st === "creator") rec.roleHint = "creator";
+    else if (st === "administrator") rec.roleHint = "admin";
+    else if (st) rec.memberStatus = st;
+    if (data.result.custom_title) rec.customTitle = sanitizeDisplayLabel(data.result.custom_title, 32);
+    const map = ensureLocalMap(cid);
+    mergeCandidatesIntoMap(map, [rec]);
+    if (env?.SYLVIE_KV) await persistChatIdentities(env, cid, null, true).catch(() => false);
+    return rec;
   } catch {
     return null;
   }
 }
 
-// ── Native Telegram Picker Keyboard (PV-only Bot API feature) ───────
+export async function enrichChatInfoViaBotApi(token, chatIdOrUsername) {
+  const raw = String(chatIdOrUsername || "").trim();
+  const uname = normalizeUsername(raw);
+  const cid = validTelegramId(raw);
+  const target = uname ? `@${uname}` : cid;
+  if (!token || !target) return null;
+  const cached = chatInfoCache.get(target);
+  if (cached && Date.now() - cached.ts < CHAT_INFO_TTL_MS) return cached.info;
+  try {
+    const [chatRes, countRes] = await Promise.all([
+      fetch(`https://api.telegram.org/bot${token}/getChat`, {
+        method: "POST",
+        signal: AbortSignal.timeout(4500),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: target }),
+      }).then((r) => r.json()).catch(() => null),
+      cid && cid.startsWith("-")
+        ? fetch(`https://api.telegram.org/bot${token}/getChatMemberCount`, {
+            method: "POST",
+            signal: AbortSignal.timeout(4500),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ chat_id: target }),
+          }).then((r) => r.json()).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    if (!chatRes || !chatRes.ok || !chatRes.result) return null;
+    const rec = chatRecordFromTgChat(chatRes.result, "bot_get_chat");
+    if (!rec) return null;
+    if (countRes?.ok && Number.isInteger(countRes.result)) {
+      rec.memberCount = countRes.result;
+    }
+    chatInfoCache.set(target, { ts: Date.now(), info: rec });
+    while (chatInfoCache.size > MAX_LOCAL_ADMIN_CHATS) {
+      chatInfoCache.delete(chatInfoCache.keys().next().value);
+    }
+    return rec;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveUsernameViaBotApi(token, usernameOrId) {
+  return enrichChatInfoViaBotApi(token, usernameOrId);
+}
+
+// Public t.me/<username> HTML existence check (strictly disabled in Privacy Mode)
+export async function probePublicTmeUsername(username, env = null) {
+  if (env && isPrivacyMode(env)) return null;
+  const uname = normalizeUsername(username);
+  if (!uname) return null;
+  try {
+    const res = await fetch(`https://t.me/${uname}`, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(3500),
+      headers: { "User-Agent": "TelegramBot (like TwitterBot)" },
+    });
+    if (!res.ok) return null;
+    const html = (await res.text()).slice(0, 65536);
+    const titleM = html.match(/<meta\s+property=["']og:title["']\s+content=["']([^"']+)["']/i)
+      || html.match(/class=["']tgme_page_title["'][^>]*>\s*<span[^>]*>([\s\S]*?)<\/span>/i);
+    if (!titleM) return null;
+    const safeCp = (cp) => (Number.isInteger(cp) && cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "");
+    const rawTitle = titleM[1]
+      .replace(/<[^>]*>/g, "")
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => safeCp(parseInt(h, 16)))
+      .replace(/&#(\d+);/g, (_, d) => safeCp(parseInt(d, 10)))
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'");
+    const cleanTitle = sanitizeDisplayLabel(rawTitle, 72);
+    if (!cleanTitle || /^Telegram:\s*Contact\s+@/i.test(cleanTitle)) return null;
+    const extraM = html.match(/class=["']tgme_page_extra["'][^>]*>([\s\S]*?)<\/div>/i);
+    const extraTxt = extraM ? sanitizeDisplayLabel(extraM[1].replace(/<[^>]*>/g, ""), 48) : "";
+    const isChannelOrGroup = /\b(?:subscribers|members|اعضا|مشترک)\b/i.test(extraTxt);
+    return {
+      username: uname,
+      title: cleanTitle,
+      extra: extraTxt || null,
+      kindHint: isChannelOrGroup ? "channel_or_group" : "user_or_bot",
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ── Native Telegram Picker Keyboard & One-Tap Copy Inline Keyboards ─
 export function buildNativePickerReplyKeyboard() {
   return {
     keyboard: [
       [
         {
-          text: "👤 انتخاب کاربر و گرفتن آیدی",
+          text: "👤 انتخاب کاربر (تا ۵ نفر)",
           request_users: {
             request_id: 101,
-            max_quantity: 1,
+            max_quantity: 5,
+            user_is_bot: false,
+            request_name: true,
+            request_username: true,
+          },
+        },
+        {
+          text: "🤖 انتخاب ربات",
+          request_users: {
+            request_id: 104,
+            max_quantity: 3,
+            user_is_bot: true,
             request_name: true,
             request_username: true,
           },
@@ -770,12 +1031,66 @@ export function buildNativePickerReplyKeyboard() {
 export function buildPickerInlineTrigger() {
   return {
     inline_keyboard: [
-      [{ text: "👤 انتخاب کاربر / گروه / کانال از تلگرام", callback_data: "id_open_picker" }],
+      [{ text: "👤 انتخاب کاربر / ربات / گروه / کانال از تلگرام", callback_data: "id_open_picker" }],
     ],
   };
 }
 
-// ── /id Query Parser ────────────────────────────────────────────────
+function shortCopyLabel(rec, maxLen = 14) {
+  const base = sanitizeDisplayLabel(rec?.name || "", maxLen);
+  if (base && !base.startsWith("User ") && !base.startsWith("Peer ")) return base;
+  if (rec?.username) return `@${rec.username.slice(0, Math.max(4, maxLen - 1))}`;
+  return rec?.kind === "channel" ? "کانال" : (rec?.kind === "group" || rec?.kind === "supergroup") ? "گروه" : "آیدی";
+}
+
+export function buildIdActionKeyboard(items = [], {
+  detailed = false,
+  detailTarget = null,
+  includePicker = false,
+  fileIdToCopy = null,
+} = {}) {
+  const rows = [];
+  const seenCopy = new Set();
+  const uniqueItems = [];
+  for (const item of items) {
+    const val = String(item?.id || "").trim();
+    if (!val || seenCopy.has(val) || val.length > 256) continue;
+    seenCopy.add(val);
+    uniqueItems.push({ val, item });
+    if (uniqueItems.length >= 4) break;
+  }
+  for (let i = 0; i < uniqueItems.length; i += 2) {
+    const pair = uniqueItems.slice(i, i + 2);
+    const isPaired = pair.length === 2;
+    rows.push(pair.map(({ val, item }) => {
+      const label = shortCopyLabel(item, isPaired ? 10 : 18);
+      const text = isPaired
+        ? `📋 ${val} (${label})`
+        : `📋 کپی ${label}: ${val}`;
+      return { text, copy_text: { text: val } };
+    }));
+  }
+  if (fileIdToCopy && String(fileIdToCopy).length <= 256) {
+    rows.push([{ text: "📎 کپی file_id رسانه", copy_text: { text: String(fileIdToCopy) } }]);
+  }
+  const navRow = [];
+  if (detailTarget) {
+    const cb = detailed ? `id_compact_${detailTarget}` : `id_detail_${detailTarget}`;
+    if (Buffer.byteLength(cb, "utf8") <= 64) {
+      navRow.push({
+        text: detailed ? "📋 نمای خلاصه (/id)" : "🔍 جزئیات کامل (/info)",
+        callback_data: cb,
+      });
+    }
+  }
+  if (includePicker) {
+    navRow.push({ text: "👤 انتخاب از تلگرام", callback_data: "id_open_picker" });
+  }
+  if (navRow.length) rows.push(navRow);
+  return rows.length ? { inline_keyboard: rows } : null;
+}
+
+// ── /id Query Parser & Multi-Target Splitter ────────────────────────
 export function parseIdCommandQuery(rawText) {
   const txt = String(rawText || "").trim();
   const m = txt.match(/^\/(?:id|myid|info)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i);
@@ -785,26 +1100,142 @@ export function parseIdCommandQuery(rawText) {
   return { isCommand: true, cmd, query };
 }
 
-// ── Multi-tier ID Resolution & Report Builder ───────────────────────
-function formatRecordHtml(label, rec) {
-  if (!rec) return "";
-  if (rec.hiddenPrivacy) {
-    return `${label}: <b>${escapeIdentityHtml(rec.name)}</b>\n└ <i>🔒 این کاربر حریم خصوصی فوروارد را روشن کرده و تلگرام اجازهٔ دیدن آیدی عددیش را نمی‌دهد.</i>`;
+export function splitMultiIdQueries(rawQuery) {
+  const q = String(rawQuery || "").trim();
+  if (!q) return [];
+  // Explicit comma / newline / Persian semicolon separation
+  if (/[,،\n]/.test(q)) {
+    const parts = q.split(/[,،\n]+/).map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 1) return [...new Set(parts)].slice(0, 5);
   }
-  const parts = [`${label}: <code>${escapeIdentityHtml(rec.id)}</code>`];
-  const meta = [];
-  if (rec.name && rec.name !== `User ${rec.id}` && !rec.name.startsWith("@")) {
-    meta.push(escapeIdentityHtml(rec.name));
+  // All whitespace tokens are @usernames or valid numeric IDs
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length > 1 && tokens.every((t) => /^@[A-Za-z][A-Za-z0-9_]{2,63}$/.test(t) || validTelegramId(t))) {
+    return [...new Set(tokens)].slice(0, 5);
   }
-  if (rec.username) meta.push(`@${escapeIdentityHtml(rec.username)}`);
-  if (rec.isBot) meta.push("ربات");
-  if (rec.roleHint === "creator") meta.push("سازندهٔ گروه");
-  else if (rec.roleHint === "admin") meta.push("ادمین گروه");
-  if (meta.length) parts.push(`└ ${meta.join(" · ")}`);
-  return parts.join("\n");
+  // Persian/Arabic conjunction « و » separating distinct targets (e.g. "علی و مهدی" or "@a و @b")
+  if (/\s+و\s+/.test(q)) {
+    const parts = q.split(/\s+و\s+/).map((s) => s.trim()).filter((s) => s.length >= 2);
+    if (parts.length >= 2) return [...new Set(parts)].slice(0, 5);
+  }
+  return [q];
 }
 
-export async function resolveTargetIdentity({
+// ── Pro Telegram HTML Card Renderer (Compact /id vs Rich /info) ─────
+function entityTypeLabel(rec) {
+  if (!rec) return "کاربر";
+  if (rec.kind === "channel") return "کانال";
+  if (rec.kind === "supergroup") return "سوپرگروه";
+  if (rec.kind === "group") return "گروه";
+  if (rec.isBot) return "ربات";
+  return "کاربر";
+}
+
+function entityBadges(rec, detailed = false) {
+  if (!rec) return [];
+  const badges = [];
+  if (rec.roleHint === "creator") badges.push("👑 مالک گروه");
+  else if (rec.roleHint === "admin") badges.push("🛡 ادمین");
+  if (rec.customTitle) badges.push(`🏷 ${escapeIdentityHtml(rec.customTitle)}`);
+  if (rec.isBot) badges.push("🤖 ربات");
+  if (rec.isPremium) badges.push("⭐️ پریمیوم");
+  if (rec.isVerified) badges.push("✓ تأییدشده");
+  if (rec.isForum) badges.push("🧵 انجمن (Forum)");
+  if (rec.isScam) badges.push("⚠️ هشدار اسکم");
+  if (rec.isFake) badges.push("⚠️ حساب جعلی");
+  if (detailed && rec.dcId) badges.push(`🌐 DC ${rec.dcId}`);
+  if (detailed && rec.languageCode) badges.push(`🗣 ${escapeIdentityHtml(rec.languageCode.toUpperCase())}`);
+  return badges;
+}
+
+function profileAnchorHtml(rec) {
+  if (!rec) return "";
+  const safeName = escapeIdentityHtml(rec.name || (rec.username ? `@${rec.username}` : rec.id));
+  if (rec.username) {
+    return `<a href="https://t.me/${escapeIdentityHtml(rec.username)}">${safeName}</a>`;
+  }
+  if (rec.id && rec.kind === "user" && !rec.isSystemProxy) {
+    return `<a href="tg://user?id=${escapeIdentityHtml(rec.id)}">${safeName}</a>`;
+  }
+  return `<b>${safeName}</b>`;
+}
+
+function formatRecordHtml(label, rec, detailed = false) {
+  if (!rec) return "";
+  if (rec.hiddenPrivacy) {
+    const dt = detailed && rec.originDate ? `\n└ 🕒 تاریخ پیام اصلی: ${escapeIdentityHtml(formatUnixDateDual(rec.originDate))}` : "";
+    return `${label}\n<blockquote>🔒 <b>${escapeIdentityHtml(rec.name)}</b>\n└ <i>این کاربر حریم خصوصی فوروارد را روشن کرده است؛ تلگرام شناسهٔ عددی او را به ربات ارسال نمی‌کند.</i>${dt}</blockquote>`;
+  }
+  const lines = [];
+  lines.push(`🔢 <b>آیدی عددی:</b> <code>${escapeIdentityHtml(rec.id)}</code>`);
+  const showName = rec.name && rec.name !== `User ${rec.id}` && rec.name !== `Peer ${rec.id}`;
+  if (showName) {
+    lines.push(`├ <b>نام:</b> ${profileAnchorHtml(rec)}`);
+  }
+  if (rec.username) {
+    lines.push(`├ <b>یوزرنیم:</b> @${escapeIdentityHtml(rec.username)}`);
+  }
+  const badges = entityBadges(rec, detailed);
+  const typeTag = `${entityTypeLabel(rec)}${badges.length ? ` · ${badges.join(" · ")}` : ""}`;
+  lines.push(`├ <b>نوع / وضعیت:</b> ${typeTag}`);
+  if (rec.threadId) {
+    lines.push(`├ <b>آیدی تاپیک (Topic):</b> <code>${escapeIdentityHtml(rec.threadId)}</code>`);
+  }
+
+  if (detailed) {
+    if (Number.isInteger(rec.memberCount)) {
+      lines.push(`├ <b>تعداد اعضا:</b> ${rec.memberCount.toLocaleString("en-US")}`);
+    }
+    if (rec.linkedChatId) {
+      lines.push(`├ <b>چت/کانال متصل:</b> <code>${escapeIdentityHtml(rec.linkedChatId)}</code>`);
+    }
+    if (rec.slowModeDelay) {
+      lines.push(`├ <b>حالت آهسته:</b> هر ${rec.slowModeDelay} ثانیه`);
+    }
+    if (rec.originDate) {
+      lines.push(`├ <b>تاریخ منبع:</b> ${escapeIdentityHtml(formatUnixDateDual(rec.originDate))}`);
+    }
+    if (rec.originMessageId && rec.username) {
+      lines.push(`├ <b>لینک پیام اصلی:</b> https://t.me/${escapeIdentityHtml(rec.username)}/${rec.originMessageId}`);
+    }
+    if (rec.authorSignature) {
+      lines.push(`├ <b>امضای نویسنده:</b> ${escapeIdentityHtml(rec.authorSignature)}`);
+    }
+    if (rec.bio) {
+      lines.push(`├ <b>بیو / معرفی:</b> ${escapeIdentityHtml(rec.bio)}`);
+    }
+  }
+  // Replace last branch "├" with clean "└"
+  if (lines.length > 1) {
+    const lastIdx = lines.length - 1;
+    lines[lastIdx] = lines[lastIdx].replace(/^├ /, "└ ");
+  }
+  return `${label}\n<blockquote>${lines.join("\n")}</blockquote>`;
+}
+
+function formatMediaBlockHtml(media) {
+  if (!media || !media.fileId) return "";
+  const lines = [`📎 <b>فایل (${escapeIdentityHtml(media.label)}):</b>`];
+  lines.push(`├ <code>file_id</code>: <code>${escapeIdentityHtml(media.fileId)}</code>`);
+  if (media.fileUniqueId) lines.push(`├ <code>unique_id</code>: <code>${escapeIdentityHtml(media.fileUniqueId)}</code>`);
+  if (media.stickerSet) lines.push(`├ <b>پک استیکر:</b> ${escapeIdentityHtml(media.stickerSet)}${media.emoji ? ` (${escapeIdentityHtml(media.emoji)})` : ""}`);
+  if (media.fileName) lines.push(`├ <b>نام فایل:</b> ${escapeIdentityHtml(media.fileName)}`);
+  if (media.mimeType) lines.push(`├ <b>نوع MIME:</b> <code>${escapeIdentityHtml(media.mimeType)}</code>`);
+  if (media.width && media.height) lines.push(`├ <b>ابعاد:</b> ${media.width}×${media.height}`);
+  if (media.duration) lines.push(`├ <b>مدت:</b> ${media.duration} ثانیه`);
+  if (media.fileSize) lines.push(`├ <b>حجم:</b> ${formatBytesShort(media.fileSize)}`);
+  if (lines.length > 1) lines[lines.length - 1] = lines[lines.length - 1].replace(/^├ /, "└ ");
+  return `<blockquote expandable>${lines.join("\n")}</blockquote>`;
+}
+
+export function truncateTelegramHtmlSafe(html, maxChars = 3900) {
+  const s = String(html || "");
+  if (s.length <= maxChars) return s;
+  return `${s.slice(0, maxChars - 40).replace(/<[^>]*$/, "")}\n… <i>(ادامه کوتاه شد)</i>`;
+}
+
+// ── Multi-tier ID Resolution & Report Builder ───────────────────────
+async function resolveSingleTarget({
   env,
   token,
   identities,
@@ -815,145 +1246,82 @@ export async function resolveTargetIdentity({
   callerIsOwner = false,
   isUserbotSurface = false,
   lookupViaUserbot = null,
+  detailed = false,
 }) {
   const q = String(query || "").trim();
   const qNorm = normalizeLookupText(q);
   const qUname = normalizeUsername(q);
   const qDirectId = validTelegramId(q);
 
-  // Explicit picker close or picker menu trigger
-  if (/^(close|hide|بستن)$/i.test(qNorm)) {
-    return { action: "close_picker", html: "✅ کیبورد انتخاب بسته شد.", removeKeyboard: true };
-  }
-  if (/^(pick|picker|انتخاب)$/i.test(qNorm)) {
-    if (!isPrivate || isUserbotSurface) {
-      return {
-        action: "hint",
-        html: "ℹ️ دکمهٔ انتخاب مستقیم کاربر فقط در گفتگوی خصوصیِ ربات در دسترس است. در گروه روی پیام فرد موردنظر ریپلای بزنید و <code>/id</code> بفرستید یا <code>/id @username</code> بدهید.",
-      };
-    }
-    return {
-      action: "open_picker",
-      html: "👇 یکی از دکمه‌های زیر را بزنید تا لیست مخاطبین، گروه‌ها یا کانال‌های خودتان باز شود و با انتخاب آن آیدی عددیش را بفرستم:",
-      replyKeyboard: buildNativePickerReplyKeyboard(),
-    };
-  }
-
-  // Case 1: Native picker responses (users_shared / chat_shared)
-  if (identities?.sharedUsers?.length) {
-    const blocks = identities.sharedUsers.map((u) => formatRecordHtml("👤 <b>آیدی عددی کاربر انتخاب‌شده</b>", u));
-    return {
-      action: "resolved",
-      matches: identities.sharedUsers,
-      html: blocks.join("\n\n"),
-      removeKeyboard: true,
-    };
-  }
-  if (identities?.sharedChat) {
-    const label = identities.sharedChat.kind === "channel" ? "📢 <b>آیدی عددی کانال</b>" : "💬 <b>آیدی عددی گروه/چت</b>";
-    return {
-      action: "resolved",
-      matches: [identities.sharedChat],
-      html: formatRecordHtml(label, identities.sharedChat),
-      removeKeyboard: true,
-    };
-  }
-
-  // Case 2: Bare /id or self/context query without external target name
-  const asksSelf = !q || /^(me|my|self|من|خودم|آیدی خودم|شناسه خودم)$/i.test(qNorm);
-  const asksCurrentChat = /^(chat|group|channel|گروه|کانال|این گروه|چت)$/i.test(qNorm);
-
-  if (!q || asksSelf || asksCurrentChat) {
-    const sections = [];
-    if (identities?.reply) {
-      if (identities.reply.sender) sections.push(formatRecordHtml("🎯 <b>آیدی عددی فرد ریپلای‌شده</b>", identities.reply.sender));
-      if (identities.reply.senderChat) sections.push(formatRecordHtml("📢 <b>آیدی کانال/هویت ریپلای‌شده</b>", identities.reply.senderChat));
-      if (identities.reply.contact) sections.push(formatRecordHtml("📇 <b>آیدی مخاطب کارت</b>", identities.reply.contact));
-      if (identities.reply.forward) sections.push(formatRecordHtml("🔄 <b>منبع فوروارد پیام ریپلای‌شده</b>", identities.reply.forward));
-      if (identities.reply.viaBot) sections.push(formatRecordHtml("🤖 <b>از طریق ربات</b>", identities.reply.viaBot));
-    }
-    if (identities?.forward) {
-      sections.push(formatRecordHtml("🔄 <b>منبع پیام فورواردشده</b>", identities.forward));
-    }
-    if (identities?.contact) {
-      if (identities.contact.id) {
-        sections.push(formatRecordHtml("📇 <b>آیدی عددی مخاطب</b>", identities.contact));
-      } else {
-        sections.push(`📇 <b>کارت مخاطب:</b> ${escapeIdentityHtml(identities.contact.name)}\n└ <i>این شماره/کارت به شناسهٔ تلگرامِ قابل‌مشاهده متصل نیست (ممکن است اکانت تلگرام نداشته باشد یا حریم خصوصی شماره بسته باشد).</i>`);
-      }
-    }
-    // Text mentions in the same message (unless only self asked)
-    if (!asksSelf && !asksCurrentChat && identities?.mentions?.length) {
-      for (const m of identities.mentions) {
-        if (m.id) sections.push(formatRecordHtml("🏷 <b>کاربر منشن‌شده</b>", m));
-      }
-    }
-    if (!asksCurrentChat && identities?.sender && (!identities?.reply || asksSelf)) {
-      sections.push(formatRecordHtml("🆔 <b>آیدی عددی شما</b>", identities.sender));
-    }
-    if (identities?.senderChat) {
-      sections.push(formatRecordHtml("📢 <b>هویت ارسال (Sender Chat)</b>", identities.senderChat));
-    }
-    if ((!isPrivate || asksCurrentChat) && identities?.chat) {
-      const cLabel = identities.chat.kind === "channel" ? "📢 <b>آیدی عددی کانال</b>" : "💬 <b>آیدی عددی گروه/چت</b>";
-      sections.push(formatRecordHtml(cLabel, identities.chat));
-    }
-    if (identities?.threadId) {
-      sections.push(`🧵 <b>شناسهٔ تاپیک (Topic ID):</b> <code>${escapeIdentityHtml(identities.threadId)}</code>`);
-    }
-    // If bare /id had unresolved @mention, try resolving it too!
-    if (!sections.length || (!asksSelf && !asksCurrentChat && identities?.mentions?.some((m) => !m.id && m.username))) {
-      const firstUnresolved = identities?.mentions?.find((m) => !m.id && m.username);
-      if (firstUnresolved) {
-        const sub = await resolveTargetIdentity({
-          env,
-          token,
-          identities: { ...identities, reply: null, forward: null, contact: null, mentions: [] },
-          query: `@${firstUnresolved.username}`,
-          chatId,
-          isPrivate,
-          isGroup,
-          callerIsOwner,
-          isUserbotSurface,
-          lookupViaUserbot,
-        });
-        if (sub?.matches?.length) {
-          sections.unshift(...sub.matches.map((u) => formatRecordHtml("🔎 <b>آیدی عددی کاربر موردنظر</b>", u)));
-        }
-      }
-    }
-    if (!sections.length && identities?.chat) {
-      sections.push(formatRecordHtml("💬 <b>شناسهٔ چت فعلی</b>", identities.chat));
-    }
-    return {
-      action: "resolved",
-      html: sections.join("\n\n"),
-      inlineKeyboard: isPrivate && !isUserbotSurface && !identities?.reply && !identities?.forward ? buildPickerInlineTrigger() : null,
-    };
-  }
-
-  // Case 3: Explicit target lookup (q)
   // 3a) Direct numeric ID provided
   if (qDirectId) {
-    if (token) {
-      const apiChat = await resolveUsernameViaBotApi(token, qDirectId);
-      if (apiChat) {
-        return { action: "resolved", matches: [apiChat], html: formatRecordHtml("🆔 <b>اطلاعات شناسهٔ عددی</b>", apiChat) };
-      }
+    let rec = null;
+    if (token && isGroup && !qDirectId.startsWith("-")) {
+      rec = await probeGroupMemberById(token, chatId, qDirectId, env);
+    }
+    // Security rule: never probe global Bot API getChat(userId) for an external
+    // user inside a group (would expose private DM profiles to group guests).
+    const allowGlobalGetChat = qDirectId.startsWith("-") || (isPrivate && callerIsOwner);
+    if (!rec && token && allowGlobalGetChat) {
+      rec = await enrichChatInfoViaBotApi(token, qDirectId);
+    }
+    if (rec) {
+      return {
+        action: "resolved",
+        matches: [rec],
+        html: formatRecordHtml("🆔 <b>اطلاعات شناسهٔ عددی</b>", rec, detailed),
+        detailTarget: `id:${rec.id}`,
+      };
     }
     const dirEntries = await loadChatDirectory(env, chatId);
     const hit = dirEntries.find((e) => e.id === qDirectId);
     if (hit) {
-      return { action: "resolved", matches: [hit], html: formatRecordHtml("🆔 <b>اطلاعات شناسهٔ عددی در این چت</b>", hit) };
+      return {
+        action: "resolved",
+        matches: [hit],
+        html: formatRecordHtml("🆔 <b>اطلاعات شناسهٔ عددی در این چت</b>", hit, detailed),
+        detailTarget: `id:${hit.id}`,
+      };
     }
+    if (typeof lookupViaUserbot === "function" && isPrivate && callerIsOwner) {
+      const ubDirect = await lookupViaUserbot({
+        chatId: String(chatId),
+        query: qDirectId,
+        groupOnly: false,
+      }).catch(() => null);
+      if (ubDirect?.matches?.length) {
+        const m = ubDirect.matches[0];
+        const norm = {
+          id: validTelegramId(m.id) || qDirectId,
+          name: sanitizeDisplayLabel(m.name || `Peer ${qDirectId}`, 72),
+          username: normalizeUsername(m.username) || null,
+          isBot: Boolean(m.isBot),
+          isPremium: Boolean(m.isPremium),
+          isVerified: Boolean(m.isVerified),
+          isScam: Boolean(m.isScam),
+          isFake: Boolean(m.isFake),
+          dcId: m.dcId || null,
+          memberCount: m.memberCount ?? null,
+          kind: sanitizeDisplayLabel(m.kind || "user", 24),
+        };
+        return {
+          action: "resolved",
+          matches: [norm],
+          html: formatRecordHtml("🆔 <b>اطلاعات شناسهٔ عددی</b>", norm, detailed),
+          detailTarget: `id:${norm.id}`,
+        };
+      }
+    }
+    const guessType = qDirectId.startsWith("-100") ? "کانال یا سوپرگروه" : qDirectId.startsWith("-") ? "گروه" : "حساب کاربری یا ربات";
     return {
       action: "resolved",
-      matches: [{ id: qDirectId, name: `شناسه ${qDirectId}`, username: null }],
-      html: `🆔 <b>شناسهٔ عددی:</b> <code>${escapeIdentityHtml(qDirectId)}</code>\n└ <i>این عدد از نظر قالب معتبر است، اما جزئیات پروفایلش در این چت دیده نشده است.</i>`,
+      matches: [{ id: qDirectId, name: `شناسه ${qDirectId}`, username: null, kind: qDirectId.startsWith("-") ? "group" : "user" }],
+      html: `🆔 <b>شناسهٔ عددی:</b> <code>${escapeIdentityHtml(qDirectId)}</code>\n<blockquote>📌 قالب معتبر (${guessType})\n└ <i>پروفایل این شناسه در این چت یا برای ربات قابل‌دسترسی مستقیم نبود.</i></blockquote>`,
+      detailTarget: null,
     };
   }
 
-  // 3b) Text mention / tg_link directly inside the same message matching query
+  // 3b) Text mention / tg_link directly inside the same message
   if (identities?.mentions?.length) {
     const directMention = identities.mentions.filter((m) => m.id);
     if (directMention.length) {
@@ -962,7 +1330,8 @@ export async function resolveTargetIdentity({
       return {
         action: "resolved",
         matches: list,
-        html: list.map((u) => formatRecordHtml("🏷 <b>آیدی عددی کاربر منشن‌شده</b>", u)).join("\n\n"),
+        html: list.map((u) => formatRecordHtml("🏷 <b>کاربر منشن‌شده</b>", u, detailed)).join("\n\n"),
+        detailTarget: list.length === 1 ? `id:${list[0].id}` : null,
       };
     }
   }
@@ -970,18 +1339,27 @@ export async function resolveTargetIdentity({
   // 3c) Chat-scoped directory (isolated strictly to THIS chatId)
   const dirEntries = await loadChatDirectory(env, chatId);
   let dirMatches = searchChatDirectory(dirEntries, q, 6);
-  // If user gave exact @username, require username match in directory before accepting a fuzzy name match
   if (qUname) {
     dirMatches = dirMatches.filter((e) => e.username && e.username.toLowerCase() === qUname.toLowerCase());
   }
   if (dirMatches.length) {
+    // Opportunistically enrich a single direct group hit if detailed mode requested
+    if (detailed && dirMatches.length === 1 && token && isGroup) {
+      const liveRec = await probeGroupMemberById(token, chatId, dirMatches[0].id, env);
+      if (liveRec) dirMatches[0] = { ...dirMatches[0], ...liveRec };
+    }
     const blocks = dirMatches.map((u, idx) =>
-      formatRecordHtml(dirMatches.length > 1 ? `🔎 <b>نتیجهٔ ${idx + 1} در این چت</b>` : "🔎 <b>آیدی عددی یافت‌شده در این چت</b>", u),
+      formatRecordHtml(dirMatches.length > 1 ? `🔎 <b>نتیجهٔ ${idx + 1} در این چت</b>` : "🔎 <b>یافته‌شده در همین چت</b>", u, detailed),
     );
-    return { action: "resolved", matches: dirMatches, html: blocks.join("\n\n") };
+    return {
+      action: "resolved",
+      matches: dirMatches,
+      html: blocks.join("\n\n"),
+      detailTarget: dirMatches.length === 1 ? `id:${dirMatches[0].id}` : null,
+    };
   }
 
-  // 3d) In groups: probe Bot API getChatAdministrators and search again
+  // 3d) In groups: probe Bot API getChatAdministrators
   if (isGroup && token) {
     const admins = await probeChatAdmins(token, chatId, env);
     if (admins.length) {
@@ -991,28 +1369,27 @@ export async function resolveTargetIdentity({
         return {
           action: "resolved",
           matches: adminHits,
-          html: adminHits.map((u) => formatRecordHtml("🛡 <b>آیدی عددی ادمین گروه</b>", u)).join("\n\n"),
+          html: adminHits.map((u) => formatRecordHtml("🛡 <b>ادمین / سازندهٔ گروه</b>", u, detailed)).join("\n\n"),
+          detailTarget: adminHits.length === 1 ? `id:${adminHits[0].id}` : null,
         };
       }
     }
   }
 
-  // 3e) @username via Bot API getChat (works for public channels/groups/some chats)
+  // 3e) @username via Bot API getChat (enriched with memberCount/bio/linkedChat)
   if (qUname && token) {
-    const apiMatch = await resolveUsernameViaBotApi(token, `@${qUname}`);
+    const apiMatch = await enrichChatInfoViaBotApi(token, `@${qUname}`);
     if (apiMatch) {
       return {
         action: "resolved",
         matches: [apiMatch],
-        html: formatRecordHtml("🌐 <b>آیدی عددی یافت‌شده از تلگرام</b>", apiMatch),
+        html: formatRecordHtml("🌐 <b>اطلاعات دریافتی از تلگرام</b>", apiMatch, detailed),
+        detailTarget: `id:${apiMatch.id}`,
       };
     }
   }
 
-  // 3f) Live MTProto Userbot lookup (if connected & permitted for scope)
-  // Security rule: in groups never inspect owner's private dialogs; only
-  // resolve within THIS group (participants) or public @username. In PV,
-  // only owner may invoke MTProto lookup.
+  // 3f) Live MTProto Userbot lookup (strictly scoped by groupOnly in groups)
   if (typeof lookupViaUserbot === "function" && ((isGroup && (qUname || qNorm.length >= 2)) || (isPrivate && callerIsOwner && qUname))) {
     const ubRes = await lookupViaUserbot({
       chatId: String(chatId),
@@ -1029,12 +1406,17 @@ export async function resolveTargetIdentity({
             name: sanitizeDisplayLabel(m.name || m.title || `Peer ${id}`, 72) || `Peer ${id}`,
             username: normalizeUsername(m.username) || null,
             isBot: Boolean(m.isBot),
+            isPremium: Boolean(m.isPremium),
+            isVerified: Boolean(m.isVerified),
+            isScam: Boolean(m.isScam),
+            isFake: Boolean(m.isFake),
+            dcId: Number.isInteger(m.dcId) ? m.dcId : null,
+            memberCount: Number.isInteger(m.memberCount) ? m.memberCount : null,
             kind: sanitizeDisplayLabel(m.kind || "user", 24) || "user",
           };
         })
         .filter(Boolean);
       if (normalized.length) {
-        // Cache user results inside this group directory (only for this chatId)
         if (isGroup) {
           const map = ensureLocalMap(String(chatId));
           mergeCandidatesIntoMap(map, normalized.filter((x) => x.kind === "user"));
@@ -1044,30 +1426,338 @@ export async function resolveTargetIdentity({
           action: "resolved",
           matches: normalized,
           html: normalized.map((u, idx) =>
-            formatRecordHtml(normalized.length > 1 ? `🔎 <b>نتیجهٔ ${idx + 1}</b>` : "🔎 <b>آیدی عددی یافت‌شده</b>", u),
+            formatRecordHtml(normalized.length > 1 ? `🔎 <b>نتیجهٔ ${idx + 1}</b>` : "🔎 <b>آیدی عددی یافت‌شده</b>", u, detailed),
           ).join("\n\n"),
+          detailTarget: normalized.length === 1 ? `id:${normalized[0].id}` : null,
         };
       }
     }
   }
 
-  // 3g) Honest, accurate fallback — NEVER fabricate an ID!
+  // 3g) Public t.me/@username existence check (outside Privacy Mode)
+  let publicHint = null;
+  if (qUname && !(env && isPrivacyMode(env))) {
+    publicHint = await probePublicTmeUsername(qUname, env);
+  }
+  if (publicHint) {
+    const extraInfo = publicHint.extra ? ` (${escapeIdentityHtml(publicHint.extra)})` : "";
+    const how = isPrivate && !isUserbotSurface
+      ? "دکمهٔ <b>«👤 انتخاب از تلگرام»</b> زیر را بزنید یا یک پیام از این اکانت/کانال به اینجا فوروارد کنید تا آیدی عددیش استخراج شود."
+      : "روی یکی از پیام‌هایش <b>ریپلای</b> بزنید و بنویسید <code>/id</code> یا یک پیامش را به گفتگوی خصوصی فوروارد کنید.";
+    return {
+      action: "not_found",
+      matches: [],
+      html: `🔎 <b>یوزرنیم @${escapeIdentityHtml(publicHint.username)} در تلگرام وجود دارد</b>\n` +
+        `<blockquote>📛 <b>نام عمومی:</b> ${escapeIdentityHtml(publicHint.title)}${extraInfo}\n` +
+        `🔒 تلگرام به‌صورت پیش‌فرض آیدی عددی حساب‌های شخصی را به Bot API نشان نمی‌دهد.\n` +
+        `└ 💡 ${how}</blockquote>`,
+      inlineKeyboard: isPrivate && !isUserbotSurface ? buildPickerInlineTrigger() : null,
+    };
+  }
+
+  // 3h) Honest, accurate fallback — NEVER fabricate an ID
   if (isPrivate && !isUserbotSurface) {
     return {
       action: "not_found",
       matches: [],
-      html: `⚠️ الان نمی‌توانم آیدی عددی «<b>${escapeIdentityHtml(q)}</b>» را مستقیماً ببینم (تلگرام به ربات‌ها اجازهٔ جستجوی عمومی کاربران با نام یا بسیاری از یوزرنیم‌ها را نمی‌دهد).\n\n` +
-        `💡 <b>سریع‌ترین راه (تضمینی حتی با حریم خصوصی بسته):</b>\n` +
-        `• دکمهٔ <b>«👤 انتخاب کاربر و گرفتن آیدی»</b> زیر را بزنید و مخاطب یا گروه موردنظر را انتخاب کنید، <b>یا</b>\n` +
-        `• یک پیام از آن شخص را به اینجا فوروارد کنید یا کارت مخاطبش را بفرستید.`,
+      html: `⚠️ الان نمی‌توانم آیدی عددی «<b>${escapeIdentityHtml(q)}</b>» را مستقیماً ببینم.\n` +
+        `<blockquote>تلگرام به ربات‌ها اجازهٔ جستجوی عمومی کاربران با نام یا یوزرنیم شخصی را نمی‌دهد.\n\n` +
+        `💡 <b>روش‌های تضمینی:</b>\n` +
+        `• دکمهٔ <b>«👤 انتخاب از تلگرام»</b> زیر را بزنید و کاربر/ربات/گروه/کانال را انتخاب کنید.\n` +
+        `• یا یک پیام از او را به همین چت فوروارد کنید (یا کارت مخاطبش را بفرستید).</blockquote>`,
       inlineKeyboard: buildPickerInlineTrigger(),
     };
   }
   return {
     action: "not_found",
     matches: [],
-    html: `⚠️ آیدی عددی «<b>${escapeIdentityHtml(q)}</b>» الان در این ${isGroup ? "گروه" : "چت"} برایم قابل‌مشاهده نیست.\n` +
-      `💡 برای گرفتن آیدی عددیش، روی یکی از پیام‌هایش <b>ریپلای</b> بزنید و بنویسید <code>/id</code> یا یک پیام از او را به گفتگوی خصوصی فوروارد کنید.`,
+    html: `⚠️ آیدی عددی «<b>${escapeIdentityHtml(q)}</b>» الان در این ${isGroup ? "گروه" : "چت"} قابل‌مشاهده نیست.\n` +
+      `<blockquote>💡 روی یکی از پیام‌هایش <b>ریپلای</b> بزنید و بنویسید <code>/id</code>، یا یک پیامش را به گفتگوی خصوصی فوروارد کنید.</blockquote>`,
+  };
+}
+
+export async function resolveTargetIdentity({
+  env,
+  token,
+  identities,
+  query = "",
+  chatId,
+  isPrivate = false,
+  isGroup = false,
+  callerIsOwner = false,
+  isUserbotSurface = false,
+  lookupViaUserbot = null,
+  detailed = false,
+}) {
+  const q = String(query || "").trim();
+  const qNorm = normalizeLookupText(q);
+
+  if (/^(close|hide|بستن)$/i.test(qNorm)) {
+    return { action: "close_picker", html: "✅ کیبورد انتخاب بسته شد.", removeKeyboard: true };
+  }
+  if (/^(pick|picker|انتخاب)$/i.test(qNorm)) {
+    if (!isPrivate || isUserbotSurface) {
+      return {
+        action: "hint",
+        html: "ℹ️ دکمهٔ انتخاب مستقیم فقط در گفتگوی خصوصیِ ربات در دسترس است. در گروه روی پیام فرد ریپلای بزنید و <code>/id</code> بفرستید یا <code>/id @username</code> بدهید.",
+      };
+    }
+    return {
+      action: "open_picker",
+      html: "👇 یکی از دکمه‌های زیر را بزنید تا از لیست تلگرام خودتان کاربر، ربات، گروه یا کانال انتخاب کنید:",
+      replyKeyboard: buildNativePickerReplyKeyboard(),
+    };
+  }
+
+  // Case 1: Native picker responses (users_shared / chat_shared)
+  if (identities?.sharedUsers?.length) {
+    const blocks = identities.sharedUsers.map((u, i) =>
+      formatRecordHtml(identities.sharedUsers.length > 1 ? `👤 <b>کاربر انتخاب‌شده (${i + 1})</b>` : "👤 <b>کاربر انتخاب‌شده</b>", u, true),
+    );
+    return {
+      action: "resolved",
+      matches: identities.sharedUsers,
+      html: truncateTelegramHtmlSafe(blocks.join("\n\n")),
+      removeKeyboard: true,
+      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard(identities.sharedUsers, { includePicker: isPrivate }) : null,
+    };
+  }
+  if (identities?.sharedChat) {
+    const label = identities.sharedChat.kind === "channel" ? "📢 <b>کانال انتخاب‌شده</b>" : "💬 <b>گروه/چت انتخاب‌شده</b>";
+    return {
+      action: "resolved",
+      matches: [identities.sharedChat],
+      html: formatRecordHtml(label, identities.sharedChat, true),
+      removeKeyboard: true,
+      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard([identities.sharedChat], { includePicker: isPrivate }) : null,
+    };
+  }
+
+  // Case 2: Bare /id, /info, or self/context query
+  const asksSelf = !q || /^(me|my|self|من|خودم|آیدی خودم|شناسه خودم)$/i.test(qNorm);
+  const asksCurrentChat = /^(chat|group|channel|گروه|کانال|این گروه|چت)$/i.test(qNorm);
+
+  if (!q || asksSelf || asksCurrentChat) {
+    const sections = [];
+    const copyTargets = [];
+    let fileIdToCopy = null;
+
+    const addSection = (label, rec, isDetailed = detailed) => {
+      if (!rec) return;
+      sections.push(formatRecordHtml(label, rec, isDetailed));
+      if (rec.id && !rec.hiddenPrivacy) copyTargets.push(rec);
+    };
+
+    if (identities?.reply) {
+      if (identities.reply.sender && !identities.reply.sender.isSystemProxy) {
+        let rSender = identities.reply.sender;
+        if (detailed && token && isGroup) {
+          const enriched = await probeGroupMemberById(token, chatId, rSender.id, env);
+          if (enriched) rSender = { ...rSender, ...enriched };
+        }
+        addSection("🎯 <b>فرد ریپلای‌شده</b>", rSender);
+      }
+      if (identities.reply.senderChat) addSection("📢 <b>هویت کانال/گروه ریپلای‌شده</b>", identities.reply.senderChat);
+      if (identities.reply.contact) addSection("📇 <b>مخاطب کارت ریپلای‌شده</b>", identities.reply.contact);
+      if (identities.reply.forward) addSection("🔄 <b>منبع فوروارد ریپلای‌شده</b>", identities.reply.forward);
+      if (identities.reply.viaBot) addSection("🤖 <b>ارسال از طریق ربات</b>", identities.reply.viaBot);
+      if (identities.reply.mentions?.length) {
+        for (const rm of identities.reply.mentions) {
+          if (rm.id) addSection("🏷 <b>منشن داخل پیام ریپلای‌شده</b>", rm);
+        }
+      }
+      if ((detailed || identities.reply.mediaMeta?.kind === "sticker") && identities.reply.mediaMeta?.fileId) {
+        sections.push(formatMediaBlockHtml(identities.reply.mediaMeta));
+        if (!fileIdToCopy) fileIdToCopy = identities.reply.mediaMeta.fileId;
+      }
+    }
+
+    if (identities?.forward) addSection("🔄 <b>منبع پیام فورواردشده</b>", identities.forward);
+
+    if (identities?.contact) {
+      if (identities.contact.id) {
+        addSection("📇 <b>مخاطب ارسالی</b>", identities.contact);
+      } else {
+        sections.push(`📇 <b>کارت مخاطب:</b> ${escapeIdentityHtml(identities.contact.name)}\n<blockquote>🔒 <i>این کارت به آیدی عددی قابل‌مشاهده متصل نیست (حریم خصوصی شماره یا بدون تلگرام).</i></blockquote>`);
+      }
+    }
+
+    if ((detailed || identities?.mediaMeta?.kind === "sticker") && identities?.mediaMeta?.fileId && !identities?.reply?.mediaMeta) {
+      sections.push(formatMediaBlockHtml(identities.mediaMeta));
+      if (!fileIdToCopy) fileIdToCopy = identities.mediaMeta.fileId;
+    }
+
+    if (!asksSelf && !asksCurrentChat && identities?.mentions?.length) {
+      for (const m of identities.mentions) {
+        if (m.id) addSection("🏷 <b>کاربر منشن‌شده</b>", m);
+      }
+    }
+
+    if (!asksCurrentChat && identities?.sender && !identities.sender.isSystemProxy && (!identities?.reply || asksSelf)) {
+      let sRec = identities.sender;
+      if (detailed && token && isGroup) {
+        const enriched = await probeGroupMemberById(token, chatId, sRec.id, env);
+        if (enriched) sRec = { ...sRec, ...enriched };
+      }
+      addSection("🆔 <b>شناسهٔ شما</b>", sRec);
+    }
+
+    const sameAnonAsChat = Boolean(
+      identities?.sender?.isSystemProxy
+      && identities?.senderChat?.id
+      && identities?.chat?.id
+      && identities.senderChat.id === identities.chat.id,
+    );
+
+    if (identities?.senderChat && !sameAnonAsChat) {
+      const sLabel = identities.sender?.isSystemProxy ? "🎭 <b>ارسال ناشناس / هویت گروه یا کانال</b>" : "📢 <b>هویت ارسال (Sender Chat)</b>";
+      addSection(sLabel, identities.senderChat);
+    }
+
+    if (identities?.viaBot) addSection("🤖 <b>ارسال از طریق ربات</b>", identities.viaBot);
+
+    let embeddedThreadInChat = false;
+    if ((!isPrivate || asksCurrentChat || sameAnonAsChat) && identities?.chat) {
+      let chatRec = { ...identities.chat };
+      if (identities.threadId) {
+        chatRec.threadId = identities.threadId;
+        embeddedThreadInChat = true;
+      }
+      if (detailed && token) {
+        const enrichedChat = await enrichChatInfoViaBotApi(token, identities.chat.id);
+        if (enrichedChat) chatRec = { ...chatRec, ...enrichedChat };
+      }
+      const cLabel = sameAnonAsChat
+        ? "🎭 <b>ارسال ناشناس از طرف همین گروه / کانال</b>"
+        : (chatRec.kind === "channel" ? "📢 <b>اطلاعات کانال</b>" : "💬 <b>اطلاعات گروه / چت</b>");
+      addSection(cLabel, chatRec);
+    }
+
+    if (identities?.threadId && !embeddedThreadInChat) {
+      sections.push(`🧵 <b>شناسهٔ تاپیک (Topic ID):</b> <code>${escapeIdentityHtml(identities.threadId)}</code>`);
+    }
+
+    // Bare /id with unresolved @mention in message text
+    if ((!asksSelf && !asksCurrentChat) && identities?.mentions?.some((m) => !m.id && m.username)) {
+      const firstUnresolved = identities.mentions.find((m) => !m.id && m.username);
+      if (firstUnresolved) {
+        const sub = await resolveSingleTarget({
+          env,
+          token,
+          identities: { ...identities, reply: null, forward: null, contact: null, mentions: [] },
+          query: `@${firstUnresolved.username}`,
+          chatId,
+          isPrivate,
+          isGroup,
+          callerIsOwner,
+          isUserbotSurface,
+          lookupViaUserbot,
+          detailed,
+        });
+        if (sub?.matches?.length) {
+          for (const u of sub.matches) {
+            sections.unshift(formatRecordHtml("🔎 <b>آیدی عددی کاربر موردنظر</b>", u, detailed));
+            copyTargets.unshift(u);
+          }
+        }
+      }
+    }
+
+    if (!sections.length && identities?.chat) {
+      addSection("💬 <b>شناسهٔ چت فعلی</b>", identities.chat);
+    }
+
+    const canToggleSelf = !identities?.reply && !identities?.forward && !identities?.contact && !identities?.mentions?.length;
+    const detailTarget = canToggleSelf ? "self" : null;
+    return {
+      action: "resolved",
+      matches: copyTargets,
+      html: truncateTelegramHtmlSafe(sections.join("\n\n")),
+      inlineKeyboard: !isUserbotSurface
+        ? buildIdActionKeyboard(copyTargets, {
+            detailed,
+            detailTarget,
+            includePicker: isPrivate && !identities?.reply && !identities?.forward,
+            fileIdToCopy,
+          })
+        : null,
+    };
+  }
+
+  // Case 3: Multi-target or single explicit target lookup
+  const targets = splitMultiIdQueries(q);
+  if (targets.length > 1) {
+    const subResults = await Promise.all(targets.map((t) =>
+      resolveSingleTarget({
+        env,
+        token,
+        identities,
+        query: t,
+        chatId,
+        isPrivate,
+        isGroup,
+        callerIsOwner,
+        isUserbotSurface,
+        lookupViaUserbot,
+        detailed,
+      }),
+    ));
+    const allMatches = [];
+    const resolvedBlocks = [];
+    const missedTargets = [];
+    for (let i = 0; i < subResults.length; i++) {
+      const r = subResults[i];
+      if (r?.action === "resolved") {
+        if (Array.isArray(r.matches)) allMatches.push(...r.matches);
+        if (r.html) resolvedBlocks.push(r.html);
+      } else {
+        missedTargets.push(targets[i]);
+      }
+    }
+    if (missedTargets.length) {
+      const missedList = missedTargets.map((t) => `<code>${escapeIdentityHtml(t)}</code>`).join(" · ");
+      const tipLine = isPrivate && !isUserbotSurface
+        ? "دکمهٔ <b>«👤 انتخاب از تلگرام»</b> زیر را بزنید یا یک پیام از این اکانت‌ها به اینجا فوروارد کنید."
+        : "روی یکی از پیام‌هایشان <b>ریپلای</b> بزنید و بنویسید <code>/id</code>.";
+      resolvedBlocks.push(
+        `⚠️ <b>موارد غیرقابل‌مشاهده (${missedTargets.length}):</b> ${missedList}\n` +
+        `<blockquote>تلگرام آیدی عددی این موارد را به ربات نشان نمی‌دهد.\n└ 💡 ${tipLine}</blockquote>`,
+      );
+    }
+    const anyResolved = allMatches.length > 0 || (resolvedBlocks.length > 0 && missedTargets.length < targets.length);
+    return {
+      action: anyResolved ? "resolved" : "not_found",
+      matches: allMatches,
+      html: truncateTelegramHtmlSafe(resolvedBlocks.join("\n\n")),
+      inlineKeyboard: !isUserbotSurface
+        ? buildIdActionKeyboard(allMatches, { includePicker: isPrivate && missedTargets.length > 0 })
+        : null,
+    };
+  }
+
+  const single = await resolveSingleTarget({
+    env,
+    token,
+    identities,
+    query: targets[0] || q,
+    chatId,
+    isPrivate,
+    isGroup,
+    callerIsOwner,
+    isUserbotSurface,
+    lookupViaUserbot,
+    detailed,
+  });
+  return {
+    ...single,
+    html: truncateTelegramHtmlSafe(single.html),
+    inlineKeyboard: !isUserbotSurface
+      ? (single.inlineKeyboard || buildIdActionKeyboard(single.matches || [], {
+          detailed,
+          detailTarget: single.detailTarget || null,
+          includePicker: isPrivate && single.action !== "resolved",
+        }))
+      : null,
   };
 }
 
@@ -1097,7 +1787,9 @@ export async function buildIdentityGroundingLines({
   }
 
   const visible = [];
-  if (identities?.reply?.sender) visible.push(`پیام ریپلای‌شده از: ${formatInlineTag(identities.reply.sender)}`);
+  if (identities?.reply?.sender && !identities.reply.sender.isSystemProxy) {
+    visible.push(`پیام ریپلای‌شده از: ${formatInlineTag(identities.reply.sender)}`);
+  }
   if (identities?.reply?.senderChat) visible.push(`هویت کانال/گروه ریپلای‌شده: ${formatInlineTag(identities.reply.senderChat)}`);
   if (identities?.reply?.forward) visible.push(`منبع فوروارد پیام ریپلای‌شده: ${formatInlineTag(identities.reply.forward)}`);
   if (identities?.reply?.contact) visible.push(`مخاطب ریپلای‌شده: ${formatInlineTag(identities.reply.contact)}`);
@@ -1116,7 +1808,6 @@ export async function buildIdentityGroundingLines({
     }
   }
 
-  // Check scoped chat directory for any mentioned @username or name tokens in turnText
   const cid = validTelegramId(chatId || identities?.chat?.id);
   if (cid) {
     const dirEntries = await loadChatDirectory(env, cid).catch(() => []);
@@ -1124,7 +1815,6 @@ export async function buildIdentityGroundingLines({
       const seen = new Set([identities?.sender?.id, identities?.reply?.sender?.id, identities?.forward?.id].filter(Boolean));
       const matchedExtras = [];
       if (turnText) {
-        // Match any @username tokens or query words against this chat's directory
         for (const uMatch of String(turnText).matchAll(/(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{2,63})\b/g)) {
           for (const hit of searchChatDirectory(dirEntries, `@${uMatch[1]}`, 2)) {
             if (!seen.has(hit.id)) {
@@ -1133,7 +1823,6 @@ export async function buildIdentityGroundingLines({
             }
           }
         }
-        // Check significant words (>=2 chars) from turnText against directory names
         const words = normalizeLookupText(turnText).split(" ").filter((w) => w.length >= 2);
         for (const w of words.slice(0, 10)) {
           for (const hit of searchChatDirectory(dirEntries, w, 3)) {
@@ -1147,7 +1836,6 @@ export async function buildIdentityGroundingLines({
       for (const m of matchedExtras.slice(0, 6)) {
         visible.push(`تطابق با اعضای این چت: ${formatInlineTag(m)}`);
       }
-      // Also attach compact recent participants in groups (or PV if helpful) so Sylvie naturally sees who is around
       const recentCap = isPrivate ? 4 : 8;
       const recentList = dirEntries
         .filter((e) => e && e.id && !seen.has(e.id))
@@ -1165,9 +1853,9 @@ export async function buildIdentityGroundingLines({
   return lines;
 }
 
-// Test-only reset helper for isolate state hygiene
 export function __resetIdentityStoresForTests() {
   localDirectories.clear();
   dirDirtyMeta.clear();
   adminCacheByChat.clear();
+  chatInfoCache.clear();
 }
