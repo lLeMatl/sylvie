@@ -1367,6 +1367,10 @@ class _FakeUbClient:
         self._mid = 700
         self._authorized = False
         self._need_pw = False
+        self.raw_calls = []
+        self._self_user100 = []
+        self._mb_entity_cache = _types80.SimpleNamespace(
+            set_self_user=lambda *a, **k: self._self_user100.append(a))
 
     def add_event_handler(self, fn, ev):
         pass
@@ -1432,8 +1436,64 @@ class _FakeUbClient:
         self._authorized = True
         return _types80.SimpleNamespace(id=555001, username="sylvieowner")
 
+    async def __call__(self, request):
+        # Cycle 100: raw TL invoke seam (client(request)).
+        kind = getattr(request, "_kind", "?")
+        self.raw_calls.append((kind, getattr(request, "args", ()), getattr(request, "kwargs", {})))
+        _user100 = _types80.SimpleNamespace(id=555001, username="sylvieowner", bot=False, access_hash=999)
+        if kind == "sign_in":
+            if self._need_pw:
+                raise SessionPasswordNeededError("2fa")
+            self._authorized = True
+            return _types80.SimpleNamespace(user=_user100)
+        if kind == "get_password":
+            return _types80.SimpleNamespace(kind="pwd100")
+        if kind == "check_password":
+            self._authorized = True
+            return _types80.SimpleNamespace(user=_user100)
+        if kind == "get_state":
+            import datetime as _dt100
+            return _types80.SimpleNamespace(pts=0, qts=0, date=_dt100.datetime.now(), seq=0)
+        if kind == "get_difference":
+            return _types80.SimpleNamespace(state=_types80.SimpleNamespace(pts=0, qts=0, date=None, seq=0))
+        raise RuntimeError("fake client: unhandled raw kind %r" % (kind,))
+
     async def log_out(self):
         self._authorized = False
+
+
+# Cycle 100: fake telethon modules for the raw-invoke login path
+# (userbot._telethon_tl imports functions/types/password lazily;
+# fakes land in sys.modules before any login_step call).
+import types as _tlmod100
+_ft100 = _tlmod100.ModuleType("telethon")
+_ftf100 = _tlmod100.ModuleType("telethon.functions")
+_ftt100 = _tlmod100.ModuleType("telethon.types")
+_ftp100 = _tlmod100.ModuleType("telethon.password")
+class _Req100:
+    def __init__(self, kind, args=(), kwargs=None):
+        self._kind = kind
+        self.args = args
+        self.kwargs = kwargs or {}
+_ftf100.auth = _tlmod100.SimpleNamespace(
+    SignInRequest=lambda *a, **k: _Req100("sign_in", a, k),
+    CheckPasswordRequest=lambda *a, **k: _Req100("check_password", a, k))
+_ftf100.account = _tlmod100.SimpleNamespace(
+    GetPasswordRequest=lambda *a, **k: _Req100("get_password", a, k))
+_ftf100.updates = _tlmod100.SimpleNamespace(
+    GetStateRequest=lambda *a, **k: _Req100("get_state", a, k),
+    GetDifferenceRequest=lambda *a, **k: _Req100("get_difference", a, k))
+class _AuthSU100:
+    pass
+_ftt100.auth = _tlmod100.SimpleNamespace(AuthorizationSignUpRequired=_AuthSU100)
+_ftp100.compute_check = lambda _pwd100, _pw100: ("secret100", _pw100)
+_ft100.functions = _ftf100
+_ft100.types = _ftt100
+_ft100.password = _ftp100
+sys.modules["telethon"] = _ft100
+sys.modules["telethon.functions"] = _ftf100
+sys.modules["telethon.types"] = _ftt100
+sys.modules["telethon.password"] = _ftp100
 
 
 _fake80 = {}
@@ -1757,6 +1817,7 @@ class _Stub98:
         self.authorized = False
         self.timeouts_left = 0
         self.timeout_sets_authorized = False
+        self._mb_entity_cache = _types80.SimpleNamespace(set_self_user=lambda *a, **k: None)
     async def connect(self, *a, **k):
         pass
     async def disconnect(self):
@@ -1769,16 +1830,30 @@ class _Stub98:
         raise RuntimeError("AUTH_KEY_UNREGISTERED")
     async def send_code_request(self, phone):
         return _types80.SimpleNamespace(phone_code_hash="hash98stub")
-    async def sign_in(self, phone=None, code=None, password=None, phone_code_hash=None):
-        self.signin_calls.append({"phone": phone, "code": code, "password": password,
-                                  "phone_code_hash": phone_code_hash})
-        if self.timeouts_left > 0:
-            self.timeouts_left -= 1
-            if self.timeout_sets_authorized:
-                self.authorized = True
-            raise TimeoutError()
-        self.authorized = True
-        return _types80.SimpleNamespace(id=777001, username="t98")
+    async def __call__(self, request):
+        # Cycle 100: raw seam — timeout simulation now lives on
+        # the SignInRequest invoke itself.
+        kind = getattr(request, "_kind", "?")
+        _args98 = getattr(request, "args", ())
+        _user98 = _types80.SimpleNamespace(id=777001, username="t98", bot=False, access_hash=555)
+        if kind == "sign_in":
+            self.signin_calls.append({"phone": _args98[0] if len(_args98) > 0 else None,
+                                      "code": _args98[2] if len(_args98) > 2 else None,
+                                      "password": None,
+                                      "phone_code_hash": _args98[1] if len(_args98) > 1 else None})
+            if self.timeouts_left > 0:
+                self.timeouts_left -= 1
+                if self.timeout_sets_authorized:
+                    self.authorized = True
+                raise TimeoutError()
+            self.authorized = True
+            return _types80.SimpleNamespace(user=_user98)
+        if kind == "check_password":
+            self.authorized = True
+            return _types80.SimpleNamespace(user=_user98)
+        if kind == "get_password":
+            return _types80.SimpleNamespace(kind="pwd98")
+        raise RuntimeError("stub98 unhandled %r" % (kind,))
 _stub98 = _Stub98()
 _prev98 = _mgr80.client
 _mgr80.client = _stub98
@@ -1817,7 +1892,8 @@ _mgr80._pending_phone = "+989103464420"
 _mgr80._pending_hash = "hash98stub"
 _r98d = _mgr80.login_step("code", "161353")
 check("persistent sign_in timeout is phase-tagged with diagnostics",
-      "sign_in timed out after 18s" in str(_r98d.get("error") or "")
+      "sign_in timed out after" in str(_r98d.get("error") or "")
+      and "attempts=2" in str(_r98d.get("error") or "")
       and "framesIn=" in str(_r98d.get("error") or ""), str(_r98d))
 async def _raise_tagged98():
     raise TimeoutError("sign_in timed out after 18s (attempts=2, stage=connected framesIn=9)")
@@ -1913,6 +1989,85 @@ if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80
 if _saved_ah80 is not None:
     os.environ["TELEGRAM_API_HASH"] = _saved_ah80
+
+# Cycle 100: raw single-invoke login. Telethon's client.sign_in
+# bundled get_me + SignIn + _on_login(GetState+GetDifference)
+# into ONE await — any slow tail invoke burned the entire budget
+# even after authorization landed (owner live-fire: "sign_in
+# timed out after 18s (attempts=2, framesIn=24)"; mock S7 timed
+# the 30s-tail burn at exactly the 10s first-attempt budget).
+def _src100_ok():
+    import inspect as _i100
+    src = _i100.getsource(_ub87.UserbotManager.login_step)
+    return "client.sign_in(" not in src and "_sign_in_code_raw" in src and "_check_password_raw" in src
+check("login path uses raw invokes, not client.sign_in chain", _src100_ok())
+class _Stub100:
+    def __init__(self):
+        self.authorized = False
+        self.calls = []
+        self.finish_done = False
+        self._mb_entity_cache = _types80.SimpleNamespace(set_self_user=lambda *a, **k: None)
+    async def connect(self, *a, **k):
+        pass
+    async def disconnect(self):
+        pass
+    def is_connected(self):
+        return True
+    async def is_user_authorized(self):
+        return self.authorized
+    async def get_me(self):
+        if self.authorized:
+            return _types80.SimpleNamespace(id=555001, username="sylvieowner")
+        return None
+    async def _on_login(self, user):
+        await _asyncio80.sleep(6)
+        self.finish_done = True
+    async def __call__(self, request):
+        kind = getattr(request, "_kind", "?")
+        self.calls.append(kind)
+        _user100 = _types80.SimpleNamespace(id=555001, username="sylvieowner", bot=False, access_hash=999)
+        if kind == "sign_in":
+            self.authorized = True
+            return _types80.SimpleNamespace(user=_user100)
+        if kind == "get_password":
+            return _types80.SimpleNamespace(kind="pwd100")
+        if kind == "check_password":
+            self.authorized = True
+            return _types80.SimpleNamespace(user=_user100)
+        raise RuntimeError("stub100 unhandled %r" % (kind,))
+_stub100 = _Stub100()
+_prev100 = _mgr80.client
+_mgr80.client = _stub100
+_mgr80.state["stage"] = "connected"
+_mgr80.state["loggedIn"] = False
+_mgr80._pending_phone = "+989103464420"
+_mgr80._pending_hash = "hash100"
+import time as _time100
+_t100 = _time100.time()
+_r100a = _mgr80.login_step("code", "161353")
+_el100 = _time100.time() - _t100
+check("raw sign_in returns logged_in without waiting for _on_login tail",
+      _r100a.get("stage") == "logged_in" and _el100 < 5.0 and not _stub100.finish_done
+      and _stub100.calls.count("sign_in") == 1,
+      "%s elapsed=%.2f finish_done=%s calls=%s" % (_r100a, _el100, _stub100.finish_done, _stub100.calls))
+check("raw sign_in marks client authorized synchronously",
+      _stub100.authorized is True and getattr(_stub100, "_authorized", None) is True)
+_stub100.calls = []
+_mgr80._pending_phone = "+989103464420"
+_mgr80._pending_hash = "hash100"
+_r100b = _mgr80.login_step("code", "161353")
+check("code step pre-probe short-circuits authorized session (no resubmit)",
+      _r100b.get("stage") == "logged_in" and "sign_in" not in _stub100.calls, str(_r100b))
+_stub100b = _Stub100()
+_mgr80.client = _stub100b
+_mgr80.state["loggedIn"] = False
+_r100c = _mgr80.login_step("password", "secretpw")
+check("raw password flow (GetPassword+compute+CheckPassword) logs in",
+      _r100c.get("stage") == "logged_in" and _stub100b.calls.count("get_password") == 1
+      and _stub100b.calls.count("check_password") == 1,
+      "%s calls=%s" % (_r100c, _stub100b.calls))
+_mgr80.client = _prev100
+_mgr80.state["stage"] = "connected"
 
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

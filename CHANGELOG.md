@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.92.0] - 2026-12-29
+
+### Raw-invoke login — no more bundled sign_in chain (Cycle 100)
+Owner live-fire: `/ubcode` died with `sign_in timed out after 18s (attempts=2, framesIn=24…)` while frames flowed, and the response arrived orphaned ("Received response without parent request"). Root cause: Telethon's `client.sign_in()` bundles **four** invokes into one await — a `get_me` pre-call, the real `SignInRequest`, then `_on_login`'s `updates.GetState` + `GetDifference`. Any slow tail invoke burned the entire `wait_for` budget even though sign-in had already succeeded server-side, and the probe-recovery luck ran out on the slow pipe.
+- New raw helpers `_sign_in_code_raw` / `_check_password_raw`: single `auth.SignInRequest` / `auth.CheckPasswordRequest` invokes, each with its own bounded budget inside `_invoke_retry`; password flow splits `GetPassword` (own retry) + local SRP `compute_check` + raw check.
+- `_on_login` tail detached into `_finish_login_bg` (hard 45s bound, failure harmless); authorization is marked synchronously (`_mark_authorized` — entity cache + `_authorized`) the moment the raw response lands, so status/probes are correct immediately.
+- Code step gains a pre-probe: an already-authorized session short-circuits instead of resubmitting a consumed code. Budgets compose to ~54s inside the Worker wait; healthy path ~2-3s.
+- Verified with the sender-level fake-Telegram mock: new S7 (30s GetState/GetDifference tail — pre-fix burned exactly 10.0s, post-fix returns in seconds) and S8 (black-hole pipe healing on forced reconnect) + full regression 9/9.
+- Agent 1.35.0.
+
 ## [1.91.0] - 2026-12-29
 
 ### Authorized session + disconnect-race hardening (Cycle 99)

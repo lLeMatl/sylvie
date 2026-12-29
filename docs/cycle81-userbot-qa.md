@@ -430,3 +430,37 @@ disconnects must only run when there is something to tear down.
 And every entry-point operation should be idempotent against the
 already-done state: /ublogin on an authorized session is a
 success, not an error path.
+
+## Cycle 100 follow-up (frames flowed, sign_in still timed out)
+
+Live-fire: /ubcode → "TimeoutError: sign_in timed out after 18s
+(attempts=2, stage=connected framesIn=24 framesOut=53 ...)"; the
+last engine log was "Received response without parent request".
+Reading Telethon 1.46 source: client.sign_in(phone, code) =
+await get_me() → await self(SignInRequest) → await _on_login(user),
+and _on_login awaits updates.GetStateRequest AND
+updates.GetDifferenceRequest. Four sequential invokes inside ONE
+await — our wait_for(10s/18s) bounded the bundle, not the
+operation that matters. On a slow pipe the tail (GetState/
+GetDifference) alone could eat the budget after authorization
+had already succeeded; probe recovery then raced a dying pipe
+and lost. Mock S7 (GetState/GetDifference delayed 30s) reproduced
+the signature exactly: pre-fix elapsed=10.0s (full first-attempt
+budget) before probe luck.
+
+Fix: raw single-invoke login. _sign_in_code_raw issues one
+auth.SignInRequest; _check_password_raw one
+auth.CheckPasswordRequest; GetPassword gets its own retry and
+compute_check stays local (Cycle 98 patch). Authorization is
+marked synchronously on the raw response (entity cache +
+_authorized, the two sync lines of _on_login); the updates tail
+runs detached in _finish_login_bg with a hard 45s bound —
+failure there is harmless because connect-time init and the
+update loop recover the message box. Code step also pre-probes
+authorization so a landed-but-lost sign-in is never resubmitted.
+
+Lesson #20: never bound a library convenience method — bound the
+raw operations you actually need, one budget each. Convenience
+wrappers hide multi-invoke tails (pre-calls AND post-login
+awaits) that turn successful operations into apparent timeouts,
+with the response arriving orphaned right behind them.
