@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.81.0] - 2026-12-29
+
+### DO-preferred store: KV write budget left behind (Cycle 89)
+The Cycle 88 instrumentation named the production failure verbatim in `/agent/status`: `"kvPutError": "KV put() limit exceeded for the day."` Cloudflare KV's free-plan daily write budget (1,000/day) was exhausted by the cumulative drip (heartbeat flap writes pre-Cycle-88, job queue/results, presence, diag counters, probes) — every KV-backed record froze while reads kept working: heartbeat stuck at agent 1.28.0, job enqueues silently dropped, deploy gates red despite a healthy agent.
+- **Store flip:** `withStore` now presents a fused store — writes go to the Durable Object (no daily write cap, strongly consistent: probe put→get always reads back), reads fall through DO → legacy KV (lazy per-key migration on next write), deletes hit both. Every existing call site is unchanged; the Cycle 88 frugality (stable-projection heartbeat, coalesced diag writes) stays as hygiene.
+- **Kill-switch:** `SYLVIE_STORE_DO=off` restores KV-primary instantly (DO-only writes then become invisible — emergency valve only).
+- Production effect: heartbeat/queue/results/memory all writable again immediately (no waiting for the UTC reset), deploy readback gate greens, and the «ایجنت پاسخ نداد» class from dead queue writes is gone.
+
 ## [1.80.0] - 2026-12-29
 
 ### The frozen heartbeat: KV write budget + visible storage errors (Cycle 88)
