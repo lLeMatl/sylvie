@@ -1400,7 +1400,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.20.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.21.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1466,7 +1466,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.20.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.21.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1527,10 +1527,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf65 } = await import("node:fs");
   const idx65 = rf65(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc65 = rf65(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.67.0"']) {
+  for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.68.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.20.0"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.21.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1543,10 +1543,10 @@ console.log("✓ JWT decoder and security inspector passed!");
   const { readFileSync: rf66 } = await import("node:fs");
   const idx66text = rf66(new URL("../worker/index.js", import.meta.url), "utf8");
   const agentSrc66 = rf66(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.67.0"']) {
+  for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.68.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.20.0"']) {
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.21.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -2671,6 +2671,32 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   }
   sh78.resetSelfHealForTest78();
   console.log("✓ Cycle 78 self-heal loop!");
+}
+
+// Test 79: Cycle 79 — browser-launch hardening (XDG_RUNTIME_DIR) + never-stop recovery.
+{
+  const sh79 = await import("../worker/sylvie/selfheal.js");
+  assert.strictEqual(sh79.fingerprintError78('browser produced no screenshot: cannot create XDG_RUNTIME_DIR folder "/run/user/993/snap.chromium"').family, "browser_error",
+    "the reported snap-chromium XDG failure must classify as browser_error");
+  assert.strictEqual(sh79.fingerprintError78("browser screenshot timed out after 45s").family, "browser_error",
+    "browser timeouts must not be misread as provider timeouts");
+  assert.strictEqual(sh79.fingerprintError78("provider http status 500").family, "provider_5xx", "provider families unaffected");
+
+  const agent79 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  assert.ok(agent79.includes("_ensure_runtime_dir"), "agent mints a private XDG_RUNTIME_DIR");
+  assert.ok((agent79.match(/XDG_RUNTIME_DIR/g) || []).length >= 3, "runtime dir wired into scrubbed env");
+  assert.ok((agent79.match(/env=_scrubbed_env\(\)/g) || []).length >= 6, "every subprocess launch must use the scrubbed env (shot/browse/term/pdf/cdp/hook)");
+  assert.ok(agent79.includes("_is_snap_browser"), "snap browser builds are detected and deprioritized");
+  assert.ok(agent79.includes("_reset_runtime_dir"), "shot retries once with a recreated runtime dir");
+  const ve79 = await readFile(new URL("../agent/voice_engine.py", import.meta.url), "utf8");
+  assert.ok(ve79.includes("XDG_RUNTIME_DIR"), "voice engine child env also carries a runtime dir");
+
+  const src79 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  assert.ok(src79.includes("delivered79"), "VPS shot failure delivers the online photo instead of a bare link");
+  assert.ok(src79.includes('noteFailure78(`browser screenshot failed'), "browser crashes feed the self-heal ledger");
+  assert.ok(src79.includes("خودم دارم ترمیمش می‌کنم"), "user is told self-repair is on it");
+  assert.ok(src79.includes('noteFailure78(`screenshot ladder failed'), "total ladder failure is recorded too");
+  console.log("✓ Cycle 79 browser hardening + never-stop recovery!");
 }
 
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");

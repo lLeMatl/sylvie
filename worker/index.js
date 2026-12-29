@@ -963,7 +963,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.67.0";
+const RELEASE_VERSION = "1.68.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2481,10 +2481,33 @@ export default {
           const more = rendered && rendered.length > 3800 ? "\n… (ادامه در خروجی بریده شد)" : "";
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `🌐 <b>متن رندرشدهٔ صفحه${meta.url ? ` — ${escapeHtml(meta.url)}` : ""}</b> (مرورگر VPS):\n${escapeHtml(body)}${more}${record.truncated ? "\n<i>(خروجی مرورگر به سقف رسید؛ بخش آغازین صفحه آمده است.)</i>" : ""}`).catch(() => {});
         } else if (meta.kind === "browse" && meta.url && !record.ok) {
-          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست صفحه را باز کند (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 160))}).`).catch(() => {});
+          // Cycle 79: record for self-repair and say so (never stop).
+          noteFailure78(`browser browse failed ${String(record.error || "").slice(0, 120)}`);
+          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست صفحه را باز کند. ثبتش کردم و خودم دارم روش کار می‌کنم 🧠 (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 120))})`).catch(() => {});
         } else if (meta.kind === "shot" && meta.url && !record.ok) {
-          const attempt = isPrivacyMode(env) ? (meta.url || "") : (/^https?:\/\//i.test(meta.url || "") ? (buildScreenshotUrls(meta.url, 0)[0] || meta.url) : meta.url);
-          await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست اسکرین‌شات بگیرد (${escapeHtml(String(record.error || "خطای مرورگر").slice(0, 160))}). تلاش آنلاین: ${escapeHtml(attempt)}`).catch(() => {});
+          // Cycle 79: never stop at the VPS failure — fingerprint
+          // it for the self-heal ledger, then deliver the actual
+          // photo through the online ladder (not a bare link).
+          noteFailure78(`browser screenshot failed ${String(record.error || "").slice(0, 120)}`);
+          let delivered79 = false;
+          if (/^https?:\/\//i.test(meta.url) && !isPrivacyMode(env)) {
+            for (const shotUrl79 of buildScreenshotUrls(meta.url, 0)) {
+              try {
+                const sResp79 = await fetchWithTimeout(shotUrl79, {}, 40000);
+                if (!sResp79.ok) continue;
+                if ((sResp79.url || "").includes("/mshots/v1/default")) continue;
+                if (!String(sResp79.headers.get("content-type") || "").startsWith("image/")) continue;
+                const sBuf79 = await sResp79.arrayBuffer();
+                if (sBuf79.byteLength < 4096) continue;
+                delivered79 = Boolean(await sendTelegramFileBytes(env.TELEGRAM_BOT_TOKEN, meta.chatId, new Uint8Array(sBuf79), "screenshot.jpg", `📸 اسکرین‌شات: ${escapeHtml(meta.url)} — مرورگر VPS خطا داد؛ ثبتش کردم و خودم دارم ترمیمش می‌کنم 🧠 (فعلاً از سرویس آنلاین گرفتم)`));
+                if (delivered79) break;
+              } catch {}
+            }
+          }
+          if (!delivered79) {
+            const attempt = isPrivacyMode(env) ? (meta.url || "") : (/^https?:\/\//i.test(meta.url || "") ? (buildScreenshotUrls(meta.url, 0)[0] || meta.url) : meta.url);
+            await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست اسکرین‌شات بگیرد. ثبتش کردم و خودم دارم روش کار می‌کنم 🧠${isPrivacyMode(env) ? " حالت حریم خصوصی فعال است، پس سرویس آنلاین خاموش می‌ماند؛ ایجنت و مرورگرش را با /vpsstatus چک کنید." : ` این هم تلاش آنلاین: ${escapeHtml(attempt)}`}`).catch(() => {});
+          }
         } else {
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
         }
@@ -4527,9 +4550,10 @@ export default {
                 return;
               }
             }
+            noteFailure78(`screenshot ladder failed ${target}`);
             await replaceProgressMessage(token, chatId, progressId, isPrivacyMode(env)
               ? "⚠️ مرورگر VPS اسکرین‌شات نگرفت و حالت حریم خصوصی فعال است: سرویس‌های بیرونی اسکرین‌شات (که آدرس سایت شما را می‌بینند) خاموش‌اند. مطمئن شوید ایجنت VPS و مرورگرش آماده‌اند (/vpsstatus)."
-              : `⚠️ اسکرین‌شات ساخته نشد (سایت/سرویس در دسترس نبود). تلاش مستقیم: ${shotUrls[0] || target}`);
+              : `⚠️ اسکرین‌شات ساخته نشد (سایت/سرویس در دسترس نبود). ثبتش کردم و خودم دارم روش کار می‌کنم 🧠 تلاش مستقیم: ${shotUrls[0] || target}`);
           })().finally(() => mediaInFlight.delete(shotKey)));
           return okResponse();
         }

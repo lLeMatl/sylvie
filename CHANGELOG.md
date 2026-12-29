@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.68.0] - 2026-12-29
+
+### Browser-launch hardening + never-stop screenshot recovery (Cycle 79)
+- Root-cause fix for the reported live failure (`cannot create XDG_RUNTIME_DIR folder "/run/user/993/snap.chromium"`): the agent now mints a private 0700 `XDG_RUNTIME_DIR` for every child process instead of inheriting a systemd service environment that has none. `_scrubbed_env()` carries it; `run_shot`/`run_browse` now launch through the scrubbed env (they previously inherited the raw service env); the CDP browser, terminal jobs, pdftotext and the egress hook all share it. `voice_engine`'s child env got the same treatment.
+- `find_browser()` now prefers non-snap Chrome/Chromium builds and deprioritizes snap builds/stubs (detected via realpath + stub sniffing) — snap chromium under a service user is the fragile path.
+- Screenshot capture self-repairs once: when the failure shape says runtime-dir/sandbox, the agent recreates the runtime dir and retries.
+- Never-stop UX (wired to the Cycle 78 self-heal ledger): a VPS browser crash is fingerprinted (`browser_error` family; browser timeouts no longer misclassify as provider timeouts), the photo is still delivered through the online ladder instead of sending a bare link, and the user is told plainly — «ثبتش کردم و خودم دارم ترمیمش می‌کنم 🧠» — while raw chromium stderr is never shown in chat. Stubborn browser signatures now escalate after 2 tries.
+- Agent 1.21.0. Agent unit tests now assert the XDG_RUNTIME_DIR env on shot launches.
+
+
 ## [1.67.0] - 2026-12-29
 
 ### Autonomous self-healing + self-learning (Cycle 78)

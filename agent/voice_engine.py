@@ -427,6 +427,29 @@ def _safe_id(value: str, fallback: str = "") -> str:
     return s
 
 
+_RT_DIR_CACHE = None
+
+
+def _ensure_rt_dir() -> str:
+    """Private XDG_RUNTIME_DIR (Cycle 79, mirrors sylvie_agent): a
+    service user has no logind dir; snap-confined helpers die
+    without one. Reuse a real session dir when present."""
+    global _RT_DIR_CACHE
+    if _RT_DIR_CACHE and os.path.isdir(_RT_DIR_CACHE):
+        return _RT_DIR_CACHE
+    existing = os.environ.get("XDG_RUNTIME_DIR", "")
+    if existing and os.path.isdir(existing):
+        _RT_DIR_CACHE = existing
+        return existing
+    d = tempfile.mkdtemp(prefix="sylvie-xdg-")
+    try:
+        os.chmod(d, 0o700)
+    except Exception:
+        pass
+    _RT_DIR_CACHE = d
+    return d
+
+
 def _child_env(home_dir: Path | None = None) -> dict[str, str]:
     """Minimal safe env matching sylvie_agent.py's secret scrubbing."""
     env = {
@@ -434,6 +457,7 @@ def _child_env(home_dir: Path | None = None) -> dict[str, str]:
         "LANG": os.environ.get("LANG", "C.UTF-8"),
         "LC_ALL": os.environ.get("LC_ALL", "C.UTF-8"),
     }
+    env["XDG_RUNTIME_DIR"] = _ensure_rt_dir()
     for k in ("HOME", "XDG_CACHE_HOME", "TMPDIR", "LD_LIBRARY_PATH", "ESPEAK_DATA_PATH"):
         if os.environ.get(k):
             env[k] = os.environ[k]
