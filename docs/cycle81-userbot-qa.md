@@ -510,7 +510,7 @@ identity must come from the event, never from a default — the
 owner-as-default speaker id silently granted every group member
 owner-level trust.
 
-## Cycle 102 follow-up (logged in ✅ but no replies — string vs int chatId)
+## Cycle 103 follow-up (logged in ✅ but no replies — string vs int chatId)
 
 Live-fire: /ublogin → /ubcode (dashed) → logged_in; /ubstatus
 healthy. Then: "جواب نمیده" (no replies). Inbound delivery was

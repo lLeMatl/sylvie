@@ -7,13 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.94.0] - 2026-12-29
+## [1.95.0] - 2026-12-29
 
-### Reply path type parity (Cycle 102)
+### Reply path type parity (Cycle 103)
 Owner live-fire after Cycle 101: login succeeded (`logged_in`, `/ubstatus` ✅) but Sylvie never replied. Root cause: Worker userbot jobs carry `chatId` as a **string** (`String(chatId)` in `sendMessageViaUserbot80`) while the agent's entity/echo caches are keyed by **int** (`telethon get_peer_id`) — every `_resolve` missed the cache, `get_entity` fell back to a username lookup for a numeric string, and replies died `peer not resolvable`. The same mismatch silently disabled agent-side echo suppression.
 - `_peer_key` normalization at the manager boundary (`_resolve` + `_remember_sent`): digit-string chatIds become ints before any cache lookup; usernames pass through untouched.
 - Sender-mock S12 reproduces both failures pre-fix (string-id send + leaked echo) and passes post-fix; stub checks cover resolve/remember parity.
 - Agent 1.37.0.
+
+## [1.94.0] - 2026-12-29
+
+### Group answers: فوق‌العاده like PV, grounded in reality (Cycle 102)
+Evidence: live group log — «در گروه مثل پیوی عمل نمی‌کند؛ قابلیت‌های غیرحساس باید با ظاهر فوق‌العاده و واقعاً اجرا شوند».
+- System prompts now carry a **grounded NOW block** (full fa-IR · `Asia/Tehran` clock — CLDR Persian solar calendar, no new dependency) plus a **speaker identity line** (display name sanitized, numeric id validated). Date/time/day and id answers are quoted, never invented; the doctrine forbids unverifiable success claims.
+- Group long-running operations render the **full staged task card** again (Cycle 80/81's one-line "compact" variant removed); silence in a shared room comes from `disable_notification` + reply threading only. Group edit cadence 2500 → 1000 ms, same as PV.
+- **godmode doctrine is owner-only** (injected only for the owner speaker, or zero-config private chat); groups can no longer be told "godmode is active" — internal modes/flags are never named aloud in a shared room.
+- Freshness questions («زنده است یا مرده؟», «درگذشت», «آخرین وضعیت», «جدیدترین») force the live **web pipeline** with the raw question as query — real, citable findings instead of a promised-then-silent analysis.
+- Natural «فچ کن …» / «این صفحه رو بخون …» / «fetch» with any URL routes to the real `/fetch` handler; `/fetch` failures now **name the real reason** (HTTP status / timeout / DNS / private-target) with a concrete next step.
+- Voice replies: caption now says «🎧 فایل صوتی»; screenshot fallback is labeled as **online fallback with unverified freshness** (primary VPS failure recorded + repaired by the self-heal ledger).
+- Prompt-injection hardening: Telegram display names are sanitized (control chars/brackets/newlines stripped, 64-char cap) and ids regex-validated before reaching the system prompt; new Cycle 102 source/behavior tests (**311 checks green**).
+- Docs: `docs/cycle102-group-parity.md` (persona audits: «غلام حسین عسکری» — UI; «محمد جمشیدی» — UX; security audit; honest limits).
 
 ## [1.93.0] - 2026-12-29
 

@@ -731,10 +731,18 @@ export function detectSearchIntent(rawText) {
   }
   const match = text.match(/^\/?(?:search(?:\s+the\s+web)?(?:\s+for)?|look up|google|سرچ کن|جستجو کن|گوگل کن|سرچ|جستجو|گوگل)(?:\s+(.*))?$/i);
   const news = /^(چخبر|چه خبر|آخرین خبرها|آخرین اخبار|اخبار امروز|خبرهای امروز|خبر تازه|تازهترین خبرها|خبرها چیه|latest news|top news today)$/i.test(text);
-  if (!match && !news) return null;
-  const topic = topicClean(match?.[1] || "");
-  if (topic) return topic;
-  return /[\u0600-\u06FF]/.test(text) ? "آخرین اخبار ایران و جهان" : "top news today";
+  // Cycle 102: freshness-dependent questions («علی خامنه‌ای زنده است
+  // یا مرده؟») demand live sources, not the model's recall. Detect the
+  // shape and force the web pipeline so the answer carries real,
+  // citable findings instead of a confident guess.
+  const live = /(زنده\s*(است|هستند|هست|س)|مرده\s*(است|هست|س)?|فوت\s*شده|درگذشت|آخرین\s*وضعیت|جدیدترین|به‌روزترین|تازه‌ترین\s*(وضعیت|خبر|اخبار)|latest\s+(status|news)|breaking\s+news|status\s+of)/i.test(text);
+  if (news) return /[\u0600-\u06FF]/.test(text) ? "آخرین اخبار ایران و جهان" : "top news today";
+  if (match) {
+    const topic = topicClean(match?.[1] || "");
+    return topic || (/[\u0600-\u06FF]/.test(text) ? "آخرین اخبار ایران و جهان" : "top news today");
+  }
+  if (live) return topicClean(text) || (/[\u0600-\u06FF]/.test(text) ? "آخرین اخبار" : "latest news");
+  return null;
 }
 
 // Bing HTML results parser (fallback rung when DuckDuckGo
@@ -3203,6 +3211,12 @@ export function detectNaturalCommandIntent(raw) {
     return hit("/headers", siteArg);
   }
   if (siteArg && has("محتوای صفحه", "متن صفحه", "صفحه رو بگیر", "صفحه رو بیار", "صفحه رو بخون", "fetch the page", "fetch this page", "get the page")) {
+    return hit("/fetch", siteArg);
+  }
+  // Cycle 102: the explicit fetch verb with any URL in the message
+  // («فچ کن <url>», «این صفحه رو بخون <url>») — a real tool run, not
+  // an AI promise. Security-ish intents keep their earlier handlers.
+  if (siteArg && has("فچ", "fetch", "دریافت کن", "دریافت کنید", "بخون", "بخوان", "بخونید", "بخوانید", "مطالعه کن", "مطالعه کنید")) {
     return hit("/fetch", siteArg);
   }
   if (siteArg && has("مشکوک", "فیشینگ", "phishing", "suspicious", "امن هست", "امن است", "لینک امنه", "چک کن این لینک", "این لینک رو چک")) {
