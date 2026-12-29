@@ -1,5 +1,5 @@
 import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, extractLeakedFetchCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, analyzeDnsRecords, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
-import { getOrderedProviders, recordStats, providerRegistry, providerTimeoutProfile, getCircuitStatus, buildProviders } from "./sylvie/router.js";
+import { getOrderedProviders, recordStats, providerRegistry, providerTimeoutProfile, getCircuitStatus, buildProviders, createThinkStripper, stripThinkingTokens, isFreeTierProvider, FREE_KEYLESS_PROVIDER_IDS } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
@@ -245,8 +245,14 @@ async function saveAgentQueue(env, queue) {
   localAgentQueue.push(...queue);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
-    try { await kv.put(AGENT_QUEUE_KEY, JSON.stringify(queue)); } catch {}
+    try {
+      const ok = await kv.put(AGENT_QUEUE_KEY, JSON.stringify(queue));
+      return ok !== false;
+    } catch {
+      return false;
+    }
   }
+  return true;
 }
 async function loadAgentPending(env) {
   const kv = env?.SYLVIE_KV || null;
@@ -266,15 +272,21 @@ async function saveAgentPending(env, pending) {
   for (const [k, v] of Object.entries(pending)) localAgentPending.set(k, v);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
-    try { await kv.put(AGENT_PENDING_KEY, JSON.stringify(pending)); } catch {}
+    try {
+      const ok = await kv.put(AGENT_PENDING_KEY, JSON.stringify(pending));
+      return ok !== false;
+    } catch {
+      return false;
+    }
   }
+  return true;
 }
 async function enqueueAgentJob(env, job) {
   const queue = await loadAgentQueue(env);
   if (queue.length >= AGENT_QUEUE_MAX) return null;
   job.id = `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   queue.push(job);
-  await saveAgentQueue(env, queue);
+  const queueOk = await saveAgentQueue(env, queue);
   const pending = await loadAgentPending(env);
   pending[job.id] = {
     chatId: job.chatId,
@@ -285,7 +297,8 @@ async function enqueueAgentJob(env, job) {
     ...(job._meta && typeof job._meta === "object" ? { meta: job._meta } : {}),
   };
   delete job._meta;
-  await saveAgentPending(env, pending);
+  const pendingOk = await saveAgentPending(env, pending);
+  if (!queueOk && !pendingOk && env?.SYLVIE_KV) return null;
   return job.id;
 }
 
@@ -558,7 +571,9 @@ let lastTouchError88 = null;
 async function touchAgentHeartbeat(env, info = {}) {
   const now = Date.now();
   // Isolate-local fast path: most polls land here and skip KV entirely.
-  if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < 60000) {
+  // 120s throttle cuts Cloudflare Free-tier DO/KV writes in half while
+  // immediate capability changes still flush right away.
+  if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < 120000) {
     // Capability changes (browser appeared, cron/skills counts moved,
     // agent upgraded) must become visible immediately, not after the
     // throttle window.
@@ -595,7 +610,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     return;
   }
   const current = await agentHeartbeat(env);
-  if (current && now - (current.ts || 0) < 60000) {
+  if (current && now - (current.ts || 0) < 120000) {
     // Throttle plain rewrites, but let capability changes through:
     // browser/cron/skills/version moves must not wait out the window.
     const numOrNull = (v) => (Number.isFinite(v) ? Math.floor(v) : null);
@@ -1128,6 +1143,7 @@ function jsonResponse(data, status = 200) {
 const MODE_NAMES = {
   auto: "هوشمند و خودکار",
   fast: "سرعت توربو (Groq)",
+  free: "حالت رایگان (بدون هزینه)",
   uncensored: "بدون محدودیت اخلاقی",
   strict: "با محدودیت اخلاقی شدید"
 };
@@ -1544,7 +1560,8 @@ function buildMainKeyboard(currentSkillKey, currentModeKey, guest = false) {
     ],
     [
       { text: (currentModeKey === "auto" ? "🔘 " : "") + "🤖 خودکار", callback_data: "set_mode_auto" },
-      { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ پرسرعت", callback_data: "set_mode_fast" }
+      { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ پرسرعت", callback_data: "set_mode_fast" },
+      { text: (currentModeKey === "free" ? "🔘 " : "") + "🆓 رایگان", callback_data: "set_mode_free" }
     ],
     [
       { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 بدون محدودیت", callback_data: "set_mode_uncensored" },
@@ -1552,6 +1569,100 @@ function buildMainKeyboard(currentSkillKey, currentModeKey, guest = false) {
     ]
   );
   return { inline_keyboard: rows };
+}
+
+async function buildFreePanelView(env, acctKey) {
+  const modeKey = userModes[acctKey] || "auto";
+  const isFree = modeKey === "free";
+  const all = buildProviders(env);
+  const circuits = getCircuitStatus();
+  const freeLanes = all.filter((p) => isFreeTierProvider(p.id));
+  const keylessCount = freeLanes.filter((p) => FREE_KEYLESS_PROVIDER_IDS.has(p.id)).length;
+  const keyedFreeCount = freeLanes.length - keylessCount;
+  const openCount = freeLanes.filter((p) => circuits[p.id]?.open).length;
+  const doCooldownSec = Math.max(0, Math.ceil((doQuotaCooldownUntil90 - Date.now()) / 1000));
+  const hb = await agentHeartbeat(env).catch(() => null);
+  const hbFresh = Boolean(hb && hb.ts && Date.now() - hb.ts < 180000);
+  const storeLbl = storeKindOf(env) === "do"
+    ? (doCooldownSec > 0 ? `DO در استراحت سهمیه (${doCooldownSec}s) · فال‌بک KV` : "Durable Object ✅")
+    : storeKindOf(env) === "kv" ? "KV ✅" : "حافظهٔ موقت";
+
+  const laneLines = freeLanes.slice(0, 8).map((p) => {
+    const reg = providerRegistry[p.id] || {};
+    const open = circuits[p.id]?.open;
+    const badge = open ? "🔴" : (FREE_KEYLESS_PROVIDER_IDS.has(p.id) ? "🆓" : "🟢");
+    return `▫️ ${badge} <b>${escapeHtml(reg.name || p.id)}</b> · <code>${escapeHtml(p.model || "")}</code>`;
+  }).join("\n");
+
+  const text =
+    `🆓 <b>مدیریت حالت رایگان و سهمیه‌ها</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `▫️ <b>حالت فعلی شما:</b> ${escapeHtml(getModeName(modeKey))}${isFree ? " ✅" : ""}\n` +
+    `▫️ <b>مسیرهای رایگان فعال:</b> ${keylessCount} بدون نیاز به کلید + ${keyedFreeCount} پلن رایگان کلیددار${openCount ? ` (${openCount} مدار باز)` : ""}\n` +
+    `▫️ <b>ذخیره‌سازی ابری رایگان:</b> ${storeLbl}\n` +
+    `▫️ <b>صدا و ویس رایگان (VPS):</b> ${hbFresh && hb?.voice?.piperReady ? "Piper + Whisper محلی ✅" : "ابری رایگان / آماده"}\n\n` +
+    `🔹 <b>مدل‌های رایگان در صف چرخش:</b>\n${laneLines}\n\n` +
+    `<i>💡 در حالت 🆓 رایگان، سرویس‌های پولی (OpenAI/سفارشی) کنار گذاشته می‌شوند و پاسخ‌ها فقط از مدل‌های رایگان + ابزارهای محلی می‌آیند.</i>`;
+
+  const keyboard = {
+    inline_keyboard: [
+      [
+        { text: isFree ? "🤖 بازگشت به حالت خودکار" : "🆓 فعال‌سازی حالت رایگان", callback_data: isFree ? "set_mode_auto" : "set_mode_free" },
+      ],
+      [
+        { text: "📊 وضعیت مدل‌ها", callback_data: "cmd_status" },
+        { text: "🖥 وضعیت VPS", callback_data: "vps_refresh" },
+      ],
+      [
+        { text: "🔄 بروزرسانی", callback_data: "free_refresh" },
+        { text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" },
+      ],
+    ],
+  };
+  return { text, keyboard };
+}
+
+async function buildVpsStatusView(env, callerIsOwner = false) {
+  const hb = await agentHeartbeat(env).catch(() => null);
+  const qLen = (await loadAgentQueue(env).catch(() => [])).length;
+  const hbAgeMin = hb ? Math.max(0, Math.round((Date.now() - (hb.ts || 0)) / 60000)) : null;
+  const authFails = await readDiagCounter(env, "agent_auth_failed").catch(() => 0);
+  const touchFails = await readDiagCounter(env, "agent_touch_failed").catch(() => 0);
+  const unsealedCount = e2eEnabled(env) ? await readDiagCounter(env, "agent_unsealed").catch(() => 0) : 0;
+  const hbText = !agentTokenConfigured(env)
+    ? "پل غیرفعال است (توکن ست نشده)"
+    : !hb
+      ? (env.SYLVIE_KV ? "توکن ست است ولی ایجنتی هنوز وصل نشده" : "توکن ست است؛ KV وصل نیست پس تپش ایجنت بین isolateها دیده نمی‌شود (حافظهٔ موقت)")
+      : `آخرین تپش ${hbAgeMin} دقیقه پیش${hbAgeMin > 5 ? " ⚠️ (احتمالاً آفلاین)" : ""} · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}`;
+  const text =
+    `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · ذخیره: ${storeKindOf(env) === "kv" ? "KV ✅" : storeKindOf(env) === "do" ? "DO ✅" : "➖"}\n` +
+    `▫️ ${escapeHtml(hbText)}\n` +
+    `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcBytes ? ` (~${Math.round(hb.srcBytes / 1024)}KB)` : ""}${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
+    `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +
+    `▫️ موتور صدای VPS: ${hb && hb.voice ? `Piper ${hb.voice.piperReady ? "✅" : hb.voice.piper ? "⚠️" : "➖"} · Whisper ${hb.voice.whisperReady ? "✅" : hb.voice.whisper ? "⚠️" : "➖"} · ffmpeg ${hb.voice.ffmpeg ? "✅" : "➖"}` : "— (تنظیمات: /voice)"}\n` +
+    `▫️ کرون VPS: ${hb && hb.cronJobs != null ? `${hb.cronJobs} کار فعال` : "—"}\n` +
+    `▫️ اسکیل‌های VPS: ${hb && hb.skillsCount != null ? `${hb.skillsCount} اسکیل (SKILL.md)` : "—"}\n` +
+    (hb && hb.userbot ? `▫️ یوزربات (MTProto): ${hb.userbot.loggedIn ? `✅ متصل${hb.userbot.meUsername ? ` (@${escapeHtml(hb.userbot.meUsername)})` : ""}` : hb.userbot.configured ? "⚠️ تنظیم شده ولی وارد حساب نشده — در Saved Messages بفرستید: ‏<code>/ublogin</code>" : "➖ تنظیم نشده (TELEGRAM_API_ID/HASH)"}\n` : "") +
+    (hb && hb.egress ? `▫️ خروجی VPS: ${escapeHtml(hb.egress)}\n` : "") +
+    `▫️ خروجی مستقیم Worker: IPهای اشتراکی کلودفلر — انتخاب/چرخش توسط کد ممکن نیست؛ چرخش در VPS با ‏<code>/egress</code>\n` +
+    (hb && hb.seedError ? `▫️ ⚠️ خطای ساخت اسکیل‌ها در VPS: ${escapeHtml(hb.seedError)}\n` : "") +
+    `▫️ کارهای در صف: ${qLen}\n` +
+    (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (از آخرین دیسپچ موفق؛ توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
+    (touchFails > 0 ? `▫️ ⚠️ ثبت heartbeat ناموفق: ${touchFails} بار (جزئیات: ‏<code>/doctor</code>)\n` : "") +
+    `▫️ پل VPS رمز‌شده: ${e2eEnabled(env) ? "✅ (SYLVIE_E2E_KEY ست است)" : "➖ خاموش (بدون کلید E2E)"}${unsealedCount > 0 ? ` · ⚠️ ${unsealedCount} پیام بدون مهر از آخرین دیسپچ (ایجنت قدیمی؟ دیسپچ دوباره بزنید)` : ""}\n` +
+    "\n" +
+    `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsupdate</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`;
+  const rows = [
+    [
+      { text: "🔄 بروزرسانی وضعیت", callback_data: "vps_refresh" },
+      { text: "🆓 حالت رایگان", callback_data: "free_refresh" },
+    ],
+  ];
+  if (callerIsOwner && agentTokenConfigured(env)) {
+    rows.push([{ text: "⬇️ آپدیت و ری‌استارت ایجنت از گیت‌هاب", callback_data: "vps_update_run" }]);
+  }
+  rows.push([{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]);
+  return { text, keyboard: { inline_keyboard: rows } };
 }
 
 // ---------------------------------------------------------------------------
@@ -1618,6 +1729,10 @@ export class SylvieStore extends DurableObjectBase94 {
 }
 
 let lastDoAdapterError90 = null;
+let doQuotaCooldownUntil90 = 0;
+function isQuotaError89(e) {
+  return /quota|limit|exceeded|free\s*tier|too\s*many\s*requests|429/i.test(String(e?.message || e || ""));
+}
 function doKvAdapter(env) {
   // Cycle 92: NEVER cache the adapter/stub across requests — a stub
   // created in one request handler cannot perform I/O in another
@@ -1627,15 +1742,23 @@ function doKvAdapter(env) {
   const stub = env.SYLVIE_DO.get(env.SYLVIE_DO.idFromName("sylvie-main"));
   const noteErr90 = (where, e) => {
     lastDoAdapterError90 = where + ": " + String(e?.message || e).slice(0, 200);
+    if (isQuotaError89(e)) doQuotaCooldownUntil90 = Date.now() + 120000;
   };
   const adapter = {
     __sylvieDoStore: true,
-    get: (k) => stub.kvGet(k).catch((e) => { noteErr90("kvGet", e); return null; }),
+    get: (k) => {
+      if (Date.now() < doQuotaCooldownUntil90) return Promise.resolve(null);
+      return stub.kvGet(k).catch((e) => { noteErr90("kvGet", e); return null; });
+    },
     put: async (k, v, opts) => {
+      if (Date.now() < doQuotaCooldownUntil90) return false;
       try { await stub.kvPut(k, v, (opts && opts.expirationTtl) || 0); return true; }
       catch (e) { noteErr90("kvPut", e); return false; }
     },
-    delete: (k) => stub.kvDelete(k).catch((e) => { noteErr90("kvDelete", e); }),
+    delete: (k) => {
+      if (Date.now() < doQuotaCooldownUntil90) return Promise.resolve();
+      return stub.kvDelete(k).catch((e) => { noteErr90("kvDelete", e); });
+    },
   };
   return adapter;
 }
@@ -1685,26 +1808,48 @@ async function readDiagCounter(env, kind) {
 // for the day"), silently freezing every KV-backed record while
 // reads kept working. The Durable Object store has no such daily
 // write cap and is strongly consistent (probe put->get always
-// reads back). Fused semantics: writes -> DO; reads -> DO, then
-// legacy KV as fallback (lazy migration: each key's next write
-// moves it); deletes hit both. Kill-switch: SYLVIE_STORE_DO=off
-// restores KV-primary (note: DO-only writes then become invisible).
+// reads back). Fused semantics: writes -> DO (falling back to KV
+// if DO hits quota cooldown); reads -> DO, then legacy KV as fallback
+// (lazy migration: each key's next write moves it); deletes hit both.
+// Kill-switch: SYLVIE_STORE_DO=off restores KV-primary.
 function doFusedKv(env, rawKv) {
   // Cycle 92: fresh per request (see doKvAdapter) — no caching.
   const dout = doKvAdapter(env);
   return {
     __sylvieDoStore: true,
     get: async (k, opts) => {
-      try {
-        const v = await dout.get(k);
-        if (v != null) return v;
-      } catch (e) { lastDoAdapterError90 = "fusedGet: " + String(e?.message || e).slice(0, 200); }
+      if (Date.now() >= doQuotaCooldownUntil90) {
+        try {
+          const v = await dout.get(k);
+          if (v != null) return v;
+        } catch (e) {
+          lastDoAdapterError90 = "fusedGet: " + String(e?.message || e).slice(0, 200);
+          if (isQuotaError89(e)) doQuotaCooldownUntil90 = Date.now() + 120000;
+        }
+      }
       if (rawKv && typeof rawKv.get === "function") {
         try { return await rawKv.get(k, opts); } catch { return null; }
       }
       return null;
     },
-    put: (k, v, opts) => dout.put(k, v, opts),
+    put: async (k, v, opts) => {
+      if (Date.now() >= doQuotaCooldownUntil90) {
+        try {
+          const ok = await dout.put(k, v, opts);
+          if (ok !== false) return true;
+        } catch (e) {
+          lastDoAdapterError90 = "fusedPut: " + String(e?.message || e).slice(0, 200);
+          if (isQuotaError89(e)) doQuotaCooldownUntil90 = Date.now() + 120000;
+        }
+      }
+      if (rawKv && typeof rawKv.put === "function") {
+        try { await rawKv.put(k, v, opts); return true; } catch (e) {
+          lastDoAdapterError90 = "rawKvPut: " + String(e?.message || e).slice(0, 200);
+          return false;
+        }
+      }
+      return false;
+    },
     delete: async (k) => {
       try { await dout.delete(k); } catch {}
       if (rawKv && typeof rawKv.delete === "function") {
@@ -2845,11 +2990,15 @@ async function handleUserbotEvent80(env, ev) {
   }
   if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return false;
   const ownerId = String(env.SYLVIE_OWNER_CHAT_ID || "");
+  const ubAccountId = String(env.SYLVIE_USERBOT_ID || env.USERBOT_ID || localAgentHeartbeat?.userbot?.meId || "");
   const fromId = String(ev.fromId || "");
   if (chatType === "private") {
-    // Only the owner talking to himself (Saved Messages) may command
+    // Only the owner talking to himself (Saved Messages on ownerId or
+    // the logged-in userbot account's own Saved Messages) may command
     // the account — nobody else can steer Sylvie through this surface.
-    const selfChat = Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId);
+    const selfChat =
+      (Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId)) ||
+      (Boolean(ubAccountId) && chatId === ubAccountId && (fromId === ubAccountId || !fromId));
     if (!selfChat) return false;
   } else if (chatType === "channel" && !(ownerId && fromId === ownerId)) {
     // Same policy as the bot surface: channels are silent for non-owners.
@@ -2875,15 +3024,16 @@ async function handleUserbotEvent80(env, ev) {
     if (!text.trim()) return false;
   }
   // A forwarded message is someone else's text: never run it as a command.
+  const effectiveSelfId = fromId || ubAccountId || chatId || ownerId;
   if (chatType === "private" && !ev.forwarded) {
     if (await handleUbLoginText80(env, chatId, text)) return true;
     if (text.trim().startsWith("/")) {
-      await ubDispatchCommand(env, chatId, ownerId, ev, text.trim());
+      await ubDispatchCommand(env, chatId, effectiveSelfId, ev, text.trim());
       return true;
     }
     const ubNaturalPv = detectNaturalCommandIntent(text);
-    if (ubNaturalPv && ubNaturalPv.command === "/id") {
-      await ubDispatchCommand(env, chatId, ownerId, ev, ubNaturalPv.rewritten);
+    if (ubNaturalPv && (ubNaturalPv.command === "/id" || ubNaturalPv.command === "/info" || ubNaturalPv.command === "/free")) {
+      await ubDispatchCommand(env, chatId, effectiveSelfId, ev, ubNaturalPv.rewritten);
       return true;
     }
   }
@@ -3363,7 +3513,7 @@ async function handleUserbotEvent80(env, ev) {
 
       const chatId = message.chat.id;
       pruneTrackedChats(chatId);
-      if (!isAllowedChat(env, chatId)) {
+      if (!ubSyntheticRequests.has(request) && !isAllowedChat(env, chatId)) {
         logEvent("warn", "chat_not_allowed", { kind: "message" });
         return okResponse();
       }
@@ -3378,7 +3528,10 @@ async function handleUserbotEvent80(env, ev) {
       // (channel-linked posters) fromId stays undefined and every
       // user-gate fails closed.
       const chatType73 = message.chat.type || null;
-      const fromId = message.from?.id ?? (chatType73 === "private" || chatType73 == null ? chatId : undefined);
+      const isUbSynth73 = ubSyntheticRequests.has(request);
+      const fromId = isUbSynth73
+        ? (getOwnerId(env) ?? message.from?.id ?? chatId)
+        : (message.from?.id ?? (chatType73 === "private" || chatType73 == null ? chatId : undefined));
       const senderGateMsg = ownerGateReply(ownerGateUser(env, fromId));
       const acctKey = accountKeyFor75(chatId, fromId);
       const token = env.TELEGRAM_BOT_TOKEN;
@@ -3422,12 +3575,14 @@ async function handleUserbotEvent80(env, ev) {
           // private chats without an explicit from.id (channel-linked
           // posters) impersonate the chat's own id — treated as the
           // chat itself, never as the owner of another chat.
-          const fromId = message.from?.id ?? (isPrivateChatType(message.chat?.type) ? chatId : undefined);
+          const fromIdGate = isUbSynth73
+            ? (ownerId ?? message.from?.id ?? chatId)
+            : (message.from?.id ?? (isPrivateChatType(message.chat?.type) ? chatId : undefined));
           const chatType = message.chat?.type;
           if (isPrivateChatType(chatType)) {
-            if (!isFamilyUserId(env, fromId)) {
+            if (!isUbSynth73 && !isFamilyUserId(env, fromIdGate)) {
               logEvent("info", "access_private_owner_only", {});
-              if (noticeAllowed(`user:${fromId ?? "unknown"}`)) {
+              if (noticeAllowed(`user:${fromIdGate ?? "unknown"}`)) {
                 ctx.waitUntil(sendMessage(token, chatId, PRIVATE_OWNER_ONLY_NOTICE));
               }
               return okResponse();
@@ -3498,6 +3653,9 @@ async function handleUserbotEvent80(env, ev) {
           callerIsOwner: isOwnerUserId(env, fromId),
           isUserbotSurface: ubSyntheticRequests.has(request),
           replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+        }).catch((err) => {
+          logEvent("error", "id_lookup_failed", { where: "picker", error: String(err?.message || err).slice(0, 200) });
+          return sendMessage(token, chatId, "⚠️ خطا در استخراج آیدی انتخاب‌شده؛ دوباره تلاش کنید.").catch(() => {});
         }));
         return okResponse();
       }
@@ -3582,7 +3740,9 @@ async function handleUserbotEvent80(env, ev) {
 
           const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey, greeting67 === "guest");
 
-          ctx.waitUntil(sendMessageWithKeyboard(token, chatId, welcome, keyboard));
+          ctx.waitUntil(sendMessageWithKeyboard(token, chatId, welcome, keyboard).catch((err) => {
+            logEvent("error", "start_send_failed", { error: String(err?.message || err).slice(0, 200) });
+          }));
           return okResponse();
         }
 
@@ -3602,13 +3762,41 @@ async function handleUserbotEvent80(env, ev) {
               callerIsOwner: isOwnerUserId(env, fromId),
               isUserbotSurface: ubSyntheticRequests.has(request),
               replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+            }).catch((err) => {
+              logEvent("error", "id_lookup_failed", { where: "start_id", error: String(err?.message || err).slice(0, 200) });
+              return sendMessage(token, chatId, "⚠️ خطا در استخراج آیدی؛ دوباره تلاش کنید.").catch(() => {});
             }));
             return okResponse();
           }
         }
 
         if (text === "/status") {
-          ctx.waitUntil(sendStatusReport(token, chatId, env, acctKey));
+          ctx.waitUntil(sendStatusReport(token, chatId, env, acctKey).catch((err) => {
+            logEvent("error", "status_report_failed", { error: String(err?.message || err).slice(0, 200) });
+            return sendMessage(token, chatId, "⚠️ خطا در خواندن وضعیت سیستم.").catch(() => {});
+          }));
+          return okResponse();
+        }
+
+        if (text === "/free" || text.startsWith("/free ")) {
+          const freeArg = text.slice("/free".length).trim().toLowerCase();
+          if (freeArg === "on" || freeArg === "روشن" || freeArg === "فعال") {
+            userModes[acctKey] = "free";
+            await saveSkillState56(env, chatId);
+          } else if (freeArg === "off" || freeArg === "خاموش" || freeArg === "غیرفعال" || freeArg === "auto") {
+            userModes[acctKey] = "auto";
+            await saveSkillState56(env, chatId);
+          }
+          ctx.waitUntil((async () => {
+            const view = await buildFreePanelView(env, acctKey);
+            await sendHtmlSafe(token, chatId, view.text, {
+              replyMarkup: view.keyboard,
+              ...(groupOpts81 || {}),
+            });
+          })().catch((err) => {
+            logEvent("error", "free_panel_failed", { error: String(err?.message || err).slice(0, 200) });
+            return sendMessage(token, chatId, "⚠️ خطا در نمایش داشبورد حالت رایگان.").catch(() => {});
+          }));
           return okResponse();
         }
 
@@ -3628,6 +3816,9 @@ async function handleUserbotEvent80(env, ev) {
               callerIsOwner: isOwnerUserId(env, fromId),
               isUserbotSurface: ubSyntheticRequests.has(request),
               replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+            }).catch((err) => {
+              logEvent("error", "id_lookup_failed", { where: idCmd.cmd, error: String(err?.message || err).slice(0, 200) });
+              return sendMessage(token, chatId, "⚠️ خطا در استخراج آیدی؛ دوباره تلاش کنید.").catch(() => {});
             }));
             return okResponse();
           }
@@ -3635,7 +3826,10 @@ async function handleUserbotEvent80(env, ev) {
 
         // Self-diagnostics (/doctor, "سلامت بات")
         if (text === "/doctor" || text === "سلامت بات" || text === "تشخیص بات") {
-          ctx.waitUntil(sendDoctorReport(token, chatId, env));
+          ctx.waitUntil(sendDoctorReport(token, chatId, env).catch((err) => {
+            logEvent("error", "doctor_report_failed", { error: String(err?.message || err).slice(0, 200) });
+            return sendMessage(token, chatId, "⚠️ خطا در اجرای تست سلامت.").catch(() => {});
+          }));
           return okResponse();
         }
 
@@ -3797,36 +3991,26 @@ async function handleUserbotEvent80(env, ev) {
         }
 
         if (text === "/vpsstatus") {
-          const hb = await agentHeartbeat(env).catch(() => null);
-          const qLen = (await loadAgentQueue(env).catch(() => [])).length;
-          const hbAgeMin = hb ? Math.max(0, Math.round((Date.now() - (hb.ts || 0)) / 60000)) : null;
-          const authFails = await readDiagCounter(env, "agent_auth_failed").catch(() => 0);
-          const touchFails = await readDiagCounter(env, "agent_touch_failed").catch(() => 0);
-          const unsealedCount = e2eEnabled(env) ? await readDiagCounter(env, "agent_unsealed").catch(() => 0) : 0;
-          const hbText = !agentTokenConfigured(env)
-            ? "پل غیرفعال است (توکن ست نشده)"
-            : !hb
-              ? (env.SYLVIE_KV ? "توکن ست است ولی ایجنتی هنوز وصل نشده" : "توکن ست است؛ KV وصل نیست پس تپش ایجنت بین isolateها دیده نمی‌شود (حافظهٔ موقت)")
-              : `آخرین تپش ${hbAgeMin} دقیقه پیش${hbAgeMin > 5 ? " ⚠️ (احتمالاً آفلاین)" : ""} · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}`;
-          ctx.waitUntil(sendMessage(token, chatId,
-            `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · ذخیره: ${storeKindOf(env) === "kv" ? "KV ✅" : storeKindOf(env) === "do" ? "DO ✅" : "➖"}\n` +
-            `▫️ ${escapeHtml(hbText)}\n` +
-            `▫️ اسنپ‌شات کد محلی: ${hb && hb.srcFiles != null ? `${hb.srcFiles} فایل${hb.srcBytes ? ` (~${Math.round(hb.srcBytes / 1024)}KB)` : ""}${hb.srcSyncedAt ? ` · آخرین همگام‌سازی ${Math.max(0, Math.round((Date.now() - hb.srcSyncedAt) / 60000))} دقیقه پیش` : ""}` : "همگام نشده (دیسپچ دوبارهٔ ورک‌فلو Deploy VPS agent)"}\n` +
-            `▫️ مرورگر VPS: ${hb && hb.browser ? `${escapeHtml(hb.browser)} ✅` : "یافت نشد (اسکرین‌شات فقط آنلاین)"}\n` +
-            `▫️ موتور صدای VPS: ${hb && hb.voice ? `Piper ${hb.voice.piperReady ? "✅" : hb.voice.piper ? "⚠️" : "➖"} · Whisper ${hb.voice.whisperReady ? "✅" : hb.voice.whisper ? "⚠️" : "➖"} · ffmpeg ${hb.voice.ffmpeg ? "✅" : "➖"}` : "— (تنظیمات: /voice)"}\n` +
-            `▫️ کرون VPS: ${hb && hb.cronJobs != null ? `${hb.cronJobs} کار فعال` : "—"}\n` +
-            `▫️ اسکیل‌های VPS: ${hb && hb.skillsCount != null ? `${hb.skillsCount} اسکیل (SKILL.md)` : "—"}\n` +
-            (hb && hb.userbot ? `▫️ یوزربات (MTProto): ${hb.userbot.loggedIn ? `✅ متصل${hb.userbot.meUsername ? ` (@${escapeHtml(hb.userbot.meUsername)})` : ""}` : hb.userbot.configured ? "⚠️ تنظیم شده ولی وارد حساب نشده — در Saved Messages بفرستید: ‏<code>/ublogin</code>" : "➖ تنظیم نشده (TELEGRAM_API_ID/HASH)"}\n` : "") +
-            (hb && hb.egress ? `▫️ خروجی VPS: ${escapeHtml(hb.egress)}\n` : "") +
-            `▫️ خروجی مستقیم Worker: IPهای اشتراکی کلودفلر — انتخاب/چرخش توسط کد ممکن نیست؛ چرخش در VPS با ‏<code>/egress</code>\n` +
-            (hb && hb.seedError ? `▫️ ⚠️ خطای ساخت اسکیل‌ها در VPS: ${escapeHtml(hb.seedError)}\n` : "") +
-            `▫️ کارهای در صف: ${qLen}\n` +
-            (authFails > 0 ? `▫️ ⚠️ احراز هویت ناموفق ایجنت: ${authFails} بار (از آخرین دیسپچ موفق؛ توکن دو طرف همگام نیست؟ دیسپچ دوباره بزنید)\n` : "") +
-            (touchFails > 0 ? `▫️ ⚠️ ثبت heartbeat ناموفق: ${touchFails} بار (جزئیات: ‏<code>/doctor</code>)\n` : "") +
-            `▫️ پل VPS رمز‌شده: ${e2eEnabled(env) ? "✅ (SYLVIE_E2E_KEY ست است)" : "➖ خاموش (بدون کلید E2E)"}${unsealedCount > 0 ? ` · ⚠️ ${unsealedCount} پیام بدون مهر از آخرین دیسپچ (ایجنت قدیمی؟ دیسپچ دوباره بزنید)` : ""}\n` +
-            "\n" +
-            `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`));
+          const vpsView = await buildVpsStatusView(env, isOwnerUserId(env, fromId));
+          ctx.waitUntil(sendHtmlSafe(token, chatId, vpsView.text, {
+            replyMarkup: vpsView.keyboard,
+            ...(groupOpts81 || {}),
+          }).catch((err) => {
+            logEvent("error", "vpsstatus_send_failed", { error: String(err?.message || err).slice(0, 200) });
+          }));
+          return okResponse();
+        }
+
+        if (text === "/vpsupdate" || text.startsWith("/vpsupdate ")) {
+          const gateMsg = agentGateReply(env, fromId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const refArg = text.slice("/vpsupdate".length).trim().slice(0, 80);
+          const job = { kind: "self_update", chatId, ...(refArg ? { ref: refArg } : {}) };
+          const jobId = await enqueueAgentJob(env, job).catch(() => null);
+          const ack = jobId
+            ? `⬇️ دستور بروزرسانی خودکار ایجنت از گیت‌هاب ارسال شد · job: <code>${escapeHtml(jobId)}</code>\nایجنت کد تازه را دریافت کرده، ری‌استارت می‌شود و نتیجه را اینجا اعلام می‌کند. وضعیت: ‏<code>/vpsstatus</code>`
+            : "⚠️ صف VPS پر است یا ذخیره موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
           return okResponse();
         }
 
@@ -5505,6 +5689,9 @@ async function handleUserbotEvent80(env, ev) {
             callerIsOwner: isOwnerUserId(env, fromId),
             isUserbotSurface: ubSyntheticRequests.has(request),
             replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+          }).catch((err) => {
+            logEvent("error", "id_lookup_failed", { where: "caption", error: String(err?.message || err).slice(0, 200) });
+            return sendMessage(token, chatId, "⚠️ خطا در استخراج آیدی؛ دوباره تلاش کنید.").catch(() => {});
           }));
           return okResponse();
         }
@@ -5523,6 +5710,9 @@ async function handleUserbotEvent80(env, ev) {
           callerIsOwner: isOwnerUserId(env, fromId),
           isUserbotSurface: ubSyntheticRequests.has(request),
           replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+        }).catch((err) => {
+          logEvent("error", "id_lookup_failed", { where: "contact_or_sticker", error: String(err?.message || err).slice(0, 200) });
+          return sendMessage(token, chatId, "⚠️ خطا در استخراج آیدی؛ دوباره تلاش کنید.").catch(() => {});
         }));
         return okResponse();
       }
@@ -5874,6 +6064,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         if (d67 === "set_mode_uncensored" || d67 === "set_mode_strict" || d67 === "skill_godmode"
           || d67 === "cmd_clear" || d67 === "cmd_export"
           || d67 === "know_forget_yes" || d67 === "mem_forget_yes"
+          || d67 === "vps_update_run"
           || d67.startsWith("guardtoggle_")) {
           toast = SENSITIVE_OWNER_ONLY_TOAST;
         }
@@ -5939,7 +6130,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
-    "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored", "set_mode_strict",
+    "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_free", "set_mode_uncensored", "set_mode_strict",
+    "free_refresh", "vps_refresh", "vps_update_run",
     "tool_uuid", "tool_password", "tool_time", "tool_quote", "tool_id_card", "know_view",
     "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no", "regsearchback",
     "voice_menu", "voice_refresh", "voice_mode_auto", "voice_mode_on", "voice_mode_off",
@@ -5950,8 +6142,12 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     ? `مهارت فعال شد: ${knownSkill.buttonLabel || knownSkillId}`
     : data === "set_mode_auto" ? "حالت فعال شد: 🤖 خودکار"
     : data === "set_mode_fast" ? "حالت فعال شد: ⚡️ پرسرعت"
+    : data === "set_mode_free" ? "حالت فعال شد: 🆓 رایگان (بدون هزینه)"
     : data === "set_mode_uncensored" ? "حالت فعال شد: 🔓 بدون محدودیت اخلاقی"
     : data === "set_mode_strict" ? "حالت فعال شد: 🛡 با محدودیت اخلاقی شدید"
+    : data === "free_refresh" ? "🔄 داشبورد رایگان بروز شد"
+    : data === "vps_refresh" ? "🔄 وضعیت VPS بروز شد"
+    : data === "vps_update_run" ? (isOwnerUserId(env, cbUserId) ? "⬇️ در حال ارسال دستور آپدیت VPS…" : "🔒 فقط مالک ربات")
     : skillAllSlug ? (stickyBundledSkills[acctKeyCb] === skillAllSlug ? `غیرفعال شد: ${skillAllSlug}` : `فعال شد: ${skillAllSlug}`)
     : regActIdx51 !== null ? (stickyRegistrySkills[acctKeyCb]?.has(regActIdx51) ? `غیرفعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}` : `فعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}`)
     : data.startsWith("guardtoggle_") ? `${stickyGuardSkills[acctKeyCb]?.has(data.slice(12)) ? "غیرفعال شد" : "فعال شد"}: ${data.slice(12)}`
@@ -5996,6 +6192,30 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     userModes[acctKeyCb] = "fast";
     await saveSkillState56(env, chatId);
     await editMessageWithKeyboard(token, chatId, messageId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.", buildMainKeyboard(userSkills[acctKeyCb] || "general", "fast"));
+  } else if (data === "set_mode_free") {
+    userModes[acctKeyCb] = "free";
+    await saveSkillState56(env, chatId);
+    const view = await buildFreePanelView(env, acctKeyCb);
+    await editHtmlSafe(token, chatId, messageId, view.text, view.keyboard);
+  } else if (data === "free_refresh") {
+    const view = await buildFreePanelView(env, acctKeyCb);
+    await editHtmlSafe(token, chatId, messageId, view.text, view.keyboard);
+  } else if (data === "vps_refresh") {
+    const vpsView = await buildVpsStatusView(env, isOwnerUserId(env, cbUserId));
+    await editHtmlSafe(token, chatId, messageId, vpsView.text, vpsView.keyboard);
+  } else if (data === "vps_update_run") {
+    const gateMsg = agentGateReply(env, cbUserId);
+    if (gateMsg) {
+      await sendMessage(token, chatId, gateMsg);
+      return;
+    }
+    const jobId = await enqueueAgentJob(env, { kind: "self_update", chatId }).catch(() => null);
+    const ack = jobId
+      ? `⬇️ دستور بروزرسانی خودکار ایجنت از گیت‌هاب ارسال شد · job: <code>${escapeHtml(jobId)}</code>\nایجنت کد تازه را دریافت کرده، ری‌استارت می‌شود و نتیجه را اینجا اعلام می‌کند.`
+      : "⚠️ صف VPS پر است یا ذخیره موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.";
+    await sendHtmlSafe(token, chatId, ack, {
+      replyMarkup: { inline_keyboard: [[{ text: "🔄 بررسی وضعیت VPS", callback_data: "vps_refresh" }]] },
+    });
   } else if (data === "set_mode_uncensored") {
     userModes[acctKeyCb] = "uncensored";
     await saveSkillState56(env, chatId);
@@ -7617,6 +7837,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   const consumeStream70 = async (resp, extractDelta, controller, profile, attemptStart) => {
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
+    const thinkFilter = createThinkStripper();
     let buffer = "";
     let ttftMs = null;
     const streamDeadline = Date.now() + 30000;
@@ -7641,14 +7862,16 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
           if (dataStr === "[DONE]") break;
           let parsed;
           try { parsed = JSON.parse(dataStr); } catch { continue; }
-          const delta = extractDelta(parsed);
-          if (!delta) continue;
+          const rawDelta = extractDelta(parsed);
+          if (!rawDelta) continue;
           if (ttftMs == null) {
             ttftMs = Date.now() - attemptStart;
             firstTokenSeen73 = true;
             stopThinkingTicker73();
             clearTimeout(watchdog);
           }
+          const delta = thinkFilter.push(rawDelta);
+          if (!delta) continue;
           accumulatedText += delta;
           const now = Date.now();
           if (!isInitialSent && accumulatedText.length >= 15) {
@@ -7679,6 +7902,9 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
           }
         }
       }
+      const tailClean = thinkFilter.flush();
+      if (tailClean) accumulatedText += tailClean;
+      accumulatedText = stripThinkingTokens(accumulatedText);
     } finally {
       clearTimeout(watchdog);
       // Cycle 86: stop the draft keepalive with the stream attempt.
@@ -7692,18 +7918,19 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     stopTypingTicker80();
     unregisterAiTask73();
     recordStats(provider.id, Date.now() - startTime, true, null, { ttftMs: ttftMs ?? undefined });
+    const cleanedAccumulated = stripThinkingTokens(accumulatedText).trim();
     // Cycle 55: execute a leaked "/tts ..." line as real TTS instead
     // of showing the raw command to the user.
-    const leak55 = extractLeakedTtsCommand(accumulatedText.trim());
+    const leak55 = extractLeakedTtsCommand(cleanedAccumulated);
     // Cycle 104: a reply that IS a bare "/fetch <url>" command
     // executes for real (shared helper) instead of being echoed
     // to the user as raw command text (owner live-fire).
-    const leakFetch104 = extractLeakedFetchCommand(accumulatedText.trim());
+    const leakFetch104 = extractLeakedFetchCommand(cleanedAccumulated);
     if (leakFetch104) {
       await executeFetchCommand104(token, chatId, leakFetch104.url, env, acct75);
       return;
     }
-    let finalReply55 = leak55 ? leak55.cleaned : accumulatedText.trim();
+    let finalReply55 = leak55 ? leak55.cleaned : cleanedAccumulated;
     // Cycle 77: teach the final Persian reply the polite-colloquial
     // register algorithmically (mirrors the user's own formality:
     // official/formal requests stay formal). Display, memory and
@@ -8912,6 +9139,7 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
       if (!chunks.length) return ubPseudoRes80(false);
       let lastId = 0;
       let anyQueued = false;
+      let anyFailed = false;
       for (let i = 0; i < chunks.length; i++) {
         const jobId = await enqueueAgentJob(CURRENT_ENV80, {
           kind: "userbot_send",
@@ -8927,9 +9155,18 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
         if (rec && rec.ok) {
           const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
           if (Number.isFinite(mid) && mid > 0) lastId = mid;
+        } else if (rec && !rec.ok) {
+          anyFailed = true;
         }
       }
-      return ubPseudoRes80(anyQueued, lastId);
+      const isPrivateFallback = Number(chatId) > 0 && Boolean(token);
+      if (anyQueued && (!anyFailed || !isPrivateFallback)) {
+        return ubPseudoRes80(true, lastId);
+      }
+      if (!isPrivateFallback) {
+        return ubPseudoRes80(false);
+      }
+      logEvent("warn", "userbot_send_fallback_bot", { reason: anyQueued ? "agent_send_failed" : "queue_unavailable" });
     } catch {}
   }
   const payload = {

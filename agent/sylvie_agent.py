@@ -34,6 +34,8 @@ Stdlib only — no pip installs anywhere. Python >= 3.8.
 import base64
 import hashlib
 import hmac
+import io
+import py_compile
 import random
 import datetime
 import json
@@ -43,6 +45,8 @@ import os
 import signal
 import subprocess
 import sys
+import tarfile
+import threading
 import time
 import urllib.error
 import zlib
@@ -80,6 +84,13 @@ try:
     POLL_INTERVAL = max(0.5, float(_env("SYLVIE_AGENT_POLL_INTERVAL", "1.2") or 1.2))
 except ValueError:
     POLL_INTERVAL = 1.2
+try:
+    IDLE_POLL_INTERVAL = max(POLL_INTERVAL, float(_env("SYLVIE_AGENT_IDLE_POLL_INTERVAL", "8.0") or 8.0))
+except ValueError:
+    IDLE_POLL_INTERVAL = max(POLL_INTERVAL, 8.0)
+
+_WAKE_EVENT = threading.Event()
+_PENDING_REEXEC = None
 TERM_ALLOWLIST = [p.strip() for p in _env("SYLVIE_AGENT_TERM_ALLOWLIST").split(",") if p.strip()]
 try:
     TERM_TIMEOUT = max(1, int(_env("SYLVIE_AGENT_TERM_TIMEOUT", "15") or 15))
@@ -583,10 +594,13 @@ def _state_secret():
     return STATE_SECRET
 
 
-def _poll_sleep():
+def _poll_sleep(idle=False):
     # Cycle 61: jittered poll interval (±25%) so the agent's traffic
     # rhythm is not a metronome fingerprint for network observers.
-    return max(0.5, POLL_INTERVAL * (0.75 + random.random() * 0.5))
+    # Adaptive backoff: 1.2s while active, 8.0s when idle to save
+    # Worker/DO free-tier requests (wakes immediately on userbot events).
+    base = IDLE_POLL_INTERVAL if idle else POLL_INTERVAL
+    return max(0.5, base * (0.75 + random.random() * 0.5))
 
 
 def _read_state_json(path):
@@ -2169,6 +2183,32 @@ def _skill_requirements(head, skill_dir=None):
     return missing_bins, missing_env
 
 
+_SEED_SKILLS["free-llm-apis"] = """---
+name: free-llm-apis
+description: "Permanent free-tier & keyless LLM APIs reference (adapted from nejib1/Free-LLM, MIT)."
+---
+
+# Free LLM APIs
+
+Reference for zero-cost / no-card OpenAI-compatible LLM endpoints, failover chains, and rate limits.
+
+## Keyless & Free-Tier Endpoints
+- **Kilo AI Gateway**: `https://ai-gateway.kilo.ai/api/v1` (200 req/hr free tier; `:free` models)
+- **OVH AI Endpoints**: `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` (free anonymous tier, 2 RPM/IP)
+- **AI Horde (OpenAI front)**: `https://oai.aihorde.net/v1` (queue-based keyless fallback)
+- **Groq**: `https://api.groq.com/openai/v1` (`openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, Whisper)
+- **Google AI Studio**: `https://generativelanguage.googleapis.com/v1beta/openai` (Gemini Flash / Gemma free tier)
+- **Cloudflare Workers AI**: `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1` (10,000 neurons/day)
+
+## Live Catalog
+- `https://free-llm.com/catalog.json`
+- `https://cdn.jsdelivr.net/gh/nejib1/Free-LLM@main/data/providers.json`
+
+---
+Sylvie mapping: activate zero-cost free-tier routing anytime via `/free` (or `/free on`) in Telegram; inspect active lanes and Cloudflare store quota in the `/free` dashboard.
+"""
+
+
 def _seed_one(target, body):
     global _seed_error
     try:
@@ -2451,7 +2491,7 @@ def _cron_execute(rec):
             return ("ok" if res.get("ok") else "err"), str(res.get("output") or res.get("error") or "")[:240]
         if ptype == "job":
             _jk = str(payload.get("kind") or "")
-            if _jk not in JOB_HANDLERS or _jk in ("cron", "plan", "skillinstall", "skilldelete", "browser"):
+            if _jk not in JOB_HANDLERS or _jk in ("cron", "plan", "skillinstall", "skilldelete", "browser", "self_update"):
                 return "err", "cron job payload kind not allowed: %s" % _jk
             _sub = {"kind": _jk}
             _args = payload.get("args")
@@ -2623,8 +2663,8 @@ def run_cron_job(job):
             return _err("prompt payload needs text")
         if ptype == "job":
             _jk = str(payload.get("kind") or "")
-            if _jk not in JOB_HANDLERS or _jk in ("cron", "plan", "skillinstall", "skilldelete", "browser"):
-                return _err("job payload kind must be a job kind other than cron/plan/skillinstall/browser: %s" % (_jk or "?"))
+            if _jk not in JOB_HANDLERS or _jk in ("cron", "plan", "skillinstall", "skilldelete", "browser", "self_update"):
+                return _err("job payload kind must be a job kind other than cron/plan/skillinstall/browser/self_update: %s" % (_jk or "?"))
         try:
             stored, next_run = _cron_normalize(job.get("schedule") or {}, now)
         except ValueError as exc:
@@ -2900,7 +2940,7 @@ def run_skilldelete(job):
 # instead of starting over. Plans are data, never shell: each step is
 # one existing guarded job kind.
 PLAN_MAX_STEPS = 10
-_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete", "userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login", "userbot_action", "userbot_lookup"}
+_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete", "self_update", "userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login", "userbot_action", "userbot_lookup"}
 
 
 def _plan_path(pid):
@@ -3880,7 +3920,7 @@ def _userbot_manager():
     _USERBOT_LAST_TRY = now
     try:
         import userbot as _ubmod
-        _USERBOT = _ubmod.UserbotManager(WORKSPACE, proxy_provider=_ub_proxy_provider)
+        _USERBOT = _ubmod.UserbotManager(WORKSPACE, proxy_provider=_ub_proxy_provider, wake_callback=_WAKE_EVENT.set)
         _USERBOT_ERROR = None
     except Exception as exc:
         _USERBOT_ERROR = "%s: %s" % (type(exc).__name__, str(exc)[:120])
@@ -3997,6 +4037,142 @@ def run_userbot_lookup(job):
     return _err(r.get("error") or "userbot lookup failed")
 
 
+def _validate_update_ref(raw_ref):
+    ref = ("main" if raw_ref is None or raw_ref == "" else str(raw_ref)).strip()
+    if not ref or len(ref) > 80:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", ref):
+        return None
+    if ".." in ref or "//" in ref or ref.startswith((".", "/", "-")) or ref.endswith("/"):
+        return None
+    return ref
+
+
+def _dir_writable(path_obj):
+    try:
+        path_obj.mkdir(parents=True, exist_ok=True)
+        probe = path_obj / (".write-test-%d" % os.getpid())
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def _extract_agent_tarball(raw_bytes, stage_dir):
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    stage_root = stage_dir.resolve()
+    extracted = []
+    with tarfile.open(fileobj=io.BytesIO(raw_bytes), mode="r:gz") as tf:
+        for member in tf.getmembers():
+            if member.islnk() or member.issym() or member.isdev() or not member.isfile():
+                continue
+            parts = Path(member.name).parts
+            if len(parts) < 3 or parts[1] != "agent":
+                continue
+            rel_parts = parts[2:]
+            if any(p in ("", ".", "..") or p.startswith(".") for p in rel_parts):
+                continue
+            rel = Path(*rel_parts)
+            if rel.suffix.lower() not in (".py", ".md", ".txt", ".sh"):
+                continue
+            target = (stage_root / rel).resolve()
+            try:
+                target.relative_to(stage_root)
+            except ValueError:
+                raise ValueError("path traversal in archive: %s" % member.name)
+            if member.size > 2 * 1024 * 1024:
+                raise ValueError("archive entry too large: %s" % member.name)
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            data = src.read(2 * 1024 * 1024 + 1)
+            if len(data) > 2 * 1024 * 1024:
+                raise ValueError("archive entry exceeded 2MB: %s" % member.name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            extracted.append(rel)
+    if Path("sylvie_agent.py") not in extracted:
+        raise ValueError("missing agent/sylvie_agent.py in archive")
+    for rel in extracted:
+        if rel.suffix == ".py":
+            py_compile.compile(str(stage_root / rel), doraise=True)
+    return extracted
+
+
+def run_self_update(job):
+    global _PENDING_REEXEC
+    job = job or {}
+    ref = _validate_update_ref(job.get("ref") or _env("SYLVIE_UPDATE_REF") or "main")
+    if not ref:
+        return _err("invalid update ref")
+    repo = _env("SYLVIE_UPDATE_REPO", "lLeMatl/sylvie")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo):
+        return _err("invalid update repo")
+    cur_dir = Path(__file__).resolve().parent
+    repo_root = cur_dir.parent
+    if (repo_root / ".git").is_dir() and ref == "main" and _dir_writable(cur_dir):
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(repo_root), "pull", "--ff-only", "origin", "main"],
+                capture_output=True, text=True, timeout=30,
+            )
+            if proc.returncode == 0:
+                py_compile.compile(str(cur_dir / "sylvie_agent.py"), doraise=True)
+                _PENDING_REEXEC = str(cur_dir / "sylvie_agent.py")
+                return _ok("git pull ok; restarting agent\n" + (proc.stdout or "").strip()[:500])
+        except Exception:
+            pass
+    opener = _OPENER or make_opener()
+    q_ref = urllib.parse.quote(ref, safe="/")
+    urls = [
+        f"https://codeload.github.com/{repo}/tar.gz/refs/heads/{q_ref}",
+        f"https://codeload.github.com/{repo}/tar.gz/{q_ref}",
+    ]
+    raw_bytes = None
+    last_err = None
+    for url in urls:
+        req = urllib.request.Request(url, headers={"User-Agent": "sylvie-agent/" + VERSION})
+        try:
+            with opener.open(req, timeout=30) as resp:
+                buf = resp.read(15 * 1024 * 1024 + 1)
+                if len(buf) > 15 * 1024 * 1024:
+                    return _err("archive exceeded 15 MiB cap")
+                raw_bytes = buf
+                break
+        except urllib.error.HTTPError as exc:
+            last_err = "HTTP %s" % exc.code
+            if exc.code != 404:
+                break
+        except Exception as exc:
+            last_err = "%s: %s" % (type(exc).__name__, str(exc)[:120])
+    if raw_bytes is None:
+        return _err("download failed: %s" % (last_err or "unknown error"))
+    runtime_base = WORKSPACE / ".sylvie-runtime"
+    stage_dir = runtime_base / ".stage"
+    try:
+        extracted = _extract_agent_tarball(raw_bytes, stage_dir)
+    except Exception as exc:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        return _err("stage failed: %s" % str(exc)[:180])
+    dest_dir = cur_dir if _dir_writable(cur_dir) else (runtime_base / "agent")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for rel in extracted:
+        src = stage_dir / rel
+        dst = dest_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(".%s.tmp.%d" % (dst.name, os.getpid()))
+        tmp.write_bytes(src.read_bytes())
+        os.replace(str(tmp), str(dst))
+    shutil.rmtree(stage_dir, ignore_errors=True)
+    _PENDING_REEXEC = str(dest_dir / "sylvie_agent.py")
+    return _ok("updated %d file(s) from %s@%s into %s; restarting agent" % (
+        len(extracted), repo, ref, dest_dir
+    ))
+
+
 JOB_HANDLERS = {
     "term": lambda j: run_term(j.get("cmd") or ""),
     "ls": lambda j: run_ls(j.get("path") or "."),
@@ -4027,6 +4203,7 @@ JOB_HANDLERS = {
     "tts": lambda j: run_tts_job(j),
     "stt": lambda j: run_stt_job(j),
     "voice": lambda j: run_voice_job(j),
+    "self_update": lambda j: run_self_update(j),
 }
 
 
@@ -4280,7 +4457,11 @@ def note_poll_result(ok):
     return None
 
 
+_LAST_UB_DRAINED = False
+
+
 def poll_once():
+    global _LAST_UB_DRAINED
     _b = find_browser()
     payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED),
                "browser": os.path.basename(_b) if _b else ""}
@@ -4308,6 +4489,7 @@ def poll_once():
             payload["userbotEvents"] = _ub_events
     except Exception:
         pass
+    _LAST_UB_DRAINED = bool(_ub_events)
     try:
         payload["cronNotes"] = _cron_drain_notes()
         payload["cronJobs"] = len(_cron_load().get("jobs") or [])
@@ -4433,8 +4615,26 @@ def _maybe_reexec_venv():
         pass
 
 
+def _maybe_reexec_runtime_override():
+    if os.environ.get("SYLVIE_RUNTIME_REEXEC") == "1":
+        return
+    override = WORKSPACE / ".sylvie-runtime" / "agent" / "sylvie_agent.py"
+    try:
+        cur = Path(__file__).resolve()
+        if not override.is_file() or override.resolve() == cur:
+            return
+        if override.stat().st_mtime <= cur.stat().st_mtime:
+            return
+        py_compile.compile(str(override), doraise=True)
+        os.environ["SYLVIE_RUNTIME_REEXEC"] = "1"
+        os.execv(sys.executable, [sys.executable, str(override)] + sys.argv[1:])
+    except Exception:
+        pass
+
+
 def main():
     _maybe_reexec_venv()
+    _maybe_reexec_runtime_override()
     if not setup():
         return 2
     log(
@@ -4452,27 +4652,40 @@ def main():
 
     def on_signal(signum, frame):
         stopped["flag"] = True
+        _WAKE_EVENT.set()
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
+    idle_streak = 0
     while not stopped["flag"]:
+        _WAKE_EVENT.clear()
         try:
             ran = run_cycle()
         except urllib.error.URLError as exc:
             note_poll_result(False)
             log("poll failed:", type(exc).__name__, str(exc)[:200])
-            time.sleep(min(30.0, POLL_INTERVAL * 4))
+            _WAKE_EVENT.wait(timeout=min(30.0, POLL_INTERVAL * 4))
             continue
         except Exception as exc:
             note_poll_result(False)
             log("poll failed:", type(exc).__name__, str(exc)[:200])
-            time.sleep(_poll_sleep())
+            _WAKE_EVENT.wait(timeout=_poll_sleep(idle=(idle_streak >= 3)))
             continue
         _pm = note_poll_result(True)
         if _pm:
             log(_pm, "worker=", worker_host())
-        if not ran:
-            time.sleep(_poll_sleep())
+        if _PENDING_REEXEC:
+            target_py = _PENDING_REEXEC
+            log("re-exec updated agent:", target_py)
+            try:
+                os.execv(sys.executable, [sys.executable, target_py] + sys.argv[1:])
+            except Exception as exc:
+                log("re-exec failed:", type(exc).__name__, str(exc)[:160])
+        if ran or _LAST_UB_DRAINED:
+            idle_streak = 0
+        else:
+            idle_streak += 1
+            _WAKE_EVENT.wait(timeout=_poll_sleep(idle=(idle_streak >= 3)))
     log("stopped")
     return 0
 

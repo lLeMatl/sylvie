@@ -441,7 +441,8 @@ export function buildHelpText() {
     `━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای:</b>\n${media}\n\n` +
     `🔹 <b>ابزارها:</b>\n${tools}\n` +
-    `▫️<code>/id · /info [نام|@کاربر]</code>:آیدی و مشخصات تلگرام`;
+    `▫️<code>/id · /info [نام|@کاربر]</code>:آیدی تلگرام\n` +
+    `▫️<code>/free · /vpsupdate</code>:حالت رایگان و آپدیت ایجنت`;
   return helpCache;
 }
 
@@ -516,6 +517,8 @@ const RUNTIME_BOT_COMMANDS = [
   { command: "memory", fa: "مشاهدهٔ حافظهٔ بلندمدت ذخیره‌شده", en: "View saved long-term memory" },
   { command: "forget", fa: "پاک‌کردن حافظهٔ بلندمدت", en: "Erase long-term memory" },
   { command: "skill", fa: "انتخاب یا نمایش مهارت فعال", en: "Show or set the active skill" },
+  { command: "free", fa: "حالت رایگان و وضعیت سهمیه و مدل‌های بی‌هزینه", en: "Free-tier mode & quota status dashboard" },
+  { command: "vpsupdate", fa: "آپدیت خودکار ایجنت VPS از گیت‌هاب", en: "Self-update VPS agent from GitHub" },
   { command: "egress", fa: "وضعیت و چرخش آی‌پی خروجی VPS", en: "VPS egress IP status and rotation" },
   { command: "proxy", fa: "پروکسی تلگرام ضد تحریم (سریع و تست‌شده)", en: "Fast tested Telegram MTProto proxies" },
 ];
@@ -3659,6 +3662,8 @@ export function detectNaturalCommandIntent(raw) {
 
   if (has("وضعیت بات چطوره", "سلامت بات چطوره", "بات کار می‌کنه", "بات سالمه", "همه‌چیز مرتبه", "سرور چطوره", "وضعیت بات رو بگو")) return hit("/doctor");
   if (has("وضعیت مدل‌ها", "مدل‌ها چطورن", "کدوم مدل الان", "پیشرفت مدل")) return hit("/status");
+  if (has("حالت رایگان", "فقط رایگان", "مصرف رایگان", "وضعیت رایگان", "free mode", "حالت مجانی")) return hit("/free");
+  if (has("آپدیت ایجنت", "اپدیت ایجنت", "بروزرسانی ایجنت", "آپدیت vps", "بروزرسانی vps", "update agent")) return hit("/vpsupdate");
 
   // Telegram numeric ID & inspector queries ("آیدی من چنده", "آیدی @foo و @bar",
   // "مشخصات کامل @foo", "آیدی این چت"): rewrite clean lookup asks to
