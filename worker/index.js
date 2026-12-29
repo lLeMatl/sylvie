@@ -10,6 +10,7 @@ import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, read
 import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { styleFaReply } from "./sylvie/persian.js";
+import { bindSelfHeal78, noteFailure78, learnedTimeoutMult78, diagnoseAndHeal78, getSelfHealSnapshot78, loadLedger78 } from "./sylvie/selfheal.js";
 import { buildRecipePrompt, buildRecipesListText, fetchOpenPrRiskText } from "./recipes.js";
 import {
   isPrivateChatType, isGroupChatType, isChannelChatType,
@@ -51,6 +52,11 @@ function logEvent(level, event, fields = {}) {
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else console.log(line);
+  // Cycle 78: Monitor stage of the MAPE-K loop — every warn/error
+  // feeds the persistent failure ledger (fingerprinted + counted).
+  if (level === "warn" || level === "error") {
+    try { noteFailure78(`${event} ${cleanFields.error || cleanFields.code || cleanFields.reason || cleanFields.kind || ""}`, { providerId: cleanFields.provider || null }); } catch {}
+  }
 }
 
 // Frame externally sourced text (web results, uploaded files,
@@ -957,7 +963,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.66.0";
+const RELEASE_VERSION = "1.67.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2168,6 +2174,7 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
 export default {
   async fetch(request, env, ctx) {
     env = withStore(env);
+    bindSelfHeal78(env, { onEscalate: handleSelfHealEscalation78 });
     const pathname = new URL(request.url).pathname;
     if (pathname === "/health/live" || pathname === "/health") {
       if (request.method !== "GET" && request.method !== "HEAD") {
@@ -2791,6 +2798,14 @@ export default {
         // Self-diagnostics (/doctor, "سلامت بات")
         if (text === "/doctor" || text === "سلامت بات" || text === "تشخیص بات") {
           ctx.waitUntil(sendDoctorReport(token, chatId, env));
+          return okResponse();
+        }
+
+        // Cycle 78: self-heal status / manual trigger (owner-gated)
+        if (text === "/selfheal" || text === "خودترمیمی" || text === "/learn" || text === "/selfheal run") {
+          const gateMsg = senderGateMsg;
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          ctx.waitUntil(sendSelfHealReport78(token, chatId, env, text === "/selfheal run"));
           return okResponse();
         }
 
@@ -6467,6 +6482,12 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     if (Date.now() - pipelineStartedAt > PIPELINE_BUDGET_MS) break;
     const startTime = Date.now();
     const profile = providerTimeoutProfile(provider.id);
+    // Cycle 78: apply the self-learned per-provider timeout multiplier.
+    const learnedMult78 = learnedTimeoutMult78(provider.id);
+    if (learnedMult78 !== 1) {
+      profile.connectMs = Math.round(profile.connectMs * learnedMult78);
+      profile.firstTokenMs = Math.round(profile.firstTokenMs * learnedMult78);
+    }
     const controller = new AbortController();
     const connectTimer = setTimeout(() => controller.abort(), profile.connectMs);
     try {
@@ -6520,6 +6541,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       clearTimeout(connectTimer);
 
       if (!resp.ok || !resp.body) {
+        noteFailure78(`provider http status ${resp.status}`, { providerId: provider.id });
         recordStats(provider.id, Date.now() - startTime, false, resp.status);
         continue;
       }
@@ -6531,9 +6553,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
         await finishWithReply70(provider, startTime, ttftMs);
         return;
       }
+      noteFailure78("provider empty response", { providerId: provider.id });
       recordStats(provider.id, Date.now() - startTime, false, { kind: "empty" });
     } catch (err) {
-      if (!aiTask73.cancelled) recordStats(provider.id, Date.now() - startTime, false, err);
+      if (!aiTask73.cancelled) { noteFailure78(`provider error ${err?.name || ""} ${err?.message || err}`, { providerId: provider.id }); recordStats(provider.id, Date.now() - startTime, false, err); }
     } finally {
       clearTimeout(connectTimer);
     }
@@ -6919,6 +6942,60 @@ async function handleVoicePipeline(token, chatId, fileId, env, opts = {}) {
   }
 }
 
+// Cycle 78: a failure signature that survived the safe self-repair
+// catalog is escalated automatically — it lands in the owner's
+// proposal queue with the full diagnosis and the owner is pinged.
+// Runtime repairs run unattended; code changes stay reviewable.
+async function handleSelfHealEscalation78(info) {
+  try {
+    const env = info.__env || null;
+    if (!env?.SYLVIE_KV) return;
+    const props = await loadOwnerList(env, "proposals").catch(() => []);
+    if (props.length < OWNER_LIST_CAPS.proposals.max && !props.some((p78) => String(p78.text || "").includes(info.sigId))) {
+      props.push({ text: String(info.text || "").slice(0, OWNER_LIST_CAPS.proposals.chars), ts: new Date().toISOString() });
+      await saveOwnerList(env, "proposals", props).catch(() => {});
+    }
+    const ownerChat = String(env.SYLVIE_OWNER_CHAT_ID || "").trim();
+    if (ownerChat && env.TELEGRAM_BOT_TOKEN) {
+      await sendMessage(env.TELEGRAM_BOT_TOKEN, ownerChat, `🧠 ${info.text}`).catch(() => {});
+    }
+  } catch {}
+}
+
+async function sendSelfHealReport78(token, chatId, env, run = false) {
+  await loadLedger78(env).catch(() => {});
+  let snap = getSelfHealSnapshot78();
+  let runLine = "";
+  if (run) {
+    const top78 = snap.top[0];
+    if (!top78) runLine = "\n▶ الگوی خطای فعالی برای اقدام نیست.";
+    else {
+      const r = await diagnoseAndHeal78(env, top78.id, { force: true }).catch(() => null);
+      runLine = r?.action
+        ? `\n▶ اقدام خودکار روی «${escapeHtml(top78.family)}»: <b>${escapeHtml(r.action)}</b> — ${escapeHtml(r.detail || "")}`
+        : `\n▶ اقدامی انجام نشد (${escapeHtml(r?.skipped || "خطا")}).`;
+      snap = getSelfHealSnapshot78();
+    }
+  }
+  const topLines = snap.top.length
+    ? snap.top.slice(0, 5).map((s78) => `▫️ ${escapeHtml(s78.family)} · ${s78.count} بار${s78.providerId ? ` · ${escapeHtml(s78.providerId)}` : ""}${s78.actions.length ? ` · اقدام‌ها: ${s78.actions.map(escapeHtml).join("، ")}` : ""}${s78.eff ? ` · نتیجه: ${s78.eff === "fixed" ? "رفع شد ✅" : "ادامه دارد"}` : ""}`).join("\n")
+    : "▫️ هنوز الگوی خطای تکراری ثبت نشده است.";
+  const learnedLines = Object.entries(snap.learned || {}).filter(([, v]) => v && Math.abs((v.mult || 1) - 1) > 0.001)
+    .map(([pid, v]) => `▫️ ${escapeHtml(pid)}: ضریب تایم‌اوت ×${v.mult}`).join("\n");
+  const lessonLines = (snap.lessons || []).slice(0, 3)
+    .map((l78) => `▫️ ${escapeHtml(l78.family)} ← ${escapeHtml(l78.action)} (${l78.ok ? "موفق" : "ناموفق"})`).join("\n");
+  const sizeNote = snap.packedBytes ? ` · دفتر فشرده: ${(snap.packedBytes / 1024).toFixed(1)}KB (خام ${(snap.plainBytes / 1024).toFixed(1)}KB)` : "";
+  const msg =
+    `🧠 <b>خودترمیمی و یادگیری سیلوی</b>\\n` +
+    `وضعیت: ${snap.enabled ? "فعال" : "خاموش (SYLVIE_SELF_HEAL=off)"} · الگوهای خطا: ${snap.sigCount} · مجموع اقدام‌ها: ${snap.totalActions}${sizeNote}\\n\\n` +
+    `<b>پر تکرارترین خطاها</b>\\n${topLines}\\n` +
+    (learnedLines ? `\\n<b>تایم‌اوت‌های آموخته‌شده</b>\\n${learnedLines}\\n` : "") +
+    (lessonLines ? `\\n<b>درس‌های اخیر</b>\\n${lessonLines}\\n` : "") +
+    runLine +
+    `\n<i>اقدام دستی فوری: </i><code>/selfheal run</code>`;
+  await sendMessage(token, chatId, msg).catch(() => {});
+}
+
 async function sendDoctorReport(token, chatId, env = {}) {
   const configuredProviders = new Set(buildProviders(env).map((p) => p.id));
   const circuits = getCircuitStatus();
@@ -6953,6 +7030,13 @@ async function sendDoctorReport(token, chatId, env = {}) {
       }).join("\n")
     : "▫️ خطایی در این isolate ثبت نشده است.";
 
+  // Cycle 78: surface stubborn failure signatures in /doctor.
+  try {
+    const shSnap = getSelfHealSnapshot78();
+    const hot = (shSnap.top || []).find((s78) => s78.count >= 8);
+    if (hot) hints.push(`الگوی خطای تکراری «${hot.family}» (${hot.count} بار) دیده شده و اقدامات خودترمیمی آن را کامل رفع نکرده‌اند؛ جزئیات و درس‌ها: دستور <code>/selfheal</code> — اگر خطرناک است <code>SYLVIE_SELF_HEAL=off</code> بگذارید.`);
+  } catch {}
+
   const hintBlock = hints.length
     ? `\n\n🧭 <b>برای آماده‌ترشدن</b>\n` + hints.map((h) => `▫️ ${h}`).join("\n")
     : `\n\n✅ پیکربندی‌های اصلی کامل‌اند.`;
@@ -6962,7 +7046,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `⏱ uptime این isolate: ${uptimeMin} دقیقه · ابزارها: ${TOOL_CATALOG.length} · مهارت‌ها: ${Object.keys(SKILL_PRESETS).length}\n\n` +
     `<b>قابلیت‌ها</b>\n` +
-    `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))} · لحن فارسی: ${String(env?.SYLVIE_FA_STYLE || "").trim().toLowerCase() === "off" ? "رسمی (غیرفعال)" : "محاوره‌ای مؤدبانه"}\n\n` +
+    `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))} · لحن فارسی: ${String(env?.SYLVIE_FA_STYLE || "").trim().toLowerCase() === "off" ? "رسمی (غیرفعال)" : "محاوره‌ای مؤدبانه"} · خودترمیمی: ${getSelfHealSnapshot78().enabled ? `فعال (${getSelfHealSnapshot78().sigCount} الگو · ${getSelfHealSnapshot78().totalActions} اقدام)` : "خاموش"}\n\n` +
     `▫️ رمزنگاری در حالت سکون (SYLVIE_DATA_KEY): ${boolFa(dataEncryptionEnabled(env))} · حالت حریم خصوصی (SYLVIE_PRIVACY_MODE): ${boolFa(isPrivacyMode(env))} · پل VPS رمز‌شده (SYLVIE_E2E_KEY): ${boolFa(e2eEnabled(env))}\n\n` +
     `<b>سیاست دسترسی («پدر»، Cycle 67)</b>\n` +
     `▫️ ${env.SYLVIE_OWNER_CHAT_ID

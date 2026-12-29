@@ -55,6 +55,25 @@ export function isCircuitOpen(id, now = Date.now()) {
   return !!b && b.openUntil > now;
 }
 
+// Cycle 78: self-heal remediations reset stale breakers directly.
+export function resetCircuit(id) {
+  const b = breakers.get(String(id));
+  if (!b) return false;
+  b.consecFail = 0;
+  b.openUntil = 0;
+  return true;
+}
+
+export function resetAllCircuits() {
+  let n = 0;
+  for (const b of breakers.values()) {
+    if (b.openUntil > Date.now()) n += 1;
+    b.consecFail = 0;
+    b.openUntil = 0;
+  }
+  return n;
+}
+
 export function getCircuitStatus() {
   const now = Date.now();
   const status = {};
