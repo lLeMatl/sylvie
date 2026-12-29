@@ -2072,6 +2072,20 @@ export default {
           return okResponse();
         }
 
+        // News Feed Trigger (/news [channel], "خبرها", "اخبار")
+        if (text === "/news" || text.startsWith("/news ") || text === "خبرها" || text === "اخبار" || text === "خبر") {
+          let newsChannel = "BazChiShod";
+          if (text.startsWith("/news ")) {
+            newsChannel = text.slice("/news".length).trim();
+          } else if (text.startsWith("خبر") || text.startsWith("اخبار")) {
+            // Extract @channel or channel name after the trigger word
+            const m = text.match(/[@]?([A-Za-z0-9_]+)/);
+            if (m) newsChannel = m[1];
+          }
+          ctx.waitUntil(handleNewsPipeline(token, chatId, env, newsChannel));
+          return okResponse();
+        }
+
         // Text-to-Speech (TTS) Trigger (/tts, "بخوان", "تلفظ کن", "صدا بساز").
         // Cycle 51: bare "/tts" (from a bare «ویس بده» intent) or a
         // voice-only argument arms the pending-TTS flow below.
@@ -4970,6 +4984,113 @@ function arrayBufferToBase64(buffer) {
     binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
   return btoa(binary);
+}
+
+// === Telegram Channel News Feed ===
+// Reads latest posts from a public Telegram channel via its web preview
+// (t.me/s/<channel>), filters for important news, and sends without credit.
+
+function parseViews(viewsStr) {
+  if (!viewsStr) return 0;
+  const m = String(viewsStr).match(/([\d.]+)\s*([KMB]?)/i);
+  if (!m) return 0;
+  const num = parseFloat(m[1]);
+  const unit = (m[2] || "").toUpperCase();
+  if (unit === "K") return Math.round(num * 1000);
+  if (unit === "M") return Math.round(num * 1000000);
+  if (unit === "B") return Math.round(num * 1000000000);
+  return Math.round(num);
+}
+
+function parseChannelPosts(html, limit = 20) {
+  const posts = [];
+  const postRegex = /<div class="tgme_widget_message[^"]*"[^>]*data-post="([^"]+)"/g;
+  const matches = [...html.matchAll(postRegex)];
+  for (let i = 0; i < matches.length && i < limit; i++) {
+    const m = matches[i];
+    const dataPost = m[1];
+    const postId = dataPost.split("/").pop();
+    const postStart = m.index;
+    const nextStart = (i + 1 < matches.length) ? matches[i + 1].index : html.length;
+    const block = html.slice(postStart, nextStart);
+    // Post text (preserve <br> as newlines)
+    const textMatch = block.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+    let text = textMatch ? htmlToText(textMatch[1], 5000).trim() : "";
+    // Link preview title (used when post has no direct text)
+    const linkPreview = block.match(/<div class="tgme_widget_message_link_preview[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>/);
+    if (!text && linkPreview) {
+      const lpTitle = linkPreview[1].match(/<a[^>]*>([^<]+)<\/a>/);
+      if (lpTitle) text = lpTitle[1].trim();
+    }
+    // Date
+    const dateMatch = block.match(/<time[^>]*datetime="([^"]+)"/);
+    const date = dateMatch ? dateMatch[1] : "";
+    // Views
+    const viewsMatch = block.match(/<div class="tgme_widget_message_views[^"]*"[^>]*>([^<]+)<\/div>/);
+    const views = viewsMatch ? viewsMatch[1].trim() : "";
+    if (text || dataPost) {
+      posts.push({ id: postId, text, date, views, link: "https://t.me/" + dataPost });
+    }
+  }
+  return posts;
+}
+
+function filterImportantNews(posts) {
+  const importantKeywords = [
+    "جنگ", "حمله", "رژیم", "تاوان", "زلزله", "قیمت", "دولار", "تومان",
+    "اقتصادی", "تظاهرات", "اعتراض", "وزیر", "فاجع", "حادثه", "قتل",
+    "اعتقال", "سنگین", "انفجار", "درگیری", "تحریمی", "سخت‌گیری",
+    "سقوط", " اعتراض", "فایل"
+  ];
+  return posts
+    .filter(p => p.text && p.text.trim().length > 0)
+    .map(p => {
+      const textLower = p.text.toLowerCase();
+      const hasKeyword = importantKeywords.some(k => textLower.includes(k));
+      const viewCount = parseViews(p.views);
+      const score = (hasKeyword ? 500000 : 0) + viewCount;
+      return { ...p, _score: score, _hasKeyword: hasKeyword };
+    })
+    .sort((a, b) => b._score - a._score);
+}
+
+async function handleNewsPipeline(token, chatId, env, channelName) {
+  const cleanChannel = String(channelName || "BazChiShod")
+    .replace(/^@/, "")
+    .replace(/^https?:\/\/t\.me\//i, "")
+    .replace(/^\/s\//, "")
+    .trim();
+  await sendMessage(token, chatId, "📰 📡 در حال دریافت خبرها...");
+  try {
+    const url = `https://t.me/s/@${cleanChannel}`;
+    const resp = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0" } }, 15000);
+    if (!resp.ok) {
+      await sendMessage(token, chatId, `⚠️ خطای دریافت خبر از کانال @${cleanChannel} (وضعیت ${resp.status}).`);
+      return;
+    }
+    const html = await resp.text();
+    const posts = parseChannelPosts(html, 20);
+    if (!posts.length) {
+      await sendMessage(token, chatId, `⚠️ کانال @${cleanChannel} یافت نشد یا پست جدید موجود نیست.`);
+      return;
+    }
+    const important = filterImportantNews(posts);
+    // Pick important posts, or fall back to top posts by views
+    const selected = important.filter(p => p._hasKeyword || parseViews(p.views) > 5000).slice(0, 5);
+    if (!selected.length) {
+      selected.push(...posts.slice(0, 3));
+    }
+    const newsText = selected
+      .map((p, i) => {
+        const textCapped = p.text.length > 250 ? p.text.slice(0, 250) + " …" : p.text;
+        return `${i + 1}. ${textCapped}`;
+      })
+      .join("\n\n");
+    await sendMessage(token, chatId, `📰 <b>خبرهای مهم کانال @${cleanChannel}</b>\n\n${newsText}`);
+  } catch (e) {
+    const errMsg = String(e?.message || e).slice(0, 200);
+    await sendMessage(token, chatId, `⚠️ خطای دریافت خبر: ${errMsg}`);
+  }
 }
 
 function escapeHtml(str) {

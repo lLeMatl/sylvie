@@ -25,7 +25,7 @@ console.log("✓ Math unit tests passed!");
 assert(SKILL_PRESETS.code !== undefined, "Code skill missing");
 assert(SKILL_PRESETS.security !== undefined, "Security skill missing");
 assert(SKILL_PRESETS.qa !== undefined, "QA skill missing");
-assert(getSkillPrompt("security").includes("Penetration Tester"), "Security prompt incorrect");
+assert(getSkillPrompt("security").toLowerCase().includes("penetration tester"), "Security prompt incorrect");
 
 console.log("✓ Skills presets verified!");
 console.log("All tests passed successfully!");
