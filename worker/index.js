@@ -111,17 +111,29 @@ const localOwnerLists = new Map();
 function buildReplyContext(message) {
   const reply = message?.reply_to_message;
   if (!reply) return null;
-  const quote = String(reply.text || reply.caption || reply.audio?.title || "").trim();
+  // Sanitize quoted content: quote characters and newlines are replaced
+  // with spaces so the quote cannot close or forge the prompt framing.
+  const sanitize = (s) => String(s || "")
+    .replace(/[<>\[\]";\n\r]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const rawQuote = String(reply.text || reply.caption || reply.audio?.title || "").trim();
+  const quote = sanitize(rawQuote);
   const sender = reply.from || {};
   let senderLabel = "ناشناس";
+  let authorAttr = "other_member";
   if (sender.first_name || sender.last_name) {
-    senderLabel = `${sender.first_name || ""} ${sender.last_name || ""}`.trim();
+    senderLabel = sanitize(`${sender.first_name || ""} ${sender.last_name || ""}`);
   } else if (sender.username) {
-    senderLabel = `@${sender.username}`;
+    senderLabel = sanitize(`@${sender.username}`);
   } else if (sender.id) {
     senderLabel = `کاربر${sender.id}`;
   }
-  if (sender.is_bot) senderLabel += " (بات)";
+  if (sender.is_bot) { senderLabel = sanitize(senderLabel) + " (بات)"; authorAttr = "assistant"; }
+  // Author attribution: is the replied message from the bot, the current
+  // user, or another group member? Lets the LLM treat each source differently.
+  const currentUserId = message?.from?.id;
+  if (currentUserId && sender.id === currentUserId) authorAttr = "user";
   const kind = reply.text ? "متن"
     : reply.caption ? "متن+صدا"
     : reply.photo ? "عکس"
@@ -130,11 +142,18 @@ function buildReplyContext(message) {
     : reply.audio ? "صوت"
     : reply.document ? "سند"
     : "پیام";
-  const cappedQuote = quote.length > 500 ? quote.slice(0, 500) + " …[تکمیلِ پیشین]" : quote;
+  // Partial quote highlight: Telegram's message.quote carries the exact
+  // text the sender selected when quoting a fragment. Prefer it over the
+  // full reply text when present.
+  const partialQuote = sanitize(message?.quote?.text || "");
+  const effectiveQuote = partialQuote || quote;
+  const cappedQuote = effectiveQuote.length > 500 ? effectiveQuote.slice(0, 500) + " …[تکمیلِ پیشین]" : effectiveQuote;
+  const authorNote = authorAttr === "assistant" ? " [پیامِ بات]"
+    : authorAttr === "user" ? " [پیامِ خودت]" : "";
   if (!cappedQuote) {
-    return `[در پاسخ به پیامِ ${kind} از ${senderLabel}]`;
+    return `[در پاسخ به پیامِ ${kind} از ${senderLabel}${authorNote}]`;
   }
-  return `[در پاسخ به پیامِ ${kind} از ${senderLabel}: «${cappedQuote}»]`;
+  return `[در پاسخ به پیامِ ${kind} از ${senderLabel}${authorNote}: «${cappedQuote}»]`;
 }
 
 // Skill body cache: stripSkillFrontmatter runs on the same static bodies

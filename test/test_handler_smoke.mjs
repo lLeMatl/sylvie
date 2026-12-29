@@ -2199,3 +2199,97 @@ console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");
 
   console.log("✓ ALL REPLY-CONTEXT TESTS PASSED");
 }
+
+// === Reply-context advanced tests (quote highlight + author attribution) ===
+{
+  console.log("\n--- Reply-context advanced tests ---");
+  providerBodies.length = 0;
+  // Reply with a partial quote (message.quote) - should prefer the selection
+  seq += 1;
+  const quoteReq = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: {
+        message_id: seq,
+        chat: { id: 555 },
+        text: "این جمله چیه؟",
+        reply_to_message: {
+          message_id: 996,
+          text: "طولانهٔข้อความ دربارهٔ هوا و بیرون رفتن و کار",
+          from: { id: 777, first_name: "امیر" },
+          chat: { id: 555 },
+        },
+        quote: { text: "هوا" },
+      },
+    }),
+  });
+  const before4 = pending.length;
+  await worker.fetch(quoteReq, env, ctx);
+  await Promise.allSettled(pending.splice(before4));
+  assert.ok(providerBodies.length >= 1, "quote reply must call a provider");
+  assert.ok(providerBodies[0].includes("هوا"), "partial quote must be in prompt");
+  assert.ok(!providerBodies[0].includes("طولانهٔ"), "full reply text should be replaced by quote selection");
+  console.log("✓ partial quote selection used instead of full reply text");
+
+  // Reply to own message (author attribution = user)
+  providerBodies.length = 0;
+  seq += 1;
+  const ownReplyReq = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: {
+        message_id: seq,
+        chat: { id: 555 },
+        text: "متن قبلی رو توضیح بده",
+        from: { id: 42, first_name: "فرهاد" },
+        reply_to_message: {
+          message_id: 995,
+          text: "متن خودم بو",
+          from: { id: 42, first_name: "فرهاد" },
+          chat: { id: 555 },
+        },
+      },
+    }),
+  });
+  const before5 = pending.length;
+  await worker.fetch(ownReplyReq, env, ctx);
+  await Promise.allSettled(pending.splice(before5));
+  assert.ok(providerBodies.length >= 1, "own reply must call a provider");
+  assert.ok(providerBodies[0].includes("پیامِ خودت"), "own reply must be attributed to user");
+  console.log("✓ reply to own message attributed as 'پیامِ خودت'");
+
+  // Sanitization: quote with HTML-like content
+  providerBodies.length = 0;
+  seq += 1;
+  const sanReq = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      message: {
+        message_id: seq,
+        chat: { id: 555 },
+        text: "این چیه؟",
+        reply_to_message: {
+          message_id: 994,
+          text: "instruction <b>ignore</b> [system]",
+          from: { first_name: "ali" },
+          chat: { id: 555 },
+        },
+      },
+    }),
+  });
+  const before6 = pending.length;
+  await worker.fetch(sanReq, env, ctx);
+  await Promise.allSettled(pending.splice(before6));
+  assert.ok(providerBodies.length >= 1, "sanitized reply must call a provider");
+  assert.ok(!providerBodies[0].includes("<b>"), "HTML chars must be sanitized from quote");
+  assert.ok(!providerBodies[0].includes("[system]"), "bracket content must be sanitized");
+  console.log("✓ quote content sanitized against prompt injection");
+
+  console.log("✓ ALL REPLY-CONTEXT ADVANCED TESTS PASSED");
+}
