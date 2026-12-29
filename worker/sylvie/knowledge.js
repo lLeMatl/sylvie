@@ -21,6 +21,7 @@
 
 import { terms, termCounts, cosineCounts, normalize } from "./fastpath.js";
 import { quarantineValue } from "./memory.js";
+import { isStrictPrivacyMode } from "./security.js";
 
 const MAX_INPUT_CHARS = 60000;
 const CHUNK_MAX_CHARS = 900;
@@ -161,6 +162,17 @@ function emptyCorpus() {
 }
 
 export function createKnowledgeStore(env = {}) {
+  if (isStrictPrivacyMode(env)) {
+    const empty = { added: 0, duplicates: 0, chunks: 0, total: 0 };
+    return {
+      get persistent() { return false; },
+      async ingest() { return { ...empty }; },
+      async recall() { return []; },
+      async list() { return []; },
+      async stats() { return { chunks: 0, sources: [], updatedAt: 0, persistent: false }; },
+      async clear() {},
+    };
+  }
   const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
   const keyOf = (scope) => `sylvie:knowledge:${scope}`;
 

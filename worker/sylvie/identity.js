@@ -6,6 +6,8 @@
 // UTF-8 safe fallback were informed by EvilNeko/TGID_bot (MIT).
 // See THIRD_PARTY_NOTICES.md for attribution.
 
+import { isStrictPrivacyMode } from "./security.js";
+
 export const MAX_DIRECTORY_ENTRIES = 150;
 export const MAX_LOCAL_DIRECTORY_CHATS = 300;
 const DIR_KEY_PREFIX = "sylvie:dir:v1:";
@@ -532,7 +534,8 @@ function mergeCandidatesIntoMap(dirMap, candidates, now = Date.now()) {
   return changedNewOrUpdated;
 }
 
-export function observeChatIdentitiesMem(chatId, identities) {
+export function observeChatIdentitiesMem(chatId, identities, env = null) {
+  if (isStrictPrivacyMode(env)) return false;
   const cid = validTelegramId(chatId);
   if (!cid || !identities || !Array.isArray(identities.directoryCandidates) || !identities.directoryCandidates.length) {
     return false;
@@ -546,6 +549,7 @@ export function observeChatIdentitiesMem(chatId, identities) {
 }
 
 export async function loadChatDirectory(env, chatId) {
+  if (isStrictPrivacyMode(env)) return [];
   const cid = validTelegramId(chatId);
   if (!cid) return [];
   const map = ensureLocalMap(cid);
@@ -594,9 +598,10 @@ export async function loadChatDirectory(env, chatId) {
 }
 
 export async function persistChatIdentities(env, chatId, identities = null, force = false) {
+  if (isStrictPrivacyMode(env)) return false;
   const cid = validTelegramId(chatId);
   if (!cid) return false;
-  if (identities) observeChatIdentitiesMem(cid, identities);
+  if (identities) observeChatIdentitiesMem(cid, identities, env);
   const kv = env?.SYLVIE_KV || null;
   if (!kv) return false;
   const meta = dirDirtyMeta.get(cid) || { dirty: false, lastSaveMs: 0, loaded: false };
@@ -667,6 +672,7 @@ export function searchChatDirectory(entries, query, limit = 8) {
 
 // ── Bot API live probes (getChatAdministrators, getChat) ─────────────
 export async function probeChatAdmins(token, chatId, env = null) {
+  if (isStrictPrivacyMode(env)) return [];
   const cid = validTelegramId(chatId);
   if (!token || !cid || !cid.startsWith("-")) return [];
   const cached = adminCacheByChat.get(cid);
@@ -816,6 +822,9 @@ export async function resolveTargetIdentity({
   isUserbotSurface = false,
   lookupViaUserbot = null,
 }) {
+  if (isStrictPrivacyMode(env)) {
+    return { action: "strict_privacy", matches: [], html: "🔒 Identity lookup is disabled in strict privacy mode." };
+  }
   const q = String(query || "").trim();
   const qNorm = normalizeLookupText(q);
   const qUname = normalizeUsername(q);

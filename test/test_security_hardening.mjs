@@ -49,7 +49,11 @@ assert.ok(!scrubbed.includes("private%20search%20words"), "q= user-content param
 assert.ok(!scrubbed.includes("hidden%20prompt"), "prompt= user-content param scrubbed");
 assert.ok(scrubbed.includes("[REDACTED]"), "redaction marker present");
 assert.strictEqual(scrubLogValue("plain log line"), "plain log line", "benign lines untouched");
-console.log("✓ log scrubbing removes tokens and user-content URL parameters!");
+const nestedScrubbed = scrubLogValue({ outer: [{ message: `failed ${botLike}` }, { url: "https://x.test/?q=nested-private" }] });
+const nestedJson = JSON.stringify(nestedScrubbed);
+assert.ok(!nestedJson.includes(botLike), "nested object token is scrubbed");
+assert.ok(!nestedJson.includes("nested-private"), "nested URL user content is scrubbed");
+console.log("✓ log scrubbing removes tokens and user-content URL parameters, including nested fields!");
 
 // --- unit: privacy mode flag -----------------------------------------
 assert.strictEqual(isPrivacyMode({ SYLVIE_PRIVACY_MODE: "1" }), true);
