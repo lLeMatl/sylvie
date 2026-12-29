@@ -1040,6 +1040,11 @@ export function buildPickerInlineTrigger() {
   };
 }
 
+const UTF8_ENCODER = new TextEncoder();
+function utf8ByteLength(text) {
+  return UTF8_ENCODER.encode(String(text ?? "")).length;
+}
+
 function shortCopyLabel(rec, maxLen = 14) {
   const base = sanitizeDisplayLabel(rec?.name || "", maxLen);
   if (base && !base.startsWith("User ") && !base.startsWith("Peer ")) return base;
@@ -1081,7 +1086,7 @@ export function buildIdActionKeyboard(items = [], {
   const navRow = [];
   if (detailTarget) {
     const cb = detailed ? `id_compact_${detailTarget}` : `id_detail_${detailTarget}`;
-    if (Buffer.byteLength(cb, "utf8") <= 64) {
+    if (utf8ByteLength(cb) <= 64) {
       navRow.push({
         text: detailed ? "📋 نمای خلاصه (/id)" : "🔍 جزئیات کامل (/info)",
         callback_data: cb,
@@ -1094,7 +1099,7 @@ export function buildIdActionKeyboard(items = [], {
   if (navRow.length) rows.push(navRow);
   if (leakTarget) {
     const leakCb = `id_leak_${leakTarget}`;
-    if (Buffer.byteLength(leakCb, "utf8") <= 64) {
+    if (utf8ByteLength(leakCb) <= 64) {
       rows.push([{ text: "🛡 بررسی نشت و امنیت اکانت", callback_data: leakCb }]);
     }
   }

@@ -1652,7 +1652,7 @@ export async function analyzeIdExposure({
   } else if (usernameOnlyMode) {
     const recCb = `id_leak_user:${cleanUname}`;
     const recRow = [];
-    if (Buffer.byteLength(recCb, "utf8") <= 64) {
+    if (new TextEncoder().encode(recCb).length <= 64) {
       recRow.push({ text: "🔄 بررسی مجدد", callback_data: recCb });
     }
     recRow.push({ text: "👤 انتخاب از تلگرام", callback_data: "id_open_picker" });
