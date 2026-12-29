@@ -76,6 +76,7 @@ export function classifyFamily78(text) {
   const t = String(text || "").toLowerCase();
   if (/kv_corrupt|corrupt/.test(t)) return "kv_corrupt";
   if (/proxy|mtproxy/.test(t)) return "proxy_error";
+  if (/screenshot|chromium|browser produced|dump-dom|headless/.test(t)) return "browser_error";
   if (/timeout|timed out|deadline|abort/.test(t)) return "provider_timeout";
   if (/429|rate.?limit|too many/.test(t)) return "provider_ratelimit";
   if (/\b5\d\d\b|bad gateway|service unavailable|internal server/.test(t)) return "provider_5xx";
@@ -265,6 +266,11 @@ function applicableActions78(sig) {
     list.push("purge_proxy_cache", "clear_diag");
   } else if (fam === "agent_error") {
     list.push("clear_diag", "reset_circuits");
+  } else if (fam === "browser_error") {
+    // Worker-side remediation is limited (the fix lives in the
+    // agent's launch env); clear poisoned diag state and let the
+    // escalation path draft the code-level fix for the owner.
+    list.push("clear_diag");
   } else {
     list.push("clear_diag", "reset_circuits");
   }
@@ -345,6 +351,7 @@ export async function diagnoseAndHeal78(env, sigId, opts = {}) {
   const actStat = ledger.actions[action] || (ledger.actions[action] = { tried: 0, worked: 0 });
   actStat.tried += 1;
   if (!sig.actions.includes(action)) sig.actions.push(action);
+  sig.tries = (sig.tries || 0) + 1;
   sig.lastActionAt = now;
   sig.lastDiagAt = now;
   sig.pending = { action, at: now, countAt: sig.count };
@@ -355,7 +362,7 @@ export async function diagnoseAndHeal78(env, sigId, opts = {}) {
   dirty = true;
   // Escalation: signature survived >=2 distinct remediations and is still growing.
   let escalated = false;
-  if (sig.count >= 8 && sig.actions.length >= 2 && now - (sig.escalatedAt || 0) >= 24 * 3600 * 1000) {
+  if (sig.count >= 8 && (sig.actions.length >= 2 || (sig.tries || 0) >= 2) && now - (sig.escalatedAt || 0) >= 24 * 3600 * 1000) {
     sig.escalatedAt = now;
     escalated = true;
     try {
