@@ -406,3 +406,27 @@ with no cap) are indistinguishable from network hangs until you
 profile the actual seam. Test the login flow end-to-end against a
 scripted peer at the protocol level, including slow and dying
 transports — socket-level mocks keep missing exactly this.
+
+## Cycle 99 follow-up (session authorized ✅; /ublogin raced a dying sender)
+
+Live-fire: /ubstatus showed loggedIn ✅ (id 9230279480) — earlier
+sign_in attempts had landed server-side. But /ublogin failed with
+bare "ConnectionError: Cannot send requests while disconnected":
+stage said connected (monitor lag), send_code hit a sender whose
+_user_connected was False (recv-error _disconnect under
+auto_reconnect=False), and the forced reconnect's wait_for budget
+had cancelled Telethon disconnect() mid-teardown, corrupting
+sender state so even the retry failed the same way.
+Fixes: probe-before-send_code short-circuit (authorized sessions
+skip code sends entirely); _force_reconnect skips disconnect when
+the client is already down (_client_alive gate — disconnect is a
+no-op then, and bound-cancelling it corrupts state); attempt-2
+transport errors phase-tagged; disconnect bound 2s→4s. Mock S6
+covers the authorized-session /ublogin path (logged_in, zero
+codes sent).
+
+Lesson #19: cancelling a teardown is not free — bounded
+disconnects must only run when there is something to tear down.
+And every entry-point operation should be idempotent against the
+already-done state: /ublogin on an authorized session is a
+success, not an error path.

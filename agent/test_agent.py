@@ -1378,6 +1378,11 @@ class _FakeUbClient:
         return self._authorized
 
     async def get_me(self):
+        # Cycle 99: mirror real Telethon — None while unauthorized
+        # (the old fake always returned a user, which go_start's
+        # new authorized-probe would misread as already logged in)
+        if not self._authorized:
+            return None
         return _types80.SimpleNamespace(id=555001, username="sylvieowner")
 
     async def get_entity(self, cand):
@@ -1820,6 +1825,89 @@ _r98e = _mgr80._call(lambda: _raise_tagged98(), timeout=30)
 check("call preserves phase-tagged timeout message",
       "sign_in timed out" in str(_r98e.get("error") or ""), str(_r98e))
 _mgr80.client = _prev98
+_mgr80.state["stage"] = "connected"
+# Cycle 99: /ublogin on an already-authorized session short-circuits
+# (no code sent); forced reconnect never bound-cancels disconnect()
+# on a down sender; attempt-2 transport errors are phase-tagged.
+# Owner live-fire: session WAS authorized (loggedIn ✅) yet
+# /ublogin died with bare "ConnectionError: Cannot send requests
+# while disconnected" — send_code raced a dying sender whose
+# teardown had been cancelled mid-flight by wait_for.
+class _Stub99:
+    def __init__(self):
+        self.authorized = False
+        self.alive = True
+        self.send_code_calls = 0
+        self.disc_calls = 0
+        self.conn_calls = 0
+    async def connect(self, *a, **k):
+        self.conn_calls += 1
+        self.alive = True
+    async def disconnect(self):
+        self.disc_calls += 1
+        self.alive = False
+    def is_connected(self):
+        return self.alive
+    async def is_user_authorized(self):
+        return self.authorized
+    async def get_me(self):
+        if self.authorized:
+            return _types80.SimpleNamespace(id=9230279480, username="sylvie98")
+        raise RuntimeError("AUTH_KEY_UNREGISTERED")
+    async def send_code_request(self, phone):
+        self.send_code_calls += 1
+        return _types80.SimpleNamespace(phone_code_hash="hash99stub")
+    async def sign_in(self, phone=None, code=None, password=None, phone_code_hash=None):
+        self.authorized = True
+        return _types80.SimpleNamespace(id=9230279480, username="sylvie98")
+_stub99 = _Stub99()
+_stub99.authorized = True
+_prev99 = _mgr80.client
+_mgr80.client = _stub99
+_mgr80.state["stage"] = "connected"
+_mgr80.state["loggedIn"] = False
+_mgr80._pending_phone = None
+_mgr80._pending_hash = None
+_r99a = _mgr80.login_step("start", "+989103464420")
+check("login start short-circuits when already authorized (no code sent)",
+      _r99a.get("stage") == "logged_in" and _stub99.send_code_calls == 0
+      and _mgr80.state.get("loggedIn") is True, str(_r99a))
+_stub99.authorized = False
+_mgr80.state["loggedIn"] = False
+_r99b = _mgr80.login_step("start", "+989103464420")
+check("login start still sends code when not authorized",
+      _r99b.get("stage") == "code_sent" and _stub99.send_code_calls == 1, str(_r99b))
+_stub99.alive = False
+_stub99.disc_calls = 0
+_stub99.conn_calls = 0
+_aio95.run(_mgr80._force_reconnect())
+check("forced reconnect skips disconnect on down client",
+      _stub99.disc_calls == 0 and _stub99.conn_calls == 1
+      and _mgr80.state.get("stage") == "connected")
+_stub99.alive = True
+_stub99.disc_calls = 0
+_stub99.conn_calls = 0
+_aio95.run(_mgr80._force_reconnect())
+check("forced reconnect disconnects live client then reconnects",
+      _stub99.disc_calls == 1 and _stub99.conn_calls == 1)
+async def _always_conn99():
+    raise ConnectionError("Cannot send requests while disconnected")
+class _ForceOk99:
+    async def __call__(self, *a, **k):
+        return None
+_orig_fr99 = _mgr80._force_reconnect
+_mgr80._force_reconnect = _ForceOk99()
+_tag99 = None
+try:
+    _aio95.run(_mgr80._invoke_retry(lambda: _always_conn99(), phase="send_code"))
+except ConnectionError as _e99:
+    _tag99 = str(_e99)
+finally:
+    _mgr80._force_reconnect = _orig_fr99
+check("attempt-2 transport errors are phase-tagged with diagnostics",
+      _tag99 is not None and "send_code failed after reconnect" in _tag99
+      and "framesIn=" in _tag99, str(_tag99))
+_mgr80.client = _prev99
 _mgr80.state["stage"] = "connected"
 if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80

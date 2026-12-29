@@ -520,12 +520,20 @@ class UserbotManager:
         self._login_reconnecting = True
         self.state["stage"] = "reconnecting"
         try:
-            disc = getattr(self.client, "disconnect", None) if self.client is not None else None
-            if callable(disc):
-                try:
-                    await asyncio.wait_for(disc(), timeout=disc_timeout)
-                except Exception:
-                    pass
+            # Cycle 99: only disconnect a LIVE client. On an already
+            # down sender disconnect() is a semantic no-op, but
+            # bound-cancelling it mid-teardown corrupts Telethon
+            # sender state (_user_connected cleared, connect never
+            # completes -> next invoke dies with "Cannot send
+            # requests while disconnected" — the owner's Cycle 98
+            # live-fire). _client_alive is the monitor's predicate.
+            if self.client is not None and self._client_alive(self.client):
+                disc = getattr(self.client, "disconnect", None)
+                if callable(disc):
+                    try:
+                        await asyncio.wait_for(disc(), timeout=disc_timeout)
+                    except Exception:
+                        pass
             if self.client is not None:
                 try:
                     await asyncio.wait_for(self.client.connect(), timeout=conn_timeout)
@@ -621,6 +629,13 @@ class UserbotManager:
         except (asyncio.TimeoutError, TimeoutError):
             raise TimeoutError("%s timed out after %ss (attempts=2, %s)" % (
                 phase, retry_timeout or timeout, self._login_diag())) from None
+        except (ConnectionError, OSError, EOFError) as exc:
+            # Cycle 99: a raw transport error from attempt 2 (e.g.
+            # sender.send's "Cannot send requests while
+            # disconnected") carries no phase context — tag it like
+            # the timeouts so diagnostics travel with it.
+            raise ConnectionError("%s failed after reconnect: %s: %s (%s)" % (
+                phase, type(exc).__name__, str(exc)[:100], self._login_diag())) from None
 
     async def _run(self):
         # Cycle 84: bounded connect attempts with backoff + stage
@@ -969,9 +984,19 @@ class UserbotManager:
                 return {"ok": False, "stage": "error", "error": "phone required"}
             if not await self._wait_connected(5):
                 return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
-            _code_res = await self._invoke_retry(lambda: self.client.send_code_request(phone),
-                                                 timeout=10, retry_timeout=18, phase="send_code",
-                                                 disc_timeout=2, conn_timeout=18)
+            # Cycle 99: already authorized? (a previous sign_in may
+            # have landed server-side — the owner's session WAS
+            # authorized when /ublogin raced a dying sender and
+            # died with a bare ConnectionError). Sending a code to
+            # an authorized session is wrong; short-circuit clean.
+            if await self._probe_authorized(timeout=8):
+                return await self._after_login()
+            try:
+                _code_res = await self._invoke_retry(lambda: self.client.send_code_request(phone),
+                                                     timeout=10, retry_timeout=18, phase="send_code",
+                                                     disc_timeout=4, conn_timeout=18)
+            except Exception as exc:
+                return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}
             self._pending_phone = phone
             # Cycle 98: keep the hash on the MANAGER — a monitor
             # client rebuild between /ublogin and /ubcode loses
@@ -992,7 +1017,7 @@ class UserbotManager:
                                                   phone_code_hash=self._pending_hash),
                     timeout=10, retry_timeout=18, phase="sign_in",
                     is_done=lambda: self._probe_authorized(),
-                    disc_timeout=2, conn_timeout=18, probe_timeout=10)
+                    disc_timeout=4, conn_timeout=18, probe_timeout=10)
             except Exception as exc:
                 if type(exc).__name__ == "SessionPasswordNeededError":
                     return {"ok": True, "stage": "password_needed"}
@@ -1012,7 +1037,7 @@ class UserbotManager:
                     lambda: self.client.sign_in(password=str(value or "")),
                     timeout=10, retry_timeout=18, phase="sign_in_password",
                     is_done=lambda: self._probe_authorized(),
-                    disc_timeout=2, conn_timeout=18, probe_timeout=10)
+                    disc_timeout=4, conn_timeout=18, probe_timeout=10)
             except Exception as exc:
                 return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}
             if _pw_res is not True and getattr(_pw_res, "id", None) is None:
