@@ -128,7 +128,7 @@ jobs:
           VPY=/opt/sylvie-agent/venv/bin/python3
           [ -x "$VPY" ] || VPY=python3
           "$VPY" - <<'PYEOF'
-          import asyncio, hashlib, json, os, re, sys, urllib.error, urllib.parse, urllib.request
+          import asyncio, hashlib, json, os, re, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request
           try:
               import websockets
           except Exception as e:
@@ -144,6 +144,16 @@ jobs:
           except Exception as e:
               print("::error::relay diagnostic: cannot read agent.env: %s" % type(e).__name__)
               sys.exit(1)
+          def curl_probe(url, token=None):
+              with tempfile.NamedTemporaryFile() as tmp:
+                  command = ["curl", "--noproxy", "*", "-sS", "--max-time", "10", "-o", tmp.name, "-w", "%{http_code}", url]
+                  if token:
+                      command.extend(["-H", "Authorization: Bearer " + token])
+                  result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+                  tmp.seek(0)
+                  body = tmp.read()
+                  return result.returncode, result.stdout.strip(), body
+
           worker_url = env.get("SYLVIE_WORKER_URL", "").rstrip("/")
           direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
           if worker_url:
@@ -151,6 +161,9 @@ jobs:
               print("::warning::relay diagnostic: worker URL scheme=%s host=%s path=%s proxy_env=%s" % (
                   parsed_url.scheme, parsed_url.hostname or "", parsed_url.path or "/",
                   any(k in os.environ for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"))))
+              curl_rc, curl_code, curl_body = curl_probe(worker_url + "/health/live")
+              print("::warning::relay diagnostic: curl live health rc=%d HTTP=%s body_bytes=%d sha256=%s" % (
+                  curl_rc, curl_code or "none", len(curl_body), hashlib.sha256(curl_body).hexdigest()))
               try:
                   with direct_opener.open(worker_url + "/health/live", timeout=10) as response:
                       health = json.load(response)
@@ -179,6 +192,9 @@ jobs:
           # routing from the later upgrade, without opening a socket.
           http_relay = relay.replace("wss://", "https://", 1).replace("ws://", "http://", 1)
           plain_url = http_relay + ("&" if "?" in http_relay else "?") + "host=91.108.4.1&port=443"
+          curl_rc, curl_code, curl_body = curl_probe(plain_url, token)
+          print("::warning::relay diagnostic: curl plain relay rc=%d HTTP=%s body_bytes=%d sha256=%s" % (
+              curl_rc, curl_code or "none", len(curl_body), hashlib.sha256(curl_body).hexdigest()))
           try:
               plain_request = urllib.request.Request(plain_url, headers={"Authorization": "Bearer " + token})
               with direct_opener.open(plain_request, timeout=10) as response:
