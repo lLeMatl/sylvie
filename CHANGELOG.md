@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.99.0] - 2026-12-29
+
+### Pro Telegram ID Cards, `/info` Inspector, Copy Buttons & Multi-Surface UX (Cycle 107)
+- **Pro Telegram HTML Card UI & Bot API 7.11+ one-tap `copy_text` buttons**: `worker/sylvie/identity.js` renders structured `<blockquote>` / `<blockquote expandable>` cards with tree metadata rows, clickable `https://t.me/` & `tg://user?id=` profile links, badges (`⭐️ پریمیوم`, `🤖 ربات`, `✓ تأییدشده`, `👑 مالک گروه`, `🛡 ادمین`, `🧵 انجمن`, `🌐 DC`), UTF-8 safe capping, compact mobile-friendly `copy_text` inline buttons across both PV and Groups, and automatic `copy_text` fallback stripping in `sendHtmlSafe`/`editHtmlSafe`.
+- **Rich `/info` Inspector & Media Metadata (`extractMediaMeta`)**: separates compact `/id` from detailed `/info` (with live `id_detail_self` / `id_compact_self` toggle), live `getChatMember` silent group-member lookup (`probeGroupMemberById`), live group/channel stats (`enrichChatInfoViaBotApi`: member count, bio, linked chat, slow mode), forward timestamps (Tehran + UTC), author signature, and media `file_id` / `file_unique_id` / sticker pack inspection.
+- **Inline Mode, Deep-Link, Tools Menu, Batch Queries & Public `t.me` Hint**: `handleInlineQuery` serves personal `is_personal: true` `/id` & `id @username` cards with `copy_text`; `/start id_<numericId>` deep-links resolve immediately; `🧰 جعبه‌ابزار` exposes `🆔 آیدی تلگرام` (`tool_id_card`); multi-target `/id @a @b` & `"علی و مهدی"` queries resolve in parallel with unified missing-target reporting; privacy-mode-gated `probePublicTmeUsername` surfaces public existence hints when Bot API hides personal numeric IDs.
+- **Anonymous proxy-bot clarity & strict security hardening**: Telegram system proxies (`1087968824` GroupAnonymousBot, `136817688` Channel_Bot, `777000`) no longer pollute chat directories and merge cleanly with group identity cards; groups NEVER probe global `getChat(userId)` for non-member private DM profiles; `id_detail_*`/`id_compact_*` callbacks strictly validate targets; `agent/userbot.py` `_entity_summary` exposes non-sensitive badges (`isPremium`, `isVerified`, `dcId`, `memberCount`) without ever returning `phone`, while `group_only=True` blocks bare numeric ID private-session lookups.
+- **`docs/cycle107-telegram-id-pro.md`**: architecture, security audit, and UI/UX review summary; `test/test_identity.mjs` wired into CI & deploy workflows.
+- Agent 1.40.0.
+
 ## [1.98.0] - 2026-12-29
 
 ### Relay half-open black hole fixed; proxy fallback for the VPS userbot (Cycle 106)

@@ -2,7 +2,18 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
-## Cycle 103 Telegram ID & identity lookup references (2026-12-29)
+## Cycle 107 Pro Telegram ID Inspector, UI Cards & Multi-Surface Parity (2026-12-29)
+
+- **MasterGroosha/my-id-bot** (MIT License) — patterns for
+  personal inline-query ID cards (`is_personal: true`), `sender_chat`,
+  `via_bot`, forum `message_thread_id`, and sticker `file_id` reporting.
+- **RoxyBasicNeedBot/Telegram-ID-User-Info-Quick-ID-Bot** (MIT License) —
+  structured Telegram `<blockquote>` card layout and dedicated user/bot/group/channel
+  picker button organization (`request_users` / `request_chat`).
+- **vi2k6/Info-Bot** (MIT License) — compact vs detailed profile card field structure
+  (`first_name`, `username`, numeric ID, `tg://user?id=` profile link).
+
+## Cycle 105 Telegram ID & identity lookup references (2026-12-29)
 
 - **EvilNeko/TGID_bot** (MIT License, Copyright (c) 2026 EvilNeko) —
   `worker/sylvie/identity.js` adapts its Bot API 7.0+ `forward_origin`
