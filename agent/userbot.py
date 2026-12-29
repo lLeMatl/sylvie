@@ -161,6 +161,7 @@ class UserbotManager:
                 pass
             try:
                 self.state["stage"] = "connecting"
+                self.state["error"] = None
                 await asyncio.wait_for(client.connect(), timeout=30)
                 self.state["stage"] = "connected"
                 self.state["started"] = True
@@ -423,6 +424,18 @@ class UserbotManager:
             return {"ok": True}
         return self._call(go)
 
+    async def _wait_connected(self, timeout=20):
+        # Cycle 85: login jobs arriving while the client is still
+        # connecting used to fail instantly ('Cannot send requests
+        # while disconnected'). Give the connect loop its window
+        # first; report a clean not-connected error if it never lands.
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.state.get("stage") == "connected":
+                return True
+            await asyncio.sleep(0.5)
+        return self.state.get("stage") == "connected"
+
     # -- login flow ----------------------------------------------------------
     def login_step(self, step, value=""):
         step = str(step or "").strip().lower()
@@ -431,6 +444,8 @@ class UserbotManager:
             phone = str(value or "").strip()
             if not phone:
                 return {"ok": False, "stage": "error", "error": "phone required"}
+            if not await self._wait_connected(20):
+                return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
             await asyncio.wait_for(self.client.send_code_request(phone), timeout=25)
             self._pending_phone = phone
             return {"ok": True, "stage": "code_sent"}
@@ -438,6 +453,8 @@ class UserbotManager:
         async def go_code():
             if not self._pending_phone:
                 return {"ok": False, "stage": "error", "error": "no pending login; send /ublogin <phone> first"}
+            if not await self._wait_connected(20):
+                return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
             try:
                 await asyncio.wait_for(self.client.sign_in(phone=self._pending_phone, code=str(value or "").strip()), timeout=25)
             except Exception as exc:
@@ -447,6 +464,8 @@ class UserbotManager:
             return await self._after_login()
 
         async def go_password():
+            if not await self._wait_connected(20):
+                return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
             try:
                 await asyncio.wait_for(self.client.sign_in(password=str(value or "")), timeout=25)
             except Exception as exc:
@@ -478,7 +497,7 @@ class UserbotManager:
                 time.sleep(0.2)
             if self.client is None:
                 return {"ok": False, "stage": "error", "error": "userbot client not ready yet; retry in a few seconds"}
-        return self._call(fn, timeout=45)
+        return self._call(fn, timeout=60)
 
     async def _after_login(self):
         try:

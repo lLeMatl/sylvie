@@ -37,7 +37,7 @@ compatibility_date = "2025-01-01"
 #        addressed as «مادر»; sensitive matters remain owner-only.
 [vars]
 SYLVIE_GODMODE = "1"
-# Cycle 85: ephemeral sendMessageDraft previews during AI streaming
+# Cycle 86: ephemeral sendMessageDraft previews during AI streaming
 # (private chats only, no per-chat sendMessage budget consumed).
 # "0" (default) = off, zero behavior change; the final message path is
 # identical. Set to "1" ONLY after a live round trip against your bot —

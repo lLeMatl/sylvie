@@ -1593,6 +1593,23 @@ check("userbot proxy tuple unset -> None", _ub80mod.UserbotManager._proxy_tuple(
 _tmo84 = _mgr80._call(lambda: _asyncio80.sleep(3), timeout=1)
 check("userbot call timeout is stage-tagged",
       _tmo84.get("ok") is False and "timeout after 1s (stage=" in str(_tmo84.get("error")), str(_tmo84))
+# Cycle 85: login waits out the connection window instead of failing disconnected
+_mgr80.state["stage"] = "connecting"
+
+
+async def _late_connect85():
+    await _asyncio80.sleep(0.3)
+    _mgr80.state["stage"] = "connected"
+    return {"ok": True}
+
+
+_late85 = _asyncio80.run_coroutine_threadsafe(_late_connect85(), _mgr80.loop)
+_joined85 = _asyncio80.run_coroutine_threadsafe(_mgr80._wait_connected(5), _mgr80.loop).result(timeout=10)
+check("userbot wait_connected joins when connection lands", _joined85 is True)
+_mgr80.state["stage"] = "connect_failed"
+_never85 = _asyncio80.run_coroutine_threadsafe(_mgr80._wait_connected(1), _mgr80.loop).result(timeout=10)
+check("userbot wait_connected times out cleanly", _never85 is False)
+_mgr80.state["stage"] = "connected"
 if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80
 if _saved_ah80 is not None:

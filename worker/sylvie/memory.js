@@ -15,7 +15,7 @@ import { terms, termCounts, cosineCounts, normalize } from "./fastpath.js";
 const MAX_PER_SCOPE = 200;
 const MAX_TEXT_CHARS = 2000;
 const MAX_LOCAL_SCOPES = 1000;
-// Cycle 85: per-isolate parse cache for the KV-backed path — the
+// Cycle 86: per-isolate parse cache for the KV-backed path — the
 // knowledge store already caches for 30s (knowledge.js); recall() ran
 // a full KV get + JSON.parse of up to 200 entries (~400 KB) on every
 // single turn. KV is eventually consistent anyway, so a bounded 30s

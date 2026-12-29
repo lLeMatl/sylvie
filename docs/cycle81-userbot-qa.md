@@ -96,3 +96,21 @@ time-bounded, and timeouts return stage-tagged diagnostics that
 Lesson #4: every network call needs a budget AND a visible stage —
 a hang without state looks identical to a hang in code, and only
 one of them is fixed by editing code.
+
+## Cycle 85 follow-up (live-fire: stage=connecting, proxyUsed=false)
+
+`/ubstatus` finally told the whole story at once: module present,
+keys configured, but no proxy configured and the connect loop
+spinning — the VPS's direct path to Telegram DCs simply hangs.
+The owner asked for Cloudflare itself as the intermediary bridge.
+Implemented as **Cloudflare WARP in proxy mode** on the VPS
+(127.0.0.1:40000), verified by a Telegram reachability smoke
+before being wired into `SYLVIE_AGENT_PROXY`; proxy mode never
+touches the default route or SSH. Login jobs also wait out the
+connection window now instead of dying on Telethon's
+disconnected error.
+
+Lesson #5: when direct egress is the problem, diagnostics must
+distinguish *which hop* fails (stage + proxyUsed did exactly
+that) — and the fix should reuse the egress machinery the agent
+already trusts rather than inventing a second path.

@@ -987,7 +987,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.76.0";
+const RELEASE_VERSION = "1.77.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2355,6 +2355,7 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
   if (/flood/i.test(errTxt80)) return "❌ تلگرام فعلاً محدودیت گذاشته است؛ چند دقیقهٔ دیگر دوباره تلاش کنید.";
   if (/ApiIdInvalid|api_id|API_ID/i.test(errTxt80)) return "❌ کلیدهای API نامعتبرند. TELEGRAM_API_ID و TELEGRAM_API_HASH را در Secrets بررسی کنید و ایجنت را دوباره مستقر کنید.";
   if (/userbot unavailable|module missing|No module named/i.test(errTxt80)) return "❌ ماژول یوزربات روی ایجنت نیست یا بارگذاری نشده است. «Deploy VPS agent» را دوباره اجرا کنید.";
+  if (/disconnected|not connected/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام برقرار نیست و در تلاش مجدد است؛ چند لحظه صبر کنید و دوباره /ublogin بفرستید. وضعیت لحظه‌ای را با /ubstatus ببینید.";
   if (/timeout/i.test(errTxt80)) return "❌ اتصال به تلگرام از VPS در مهلت مقرر برقرار نشد (احتمالاً مسیر مستقیم مسدود یا کند است). با /ubstatus «وضعیت اتصال» و خط پروکسی را ببینید؛ اگر پروکسی خاموش بود، هنگام اجرای Deploy VPS agent پروکسی لوکال VPS را تنظیم کنید.";
   if (/cannot start|telethon|credentials/i.test(errTxt80)) return "❌ موتور یوزربات روی ایجنت آماده نیست (Telethon یا کلیدها نیستند). «Deploy VPS agent» را دوباره اجرا کنید و با /ubstatus چک کنید.";
   return `❌ خطا: ${escapeHtml(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200)}`;
@@ -6700,7 +6701,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     return res;
   };
 
-  // Cycle 85: opt-in Bot API 9.3+/10.x native streaming previews.
+  // Cycle 86: opt-in Bot API 9.3+/10.x native streaming previews.
   // With SYLVIE_DRAFT_PREVIEW="1" (wrangler [vars]) the live text
   // preview travels as an ephemeral sendMessageDraft — it renders
   // incrementally on the client and does NOT consume the per-chat
@@ -6860,7 +6861,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
               // no partial-text message in rooms; keep the placeholder
               lastEditLen80 = accumulatedText.length;
             } else if (draft84.enabled && !draft84.failed) {
-              // Cycle 85: first ≥15-char preview goes to an ephemeral
+              // Cycle 86: first ≥15-char preview goes to an ephemeral
               // draft instead of materializing the ✍️ placeholder.
               if (await pushDraft84()) {
                 lastEditLen80 = accumulatedText.length;
@@ -6883,7 +6884,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       }
     } finally {
       clearTimeout(watchdog);
-      // Cycle 85: stop the draft keepalive with the stream attempt.
+      // Cycle 86: stop the draft keepalive with the stream attempt.
       if (draft84.keepalive) { clearInterval(draft84.keepalive); draft84.keepalive = null; }
     }
     return ttftMs;

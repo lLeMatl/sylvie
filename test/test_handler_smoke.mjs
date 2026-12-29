@@ -47,7 +47,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (ttsUrlFail55 && u.includes("/sendAudio") && !(init.body instanceof FormData)) {
       return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: AUDIO_FETCH_FAILED" }), { status: 400, headers: { "Content-Type": "application/json" } });
     }
-    // Cycle 85: draft handle for the flag-gated streaming preview.
+    // Cycle 86: draft handle for the flag-gated streaming preview.
     if (u.includes("/sendMessageDraft")) {
       return new Response(JSON.stringify({ ok: true, result: { draft_id: "draft-test-1" } }), { headers: { "Content-Type": "application/json" } });
     }
@@ -716,7 +716,7 @@ console.log("✓ VPS-first screenshot routing (heartbeat browser -> job -> photo
 //      XDG_RUNTIME_DIR errors under the service user. The Worker
 //      must record it, repair-attempt, and still deliver the photo
 //      via the online ladder — never a bare link, never raw stderr.
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.26.0", browser: "chromium" });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.27.0", browser: "chromium" });
 calls.length = 0;
 await sendAgent("/shot https://example.com/79fix");
 const drained79 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
@@ -736,7 +736,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
 //      outgoing group messages, third-party PV messages, and
 //      unaddressed group messages must never trigger (loop prevention).
 {
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.26.0", browser: "chromium", egress: "direct" });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.27.0", browser: "chromium", egress: "direct" });
   for (let i = 0; i < 15; i++) {
     const d0 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
     if (!(await d0.json()).job) break;
@@ -767,7 +767,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   };
   calls.length = 0; providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.26.0",
+    version: "1.27.0",
     userbotEvents: [{ chatId: 555, chatType: "private", fromId: 555, fromName: "Owner", text: "سلام سیلوی خوبی؟", outgoing: false, mentionsOwner: false, ts: 1 }],
   });
   const jobs80 = await drainUb80();
@@ -776,7 +776,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(!calls.some((c) => c.url.includes("/sendMessage")), "userbot replies must not use the Bot API sendMessage (Cycle 80)");
   calls.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.26.0",
+    version: "1.27.0",
     userbotEvents: [
       { chatId: -100777, chatType: "group", fromId: 555, text: "جواب خودم", outgoing: true, mentionsOwner: true, ts: 2 },
       { chatId: 999, chatType: "private", fromId: 999, text: "سلام", outgoing: false, mentionsOwner: false, ts: 3 },
@@ -787,7 +787,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(!jobsNeg80.some((j) => j.kind === "userbot_send"), "outgoing/non-self/unaddressed userbot events must never trigger replies (Cycle 80)");
   calls.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.26.0",
+    version: "1.27.0",
     userbotEvents: [
       { chatId: -100777, chatType: "group", fromId: 4242, fromName: "Guest", text: "سیلوی یه سلام به گروه بکن", outgoing: false, mentionsOwner: false, ts: 5 },
       { chatId: -100888, chatType: "group", fromId: 4243, fromName: "Guest2", text: "مرسی از پاسخت!", outgoing: false, mentionsOwner: false, replyToOwner: true, ts: 6 },
@@ -2494,7 +2494,7 @@ console.log("✓ /start displays preset skill names!");
   // Seed VPS voice capabilities via /agent/poll
   const voiceEnv = { ...agentEnv, SYLVIE_PRIVACY_MODE: "1" };
   await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.26.0",
+    version: "1.27.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true, voices: ["fa_IR-mana-medium", "fa_IR-gyro-medium"], sttModels: ["ggml-small.bin"] },
   });
 
@@ -2513,7 +2513,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts سلام سیلوی عزیز" }, voiceEnv);
   const pollTts = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.26.0",
+    version: "1.27.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollTts.job?.kind, "tts", "/tts must enqueue VPS tts job when piperReady");
@@ -2553,7 +2553,7 @@ console.log("✓ /start displays preset skill names!");
     overrideBotFilePayload = null;
   }
   const pollStt = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.26.0",
+    version: "1.27.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollStt.job?.kind, "stt", "video_note must enqueue VPS stt job");
@@ -2579,7 +2579,7 @@ console.log("✓ /start displays preset skill names!");
   });
   assert.ok(calls.some((c) => c.url.includes("editMessageText") && String(c.init?.body || "").includes("سلام سیلوی")), "STT transcript must display in chat");
   const autoTtsPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.26.0",
+    version: "1.27.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(autoTtsPoll.job?.kind, "tts", "voice reply in auto mode must follow STT->AI turn with a TTS job");
@@ -2598,7 +2598,7 @@ console.log("✓ /start displays preset skill names!");
   stubReply = "چون نور آبی بیشتر پراکنده می‌شود.";
   await sendVoiceUpdate({ text: "با ویس جواب بده چرا آسمان آبی است؟" }, voiceEnv);
   const vrPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.26.0",
+    version: "1.27.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(vrPoll.job?.kind, "tts", "«با ویس جواب بده» must enqueue a voice reply job after AI answers");
@@ -2617,7 +2617,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts متن فال‌بک" }, hybridEnv);
   const fbPoll = await (await agentPost(hybridEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.26.0",
+    version: "1.27.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(fbPoll.job?.kind, "tts");
@@ -2832,7 +2832,7 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ Cycle 75 smoke: per-user accounts in groups!");
 }
 
-// Cycle 85: flag-gated native draft previews (SYLVIE_DRAFT_PREVIEW=1).
+// Cycle 86: flag-gated native draft previews (SYLVIE_DRAFT_PREVIEW=1).
 // PV + streaming: the live preview travels as sendMessageDraft (ephemeral,
 // unmetered) and the ✍️ placeholder message is NOT sent; the final answer
 // still commits via the usual edit/send path. Groups never draft, even
@@ -2872,7 +2872,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await send85(-700, "supergroup", 555, "سیلوی سلام گروه");
   assert.ok(!calls.some((c) => c.url.includes("/sendMessageDraft")), "groups must never receive draft previews");
-  console.log("✓ Cycle 85 draft preview: flag-gated, PV-only, placeholder-free!");
+  console.log("✓ Cycle 86 draft preview: flag-gated, PV-only, placeholder-free!");
 }
 
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");
