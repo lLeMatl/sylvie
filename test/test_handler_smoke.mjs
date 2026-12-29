@@ -2748,6 +2748,19 @@ console.log("✓ /start displays preset skill names!");
   });
   assert.ok(calls.some((c) => c.url.includes("/sendAudio")), "failed VPS tts must gracefully deliver cloud fallback audio");
 
+  // 6f. Owner live-fire: «سیلوی یه ویس بده بگو سلام» under
+  // SYLVIE_PRIVACY_MODE=1 with NO Piper on the VPS (no agent token
+  // configured here, so isVpsVoiceReady is false) must still speak
+  // via cloud TTS — compatibility privacy mode no longer blocks
+  // TTS; only strict quarantine does. Before this fix the reply was
+  // «هیچ سرویس ابری TTS ... متن شما را دریافت نمی‌کند».
+  const noVpsPrivacyEnv = { ...env, SYLVIE_PRIVACY_MODE: "1" };
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/tts سلام" }, noVpsPrivacyEnv);
+  const audioBodies6f = calls.filter((c) => c.url.includes("/sendAudio")).map((c) => String(c.init?.body || ""));
+  assert.ok(audioBodies6f.some((b) => b.includes("gen.pollinations.ai")), "cloud TTS must deliver audio under SYLVIE_PRIVACY_MODE=1 when VPS Piper is unavailable");
+  assert.ok(!JSON.stringify(calls.map((c) => String(c.init?.body || ""))).includes("هیچ سرویس ابری TTS"), "compatibility privacy mode must not refuse TTS anymore");
+
   stubReply = null;
   console.log("✓ End-to-end Self-hosted Speech Pipeline (Piper TTS, Whisper STT + blob relay, /voice UI, auto voice-reply & fallback)!");
 }

@@ -7184,9 +7184,12 @@ async function handleExportChatPipeline(token, chatId, env, accountKey = null) {
 }
 
 async function fetchPollinationsAudio53(segText, voice53, apiKey53, env = {}) {
-  // Privacy mode covers keyed POSTs too: an API key authenticates the
-  // caller but does not make sending the user's text private.
-  if (isPrivacyMode(env)) throw new Error("privacy mode: external TTS disabled");
+  // Owner directive (live-fire «یه ویس بده بگو سلام»): TTS is exempt
+  // from compatibility privacy mode (SYLVIE_PRIVACY_MODE=1) — an
+  // explicit voice request must still produce audio when the VPS
+  // Piper engine is unavailable, keyed POST body or keyless URL
+  // alike. Only strict quarantine (fail-closed) blocks cloud TTS.
+  if (isStrictPrivacyMode(env)) throw new Error("strict privacy mode: external TTS disabled");
   // Cycle 53/55: Pollinations generation needs a valid secret
   // key for fresh text (cache hits are served keyless); with a
   // configured key we POST the OpenAI-compatible speech
@@ -7203,8 +7206,9 @@ async function fetchPollinationsAudio53(segText, voice53, apiKey53, env = {}) {
     if (!isMp3AudioBytes(buf)) throw new Error("tts segment not audio");
     return buf;
   }
-  // Cycle 59: keyless GET puts the spoken text in the URL path.
-  if (isPrivacyMode(env)) throw new Error("privacy mode: keyless URL TTS disabled");
+  // Keyless GET puts the spoken text in the URL path — allowed
+  // under compatibility privacy mode per the owner directive above;
+  // strict mode was already refused at function entry.
   const resp = await fetchWithTimeout(buildTtsAudioUrl(segText, "fa", voice53, ""), { headers: { "User-Agent": "Sylvie-Worker/1.0" } }, 45000);
   if (!resp.ok) { const err53 = new Error("tts segment fetch failed"); err53.status = resp.status; throw err53; }
   const buf = new Uint8Array(await resp.arrayBuffer());
@@ -7240,8 +7244,10 @@ async function fetchTtsSegment53(segText, voice53, apiKey53, env = {}) {
       if (e55?.status === 401 || e55?.status === 403) break;
     }
   }
-  // Cycle 59: the Google fallback sends text as ?q= to a third party.
-  if (isPrivacyMode(env)) throw new Error("privacy mode: external TTS fallback disabled");
+  // The Google fallback sends text as ?q= to a third party — exempt
+  // from compatibility privacy mode by the same owner directive as
+  // fetchPollinationsAudio53; strict quarantine still refuses.
+  if (isStrictPrivacyMode(env)) throw new Error("strict privacy mode: external TTS fallback disabled");
   try { return await fetchGoogleTtsBytes55(segText); }
   catch (e55) { lastErr55 = e55; }
   throw lastErr55 || new Error("tts segment failed");
@@ -7252,9 +7258,12 @@ async function deliverCloudTtsFallback(token, chatId, clean, voice49 = "nova", a
     const res = await telegramPost(token, "sendAudio", { chat_id: chatId, audio: u, caption, parse_mode: "HTML" }, 60000).catch(() => null);
     return Boolean(res && res.ok);
   };
-  if (isPrivacyMode(env)) {
+  // Owner directive: compatibility privacy mode (SYLVIE_PRIVACY_MODE=1)
+  // no longer blocks TTS — cloud providers run even without VPS
+  // Piper. Only strict quarantine refuses here.
+  if (isStrictPrivacyMode(env)) {
     if (!quiet && progressMessageId) {
-      await replaceProgressMessage(token, chatId, progressMessageId, "🔒 حالت حریم خصوصی فعال است: هیچ سرویس ابری TTS، حتی با کلید API، متن شما را دریافت نمی‌کند. از موتور صدای محلی VPS استفاده کنید.", groupExtras81(groupOpts, { silent: false })).catch(() => {});
+      await replaceProgressMessage(token, chatId, progressMessageId, "🔒 حالت حریم خصوصی سخت‌گیرانه فعال است: ارسال متن به سرویس ابری TTS، حتی با کلید API، غیرفعال است.", groupExtras81(groupOpts, { silent: false })).catch(() => {});
     } else if (progressMessageId) {
       await deleteTelegramMessage(token, chatId, progressMessageId).catch(() => {});
     }
@@ -7317,7 +7326,10 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "", env = {}, opt
   const caption = quiet ? "" : `🎧 <i>فایل صوتی — متن خوانده‌شده: «${escapeHtml(clean.slice(0, 300))}»</i>`;
   const apiKey53 = String(apiKey || "").trim();
 
-  // Primary self-hosted path: Piper TTS on the user's VPS (works even in privacy mode).
+  // Primary self-hosted path: Piper TTS on the user's VPS. The cloud
+  // fallback below is likewise exempt from compatibility privacy
+  // mode (owner directive) — only strict quarantine refuses TTS,
+  // which was already handled at this function's entry.
   if (await isVpsVoiceReady(env, "tts")) {
     const jobId = await enqueueAgentJob(env, {
       kind: "tts",
