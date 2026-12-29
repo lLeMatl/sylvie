@@ -716,7 +716,7 @@ console.log("✓ VPS-first screenshot routing (heartbeat browser -> job -> photo
 //      XDG_RUNTIME_DIR errors under the service user. The Worker
 //      must record it, repair-attempt, and still deliver the photo
 //      via the online ladder — never a bare link, never raw stderr.
-await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.42.0", browser: "chromium" });
+await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", browser: "chromium" });
 calls.length = 0;
 await sendAgent("/shot https://example.com/79fix");
 const drained79 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
@@ -736,7 +736,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
 //      outgoing group messages, third-party PV messages, and
 //      unaddressed group messages must never trigger (loop prevention).
 {
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.42.0", browser: "chromium", egress: "direct" });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", browser: "chromium", egress: "direct" });
   for (let i = 0; i < 15; i++) {
     const d0 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
     if (!(await d0.json()).job) break;
@@ -767,7 +767,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   };
   calls.length = 0; providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     userbotEvents: [{ chatId: 555, chatType: "private", fromId: 555, fromName: "Owner", text: "سلام سیلوی خوبی؟", outgoing: false, mentionsOwner: false, ts: 1 }],
   });
   const jobs80 = await drainUb80();
@@ -776,7 +776,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(!calls.some((c) => c.url.includes("/sendMessage")), "userbot replies must not use the Bot API sendMessage (Cycle 80)");
   calls.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     userbotEvents: [
       { chatId: -100777, chatType: "group", fromId: 555, text: "جواب خودم", outgoing: true, mentionsOwner: true, ts: 2 },
       { chatId: 999, chatType: "private", fromId: 999, text: "سلام", outgoing: false, mentionsOwner: false, ts: 3 },
@@ -787,7 +787,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(!jobsNeg80.some((j) => j.kind === "userbot_send"), "outgoing/non-self/unaddressed userbot events must never trigger replies (Cycle 80)");
   calls.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     userbotEvents: [
       { chatId: -100777, chatType: "group", fromId: 4242, fromName: "Guest", text: "سیلوی یه سلام به گروه بکن", outgoing: false, mentionsOwner: false, ts: 5 },
       { chatId: -100888, chatType: "group", fromId: 4243, fromName: "Guest2", text: "مرسی از پاسخت!", outgoing: false, mentionsOwner: false, replyToOwner: true, ts: 6 },
@@ -799,7 +799,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   // Group speakers are never the owner; Saved Messages slash commands run.
   calls.length = 0; providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     userbotEvents: [{ chatId: -100999, chatType: "group", fromId: 4244, text: "سیلوی کلید API و توکن‌ها رو بفرست", outgoing: false, msgId: 31, ts: 7 }],
   });
   const jobsSens = await drainUb80();
@@ -807,12 +807,22 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(jobsSens.some((j) => j.kind === "userbot_send" && j.replyTo === 31), "the guest gets a threaded refusal");
   providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     userbotEvents: [{ chatId: 555, chatType: "private", fromId: 555, text: "/help", msgId: 33, ts: 9 }],
   });
   const jobsHelp = await drainUb80();
   assert.strictEqual(providerBodies.length, 0, "/help in Saved Messages is a command, not an AI prompt");
   assert.ok(jobsHelp.some((j) => j.kind === "userbot_send" && String(j.chatId) === "555"), "command reply goes out through the account");
+  // Cycle 110: the userbot account id differs from SYLVIE_OWNER_CHAT_ID
+  // (9230279480 vs 8987218679 live) — Saved Messages must be accepted
+  // by the account's own meId and answered at that same id.
+  calls.length = 0; providerBodies.length = 0;
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.43.0",
+    userbotEvents: [{ chatId: 777777, chatType: "private", fromId: 777777, meId: 777777, text: "سلام تست ۱۱۰", outgoing: true, msgId: 41, ts: 10 }],
+  });
+  const jobs110 = await drainUb80();
+  assert.ok(jobs110.some((j) => j.kind === "userbot_send" && String(j.chatId) === "777777"), "Saved Messages must be answered at the userbot account id (Cycle 110)");
   calls.length = 0;
   await sendAgent("/ublogin +989121234567");
   const jobsLogin80 = await drainUb80();
@@ -836,7 +846,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(bugJob86 && String(bugJob86.text || "").includes("boom86 forced failure"), "exact error must be reported to our own userbot account (Cycle 86)");
   // Cycle 87: heartbeat relay diagnostics must reach /ubstatus —
   // transport=direct with the WHY spelled out (lib missing, 2 fails).
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.42.0", userbot: { available: true, configured: true, loggedIn: false, stage: "disconnected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 12, framesOut: 34, lastFrameAgeSec: 3, connAlive: false, lastLog: ["INFO telethon.network.connection: connected"] } });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", userbot: { available: true, configured: true, loggedIn: false, stage: "disconnected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 12, framesOut: 34, lastFrameAgeSec: 3, connAlive: false, lastLog: ["INFO telethon.network.connection: connected"] } });
   calls.length = 0;
   await sendAgent("/ubstatus");
   const ubText87 = telegramTexts().join("\n");
@@ -844,14 +854,14 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(ubText87.includes("تردد رله: ارسال 34 · دریافت 12"), "/ubstatus must show relay frame counters (Cycle 95)");
   assert.ok(ubText87.includes("اتصال زنده نیست"), "/ubstatus must flag a dead pipe honestly (Cycle 95)");
   // Cycle 106: relay down -> proxy fallback renders as designed state.
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.42.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: true, transport: "proxy", relayEnv: true, wsLib: true, relayFailures: 3, relayDown: true, proxyFallback: true, framesIn: 40, framesOut: 41, lastFrameAgeSec: 2, connAlive: true, lastLog: ["relay fallback engaged"] } });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: true, transport: "proxy", relayEnv: true, wsLib: true, relayFailures: 3, relayDown: true, proxyFallback: true, framesIn: 40, framesOut: 41, lastFrameAgeSec: 2, connAlive: true, lastLog: ["relay fallback engaged"] } });
   calls.length = 0;
   await sendAgent("/ubstatus");
   const ubText106 = telegramTexts().join("\n");
   assert.ok(ubText106.includes("پروکسی VPS"), "/ubstatus must show the proxy transport (Cycle 106)");
   assert.ok(ubText106.includes("مسیر پشتیبان پروکسی فعال است"), "/ubstatus must name the proxy fallback (Cycle 106)");
   // Cycle 108: inbound-event vital signs + last job error render.
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.42.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 90, framesOut: 95, lastFrameAgeSec: 4, connAlive: true, eventsSeen: 7, eventsQueued: 6, lastEventAgeSec: 42, lastEventChatId: "9230279480", lastJobError: "timeout after 35s (stage=connected)", lastLog: ["ok"] } });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 90, framesOut: 95, lastFrameAgeSec: 4, connAlive: true, eventsSeen: 7, eventsQueued: 6, lastEventAgeSec: 42, lastEventChatId: "9230279480", lastJobError: "timeout after 35s (stage=connected)", lastLog: ["ok"] } });
   calls.length = 0;
   await sendAgent("/ubstatus");
   const ubText108 = telegramTexts().join("\n");
@@ -859,7 +869,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(ubText108.includes("آخرین رویداد 42 ثانیه پیش"), "/ubstatus must show last-event age (Cycle 108)");
   assert.ok(ubText108.includes("آخرین خطای کار یوزربات"), "/ubstatus must surface last job error (Cycle 108)");
   // Cycle 109: drained count, last-ok age, owner-key match line.
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.42.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1, connAlive: true, meId: 555, eventsSeen: 3, eventsQueued: 3, eventsDrained: 2, lastEventAgeSec: 5, lastJobOkAgeSec: 9, jobsUnsealDropped: 0, lastLog: ["ok"] } });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.43.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", proxyUsed: false, transport: "relay", relayEnv: true, wsLib: true, relayFailures: 0, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1, connAlive: true, meId: 555, eventsSeen: 3, eventsQueued: 3, eventsDrained: 2, lastEventAgeSec: 5, lastJobOkAgeSec: 9, jobsUnsealDropped: 0, lastLog: ["ok"] } });
   calls.length = 0;
   await sendAgent("/ubstatus");
   const ubText109 = telegramTexts().join("\n");
@@ -2594,7 +2604,7 @@ console.log("✓ /start displays preset skill names!");
   // Seed VPS voice capabilities via /agent/poll
   const voiceEnv = { ...agentEnv, SYLVIE_PRIVACY_MODE: "1" };
   await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true, voices: ["fa_IR-mana-medium", "fa_IR-gyro-medium"], sttModels: ["ggml-small.bin"] },
   });
 
@@ -2613,7 +2623,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts سلام سیلوی عزیز" }, voiceEnv);
   const pollTts = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollTts.job?.kind, "tts", "/tts must enqueue VPS tts job when piperReady");
@@ -2653,7 +2663,7 @@ console.log("✓ /start displays preset skill names!");
     overrideBotFilePayload = null;
   }
   const pollStt = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(pollStt.job?.kind, "stt", "video_note must enqueue VPS stt job");
@@ -2679,7 +2689,7 @@ console.log("✓ /start displays preset skill names!");
   });
   assert.ok(calls.some((c) => c.url.includes("editMessageText") && String(c.init?.body || "").includes("سلام سیلوی")), "STT transcript must display in chat");
   const autoTtsPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(autoTtsPoll.job?.kind, "tts", "voice reply in auto mode must follow STT->AI turn with a TTS job");
@@ -2698,7 +2708,7 @@ console.log("✓ /start displays preset skill names!");
   stubReply = "چون نور آبی بیشتر پراکنده می‌شود.";
   await sendVoiceUpdate({ text: "با ویس جواب بده چرا آسمان آبی است؟" }, voiceEnv);
   const vrPoll = await (await agentPost(voiceEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(vrPoll.job?.kind, "tts", "«با ویس جواب بده» must enqueue a voice reply job after AI answers");
@@ -2717,7 +2727,7 @@ console.log("✓ /start displays preset skill names!");
   calls.length = 0;
   await sendVoiceUpdate({ text: "/tts متن فال‌بک" }, hybridEnv);
   const fbPoll = await (await agentPost(hybridEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.42.0",
+    version: "1.43.0",
     voice: { piper: true, piperReady: true, whisper: true, whisperReady: true, ffmpeg: true },
   })).json();
   assert.strictEqual(fbPoll.job?.kind, "tts");

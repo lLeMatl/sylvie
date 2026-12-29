@@ -1048,7 +1048,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.101.0";
+const RELEASE_VERSION = "1.102.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2654,7 +2654,10 @@ async function ubStatusText80(env) {
   }
   {
     const ownerCfg109 = String(env?.SYLVIE_OWNER_CHAT_ID || "");
-    if (ownerCfg109 && u.meId) t += `\nشناسهٔ مالک (…${escapeHtml(ownerCfg109.slice(-4))}): ${ownerCfg109 === String(u.meId) ? "هم‌خوان با حساب یوزربات ✅" : "ناهم‌خوان با حساب یوزربات ❌"}`;
+    const ubCfg110 = String(env?.SYLVIE_USERBOT_ID || env?.SYLVIE_USERBOT_ME_ID || env?.USERBOT_ID || "");
+    const cfgMatch110 = Boolean(u.meId) && ((ownerCfg109 !== "" && ownerCfg109 === String(u.meId)) || (ubCfg110 !== "" && ubCfg110 === String(u.meId)));
+    const cfgShown110 = (ubCfg110 !== "" && ubCfg110 === String(u.meId)) ? ubCfg110 : (ownerCfg109 || ubCfg110);
+    if (cfgShown110 && u.meId) t += `\nشناسهٔ مالک (…${escapeHtml(cfgShown110.slice(-4))}): ${cfgMatch110 ? "هم‌خوان با حساب یوزربات ✅" : "ناهم‌خوان با حساب یوزربات ❌"}`;
   }
   if (u.lastJobError) t += `\nآخرین خطای کار یوزربات: ${escapeHtml(u.lastJobError)}`;
   if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(u.lastLog[u.lastLog.length - 1]).slice(0, 160)}`;
@@ -2888,7 +2891,16 @@ async function handleUserbotEvent80(env, ev, trace80) {
   if (chatType === "private") {
     // Only the owner talking to himself (Saved Messages) may command
     // the account — nobody else can steer Sylvie through this surface.
-    const selfChat = Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId);
+    // Cycle 110: the userbot runs on its OWN account (its Saved
+    // Messages chatId is the account id, e.g. 9230279480) while
+    // SYLVIE_OWNER_CHAT_ID is the owner's bot-chat account
+    // (different number) — requiring chatId===ownerId ate every
+    // Saved Messages event. Accept self-chat by the account's
+    // own id (agent-asserted meId or the SYLVIE_USERBOT_ID
+    // secret): a normal incoming private chat has
+    // chatId===fromId===the OTHER person, never our own id.
+    const ubMeId110 = String(ev.meId || env.SYLVIE_USERBOT_ID || env.SYLVIE_USERBOT_ME_ID || env.USERBOT_ID || "");
+    const selfChat = (Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId)) || (Boolean(ubMeId110) && chatId === ubMeId110 && fromId === ubMeId110);
     if (!selfChat) return __done109(false, "owner-mismatch");
   } else if (chatType === "channel" && !(ownerId && fromId === ownerId)) {
     // Same policy as the bot surface: channels are silent for non-owners.
@@ -8830,7 +8842,7 @@ const ubBugSeen86 = new Map();
 async function bugReportToUserbot80(env, source, errText, jobId = "", originChatId = "") {
   try {
     if (!env?.SYLVIE_AGENT_TOKEN) return false;
-    const reportChat = String(env.SYLVIE_USERBOT_REPORT_CHAT_ID || "9230279480");
+    const reportChat = String(env.SYLVIE_USERBOT_REPORT_CHAT_ID || env.SYLVIE_USERBOT_ID || env.SYLVIE_USERBOT_ME_ID || env.USERBOT_ID || "9230279480");  // Cycle 110
     if (String(originChatId) === reportChat && String(source).includes("userbot")) return false;
     const err = String(errText || "").slice(0, 800);
     if (!err.trim()) return false;

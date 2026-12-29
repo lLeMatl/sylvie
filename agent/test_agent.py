@@ -1718,6 +1718,7 @@ check("on_event counts dispatch + queues self-chat",
 _q108 = _mgr108.events.get_nowait()
 check("self-chat event serializes private fields",
       _q108.get("chatType") == "private" and _q108.get("fromId") == 9230279480 and _q108.get("text") == "سلام تست")
+check("serialized event carries account meId (Cycle 110)", _q108.get("meId") == 9230279480)
 _mgr108._sent_ids[(9230279480, 556)] = True
 _asyncio80.run(_mgr108._on_event(_fake_event108(9230279480, 9230279480, "اکو", 556, out=True)))
 check("own echo suppressed but dispatch counted",
