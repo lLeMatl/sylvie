@@ -1811,6 +1811,25 @@ console.log("✓ Cycle 54 help navigation + @page toggle!");
 }
 console.log("✓ Cycle 55 TTS fallback + leak interception!");
 
+// 4zu. Cycle 104: a model reply that IS a bare "/fetch <url>"
+// executes for real (owner live-fire: «تازه ترین خبرها» answered
+// with the literal command text). The raw command must never
+// reach the chat; the fetch outcome must be delivered instead.
+{
+  stubReply = "/fetch https://example.com/news104";
+  try {
+    const markF104 = calls.length;
+    await send("یه لینک خوب برای خوندن اخبار معرفی کن");
+    const segF104 = JSON.stringify(calls.slice(markF104));
+    assert.ok(!segF104.includes("/fetch https://example.com/news104"), "leaked /fetch command must never reach the chat as raw text");
+    assert.ok(calls.slice(markF104).some((c) => String(c.url).includes("example.com/news104")), "leaked /fetch must actually fetch the URL");
+    assert.ok(segF104.includes("محتوای صفحه") || segF104.includes("خطا در دریافت صفحه"), "fetch outcome (content or honest error) must be delivered");
+  } finally {
+    stubReply = null;
+  }
+}
+console.log("✓ Cycle 104 leaked /fetch executes (no raw command echo)!");
+
 // 4zt. Cycle 56: skill activations persist across restarts —
 // toggled on one module instance (fresh isolate), verified on
 // a second fresh instance sharing only the KV mock store.
@@ -1888,7 +1907,7 @@ console.log("✓ /fetch blocks loopback via netguard!");
 stubReply =
   "اخبار کوتاه:\n\n| حوزه | خلاصه | لینک |\n| --- | --- | --- |\n| سیاسی | ایالات متحده: تصمیم جدید اعلام شد | — |\n| بورس | شاخص S&P 500 رشد کرد | https://example.com/a |";
 calls.length = 0;
-await send("آخرین اخبار را بگو");
+await send("جدول اخبار را بگو");
 const rendered = telegramTexts().join("\n");
 assert.ok(rendered.includes("<b>سیاسی</b>"), "table first cell must become a bold title");
 assert.ok(rendered.includes("<code>https://example.com/a</code>"), "pure-Latin cells must be LTR-wrapped");
