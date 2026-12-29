@@ -2761,6 +2761,46 @@ console.log("✓ /start displays preset skill names!");
   assert.ok(audioBodies6f.some((b) => b.includes("gen.pollinations.ai")), "cloud TTS must deliver audio under SYLVIE_PRIVACY_MODE=1 when VPS Piper is unavailable");
   assert.ok(!JSON.stringify(calls.map((c) => String(c.init?.body || ""))).includes("هیچ سرویس ابری TTS"), "compatibility privacy mode must not refuse TTS anymore");
 
+  // 6g. Owner audit: SYLVIE_PRIVACY_MODE=1 must not limit the other
+  // important features either — QR, image generation, DNS DoH,
+  // live web search, cloud vision and Groq STT all run (only
+  // strict quarantine refuses them now).
+  const bodies6g = () => JSON.stringify(calls.map((c) => String(c.init?.body || "")));
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/qr https://example.com" }, noVpsPrivacyEnv);
+  assert.ok(calls.some((c) => c.url.includes("/sendPhoto") && bodies6g().includes("qrserver")), "/qr must render under SYLVIE_PRIVACY_MODE=1");
+  assert.ok(!bodies6g().includes("ساخت QR محتوای شما را به سرویس بیرونی می‌فرستد"), "QR must not be refused under compatibility privacy mode");
+
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/draw منظره تست" }, noVpsPrivacyEnv);
+  assert.ok(calls.some((c) => c.url.includes("/sendPhoto")), "image generation must deliver under SYLVIE_PRIVACY_MODE=1");
+  assert.ok(!bodies6g().includes("تولید تصویر رایگان، پرامپت شما را به سرویس بیرونی می‌فرستد"), "image generation must not be refused under compatibility privacy mode");
+
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/dnscheck example.com" }, noVpsPrivacyEnv);
+  assert.ok(!bodies6g().includes("ریزالور بیرونی (Google) می‌فرستد، پس خاموش است"), "/dnscheck must not be refused under compatibility privacy mode");
+  assert.ok(bodies6g().includes("93.184.216.34"), "/dnscheck must return the stubbed A record under compatibility privacy mode");
+
+  stubReply = "پاسخ جست‌وجوی زنده";
+  providerBodies.length = 0;
+  calls.length = 0;
+  await sendVoiceUpdate({ text: "/search تست موتور جستجو" }, noVpsPrivacyEnv);
+  assert.ok(providerBodies.some((b) => b.includes("یافته‌های زنده وب")), "live web search findings must reach the provider under SYLVIE_PRIVACY_MODE=1");
+  assert.ok(!providerBodies.some((b) => b.includes("جستجوی زندهٔ وب که پرسش را به سرویس بیرونی می‌فرستد خاموش است")), "web search must not be silently disabled under compatibility privacy mode");
+  stubReply = null;
+
+  const visionPrivacyEnv = { ...env, GEMINI_API_KEY: "test-gemini", SYLVIE_PRIVACY_MODE: "1" };
+  calls.length = 0;
+  await sendVoiceUpdate({ photo: [{ file_id: "photo-1", width: 1600, height: 1600 }], caption: "این چیست؟" }, visionPrivacyEnv);
+  assert.ok(bodies6g().includes("تحلیل تصویر تست"), "cloud vision must analyze photos under SYLVIE_PRIVACY_MODE=1");
+  assert.ok(!bodies6g().includes("ارسال تصویر به سرویس بینایی ابری غیرفعال است"), "vision must not be refused under compatibility privacy mode");
+
+  const sttPrivacyEnv = { ...env, GROQ_API_KEY: "test-groq", SYLVIE_PRIVACY_MODE: "1" };
+  calls.length = 0;
+  await sendVoiceUpdate({ voice: { file_id: "voice-1", duration: 3 } }, sttPrivacyEnv);
+  assert.ok(bodies6g().includes("سلام دنیا"), "cloud Groq STT must transcribe voice notes under SYLVIE_PRIVACY_MODE=1");
+  assert.ok(!bodies6g().includes("ارسال ویس به Groq غیرفعال شده است"), "cloud STT must not be refused under compatibility privacy mode");
+
   stubReply = null;
   console.log("✓ End-to-end Self-hosted Speech Pipeline (Piper TTS, Whisper STT + blob relay, /voice UI, auto voice-reply & fallback)!");
 }
