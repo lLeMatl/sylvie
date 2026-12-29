@@ -1162,6 +1162,16 @@ function jsonResponse(data, status = 200) {
   });
 }
 
+function relayRouteError(err, stage) {
+  const errorMessage = String(err?.message || err || "unknown").slice(0, 500);
+  return jsonResponse({
+    error: `mtproto_relay_${stage}_failed`,
+    errorType: String(err?.name || "Error").slice(0, 80),
+    errorCode: `relay_${stage}`,
+    errorMessageLength: errorMessage.length,
+  }, 500);
+}
+
 // Main-menu keyboard shared by /start and the callback menu. Skill
 // buttons are generated from SKILL_PRESETS (getSkillButtons), so a new
 // switchable skill shows up here without touching this file.
@@ -3261,8 +3271,17 @@ async function handleUserbotEvent80(env, ev, trace80) {
 
     if (pathname === "/telegram/mtproto-relay") {
       if (!env.MT_RELAY_DO) return jsonResponse({ error: "mtproto relay unavailable" }, 503);
-      const stub86 = env.MT_RELAY_DO.get(env.MT_RELAY_DO.idFromName("sylvie-userbot"));
-      return stub86.fetch(request);
+      let stub86;
+      try {
+        stub86 = env.MT_RELAY_DO.get(env.MT_RELAY_DO.idFromName("sylvie-userbot"));
+      } catch (err) {
+        return relayRouteError(err, "stub");
+      }
+      try {
+        return await stub86.fetch(request);
+      } catch (err) {
+        return relayRouteError(err, "fetch");
+      }
     }
     if (pathname === "/telegram/userbot-events") {
       if (request.method !== "POST") {
