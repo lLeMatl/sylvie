@@ -2882,6 +2882,9 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   assert.ok(dep87.includes("Verify userbot stack + Cloudflare relay smoke"), "post-start hard gate exists");
   assert.ok(dep87.includes("RELAY_SMOKE_OK"), "live relay smoke at deploy time");
   assert.ok(dep87.includes("installing critical pair now"), "self-heal install in the verify step");
+  assert.ok(dep87.includes("Failing criteria"), "heartbeat readback failures are diagnosed per-criterion");
+  assert.ok(dep87.includes("seq 1 12"), "heartbeat readback window widened past KV propagation lag");
+  assert.ok(dep87.indexOf("Verify userbot stack + Cloudflare relay smoke") < dep87.indexOf("Verify heartbeat landed"), "relay smoke runs before the KV-heartbeat gate");
   console.log("✓ Cycle 87 relay diagnostics + 55s login wait + deploy-time relay smoke!");
 }
 
