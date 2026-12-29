@@ -75,6 +75,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Diagnostic marker
+        run: echo "::error::relay diagnostic marker"
       - name: Resolve VPS settings for read-only diagnostics
         id: cfg
         env:
