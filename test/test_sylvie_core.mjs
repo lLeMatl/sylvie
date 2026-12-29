@@ -305,7 +305,12 @@ console.log("✓ circuit breaker trips, skips, and resets on success!");
   await kvStore.ingest("know-kv", { text: "دانش ماندگار سامانه در تهران است.", source: "text" });
   const raw = backing.get("sylvie:knowledge:know-kv");
   assert.ok(raw, "KV-backed store must persist the corpus");
-  assert.ok(JSON.parse(raw).chunks.length >= 1, "persisted corpus keeps its chunks");
+  // Cycle 108: user content is stored compressed (gz1: gzip envelope),
+  // never as readable JSON in the Cloudflare store.
+  assert.ok(String(raw).startsWith("gz1:"), "persisted corpus must be compressed");
+  assert.ok(!String(raw).includes("تهران"), "stored value must not leak plaintext user text");
+  const { unpackUserData } = await import("../worker/sylvie/userdata.js");
+  assert.ok((await unpackUserData(raw)).chunks.length >= 1, "persisted corpus keeps its chunks");
   assert.strictEqual((await kvStore.stats("know-kv")).persistent, true);
   await kvStore.clear("know-kv");
   assert.strictEqual(backing.has("sylvie:knowledge:know-kv"), false, "clear deletes the KV entry");

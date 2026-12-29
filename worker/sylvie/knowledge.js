@@ -21,6 +21,7 @@
 
 import { terms, termCounts, cosineCounts, normalize } from "./fastpath.js";
 import { quarantineValue } from "./memory.js";
+import { packUserData, unpackUserData } from "./userdata.js";
 
 const MAX_INPUT_CHARS = 60000;
 const CHUNK_MAX_CHARS = 900;
@@ -176,8 +177,8 @@ export function createKnowledgeStore(env = {}) {
       try {
         const raw = await kv.get(keyOf(key));
         if (raw) {
-          let parsed = null;
-          try { parsed = JSON.parse(raw); } catch { parsed = null; }
+          // Cycle 108: compressed (`gz1:`) or legacy plaintext JSON.
+          const parsed = await unpackUserData(raw);
           if (parsed && Array.isArray(parsed.chunks)) {
             corpusCache.set(key, { corpus: parsed, loadedAt: Date.now() });
             return parsed;
@@ -214,7 +215,9 @@ export function createKnowledgeStore(env = {}) {
     corpusCache.set(key, { corpus, loadedAt: Date.now() });
     if (kv) {
       try {
-        await kv.put(keyOf(key), JSON.stringify(corpus));
+        // Cycle 108: user data is stored compressed (Cloudflare-only).
+        const packed = await packUserData(corpus);
+        await kv.put(keyOf(key), packed ?? JSON.stringify(corpus));
       } catch (err) {
         // Cycle 59: route through the same secret redaction as every
         // other log line — raw errors can embed request URLs/tokens.
@@ -343,4 +346,12 @@ export function createKnowledgeStore(env = {}) {
       }
     },
   };
+}
+
+// Cycle 108: drop every in-isolate copy of learned user content. Called
+// after a purge / epoch reset so a warm isolate cannot keep answering
+// from a corpus the Cloudflare store no longer holds.
+export function resetLocalKnowledge() {
+  localCorpora.clear();
+  corpusCache.clear();
 }

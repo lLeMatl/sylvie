@@ -8,6 +8,7 @@
 // See THIRD_PARTY_NOTICES.md for attribution.
 
 import { isPrivacyMode } from "./security.js";
+import { packUserData, unpackUserData } from "./userdata.js";
 
 export const MAX_DIRECTORY_ENTRIES = 150;
 export const MAX_LOCAL_DIRECTORY_CHATS = 300;
@@ -707,7 +708,10 @@ export async function loadChatDirectory(env, chatId) {
     try {
       const raw = await kv.get(DIR_KEY_PREFIX + cid);
       if (raw) {
-        const parsed = JSON.parse(raw);
+        // Cycle 108: participant directories are user data — stored
+        // gzip-packed in the Cloudflare store (legacy plaintext JSON
+        // still loads so an un-migrated value never blanks /id).
+        const parsed = await unpackUserData(raw);
         if (Array.isArray(parsed)) {
           const memSnapshot = [...map.values()];
           map.clear();
@@ -772,7 +776,8 @@ export async function persistChatIdentities(env, chatId, identities = null, forc
     lastSeenMs: e.lastSeenMs || now,
   }));
   try {
-    await kv.put(DIR_KEY_PREFIX + cid, JSON.stringify(compact));
+    // Cycle 108: user data is compressed at rest (Cloudflare-only).
+    await kv.put(DIR_KEY_PREFIX + cid, (await packUserData(compact)) ?? JSON.stringify(compact));
     meta.dirty = false;
     meta.lastSaveMs = now;
     dirDirtyMeta.set(cid, meta);
@@ -1855,6 +1860,16 @@ export async function buildIdentityGroundingLines({
 }
 
 export function __resetIdentityStoresForTests() {
+  localDirectories.clear();
+  dirDirtyMeta.clear();
+  adminCacheByChat.clear();
+  chatInfoCache.clear();
+}
+
+// Cycle 108: drop every in-isolate participant directory (used by the
+// user-data reset so a warm isolate cannot keep answering /id from
+// names it just erased from the Cloudflare store).
+export function resetLocalDirectory() {
   localDirectories.clear();
   dirDirtyMeta.clear();
   adminCacheByChat.clear();
