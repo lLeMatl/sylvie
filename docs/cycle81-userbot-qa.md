@@ -320,3 +320,23 @@ Lesson #15: "connected" must be a monitored invariant, not a
 one-time event — park-forever on first success is how stale
 state lies to every downstream timeout. Watch the pipe, keep
 it warm, and ship its vital signs in every heartbeat.
+
+## Cycle 96 follow-up (code_sent ✅, sign_in wedged — two reconnect authorities)
+
+Live-fire: send_code worked over the relay (code arrived), then
+sign_in timed out; status showed frames flowing but stage stuck
+reconnecting and Telethon logging "Not disconnecting (already
+have no connection)". Two reconnect owners raced: Telethon's
+sender auto-reconnect (default on) vs the manager watchdog +
+forced reconnect — disconnect/connect interleavings wedged the
+sender mid-reconnect.
+
+Fix: `auto_reconnect=False` (manager is the only lifecycle
+authority; dead invokes fail fast), connection class made
+re-connect-safe (teardown remnants, bounded sends, our-side-first
+disconnect), forced reconnect verifies with a real invoke.
+
+Lesson #16: exactly one owner per lifecycle. Two reconnect
+authorities don't add robustness — they add races. And library
+connections reused across reconnects must tear down their own
+remnants, or yesterday's pump feeds tomorrow's reader.
