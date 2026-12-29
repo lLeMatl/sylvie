@@ -464,3 +464,48 @@ raw operations you actually need, one budget each. Convenience
 wrappers hide multi-invoke tails (pre-calls AND post-login
 awaits) that turn successful operations into apparent timeouts,
 with the response arriving orphaned right behind them.
+
+## Cycle 101 follow-up (owner-supplied improvement zip, reviewed + applied)
+
+The owner delivered a full-tree improvement pass as
+sylvie-userbot-final.zip (Worker 1.93.0 / agent 1.36.0, based on
+Cycle 100 HEAD). Every differing hunk was reviewed before
+applying; nothing was overwritten blindly.
+
+Headline: LOGIN OWNS ITS CLIENT. The monitor now yields while a
+login step runs (_login_busy), and a forced reconnect that does
+not bring the SAME client back replaces it with a fresh one
+(_new_client + _connect_and_check) instead of declaring a dead
+sender "connected" — the exact signature behind the Cycle 99
+live-fire error. Liveness proof/keepalive use a real
+help.getNearestDc round trip because is_user_authorized() is
+cached after its first answer and proves nothing. send_code's
+first budget is 20s: a first-touch +98 number usually triggers a
+DC migration (new socket + key exchange over the relay), and
+cancelling that mid-migration leaves the sender down.
+
+Also in this pass: group speakers are never treated as the
+owner (real speakerId + sensitive-request gate + threaded
+refusal — previously EVERY group speaker inherited owner
+privileges); channels silent for non-owners; forwarded messages
+never run as commands; Saved Messages slash commands dispatch
+through the normal webhook handler (same owner gates); the
+group-id→"positive twin" user-id guess is deleted (a group id
+could resolve to a stranger's private chat); no double-send
+after transport errors (send lock held until the echo id is
+recorded); media only from Saved Messages, only once the
+account id is known, downloaded in memory via file=bytes (the
+old code saved a path string and "delivered" it nowhere);
+.session really chmod 0600 (dir 0700); failed logout reported;
+dead userbot thread restarts; abandoned jobs cancelled on
+timeout; a failed poll requeues drained events exactly once;
+/ubcode accepts separated digits in any script (1-2-3-4-5,
+Persian digits normalized); failed login steps journal the
+recent Telethon log tail.
+
+Lesson #21: a stage that says "connected" is a claim, not a
+fact — prove every reconnect with a real round trip, and when
+the proof fails on the same object, replace the object. And:
+identity must come from the event, never from a default — the
+owner-as-default speaker id silently granted every group member
+owner-level trust.

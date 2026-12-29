@@ -22,9 +22,12 @@ the manager reports ``available/configured=False`` and the agent
 behaves exactly as before.
 """
 import asyncio
+import html
+import io
 import logging
 import os
 import queue
+import re
 import threading
 import time
 from collections import deque
@@ -35,8 +38,7 @@ def _env(name, default=""):
 
 
 def _strip_tags(text):
-    import re
-    return re.sub(r"</?[a-zA-Z][^>]*>", "", str(text or ""))
+    return html.unescape(re.sub(r"</?[a-zA-Z][^>]*>", "", str(text or "")))
 
 
 _TL_CACHE = None
@@ -89,6 +91,11 @@ class _RecentLogHandler(logging.Handler):
 
 
 _LOG_CAPTURE_READY = False
+
+_log = logging.getLogger("sylvie.userbot")
+
+# Errors that mean "the pipe is broken" (not an answer from Telegram).
+_TRANSPORT_ERRORS = (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError, EOFError)
 
 
 def _ensure_log_capture():
@@ -343,10 +350,15 @@ class UserbotManager:
         # (chat_id, message_id) of messages WE sent through the account:
         # their NewMessage echoes must never re-enter the pipeline
         # (self-chat loop prevention, agent-side layer).
-        self._sent_ids = set()
+        self._sent_ids = {}  # insertion-ordered
         self._action_tasks = {}
+        self._send_lock = None  # created on the userbot loop
         self._relay_failures = 0
         self._login_reconnecting = False
+        # >0 while a login step owns the client: the monitor must not
+        # replace or disconnect it (e.g. during Telethon's DC switch,
+        # when is_connected() is legitimately False for a while).
+        self._login_busy = 0
         _ensure_log_capture()
         self._proxy = self._proxy_tuple()
         self.state = {"started": False, "loggedIn": False, "meId": None,
@@ -410,7 +422,8 @@ class UserbotManager:
             "relayFailures": int(getattr(self, "_relay_failures", 0) or 0),
             # Cycle 95: pipe vital signs (is the relay actually
             # flowing? is the stage honest? what did Telethon say?)
-            "connAlive": self.state.get("stage") == "connected",
+            "connAlive": (self.state.get("stage") == "connected"
+                          and (self.client is None or self._client_alive(self.client))),
             "framesIn": _relay_stats_snapshot()["framesIn"],
             "framesOut": _relay_stats_snapshot()["framesOut"],
             "lastFrameAgeSec": _relay_stats_snapshot()["lastFrameAgeSec"],
@@ -419,7 +432,7 @@ class UserbotManager:
 
     # -- lifecycle ----------------------------------------------------------
     def start(self):
-        if self.thread is not None or not self.configured or not self.available:
+        if (self.thread is not None and self.thread.is_alive()) or not self.configured or not self.available:
             return False
         self.thread = threading.Thread(target=self._thread_main, daemon=True,
                                        name="sylvie-userbot")
@@ -446,6 +459,15 @@ class UserbotManager:
             except Exception:
                 return "proxy" if self._proxy else "direct"
         return "proxy" if self._proxy else "direct"
+
+    def _protect_session(self):
+        # Telethon stores the account key in "<session_path>.session".
+        for path, mode in ((self._sess_dir, 0o700), (self.session_path + ".session", 0o600)):
+            try:
+                if os.path.exists(path):
+                    os.chmod(path, mode)
+            except OSError:
+                pass
 
     def _make_client(self):
         kind = self._transport_kind()
@@ -496,7 +518,9 @@ class UserbotManager:
             kwargs["connection"] = _relay_connection_class()
         elif self._proxy:
             kwargs["proxy"] = self._proxy
-        return TelegramClient(self.session_path, int(self.api_id), self.api_hash, **kwargs)
+        client = TelegramClient(self.session_path, int(self.api_id), self.api_hash, **kwargs)
+        self._protect_session()
+        return client
 
     def _thread_main(self):
         self.loop = asyncio.new_event_loop()
@@ -521,53 +545,80 @@ class UserbotManager:
         except Exception:
             return False
 
+    def _new_client(self):
+        client = self._make_client()
+        try:
+            from telethon import events as _events
+            client.add_event_handler(self._on_event, _events.NewMessage())
+        except Exception:
+            pass
+        self.client = client
+        return client
+
+    async def _ping(self, client, timeout=8):
+        # A REAL round trip. is_user_authorized() is cached by Telethon
+        # after its first answer and then sends nothing, so it can
+        # neither prove the pipe nor keep it warm.
+        try:
+            request = _telethon_tl()[0].help.GetNearestDcRequest()
+        except (ImportError, AttributeError):
+            await asyncio.wait_for(client.is_user_authorized(), timeout=timeout)
+            return
+        await asyncio.wait_for(client(request), timeout=timeout)
+
+    async def _connect_and_check(self, client, conn_timeout, proof_timeout, proof, phase):
+        try:
+            await asyncio.wait_for(client.connect(), timeout=conn_timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            raise TimeoutError("%s connect timed out after %ss (%s)" % (phase, conn_timeout, self._login_diag())) from None
+        except (ConnectionError, OSError, EOFError):
+            return False
+        # connect() is a silent no-op on a sender that believes it is
+        # still connected, and can leave a broken sender down.
+        if not self._client_alive(client):
+            return False
+        if proof:
+            try:
+                await self._ping(client, proof_timeout)
+            except _TRANSPORT_ERRORS:
+                return False
+            except Exception:
+                pass  # an RPC error still proves the pipe works
+        return True
+
     async def _force_reconnect(self, disc_timeout=5, conn_timeout=25, proof_timeout=8,
                                proof=True, phase="force_reconnect"):
-        # Cycle 95: bounded disconnect+connect on the SAME client
-        # (session auth key persists). Used when a login invoke
-        # wedges on a stale pipe; the _run monitor yields while
-        # _login_reconnecting is set so the two never fight over
-        # the client lifecycle.
-        # Cycle 98: bounds are parameters (login steps compose a
-        # tighter budget fitting the ~55s worker wait) and timeouts
-        # are phase-tagged — a bare "TimeoutError: " never said
-        # WHICH wait expired.
+        # Cycle 95: bounded disconnect+connect on the same client
+        # (session auth key persists). If that object does not come
+        # back, replace it with a fresh one instead of declaring it
+        # connected.
         self._login_reconnecting = True
         self.state["stage"] = "reconnecting"
         try:
-            # Cycle 99: only disconnect a LIVE client. On an already
-            # down sender disconnect() is a semantic no-op, but
-            # bound-cancelling it mid-teardown corrupts Telethon
-            # sender state (_user_connected cleared, connect never
-            # completes -> next invoke dies with "Cannot send
-            # requests while disconnected" — the owner's Cycle 98
-            # live-fire). _client_alive is the monitor's predicate.
+            # Cycle 99: only disconnect a LIVE client. Bound-cancelling
+            # disconnect() on a down sender corrupts Telethon state.
             if self.client is not None and self._client_alive(self.client):
-                disc = getattr(self.client, "disconnect", None)
-                if callable(disc):
-                    try:
-                        await asyncio.wait_for(disc(), timeout=disc_timeout)
-                    except Exception:
-                        pass
-            if self.client is not None:
-                try:
-                    await asyncio.wait_for(self.client.connect(), timeout=conn_timeout)
-                except (asyncio.TimeoutError, TimeoutError):
-                    raise TimeoutError("%s connect timed out after %ss (%s)" % (phase, conn_timeout, self._login_diag())) from None
-                if proof:
-                    # Cycle 96: prove the pipe with a real invoke before
-                    # declaring connected (connect can "succeed" into a
-                    # wedged sender). False is fine (pending login).
-                    try:
-                        await asyncio.wait_for(self.client.is_user_authorized(), timeout=proof_timeout)
-                    except (asyncio.TimeoutError, TimeoutError):
-                        raise TimeoutError("%s proof timed out after %ss (%s)" % (phase, proof_timeout, self._login_diag())) from None
+                await self._quiet_disconnect(self.client, disc_timeout)
+            if self.client is not None and not await self._connect_and_check(
+                    self.client, conn_timeout, proof_timeout, proof, phase):
+                await self._quiet_disconnect(self.client, disc_timeout)
+                self._new_client()
+                if not await self._connect_and_check(self.client, conn_timeout, proof_timeout, proof, phase):
+                    raise ConnectionError("%s: fresh client could not connect (%s)" % (phase, self._login_diag()))
             self.state["stage"] = "connected"
         except Exception:
             self.state["stage"] = "disconnected"
             raise
         finally:
             self._login_reconnecting = False
+
+    async def _quiet_disconnect(self, client, timeout):
+        disc = getattr(client, "disconnect", None)
+        if callable(disc):
+            try:
+                await asyncio.wait_for(disc(), timeout=timeout)
+            except Exception:
+                pass
 
     def _login_diag(self):
         # Cycle 98: one-line diagnostics for tagged login errors.
@@ -739,15 +790,10 @@ class UserbotManager:
         # fresh client whenever death is detected.
         delay = 3
         while True:
-            client = self._make_client()
-            self.client = client
-            try:
-                from telethon import events as _events
-                client.add_event_handler(self._on_event, _events.NewMessage())
-            except Exception:
-                pass
+            client = None
             died = False
             try:
+                client = self._new_client()
                 self.state["stage"] = "connecting"
                 self.state["error"] = None
                 await asyncio.wait_for(client.connect(), timeout=30)
@@ -761,24 +807,37 @@ class UserbotManager:
                         self.state["loggedIn"] = True
                         self.state["meId"] = getattr(me, "id", None)
                         self.state["meUsername"] = getattr(me, "username", None)
+                    else:
+                        # never keep a stale "logged in" across rebuilds
+                        self.state["loggedIn"] = False
+                        self.state["meId"] = None
+                        self.state["meUsername"] = None
                     self.state["error"] = None
                 except Exception as exc:
                     self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
                 last_keep = time.time()
                 while True:
                     await asyncio.sleep(5)
-                    if getattr(self, "_login_reconnecting", False):
+                    if self._login_busy or self._login_reconnecting:
                         continue
+                    if self.client is not client:
+                        client = self.client  # login swapped in a fresh one
                     if not self._client_alive(client):
                         died = True
                         break
                     if time.time() - last_keep >= 45:
                         last_keep = time.time()
                         try:
-                            await asyncio.wait_for(client.is_user_authorized(), timeout=10)
-                        except Exception:
+                            await self._ping(client, 10)
+                        except _TRANSPORT_ERRORS:
+                            if self._login_busy or self.client is not client:
+                                continue  # a login took over meanwhile
                             died = True
                             break
+                        except Exception:
+                            pass
+                        if self.state.get("meId") is None:
+                            await self._refresh_identity(client)
                     self.state["stage"] = "connected"
             except Exception as exc:
                 self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
@@ -806,9 +865,39 @@ class UserbotManager:
                 pass
 
 
+    def _sending(self):
+        # Held from send until the message id is remembered, so an echo
+        # cannot be checked in between.
+        if self._send_lock is None:
+            self._send_lock = asyncio.Lock()
+        return self._send_lock
+
+    async def _refresh_identity(self, client):
+        # The startup lookup can time out on a slow pipe; without the
+        # account id, Saved Messages media is (safely) not fetched.
+        try:
+            me = await asyncio.wait_for(client.get_me(), timeout=10)
+        except Exception:
+            return
+        if me is not None:
+            self.state["loggedIn"] = True
+            self.state["meId"] = getattr(me, "id", None)
+            self.state["meUsername"] = getattr(me, "username", None)
+            self.state["error"] = None
+
     # -- inbound serialization ---------------------------------------------
     async def _on_event(self, event):
         try:
+            if getattr(event, "out", False):
+                async with self._sending():
+                    pass
+            for attr, getter in (("chat", "get_chat"), ("sender", "get_sender")):
+                fetch = getattr(event, getter, None)
+                if getattr(event, attr, None) is None and callable(fetch):
+                    try:
+                        await asyncio.wait_for(fetch(), timeout=10)
+                    except Exception:
+                        pass
             ev = self.serialize_event(event)
             if ev is None:
                 return
@@ -837,6 +926,14 @@ class UserbotManager:
         msg = getattr(event, "message", None)
         if msg is None:
             return None
+        # The Worker only consumes media from Saved Messages; never pull
+        # (or upload) other people's files.
+        if not getattr(event, "is_private", False):
+            return None
+        me_id = self.state.get("meId")
+        chat_id = getattr(getattr(event, "chat", None), "id", None)
+        if me_id is None or chat_id != me_id:
+            return None
         f = getattr(msg, "file", None)
         photo = getattr(msg, "photo", None)
         if not f and not photo:
@@ -845,7 +942,7 @@ class UserbotManager:
         if size and size > 6 * 1024 * 1024:
             return None
         try:
-            raw = await event.download_media()
+            raw = await event.download_media(file=bytes)
         except Exception:
             return None
         if not raw or len(raw) > 6 * 1024 * 1024:
@@ -883,29 +980,28 @@ class UserbotManager:
         self._entity_cache[bot_chat_id] = chat
         if getattr(event, "is_private", False):
             chat_type = "private"
-        elif getattr(event, "is_channel", False):
-            chat_type = "channel"
         elif getattr(event, "is_group", False):
             chat_type = "group"
+        elif getattr(event, "is_channel", False):
+            chat_type = "channel"
         else:
             chat_type = "group"
         text = getattr(msg, "message", None) or getattr(msg, "text", None) or ""
-        if not text:
-            caption = getattr(msg, "file", None)
-            text = ""
         me_name = self.state.get("meUsername") or ""
-        mentions = bool(me_name and ("@%s" % me_name).lower() in str(text).lower())
+        mentions = bool(me_name and re.search(
+            r"(?<![A-Za-z0-9_])@%s(?![A-Za-z0-9_])" % re.escape(me_name), str(text), re.IGNORECASE))
         reply_to = getattr(msg, "reply_to_msg_id", None)
         return {
             "chatId": bot_chat_id,
             "chatType": chat_type,
             "chatTitle": str(getattr(chat, "title", "") or "")[:80],
             "chatUsername": getattr(chat, "username", None),
-            "fromId": getattr(sender, "id", None),
+            "fromId": getattr(sender, "id", None) or getattr(event, "sender_id", None),
             "fromName": str(getattr(sender, "first_name", "") or "")[:60],
             "username": getattr(sender, "username", None),
             "text": str(text)[:4000],
             "outgoing": bool(getattr(event, "out", False)),
+            "forwarded": bool(getattr(msg, "fwd_from", None)),
             "msgId": getattr(msg, "id", None),
             "replyTo": reply_to,
             "mentionsOwner": mentions,
@@ -923,6 +1019,18 @@ class UserbotManager:
                 break
         return out
 
+    def requeue_events(self, events):
+        # A failed poll must not lose messages; retry each one only once
+        # so a payload the Worker rejects cannot block the queue.
+        for ev in events:
+            if ev.pop("_retried", False):
+                continue
+            ev["_retried"] = True
+            try:
+                self.events.put_nowait(ev)
+            except queue.Full:
+                return
+
     # -- blocking job wrappers (called from the agent poll thread) ----------
     def _call(self, factory, timeout=35):
         if self.loop is None or self.client is None:
@@ -931,6 +1039,7 @@ class UserbotManager:
         try:
             return fut.result(timeout=timeout)
         except Exception as exc:
+            fut.cancel()  # do not let an abandoned job act later
             # Cycle 98: a phase-tagged TimeoutError raised inside
             # the job keeps its message; only a BARE timeout (the
             # _call deadline itself / untagged inner waits, str()
@@ -947,13 +1056,8 @@ class UserbotManager:
         for cand in (bot_id, username and ("@%s" % username)):
             if cand is not None and cand not in candidates:
                 candidates.append(cand)
-        try:
-            raw = str(abs(int(bot_id)))
-            if raw.startswith("100") and len(raw) > 3:
-                candidates.append(int(raw[3:]))
-            candidates.append(abs(int(bot_id)))
-        except Exception:
-            pass
+        # No "positive twin" guesses: a positive number means a USER to
+        # Telethon, so a group id could reach a stranger's private chat.
         for cand in candidates:
             try:
                 ent = await self.client.get_entity(cand)
@@ -972,22 +1076,26 @@ class UserbotManager:
             ent = await self._resolve(bot_id, username)
             if ent is None:
                 return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
-            try:
-                sent = await self.client.send_message(ent, text, parse_mode="html", reply_to=reply_to)
-            except Exception as exc:
-                if type(exc).__name__ == "FloodWaitError":
-                    return self._flood(exc)
-                sent = await self.client.send_message(ent, _strip_tags(text), reply_to=reply_to)
-            self._remember_sent(bot_id, getattr(sent, "id", None))
+            async with self._sending():
+                try:
+                    sent = await self.client.send_message(ent, text, parse_mode="html", reply_to=reply_to)
+                except Exception as exc:
+                    if type(exc).__name__ == "FloodWaitError":
+                        return self._flood(exc)
+                    if isinstance(exc, _TRANSPORT_ERRORS):
+                        raise  # it may have been delivered: never send twice
+                    sent = await self.client.send_message(ent, _strip_tags(text), parse_mode=None,
+                                                          reply_to=reply_to)
+                self._remember_sent(bot_id, getattr(sent, "id", None))
             return {"ok": True, "messageId": getattr(sent, "id", 0)}
         return self._call(go)
 
     def _remember_sent(self, bot_id, msg_id):
         if msg_id is None:
             return
-        self._sent_ids.add((bot_id, msg_id))
-        if len(self._sent_ids) > 1000:
-            self._sent_ids = set(list(self._sent_ids)[-500:])
+        self._sent_ids[(bot_id, msg_id)] = True
+        while len(self._sent_ids) > 1000:
+            self._sent_ids.pop(next(iter(self._sent_ids)))
 
     def send_file(self, bot_id, data_b64, file_name, caption="", reply_to=None, username=None):
         import base64
@@ -995,16 +1103,18 @@ class UserbotManager:
             ent = await self._resolve(bot_id, username)
             if ent is None:
                 return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
-            raw = base64.b64decode(data_b64 or "")
-            try:
-                sent = await self.client.send_file(ent, raw, caption=caption or None,
-                                                   parse_mode="html" if caption else None,
-                                                   reply_to=reply_to, file_name=file_name or "file")
-            except Exception as exc:
-                if type(exc).__name__ == "FloodWaitError":
-                    return self._flood(exc)
-                raise
-            self._remember_sent(bot_id, getattr(sent, "id", None))
+            raw = io.BytesIO(base64.b64decode(data_b64 or ""))
+            raw.name = os.path.basename(str(file_name or "")) or "file"
+            async with self._sending():
+                try:
+                    sent = await self.client.send_file(ent, raw, caption=caption or None,
+                                                       parse_mode="html" if caption else None,
+                                                       reply_to=reply_to)
+                except Exception as exc:
+                    if type(exc).__name__ == "FloodWaitError":
+                        return self._flood(exc)
+                    raise
+                self._remember_sent(bot_id, getattr(sent, "id", None))
             return {"ok": True, "messageId": getattr(sent, "id", 0)}
         return self._call(go, timeout=60)
 
@@ -1018,7 +1128,11 @@ class UserbotManager:
             except Exception as exc:
                 if type(exc).__name__ == "FloodWaitError":
                     return self._flood(exc)
-                await self.client.edit_message(ent, int(msg_id), text)
+                if type(exc).__name__ == "MessageNotModifiedError":
+                    return {"ok": True, "messageId": int(msg_id)}
+                if isinstance(exc, _TRANSPORT_ERRORS):
+                    raise
+                await self.client.edit_message(ent, int(msg_id), _strip_tags(text), parse_mode=None)
             return {"ok": True, "messageId": int(msg_id)}
         return self._call(go)
 
@@ -1027,16 +1141,16 @@ class UserbotManager:
             ent = await self._resolve(bot_id, username)
             if ent is None:
                 return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
-            name = {"typing": "typing", "record_voice": "record",
-                    "upload_photo": "photo"}.get(str(action or "typing"), "typing")
+            name = {"typing": "typing", "record_voice": "record-voice",
+                    "upload_voice": "voice", "upload_document": "document",
+                    "upload_video": "video", "upload_photo": "photo"}.get(str(action or "typing"), "typing")
             key = (str(bot_id), name)
             old = self._action_tasks.pop(key, None)
             if old is not None:
                 old.cancel()
             async def _hold():
                 try:
-                    async with self.client.action(ent, name) as act:
-                        await act()
+                    async with self.client.action(ent, name):
                         await asyncio.sleep(6)
                 except Exception:
                     pass
@@ -1083,11 +1197,17 @@ class UserbotManager:
             if await self._probe_authorized(timeout=8):
                 return await self._after_login()
             try:
+                # 20s first budget: a +98 number usually triggers a DC
+                # migration (new socket + key exchange over the relay);
+                # cancelling it half way leaves the sender down.
                 _code_res = await self._invoke_retry(lambda: self.client.send_code_request(phone),
-                                                     timeout=10, retry_timeout=18, phase="send_code",
-                                                     disc_timeout=4, conn_timeout=18)
+                                                     timeout=20, retry_timeout=10, phase="send_code",
+                                                     is_done=lambda: self._probe_authorized(timeout=4),
+                                                     disc_timeout=2, conn_timeout=10, probe_timeout=4)
             except Exception as exc:
                 return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}
+            if _code_res is True:  # probe: already authorized
+                return await self._after_login()
             self._pending_phone = phone
             # Cycle 98: keep the hash on the MANAGER — a monitor
             # client rebuild between /ublogin and /ubcode loses
@@ -1108,13 +1228,18 @@ class UserbotManager:
             # PhoneCodeInvalid). Probe first, like go_start.
             if await self._probe_authorized(timeout=5):
                 return await self._after_login()
+            # Telegram expires a code typed verbatim into a chat, so the
+            # owner sends 1-2-3-4-5; keep only the digits (any script).
+            code = "".join(str(int(c)) for c in str(value or "") if c.isdecimal())
+            if not code:
+                return {"ok": False, "stage": "error", "error": "code required"}
             try:
                 # Cycle 100: raw single-invoke SignInRequest (see
                 # _sign_in_code_raw). Composition fits the ~55s
                 # worker wait: 4 + 5 + 10 + 5 + (3+10) + 5 + 12 = 54;
                 # the healthy path is ~2-3s total.
                 _si_user = await self._invoke_retry(
-                    lambda: self._sign_in_code_raw(self._pending_phone, self._pending_hash, str(value or "").strip()),
+                    lambda: self._sign_in_code_raw(self._pending_phone, self._pending_hash, code),
                     timeout=10, retry_timeout=12, phase="sign_in",
                     is_done=lambda: self._probe_authorized(),
                     disc_timeout=3, conn_timeout=10, probe_timeout=5)
@@ -1162,9 +1287,13 @@ class UserbotManager:
 
         async def go_logout():
             try:
-                await self.client.log_out()
-            except Exception:
-                pass
+                done = await self.client.log_out()
+            except Exception as exc:
+                return {"ok": False, "stage": "error", "error": "logout failed: %s: %s" % (type(exc).__name__, str(exc)[:160])}
+            if done is False:
+                return {"ok": False, "stage": "error", "error": "logout failed: Telegram rejected the request"}
+            self._entity_cache.clear()
+            self._sent_ids.clear()
             self.state["loggedIn"] = False
             self.state["meId"] = None
             self.state["meUsername"] = None
@@ -1178,7 +1307,7 @@ class UserbotManager:
             return {"ok": False, "stage": "error", "error": "unknown login step"}
         if self.loop is None or self.client is None:
             # Login can also bootstrap the connection on demand.
-            if not self.start():
+            if not self.start() and not (self.thread is not None and self.thread.is_alive()):
                 return {"ok": False, "stage": "error", "error": "userbot cannot start (telethon/credentials missing)"}
             for _ in range(50):
                 if self.client is not None and self.loop is not None:
@@ -1186,7 +1315,21 @@ class UserbotManager:
                 time.sleep(0.2)
             if self.client is None:
                 return {"ok": False, "stage": "error", "error": "userbot client not ready yet; retry in a few seconds"}
-        return self._call(fn, timeout=60)
+        async def owned():
+            # let a pending reconnect land before pausing the monitor
+            if step != "logout":
+                await self._wait_connected(5)
+            self._login_busy += 1
+            try:
+                result = await fn()
+            finally:
+                self._login_busy -= 1
+            if not result.get("ok"):
+                _log.warning("login %s failed: %s | telethon: %s", step,
+                             result.get("error"), " || ".join(_recent_logs(15)))
+            return result
+
+        return self._call(owned, timeout=60)
 
     async def _after_login(self):
         try:
@@ -1198,9 +1341,5 @@ class UserbotManager:
             pass
         self._pending_phone = None
         self._pending_hash = None
-        try:
-            if os.path.exists(self.session_path):
-                os.chmod(self.session_path, 0o600)
-        except Exception:
-            pass
+        self._protect_session()
         return {"ok": True, "stage": "logged_in", "meUsername": self.state.get("meUsername")}

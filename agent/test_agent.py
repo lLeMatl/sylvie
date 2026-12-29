@@ -1397,9 +1397,9 @@ class _FakeUbClient:
         self.sent.append((ent, text, parse_mode, reply_to))
         return _types80.SimpleNamespace(id=self._mid)
 
-    async def send_file(self, ent, data, caption=None, parse_mode=None, reply_to=None, file_name=None):
+    async def send_file(self, ent, data, caption=None, parse_mode=None, reply_to=None):
         self._mid += 1
-        self.files.append((ent, data, caption, file_name))
+        self.files.append((ent, data, caption, getattr(data, "name", None)))
         return _types80.SimpleNamespace(id=self._mid)
 
     async def edit_message(self, ent, mid, text, parse_mode=None):
@@ -1416,10 +1416,7 @@ class _FakeUbClient:
         async def _cm():
             self.actions.append((ent, name))
 
-            async def _send():
-                pass
-
-            yield _send
+            yield None
 
         return _cm()
 
@@ -1596,7 +1593,10 @@ check("userbot replyToOwner flag on reply to our sent message",
       _serR80 is not None and _serR80.get("replyToOwner") is True, str(_serR80))
 
 
-async def _dl80():
+async def _dl80(file=None):
+    # real Telethon returns a saved PATH unless file=bytes
+    if file is not bytes:
+        return "photo_2026.jpg"
     return b"\xff\xd8\xffIMGDATA"
 
 
@@ -1609,6 +1609,31 @@ _fire80(_evM80)
 _dm80 = _mgr80.drain_events()
 check("userbot inbound photo downloaded as media payload",
       len(_dm80) == 1 and _dm80[0].get("mediaKind") == "photo" and bool(_dm80[0].get("mediaB64")), str(_dm80)[:200])
+
+_saved_me80 = _mgr80.state.get("meId")
+_mgr80.state["meId"] = None
+_fire80(_evM80)
+_nm80 = _mgr80.drain_events()
+check("userbot never downloads media while own id is unknown",
+      len(_nm80) == 1 and not _nm80[0].get("mediaB64"), str(_nm80)[:200])
+_mgr80.state["meId"] = _saved_me80
+
+_evSG = _types80.SimpleNamespace(
+    chat=_types80.SimpleNamespace(id=-100999, title="", username=None), sender=None, sender_id=42,
+    message=_types80.SimpleNamespace(message="hi @sylvieownerX", id=1000, reply_to_msg_id=None, file=None),
+    is_private=False, is_channel=True, is_group=True, out=False)
+_serSG = _mgr80.serialize_event(_evSG)
+check("userbot supergroup is a group, partial @mention ignored",
+      _serSG["chatType"] == "group" and _serSG["mentionsOwner"] is False and _serSG["fromId"] == 42, str(_serSG))
+
+
+async def _get_chat_sg():
+    _evLazy.chat = _types80.SimpleNamespace(id=-100999, title="", username=None)
+
+
+_evLazy = _types80.SimpleNamespace(**dict(vars(_evSG), chat=None, get_chat=_get_chat_sg))
+_fire80(_evLazy)
+check("userbot fetches uncached chat instead of dropping the message", len(_mgr80.drain_events()) == 1)
 agent._USERBOT = None
 agent._USERBOT_TRIED = False
 agent._USERBOT_LAST_TRY = 0.0
@@ -2068,6 +2093,78 @@ check("raw password flow (GetPassword+compute+CheckPassword) logs in",
       "%s calls=%s" % (_r100c, _stub100b.calls))
 _mgr80.client = _prev100
 _mgr80.state["stage"] = "connected"
+
+# Login owns its client: separators in the code, and a client that
+# cannot come back is replaced instead of being declared connected.
+_stubA = _Stub98()
+_prevA = _mgr80.client
+_mgr80.client = _stubA
+_mgr80.state["stage"] = "connected"
+_mgr80._pending_phone, _mgr80._pending_hash = "+989100000000", "hashA"
+_rA = _mgr80.login_step("code", "1-2-\u06f3 4-5")
+check("login code strips separators and normalizes Persian digits",
+      _rA.get("stage") == "logged_in" and _stubA.signin_calls[0]["code"] == "12345", str(_rA))
+check("login releases client ownership afterwards", _mgr80._login_busy == 0)
+
+class _DeadStub(_Stub99):
+    async def connect(self, *a, **k):
+        self.alive = False  # corrupted sender: never comes back
+    async def send_code_request(self, phone):
+        self.alive = False
+        raise ConnectionError("Cannot send requests while disconnected")
+_dead = _DeadStub()
+_origMake = _mgr80._make_client
+_mgr80._make_client = lambda: _Stub99()
+_mgr80.client = _dead
+_mgr80.state["stage"] = "connected"
+_rB = _mgr80.login_step("start", "+989100000000")
+check("dead client is replaced by a fresh one during login",
+      _rB.get("stage") == "code_sent" and _mgr80.client is not _dead, str(_rB))
+_mgr80._make_client = _origMake
+_mgr80.client = _prevA
+_mgr80.state["stage"] = "connected"
+
+# Userbot send/receive safety.
+import asyncio as _aio
+import threading as _th
+_m = type(_mgr80)(_mgr80.workspace, client_factory=lambda *a: None)
+
+class _Sent:
+    id = 5
+
+class _SendStub:
+    def __init__(self, error=None):
+        self.error, self.sent, self.asked = error, [], []
+    async def send_message(self, ent, text, parse_mode="html", reply_to=None):
+        self.sent.append((text, parse_mode))
+        if self.error and len(self.sent) == 1:
+            raise self.error
+        return _Sent()
+    async def get_entity(self, cand):
+        self.asked.append(cand)
+        raise ValueError("unknown")
+
+_loop = _aio.new_event_loop()
+_t = _th.Thread(target=_loop.run_forever, daemon=True)
+_t.start()
+_m.loop = _loop
+_m.client = _SendStub()
+_aio.run_coroutine_threadsafe(_m._resolve(-1001234), _loop).result(5)
+check("group id is never retried as a positive user id", all(c < 0 for c in _m.client.asked), str(_m.client.asked))
+_m._entity_cache[1] = object()
+_m.client = _SendStub(ValueError("bad html"))
+_r = _m.send_message(1, "<b>a &lt; b</b>")
+check("parse fallback sends clean plain text", _r.get("ok") and _m.client.sent[1] == ("a < b", None), str(_m.client.sent))
+_m.client = _SendStub(ConnectionError("lost"))
+_r = _m.send_message(1, "x")
+check("transport error never double-sends", not _r.get("ok") and len(_m.client.sent) == 1, str(_r))
+_loop.call_soon_threadsafe(_loop.stop)
+_t.join(timeout=5)
+_m.events.put_nowait({"msgId": 1})
+_m.requeue_events(_m.drain_events())
+_again = _m.drain_events()
+_m.requeue_events(_again)
+check("a failed poll requeues an event exactly once", len(_again) == 1 and not _m.drain_events())
 
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)
