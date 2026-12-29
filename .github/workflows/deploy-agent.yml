@@ -473,13 +473,55 @@ jobs:
           echo "::error::Worker did not accept the agent token after retries (see bodies above)"
           exit 1
 
+      - name: Cloudflare WARP proxy for MTProto egress (best-effort, Cycle 85)
+        id: warp
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ steps.cfg.outputs.user }}
+          VPS_PORT: ${{ inputs.vps_port }}
+          HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+        run: |
+          set -uo pipefail
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          SUDO=""
+          if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
+          set -uo pipefail
+          if ! command -v warp-cli >/dev/null 2>&1; then
+            codename="$(lsb_release -cs 2>/dev/null || true)"
+            if [ -z "$codename" ]; then . /etc/os-release; codename="${VERSION_CODENAME:-bookworm}"; fi
+            curl -fsSL --max-time 60 https://pkg.cloudflareclient.com/pubkey.gpg -o /tmp/cf-warp-pubkey.gpg
+            gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg /tmp/cf-warp-pubkey.gpg
+            echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $codename main" > /etc/apt/sources.list.d/cloudflare-client.list
+            apt-get update -qq
+            apt-get install -y -qq cloudflare-warp
+          fi
+          command -v warp-cli >/dev/null 2>&1 || { echo "warp-cli unavailable on this VPS"; exit 1; }
+          systemctl enable --now warp-svc >/dev/null 2>&1 || true
+          sleep 2
+          warp-cli --accept-tos registration new >/dev/null 2>&1 || warp-cli registration new >/dev/null 2>&1 || true
+          warp-cli --accept-tos mode proxy >/dev/null 2>&1 || warp-cli mode proxy >/dev/null 2>&1 || warp-cli set-mode proxy >/dev/null 2>&1 || true
+          warp-cli --accept-tos proxy port 40000 >/dev/null 2>&1 || warp-cli proxy port 40000 >/dev/null 2>&1 || warp-cli listen-port 40000 >/dev/null 2>&1 || true
+          warp-cli --accept-tos connect >/dev/null 2>&1 || warp-cli connect >/dev/null 2>&1 || true
+          sleep 3
+          code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -x http://127.0.0.1:40000 https://api.telegram.org/ 2>/dev/null || true)"
+          echo "WARP proxy smoke: telegram via 127.0.0.1:40000 -> HTTP $code"
+          case "$code" in 2*|3*|4*|5*) echo "warp-ok" > /tmp/sylvie-warp-ok ;; *) echo "warp proxy not verified (code=$code)" ;; esac
+          EOS
+          if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "test -f /tmp/sylvie-warp-ok" 2>/dev/null; then
+            echo "proxy=http://127.0.0.1:40000" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare WARP proxy ready: http://127.0.0.1:40000"
+          else
+            echo "::warning::Cloudflare WARP proxy not verified on this VPS (userbot uses direct/probed proxy)"
+          fi
+
       - name: Write agent env, install and start the service
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
           VPS_PORT: ${{ inputs.vps_port }}
           WORKSPACE: ${{ inputs.workspace }}
-          PROXY: ${{ inputs.proxy || steps.probe.outputs.proxy }}
+          PROXY: ${{ inputs.proxy || steps.probe.outputs.proxy || steps.warp.outputs.proxy }}
           WORKER_URL: ${{ steps.prov.outputs.worker_url }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
