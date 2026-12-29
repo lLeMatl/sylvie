@@ -249,3 +249,15 @@ No third-party speech binaries or model weights are vendored into this repositor
 - **ggml-org/whisper.cpp** (MIT) — optional local `whisper-cli` / `pywhispercpp` runtime invoked via subprocess for self-hosted STT transcription.
 - **FFmpeg** (LGPL-2.1+ / GPL) — optional system media utility invoked via subprocess for 16 kHz mono WAV decoding and OGG/Opus voice-bubble encoding.
 - **Model weights downloaded on the VPS at operator option:** `MahtaFetrat/Mana-Persian-Piper` (MIT / Mana-TTS CC0), `rhasspy/piper-voices` & `gyroing/Persian-Piper-Model-gyro` (MIT / upstream model licenses), `ggerganov/whisper.cpp` GGML models (MIT), and `ferkapola/whisper-large-v3-turbo-persian-v6-ggml`.
+
+## Telegram ID Exposure, OSINT & Breach Audit References (Cycle 112)
+
+No third-party breach code or datasets are vendored. `worker/sylvie/id_exposure.js` and `worker/sylvie/identity.js` implement Sylvie-native API clients and interpolation/masking logic inspired by public MIT/Apache-2.0 patterns:
+
+- **yasinfadayiee/telegram-id-creation-date-table** (MIT) — 56-point Telegram user ID creation-era anchor interpolation (`estimateTelegramAccountAge`).
+- **stufently/telegram-antispam** (MIT) — CAS (`api.cas.chat`) and LOLS (`api.lols.bot`) numeric user ID blocklist/scam lookup semantics.
+- **RanaKhan77/Exposure-Check-OSINT** (Apache-2.0) — parallel keyless OSINT lane orchestration, strict PII masking, GitHub commit email `422` handling, and XposedOrNot breach-analytics schema semantics.
+- **HackUnderway/HudsonRock** (MIT) — Cavalier infostealer metadata extraction rules.
+- **r4venrudy/rudy-breach-checker** (MIT) — byte-capped JSON reader, header-only auth, and lookup cooldown gating.
+- **rosyidesemka/rexsint-bot** (MIT) & **xycaerys/breach-checker** (MIT) — optional owner-configured LeakOSINT JSON API and keyless LeakCheck public endpoint response normalization.
+

@@ -48,7 +48,7 @@ import {
   normalizeUsername,
   validTelegramId,
 } from "./sylvie/identity.js";
-import { analyzeIdExposure } from "./sylvie/id_exposure.js";
+import { analyzeIdExposure, validEmailAddress } from "./sylvie/id_exposure.js";
 
 // Constant-time secret comparison and log scrubbing live in
 // sylvie/security.js (Cycle 59): timingSafeEqualStr is imported
@@ -6440,7 +6440,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
       `تحلیل قطعی و محلی؛ فقط روی سایت‌ها و داده‌هایی که مال خودتان یا مجاز به بررسی‌شان هستید:\n\n` +
       lines.join("\n") +
-      `\n▫️ <code>/idcheck [آیدی/@کاربر]</code> : ممیزی نشت و ریسک آیدی عددی تلگرام` +
+      `\n▫️ <code>/idcheck [آیدی/@کاربر/ایمیل]</code> : ممیزی نشت و امنیت آیدی، یوزرنیم و ایمیل` +
       `\n\n<i>برای هر ابزار، دستور را تایپ کنید و ورودی را بعدش بفرستید؛ مثال: ‏<code>/headers https://example.com</code></i>`;
     await editMessageWithKeyboard(token, chatId, messageId, secHelp, {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
@@ -9460,6 +9460,45 @@ async function executeIdLookupReply({
   isUserbotSurface = false,
   replyExtra = null,
 }) {
+  if (checkExposure) {
+    const directEmail = validEmailAddress(query);
+    if (directEmail) {
+      const exposure = await analyzeIdExposure({
+        env,
+        targetEmail: directEmail,
+        isPrivate,
+        callerIsOwner,
+        searchWebFn: searchWeb,
+      });
+      const extraExp = { ...(replyExtra || {}) };
+      if (exposure.inlineKeyboard && !isUserbotSurface) {
+        extraExp.replyMarkup = exposure.inlineKeyboard;
+      }
+      await sendHtmlSafe(token, chatId, exposure.html, extraExp);
+      return exposure;
+    }
+    const forwardHiddenOnly = Boolean(
+      !String(query || "").trim()
+      && (identities?.forward?.hiddenPrivacy || identities?.reply?.forward?.hiddenPrivacy)
+      && !identities?.forward?.id
+      && !identities?.reply?.forward?.id
+      && (!identities?.reply?.sender || identities?.reply?.sender?.isSystemProxy),
+    );
+    if (forwardHiddenOnly) {
+      const hiddenHtml =
+        "🔒 <b>محدودیت حریم خصوصی فوروارد تلگرام (Hidden Sender)</b>\n" +
+        "<blockquote>این پیام با تنظیم <b>Forwarded Messages → Nobody</b> ارسال شده و تلگرام آیدی عددی و پروفایل فرستندهٔ اصلی را در هدر فوروارد مخفی نگه می‌دارد (دقیقاً همان تنظیم امنیتی که برای محافظت از نشت آیدی توصیه می‌شود).</blockquote>\n" +
+        "💡 برای بررسی نشت این شخص می‌توانید از <code>/idcheck @username</code> (در پی‌وی)، <code>/idcheck آیدی_عددی</code> یا دکمهٔ <b>«👤 انتخاب از تلگرام»</b> استفاده کنید.";
+      const extraHidden = { ...(replyExtra || {}) };
+      if (isPrivate && !isUserbotSurface) {
+        extraHidden.replyMarkup = {
+          inline_keyboard: [[{ text: "👤 انتخاب از تلگرام", callback_data: "id_open_picker" }]],
+        };
+      }
+      await sendHtmlSafe(token, chatId, hiddenHtml, extraHidden);
+      return { ok: false, action: "hidden_user", html: hiddenHtml };
+    }
+  }
   const res = await resolveTargetIdentity({
     env,
     token,
@@ -9485,14 +9524,25 @@ async function executeIdLookupReply({
       callerIsOwner,
       searchWebFn: searchWeb,
     });
+    let finalHtml = exposure.html;
+    if (res.matches.length > 1) {
+      const moreTargets = res.matches
+        .slice(1, 5)
+        .map((m) => (m.id ? `<code>/idcheck ${m.id}</code>` : (m.username ? `<code>/idcheck @${m.username}</code>` : null)))
+        .filter(Boolean);
+      if (moreTargets.length) {
+        const tailNote = `\n\n<i>ℹ️ هدف‌های دیگر پیام: ${moreTargets.join(" · ")}</i>`;
+        if (finalHtml.length + tailNote.length <= 4050) finalHtml += tailNote;
+      }
+    }
     const extraExp = { ...(replyExtra || {}) };
     if (exposure.inlineKeyboard && !isUserbotSurface) {
       extraExp.replyMarkup = exposure.inlineKeyboard;
     }
-    await sendHtmlSafe(token, chatId, exposure.html, extraExp);
+    await sendHtmlSafe(token, chatId, finalHtml, extraExp);
     return exposure;
   }
-  if (checkExposure && isPrivate && !isUserbotSurface) {
+  if (checkExposure && isPrivate) {
     const rawUname = normalizeUsername(query);
     if (rawUname && rawUname.length >= 4) {
       const exposure = await analyzeIdExposure({
@@ -9504,7 +9554,7 @@ async function executeIdLookupReply({
         searchWebFn: searchWeb,
       });
       const extraExp = { ...(replyExtra || {}) };
-      if (exposure.inlineKeyboard) extraExp.replyMarkup = exposure.inlineKeyboard;
+      if (exposure.inlineKeyboard && !isUserbotSurface) extraExp.replyMarkup = exposure.inlineKeyboard;
       await sendHtmlSafe(token, chatId, exposure.html, extraExp);
       return exposure;
     }
