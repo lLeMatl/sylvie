@@ -509,3 +509,28 @@ the proof fails on the same object, replace the object. And:
 identity must come from the event, never from a default — the
 owner-as-default speaker id silently granted every group member
 owner-level trust.
+
+## Cycle 102 follow-up (logged in ✅ but no replies — string vs int chatId)
+
+Live-fire: /ublogin → /ubcode (dashed) → logged_in; /ubstatus
+healthy. Then: "جواب نمیده" (no replies). Inbound delivery was
+proven fine in the sender mock (S10/S11: account updates reach
+the queue even with a stuck _on_login tail). The reply path was
+the broken link — Worker enqueueAgentJob payloads carry
+chatId: String(chatId), but the agent caches entities and sent
+ids under INT keys from get_peer_id. _resolve("9230279480")
+missed the int-keyed cache, Telethon treated the numeric string
+as a username, resolution failed, and every reply job died
+"peer not resolvable" (bug-report DMs to Saved Messages were
+the only visible symptom). _remember_sent had the mirror bug:
+echo suppression keyed by string vs int never matched.
+
+Fix: _peer_key() normalizes digit-string ids to int at the
+manager boundary in _resolve and _remember_sent. Mock S12
+(string-id send_message + outgoing echo) failed pre-fix on both
+counts and passes post-fix.
+
+Lesson #22: JSON round-trips do not preserve int/str identity —
+normalize ids at every trust boundary, on BOTH the lookup and
+the store side, or caches silently miss by type. Fake-client
+tests that accept any candidate type will hide exactly this.
