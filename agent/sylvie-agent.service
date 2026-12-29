@@ -30,7 +30,9 @@ LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
 UMask=0077
-ReadWritePaths=/opt/sylvie-workspace
+# Cycle 80: MTProto session dir (workspace/.userbot) — dash prefix so a
+# missing dir never blocks startup; the agent creates it 0700 at runtime.
+ReadWritePaths=/opt/sylvie-workspace -/opt/sylvie-workspace/.userbot
 
 [Install]
 WantedBy=multi-user.target

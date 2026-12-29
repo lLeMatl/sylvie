@@ -2,6 +2,14 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
+## Cycle 80 userbot transport (2026-12-29)
+
+- **LonamiWebs/Telethon** (MIT License) — the VPS agent's optional
+  MTProto client (`agent/userbot.py`), installed into the agent venv
+  by the deploy workflow. Telethon is used as a library only; no
+  Telethon code is vendored into this repository. The session file
+  it creates stays on the VPS (0600, workspace `.userbot/`).
+
 ## Cycle 78 self-heal design references (2026-12-29)
 
 No code was vendored this cycle. `worker/sylvie/selfheal.js` implements

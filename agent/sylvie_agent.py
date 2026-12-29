@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.21.0"
+VERSION = "1.22.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -2900,7 +2900,7 @@ def run_skilldelete(job):
 # instead of starting over. Plans are data, never shell: each step is
 # one existing guarded job kind.
 PLAN_MAX_STEPS = 10
-_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete"}
+_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete", "userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login"}
 
 
 def _plan_path(pid):
@@ -3847,6 +3847,102 @@ def run_tools():
 
 # Job registry (nanobot-style tool dispatch): kind -> handler(job).
 # Behavior parity with the former if-chain is covered by tests.
+# --- Cycle 80: userbot (MTProto) manager ---------------------------------
+_USERBOT = None
+_USERBOT_TRIED = False
+
+
+def _userbot_manager():
+    global _USERBOT, _USERBOT_TRIED
+    if _USERBOT is not None or _USERBOT_TRIED:
+        return _USERBOT
+    _USERBOT_TRIED = True
+    try:
+        import userbot as _ubmod
+        _USERBOT = _ubmod.UserbotManager(WORKSPACE)
+    except Exception as exc:
+        log("userbot module unavailable:", type(exc).__name__, str(exc)[:120])
+        _USERBOT = None
+    return _USERBOT
+
+
+def _userbot_status():
+    mgr = _userbot_manager()
+    if mgr is None:
+        return {"available": False, "configured": False, "loggedIn": False}
+    return mgr.status()
+
+
+def _userbot_drain(limit=20):
+    mgr = _userbot_manager()
+    if mgr is None:
+        return []
+    try:
+        return mgr.drain_events(limit)
+    except Exception:
+        return []
+
+
+def run_userbot_send(job):
+    mgr = _userbot_manager()
+    if mgr is None:
+        return _err("userbot unavailable")
+    r = mgr.send_message(job.get("chatId"), str(job.get("text") or "")[:4000],
+                         reply_to=job.get("replyTo"), username=job.get("username"))
+    if r.get("ok"):
+        res = _ok("userbot sent")
+        res["output"] = str(r.get("messageId") or 0)
+        res["meta"] = {"messageId": r.get("messageId")}
+        return res
+    return _err(r.get("error") or "userbot send failed")
+
+
+def run_userbot_edit(job):
+    mgr = _userbot_manager()
+    if mgr is None:
+        return _err("userbot unavailable")
+    r = mgr.edit_message(job.get("chatId"), job.get("messageId"), str(job.get("text") or "")[:4000],
+                         username=job.get("username"))
+    return _ok("userbot edited") if r.get("ok") else _err(r.get("error") or "userbot edit failed")
+
+
+def run_userbot_delete(job):
+    mgr = _userbot_manager()
+    if mgr is None:
+        return _err("userbot unavailable")
+    r = mgr.delete_message(job.get("chatId"), job.get("messageId"), username=job.get("username"))
+    return _ok("userbot deleted") if r.get("ok") else _err(r.get("error") or "userbot delete failed")
+
+
+def run_userbot_file(job):
+    mgr = _userbot_manager()
+    if mgr is None:
+        return _err("userbot unavailable")
+    r = mgr.send_file(job.get("chatId"), str(job.get("contentB64") or ""),
+                      str(job.get("fileName") or "file"), caption=str(job.get("caption") or "")[:1000],
+                      reply_to=job.get("replyTo"), username=job.get("username"))
+    if r.get("ok"):
+        res = _ok("userbot file sent")
+        res["output"] = str(r.get("messageId") or 0)
+        res["meta"] = {"messageId": r.get("messageId")}
+        return res
+    return _err(r.get("error") or "userbot file failed")
+
+
+def run_userbot_login(job):
+    mgr = _userbot_manager()
+    if mgr is None:
+        return _err("userbot unavailable")
+    r = mgr.login_step(str(job.get("step") or ""), str(job.get("value") or ""))
+    stage = r.get("stage") or "error"
+    if r.get("ok"):
+        res = _ok("userbot login %s" % stage)
+        res["output"] = stage
+        res["meta"] = {"stage": stage, "meUsername": r.get("meUsername")}
+        return res
+    return _err(r.get("error") or "userbot login failed")
+
+
 JOB_HANDLERS = {
     "term": lambda j: run_term(j.get("cmd") or ""),
     "ls": lambda j: run_ls(j.get("path") or "."),
@@ -3854,6 +3950,11 @@ JOB_HANDLERS = {
                                j.get("startLine") or 0, j.get("lineCount") or 0),
     "grep": lambda j: run_grep(j.get("pattern") or "", j.get("path") or ""),
     "browse": lambda j: run_browse(j.get("url") or "", int(j.get("waitSec") or 0)),
+    "userbot_send": lambda j: run_userbot_send(j),
+    "userbot_edit": lambda j: run_userbot_edit(j),
+    "userbot_delete": lambda j: run_userbot_delete(j),
+    "userbot_file": lambda j: run_userbot_file(j),
+    "userbot_login": lambda j: run_userbot_login(j),
     "write": lambda j: run_write(j.get("path") or "", j.get("content")),
     "shot": lambda j: run_shot(j.get("url") or "", int(j.get("waitSec") or 0)),
     "skills": lambda j: run_skills_list(),
@@ -4144,6 +4245,13 @@ def poll_once():
     except Exception:
         pass
     try:
+        payload["userbot"] = _userbot_status()
+        _ub_events = _userbot_drain()
+        if _ub_events:
+            payload["userbotEvents"] = _ub_events
+    except Exception:
+        pass
+    try:
         payload["cronNotes"] = _cron_drain_notes()
         payload["cronJobs"] = len(_cron_load().get("jobs") or [])
         payload["skillsCount"] = _skills_count()
@@ -4204,6 +4312,12 @@ def setup():
         _egress_init()
     except Exception as exc:
         log("egress init failed:", type(exc).__name__, str(exc)[:160])
+    try:
+        _ub = _userbot_manager()
+        if _ub is not None and _ub.start():
+            log("userbot thread started (configured=%s available=%s)" % (_ub.configured, _ub.available))
+    except Exception as exc:
+        log("userbot start failed:", type(exc).__name__, str(exc)[:160])
     return True
 
 
