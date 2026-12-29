@@ -185,3 +185,26 @@ Lesson #8: storage writes are a budget, not a free side effect —
 audit every put for flap-driven frequency, and NEVER let the
 error channel live on the same silently-failing store without a
 live-computed fallback signal in the status body.
+
+## Cycle 89 follow-up (kvPutError: "KV put() limit exceeded for the day.")
+
+Confirmed by the Cycle 88 probe: KV's free-plan daily write
+budget (1,000 puts/day) was exhausted — heartbeat frozen, queue
+writes silently dropped, all inside `catch {}`. The drip was
+structural (flap-driven heartbeat puts until Cycle 88, plus
+queue/results/presence/diag/probe writes sharing one tiny
+budget). Reads were unaffected, which made the failure look like
+agent/network trouble for three cycles.
+
+Fix: the store flips DO-preferred (`doFusedKv`): writes to the
+Durable Object (no daily cap, strong consistency — the probe now
+always reads back), reads DO→KV fallback (lazy migration),
+deletes both, `SYLVIE_STORE_DO=off` kill-switch. The Cycle 88
+write-frugality remains as defense in depth.
+
+Lesson #9: know every backend's budget before it knows you —
+KV writes, KV reads (the 1.2s poll alone is ~72k/day of the
+100k read budget), DO requests. Prefer the store whose limits
+match the workload shape, and make the *current* error text
+visible in the status body — "limit exceeded for the day" ended
+a three-cycle mystery in one glance.

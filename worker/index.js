@@ -1015,7 +1015,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.80.0";
+const RELEASE_VERSION = "1.81.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1551,10 +1551,10 @@ function doKvAdapter(env) {
   return adapter;
 }
 
-// Normalize env once per request: present the DO-backed adapter as
-// SYLVIE_KV when no real KV binding exists, so every existing
-// kv.get/put/delete call site (bridge, memory, knowledge, diag)
-// persists without code changes. Real KV always takes precedence.
+// Normalize env once per request: present the fused DO-preferred
+// store as SYLVIE_KV (Cycle 89), so every existing kv.get/put/delete
+// call site (bridge, memory, knowledge, diag) persists without code
+// changes and no longer depends on the KV daily write budget.
 
 // Persisted diag counters for agent-bridge visibility (Cycle 30):
 // auth failures and heartbeat-write failures survive isolates via
@@ -1590,12 +1590,51 @@ async function readDiagCounter(env, kind) {
   return Math.max(stored, local);
 }
 
+// Cycle 89: DO-preferred fused store. KV put() has a small daily
+// write budget (free plan: 1,000/day) — the heartbeat/queue/diag
+// write drip exhausted it on 2026-12-29 ("KV put() limit exceeded
+// for the day"), silently freezing every KV-backed record while
+// reads kept working. The Durable Object store has no such daily
+// write cap and is strongly consistent (probe put->get always
+// reads back). Fused semantics: writes -> DO; reads -> DO, then
+// legacy KV as fallback (lazy migration: each key's next write
+// moves it); deletes hit both. Kill-switch: SYLVIE_STORE_DO=off
+// restores KV-primary (note: DO-only writes then become invisible).
+const doFusedByBinding = new WeakMap();
+function doFusedKv(env, rawKv) {
+  let fused = doFusedByBinding.get(env.SYLVIE_DO);
+  if (fused) return fused;
+  const dout = doKvAdapter(env);
+  fused = {
+    __sylvieDoStore: true,
+    get: async (k, opts) => {
+      try {
+        const v = await dout.get(k);
+        if (v != null) return v;
+      } catch {}
+      if (rawKv && typeof rawKv.get === "function") {
+        try { return await rawKv.get(k, opts); } catch { return null; }
+      }
+      return null;
+    },
+    put: (k, v, opts) => dout.put(k, v, opts),
+    delete: async (k) => {
+      try { await dout.delete(k); } catch {}
+      if (rawKv && typeof rawKv.delete === "function") {
+        try { await rawKv.delete(k); } catch {}
+      }
+    },
+  };
+  doFusedByBinding.set(env.SYLVIE_DO, fused);
+  return fused;
+}
+
 function withStore(env) {
   if (!env) return env;
   let base = env;
-  if (!env.SYLVIE_KV && env.SYLVIE_DO) {
+  if (env.SYLVIE_DO && String(env.SYLVIE_STORE_DO || "on").toLowerCase() !== "off") {
     try {
-      base = { ...env, SYLVIE_KV: doKvAdapter(env) };
+      base = { ...env, SYLVIE_KV: doFusedKv(env, env.SYLVIE_KV || null) };
     } catch {
       return env;
     }
