@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.90.0] - 2026-12-29
+
+### Login completion hardening (Cycle 98)
+Owner live-fire: `/ublogin` → code_sent ✅, then `/ubcode` → bare `TimeoutError:` even though `/ubstatus` showed a healthy relay, plus Telethon logging *"Received response without parent request"* (an orphaned late response). Diagnosed with a new **sender-level fake-Telegram mock** (real `TelegramClient` driven through the prod manager against a scripted MTProtoState-mirror server over the relay class) — it reproduced both failure modes exactly:
+- **Slow-pipe sign_in:** with ~9s responses, the `get_me`+`signIn` arc exceeded the 15s invoke timeout; the forced-reconnect proof (8s bound) then timed out too, and a bare `TimeoutError` escaped every layer with zero phase information.
+- **Hash loss on rebuild:** the monitor rebuilds the client after idle pipe death — typically during the owner's SMS-reading gap — and Telethon's `phone_code_hash` lives on the client instance. The next `/ubcode` died with `ValueError: You also need to provide a phone_code_hash.`
+
+Fixes:
+- Manager now stores `phone_code_hash` from `send_code` and passes it explicitly to `sign_in` (survives rebuilds).
+- **Already-authorized probe:** after a sign_in timeout + reconnect, check authorization (`get_me`, bypassing Telethon's cache) before any resubmit — a timed-out attempt may already have landed server-side and consumed the single-use code; resubmitting blindly then fails `PhoneCodeInvalid`. Probe hit ⇒ login completes without a second `signIn`.
+- **Composed budgets:** login steps now fit the ~55s worker wait (wait 5s + first attempt 10s + probe 10s, plus forced reconnect 2s/18s + probe + retry 18s on dead pipes; typical recovery is seconds).
+- **Phase-tagged timeouts** everywhere in the login path (`sign_in timed out after 18s (attempts=2, stage=… framesIn=… …)`), and `_call` preserves tagged messages instead of masking them behind the generic 60s text.
+- **Telethon g=2 SRP hang patched:** `check_prime_and_good` fast-paths the standard prime only for g∈(3,4,5,7); Telegram's g=2 falls into a Pollard-rho factorization of a prime that never terminates — `/ubpass` would wedge the manager loop thread forever. A sha256-pinned narrow short-circuit for exactly the standard prime + g=2 is applied at client creation.
+- Agent 1.33.0.
+
 ## [1.89.0] - 2026-12-29
 
 ### Never abandon the relay (Cycle 97)

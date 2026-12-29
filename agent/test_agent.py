@@ -1418,7 +1418,7 @@ class _FakeUbClient:
         self._phone = phone
         return _types80.SimpleNamespace(phone_code_hash="h")
 
-    async def sign_in(self, phone=None, code=None, password=None):
+    async def sign_in(self, phone=None, code=None, password=None, phone_code_hash=None):
         if password is not None:
             self._authorized = True
             return _types80.SimpleNamespace(id=555001, username="sylvieowner")
@@ -1713,7 +1713,7 @@ check("invoke retry covers EOFError dead-pipe class",
 check("run loop resets relay failure counter on success",
       "_relay_failures = 0" in _insp97.getsource(_ub87.UserbotManager._run))
 _force_calls97 = []
-async def _fake_force97():
+async def _fake_force97(*a, **k):  # Cycle 98: accepts new bounds kwargs
     _force_calls97.append(1)
 _orig_force97 = _mgr80._force_reconnect
 _mgr80._force_reconnect = _fake_force97
@@ -1736,6 +1736,91 @@ except ValueError:
 check("invoke retry leaves non-transport errors untouched",
       _raised97 is True and len(_force_calls97) == 1)
 _mgr80._force_reconnect = _orig_force97
+# Cycle 98: login hardening — phone_code_hash persistence across
+# client rebuilds, already-authorized probe (never blindly resubmit
+# a single-use code), phase-tagged timeouts. Sender-mock-verified
+# (S2a slow-pipe bare TimeoutError, S5 hash-loss ValueError).
+import inspect as _insp98
+check("make_client carries the g=2 SRP fast-path patch",
+      "_sylvie98_patched" in _insp98.getsource(_ub87.UserbotManager._make_client))
+check("invoke retry supports is_done probe + phase tags",
+      "is_done" in _insp98.getsource(_ub87.UserbotManager._invoke_retry)
+      and "timed out after" in _insp98.getsource(_ub87.UserbotManager._invoke_retry))
+class _Stub98:
+    def __init__(self):
+        self.signin_calls = []
+        self.authorized = False
+        self.timeouts_left = 0
+        self.timeout_sets_authorized = False
+    async def connect(self, *a, **k):
+        pass
+    async def disconnect(self):
+        pass
+    async def is_user_authorized(self):
+        return self.authorized
+    async def get_me(self):
+        if self.authorized:
+            return _types80.SimpleNamespace(id=777001, username="t98")
+        raise RuntimeError("AUTH_KEY_UNREGISTERED")
+    async def send_code_request(self, phone):
+        return _types80.SimpleNamespace(phone_code_hash="hash98stub")
+    async def sign_in(self, phone=None, code=None, password=None, phone_code_hash=None):
+        self.signin_calls.append({"phone": phone, "code": code, "password": password,
+                                  "phone_code_hash": phone_code_hash})
+        if self.timeouts_left > 0:
+            self.timeouts_left -= 1
+            if self.timeout_sets_authorized:
+                self.authorized = True
+            raise TimeoutError()
+        self.authorized = True
+        return _types80.SimpleNamespace(id=777001, username="t98")
+_stub98 = _Stub98()
+_prev98 = _mgr80.client
+_mgr80.client = _stub98
+_mgr80.state["stage"] = "connected"
+_mgr80.state["loggedIn"] = False
+_mgr80._pending_phone = None
+_mgr80._pending_hash = None
+_r98a = _mgr80.login_step("start", "+989103464420")
+check("login start stores phone_code_hash on manager",
+      _r98a.get("stage") == "code_sent" and _mgr80._pending_hash == "hash98stub", str(_r98a))
+_stub98b = _Stub98()
+_mgr80.client = _stub98b
+_mgr80.state["stage"] = "connected"
+_r98b = _mgr80.login_step("code", "161353")
+check("login code passes stored hash to a rebuilt client",
+      _r98b.get("stage") == "logged_in"
+      and _stub98b.signin_calls and _stub98b.signin_calls[0]["phone_code_hash"] == "hash98stub",
+      str(_r98b))
+_stub98c = _Stub98()
+_stub98c.timeouts_left = 1
+_stub98c.timeout_sets_authorized = True
+_mgr80.client = _stub98c
+_mgr80.state["stage"] = "connected"
+_mgr80.state["loggedIn"] = False
+_mgr80._pending_phone = "+989103464420"
+_mgr80._pending_hash = "hash98stub"
+_r98c = _mgr80.login_step("code", "161353")
+check("sign_in timeout with landed authorization recovers via probe (no resubmit)",
+      _r98c.get("stage") == "logged_in" and len(_stub98c.signin_calls) == 1, str(_r98c))
+_stub98d = _Stub98()
+_stub98d.timeouts_left = 99
+_mgr80.client = _stub98d
+_mgr80.state["stage"] = "connected"
+_mgr80.state["loggedIn"] = False
+_mgr80._pending_phone = "+989103464420"
+_mgr80._pending_hash = "hash98stub"
+_r98d = _mgr80.login_step("code", "161353")
+check("persistent sign_in timeout is phase-tagged with diagnostics",
+      "sign_in timed out after 18s" in str(_r98d.get("error") or "")
+      and "framesIn=" in str(_r98d.get("error") or ""), str(_r98d))
+async def _raise_tagged98():
+    raise TimeoutError("sign_in timed out after 18s (attempts=2, stage=connected framesIn=9)")
+_r98e = _mgr80._call(lambda: _raise_tagged98(), timeout=30)
+check("call preserves phase-tagged timeout message",
+      "sign_in timed out" in str(_r98e.get("error") or ""), str(_r98e))
+_mgr80.client = _prev98
+_mgr80.state["stage"] = "connected"
 if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80
 if _saved_ah80 is not None:

@@ -371,3 +371,38 @@ attempts × per-attempt timeout must fit inside the supervisor's
 bound, or the supervisor manufactures failures. And test at the
 real seam (sender-level with the real library), not only at the
 socket below it.
+
+## Cycle 98 follow-up (code_sent ✅, sign_in bare TimeoutError on a slow pipe)
+
+Post-97 live-fire: /ublogin → code_sent; /ubcode → bare
+"TimeoutError: " while /ubstatus showed transport=relay, stage
+connected, frames flowing, and the engine log showed "Received
+response without parent request" (a late response orphaned by an
+abandoned invoke). Built a sender-level fake-Telegram mock (real
+TelegramClient via prod login_step against an MTProtoState-mirror
+server over the relay connection class) and reproduced TWO modes:
+S2a — 9s-per-response pipe: sign_in (get_me + SignIn = 2 RTTs)
+exceeded the 15s invoke timeout, forced-reconnect proof (8s)
+timed out on GetState, bare TimeoutError escaped. S5 — pipe drop
+→ monitor rebuilds client (Telethon phone_code_hash is
+per-client-instance) → sign_in ValueError. Also discovered:
+Telethon check_prime_and_good fast-paths the standard prime only
+for g in (3,4,5,7); Telegram's real g=2 falls into Pollard-rho
+factorization of a prime with no iteration cap — sign_in(
+password=) hangs forever inside compute_check and wedges the
+manager loop thread.
+
+Fixes: manager-held phone_code_hash passed explicitly;
+already-authorized probe (get_me, cache-bypassing) before any
+sign_in resubmit; asymmetric composed budgets fitting the 55s
+worker wait (probe first on the live pipe —
+reconnecting destroys the in-flight response); phase-tagged timeouts (+framesIn= diagnostics);
+_call preserves tagged messages; sha256-pinned g=2 short-circuit.
+
+Lesson #18: timeouts are a budget-composition problem across
+layers (worker wait, _call deadline, invoke timeout, reconnect
+bounds, proof bounds) — and library-internal hangs (a factorization
+with no cap) are indistinguishable from network hangs until you
+profile the actual seam. Test the login flow end-to-end against a
+scripted peer at the protocol level, including slow and dying
+transports — socket-level mocks keep missing exactly this.

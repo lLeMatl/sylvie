@@ -323,6 +323,7 @@ class UserbotManager:
         self.client = None
         self._client_factory = client_factory
         self._pending_phone = None
+        self._pending_hash = None  # Cycle 98: survives client rebuilds
         self._entity_cache = {}
         # (chat_id, message_id) of messages WE sent through the account:
         # their NewMessage echoes must never re-enter the pipeline
@@ -440,6 +441,27 @@ class UserbotManager:
             except TypeError:
                 return self._client_factory(self.session_path, self.api_id, self.api_hash)
         from telethon import TelegramClient
+        # Cycle 98: Telethon's check_prime_and_good fast-path accepts
+        # the standard MTProto prime only for g in (3,4,5,7); Telegram's
+        # real SRP parameter g=2 falls into a Pollard-rho factorization
+        # of a prime that practically never terminates (verified:
+        # >90s and counting) — sign_in(password=...) would hang inside
+        # compute_check and wedge the manager loop thread forever.
+        # Short-circuit exactly the standard prime + g=2, pinned by
+        # sha256. Any other parameters take Telethon's original path.
+        try:
+            import hashlib as _hl98
+            import telethon.password as _pwd98
+            if not getattr(_pwd98, "_sylvie98_patched", False):
+                _orig_cpg98 = _pwd98.check_prime_and_good
+                def _cpg98(prime_bytes, g):
+                    if g == 2 and _hl98.sha256(bytes(prime_bytes)).hexdigest() == "02f85e7687fc6f33ba678226a963b3c8a191b47c890cf30debe17c1d623b5af1":
+                        return
+                    return _orig_cpg98(prime_bytes, g)
+                _pwd98.check_prime_and_good = _cpg98
+                _pwd98._sylvie98_patched = True
+        except Exception:
+            pass
         os.makedirs(self._sess_dir, exist_ok=True)
         # Cycle 96: auto_reconnect=False — the MANAGER owns the
         # lifecycle (monitor + fresh client). Telethon's internal
@@ -484,27 +506,39 @@ class UserbotManager:
         except Exception:
             return False
 
-    async def _force_reconnect(self):
+    async def _force_reconnect(self, disc_timeout=5, conn_timeout=25, proof_timeout=8,
+                               proof=True, phase="force_reconnect"):
         # Cycle 95: bounded disconnect+connect on the SAME client
         # (session auth key persists). Used when a login invoke
         # wedges on a stale pipe; the _run monitor yields while
         # _login_reconnecting is set so the two never fight over
         # the client lifecycle.
+        # Cycle 98: bounds are parameters (login steps compose a
+        # tighter budget fitting the ~55s worker wait) and timeouts
+        # are phase-tagged — a bare "TimeoutError: " never said
+        # WHICH wait expired.
         self._login_reconnecting = True
         self.state["stage"] = "reconnecting"
         try:
             disc = getattr(self.client, "disconnect", None) if self.client is not None else None
             if callable(disc):
                 try:
-                    await asyncio.wait_for(disc(), timeout=5)
+                    await asyncio.wait_for(disc(), timeout=disc_timeout)
                 except Exception:
                     pass
             if self.client is not None:
-                await asyncio.wait_for(self.client.connect(), timeout=25)
-                # Cycle 96: prove the pipe with a real invoke before
-                # declaring connected (connect can "succeed" into a
-                # wedged sender). False is fine (pending login).
-                await asyncio.wait_for(self.client.is_user_authorized(), timeout=8)
+                try:
+                    await asyncio.wait_for(self.client.connect(), timeout=conn_timeout)
+                except (asyncio.TimeoutError, TimeoutError):
+                    raise TimeoutError("%s connect timed out after %ss (%s)" % (phase, conn_timeout, self._login_diag())) from None
+                if proof:
+                    # Cycle 96: prove the pipe with a real invoke before
+                    # declaring connected (connect can "succeed" into a
+                    # wedged sender). False is fine (pending login).
+                    try:
+                        await asyncio.wait_for(self.client.is_user_authorized(), timeout=proof_timeout)
+                    except (asyncio.TimeoutError, TimeoutError):
+                        raise TimeoutError("%s proof timed out after %ss (%s)" % (phase, proof_timeout, self._login_diag())) from None
             self.state["stage"] = "connected"
         except Exception:
             self.state["stage"] = "disconnected"
@@ -512,7 +546,31 @@ class UserbotManager:
         finally:
             self._login_reconnecting = False
 
-    async def _invoke_retry(self, make_coro, timeout=15):
+    def _login_diag(self):
+        # Cycle 98: one-line diagnostics for tagged login errors.
+        # Contains "framesIn=" so the Worker's diagnostics branch
+        # surfaces the detail verbatim to the owner.
+        snap = _relay_stats_snapshot()
+        return ("stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss transport=%s" % (
+            self.state.get("stage") or "?", snap["framesIn"], snap["framesOut"],
+            snap["lastFrameAgeSec"], self.state.get("transport") or "?"))
+
+    async def _probe_authorized(self, timeout=10):
+        # Cycle 98: authorized? via get_me — ALWAYS invokes, unlike
+        # is_user_authorized whose _authorized cache would poison
+        # the probe with a pre-login False. Used after a sign_in
+        # timeout: the request may have landed server-side (code
+        # consumed, response lost); blindly resubmitting the same
+        # code then fails PhoneCodeInvalid. Sender-mock-verified.
+        try:
+            me = await asyncio.wait_for(self.client.get_me(), timeout=timeout)
+            return bool(me)
+        except Exception:
+            return False
+
+    async def _invoke_retry(self, make_coro, timeout=15, retry_timeout=None,
+                            phase="invoke", is_done=None, disc_timeout=5,
+                            conn_timeout=25, probe_timeout=10):
         # Cycle 95: one forced reconnect + retry when an invoke
         # times out on a stale connection. Non-timeout errors
         # (wrong code, flood, password-needed…) propagate untouched.
@@ -522,11 +580,47 @@ class UserbotManager:
         # sender-mock-verified: pipe death mid-connect raises
         # exactly that, instantly). This class was the owner's bare
         # "IncompleteReadError: 0 bytes…" on /ublogin.
+        # Cycle 98: asymmetric budgets (fast first attempt, patient
+        # retry), an is_done probe after reconnect (a timed-out
+        # sign_in may already have succeeded server-side — check
+        # before blindly resubmitting a single-use code), and
+        # phase-tagged final timeouts. Login composition:
+        # wait(5) + first(10) + probe(10) [+ force(2+18) + probe(10)
+        # + retry(18) on dead pipes] fits the ~55s worker wait;
+        # typical recovery (fast EOF + reconnect, or probe hit on a
+        # slow pipe) lands in seconds.
         try:
             return await asyncio.wait_for(make_coro(), timeout=timeout)
         except (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError, EOFError):
-            await self._force_reconnect()
-            return await asyncio.wait_for(make_coro(), timeout=timeout)
+            pass
+        if is_done is not None:
+            # Cycle 98b: probe FIRST, on the still-open connection.
+            # On a slow-but-alive pipe the timed-out request may
+            # already have landed (its response is merely late);
+            # a get_me probe then confirms authorization WITHOUT a
+            # reconnect — which would destroy the in-flight response
+            # (the owner's orphaned "response without parent
+            # request") and cost a full re-handshake that itself
+            # times out on slow pipes. Dead pipes fail this probe
+            # fast (send raises ConnectionError immediately).
+            try:
+                if await asyncio.wait_for(is_done(), timeout=probe_timeout):
+                    return True  # already done on the live pipe
+            except Exception:
+                pass
+        await self._force_reconnect(disc_timeout=disc_timeout, conn_timeout=conn_timeout,
+                                    proof=is_done is None, phase=phase + " reconnect")
+        if is_done is not None:
+            try:
+                if await asyncio.wait_for(is_done(), timeout=probe_timeout):
+                    return True  # already done — do NOT resubmit
+            except Exception:
+                pass
+        try:
+            return await asyncio.wait_for(make_coro(), timeout=retry_timeout or timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            raise TimeoutError("%s timed out after %ss (attempts=2, %s)" % (
+                phase, retry_timeout or timeout, self._login_diag())) from None
 
     async def _run(self):
         # Cycle 84: bounded connect attempts with backoff + stage
@@ -731,7 +825,11 @@ class UserbotManager:
         try:
             return fut.result(timeout=timeout)
         except Exception as exc:
-            if type(exc).__name__ == "TimeoutError":
+            # Cycle 98: a phase-tagged TimeoutError raised inside
+            # the job keeps its message; only a BARE timeout (the
+            # _call deadline itself / untagged inner waits, str()
+            # empty) gets the generic snapshot text.
+            if type(exc).__name__ == "TimeoutError" and not str(exc):
                 _snap = _relay_stats_snapshot()
                 return {"ok": False, "error": "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])}
             return {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
@@ -869,32 +967,56 @@ class UserbotManager:
             phone = str(value or "").strip()
             if not phone:
                 return {"ok": False, "stage": "error", "error": "phone required"}
-            if not await self._wait_connected(20):
+            if not await self._wait_connected(5):
                 return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
-            await self._invoke_retry(lambda: self.client.send_code_request(phone))
+            _code_res = await self._invoke_retry(lambda: self.client.send_code_request(phone),
+                                                 timeout=10, retry_timeout=18, phase="send_code",
+                                                 disc_timeout=2, conn_timeout=18)
             self._pending_phone = phone
+            # Cycle 98: keep the hash on the MANAGER — a monitor
+            # client rebuild between /ublogin and /ubcode loses
+            # Telethon's per-client copy, and sign_in then dies
+            # with "You also need to provide a phone_code_hash."
+            # (sender-mock-reproduced).
+            self._pending_hash = getattr(_code_res, "phone_code_hash", None)
             return {"ok": True, "stage": "code_sent"}
 
         async def go_code():
             if not self._pending_phone:
                 return {"ok": False, "stage": "error", "error": "no pending login; send /ublogin <phone> first"}
-            if not await self._wait_connected(20):
+            if not await self._wait_connected(5):
                 return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
             try:
-                await self._invoke_retry(lambda: self.client.sign_in(phone=self._pending_phone, code=str(value or "").strip()))
+                _si_res = await self._invoke_retry(
+                    lambda: self.client.sign_in(phone=self._pending_phone, code=str(value or "").strip(),
+                                                  phone_code_hash=self._pending_hash),
+                    timeout=10, retry_timeout=18, phase="sign_in",
+                    is_done=lambda: self._probe_authorized(),
+                    disc_timeout=2, conn_timeout=18, probe_timeout=10)
             except Exception as exc:
                 if type(exc).__name__ == "SessionPasswordNeededError":
                     return {"ok": True, "stage": "password_needed"}
-                return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:140])}
+                return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}
+            # Cycle 98: True = the probe found the session already
+            # authorized (attempt 1 landed server-side, its response
+            # was lost) — never resubmit the single-use code.
+            if _si_res is not True and getattr(_si_res, "id", None) is None:
+                return {"ok": False, "stage": "error", "error": "sign_in returned no user (%s)" % self._login_diag()}
             return await self._after_login()
 
         async def go_password():
-            if not await self._wait_connected(20):
+            if not await self._wait_connected(5):
                 return {"ok": False, "stage": "error", "error": "not connected (stage=%s)" % (self.state.get("stage") or "?")}
             try:
-                await self._invoke_retry(lambda: self.client.sign_in(password=str(value or "")))
+                _pw_res = await self._invoke_retry(
+                    lambda: self.client.sign_in(password=str(value or "")),
+                    timeout=10, retry_timeout=18, phase="sign_in_password",
+                    is_done=lambda: self._probe_authorized(),
+                    disc_timeout=2, conn_timeout=18, probe_timeout=10)
             except Exception as exc:
-                return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:140])}
+                return {"ok": False, "stage": "error", "error": "%s: %s" % (type(exc).__name__, str(exc)[:200])}
+            if _pw_res is not True and getattr(_pw_res, "id", None) is None:
+                return {"ok": False, "stage": "error", "error": "sign_in(password) returned no user (%s)" % self._login_diag()}
             return await self._after_login()
 
         async def go_logout():
@@ -906,6 +1028,7 @@ class UserbotManager:
             self.state["meId"] = None
             self.state["meUsername"] = None
             self._pending_phone = None
+            self._pending_hash = None
             return {"ok": True, "stage": "logged_out"}
 
         runners = {"start": go_start, "code": go_code, "password": go_password, "logout": go_logout}
@@ -933,6 +1056,7 @@ class UserbotManager:
         except Exception:
             pass
         self._pending_phone = None
+        self._pending_hash = None
         try:
             if os.path.exists(self.session_path):
                 os.chmod(self.session_path, 0o600)
