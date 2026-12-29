@@ -39,6 +39,7 @@ jobs:
           node test/test_pipeline.mjs
           node test/test_sylvie_core.mjs
           node test/test_identity.mjs
+          node test/test_id_exposure.mjs
           node test/test_handler_smoke.mjs
           node test/test_security_hardening.mjs
           node test/test_access_policy.mjs
@@ -76,6 +77,13 @@ jobs:
           SYLVIE_PRIVACY_MODE: ${{ secrets.SYLVIE_PRIVACY_MODE }}
           SYLVIE_STRICT_PRIVACY: ${{ secrets.SYLVIE_STRICT_PRIVACY }}
           SYLVIE_E2E_KEY: ${{ secrets.SYLVIE_E2E_KEY }}
+          LEAKOSINT_API_KEY: ${{ secrets.LEAKOSINT_API_KEY }}
+          BREACH_API_URL: ${{ secrets.BREACH_API_URL }}
+          BREACH_API_KEY: ${{ secrets.BREACH_API_KEY }}
+          BREACH_API_KEY_HEADER: ${{ secrets.BREACH_API_KEY_HEADER }}
+          LEAKCHECK_API_KEY: ${{ secrets.LEAKCHECK_API_KEY }}
+          HIBP_API_KEY: ${{ secrets.HIBP_API_KEY }}
+          SYLVIE_GITHUB_OSINT_TOKEN: ${{ secrets.SYLVIE_GITHUB_OSINT_TOKEN }}
           STRICT_DEPLOY: ${{ inputs.strict_privacy }}
         run: |
           set -euo pipefail
@@ -288,10 +296,6 @@ jobs:
             # Worker secret; refuse only when the key exists nowhere.
             EXISTING_SECRETS111="$(wrangler secret list 2>/dev/null || true)"
             if [ -z "${SYLVIE_DATA_KEY:-}" ] && [ ! -f /tmp/sylvie-data-key-present ] && ! printf '%s' "$EXISTING_SECRETS111" | grep -q 'SYLVIE_DATA_KEY'; then
-              echo "::error::strict mode requires SYLVIE_DATA_KEY (GitHub secret or existing Worker secret); refusing deployment"
-              exit 1
-            fi
-            if [ -z "${SYLVIE_E2E_KEYintf '%s' "$EXISTING_SECRETS111" | grep -q 'SYLVIE_DATA_KEY'; then
               echo "::error::strict mode requires SYLVIE_DATA_KEY (GitHub secret or existing Worker secret); refusing deployment"
               exit 1
             fi

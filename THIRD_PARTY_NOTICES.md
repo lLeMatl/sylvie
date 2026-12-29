@@ -260,4 +260,3 @@ No third-party breach code or datasets are vendored. `worker/sylvie/id_exposure.
 - **HackUnderway/HudsonRock** (MIT) — Cavalier infostealer metadata extraction rules.
 - **r4venrudy/rudy-breach-checker** (MIT) — byte-capped JSON reader, header-only auth, and lookup cooldown gating.
 - **rosyidesemka/rexsint-bot** (MIT) & **xycaerys/breach-checker** (MIT) — optional owner-configured LeakOSINT JSON API and keyless LeakCheck public endpoint response normalization.
-
