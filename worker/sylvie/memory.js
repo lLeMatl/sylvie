@@ -11,6 +11,7 @@
 // entries.
 
 import { terms, termCounts, cosineCounts, normalize } from "./fastpath.js";
+import { isStrictPrivacyMode } from "./security.js";
 
 const MAX_PER_SCOPE = 200;
 const MAX_TEXT_CHARS = 2000;
@@ -35,6 +36,19 @@ const localSkills = new Map();
 const MAX_LOCAL_SKILLS = 1000;
 
 export function createMemoryStore(env = {}) {
+  if (isStrictPrivacyMode(env)) {
+    // Strict mode must not fall back to an isolate-local plaintext map
+    // when a caller invokes this module directly.
+    return {
+      async remember() { return null; },
+      async recall() { return []; },
+      async list() { return []; },
+      async getSkill() { return null; },
+      async setSkill() {},
+      async clearSkill() {},
+      async clear() {},
+    };
+  }
   const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
   const keyOf = (scope) => `sylvie:mem:${scope}`;
 
@@ -233,7 +247,8 @@ export function clearDiagErrors(codes) {
   }
 }
 
-export function getDiagSnapshot() {
+export function getDiagSnapshot(env = null) {
+  if (isStrictPrivacyMode(env)) return { isolateQuarantined: 0, recentErrors: [] };
   return {
     isolateQuarantined: isolateQuarantineCount,
     recentErrors: [...diagErrors].reverse(),
@@ -241,6 +256,7 @@ export function getDiagSnapshot() {
 }
 
 export async function quarantineValue(env, key, rawValue) {
+  if (isStrictPrivacyMode(env)) return false;
   const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
   if (!kv || quarantinedKeys.has(key)) return false;
   quarantinedKeys.add(key);
@@ -266,6 +282,7 @@ export async function quarantineValue(env, key, rawValue) {
 }
 
 export async function readQuarantineCount(env) {
+  if (isStrictPrivacyMode(env)) return 0;
   const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
   if (!kv) return isolateQuarantineCount;
   try {

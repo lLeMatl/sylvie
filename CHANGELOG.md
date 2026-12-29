@@ -13,11 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Owner clarification: the userbot runs on account `9230279480` while `SYLVIE_OWNER_CHAT_ID` is `8987218679` — **two different accounts**. The private self-chat gate required `chatId === SYLVIE_OWNER_CHAT_ID`, but every Saved Messages event from the userbot account carries `chatId === 9230279480`, so the gate silently dropped all of them (the `owner-mismatch` stage Cycle 109's trace was built to reveal). The owner set the `SYLVIE_USERBOT_ID` GitHub secret (9230279480) and asked for replies in Saved Messages at that id.
 
 - **Gate**: private self-chat is now also accepted when `chatId === fromId === <userbot account id>`, where the id comes from the agent-asserted `meId` event field or the `SYLVIE_USERBOT_ID` / `SYLVIE_USERBOT_ME_ID` / `USERBOT_ID` env secrets. Still owner-only: a normal incoming private chat has `chatId===fromId===the other person`, never our own id.
-- **Agent**: serialized events now carry `meId` (account id from manager state).
+- **Agent**: serialized events carry `meId` (account id from manager state).
 - **Deploy**: `deploy.yml` passes `SYLVIE_USERBOT_ID`, `SYLVIE_USERBOT_ME_ID`, `USERBOT_ID`, `SYLVIE_USERBOT_REPORT_CHAT_ID` secrets to the Worker (env block, MASTER_ENV allow-list, injection loop).
 - **`/ubstatus`**: owner-match line also matches when the userbot-id secret equals the account id; bug-report chat falls back to the userbot id secrets.
 
-Worker 1.102.0, agent 1.43.0.
+Worker 1.102.0, agent 1.43.0. (Merged over PR #302's strict-privacy quarantine cycle; both feature sets verified by the full suite.)
 
 ## [1.101.0] - 2026-12-29
 

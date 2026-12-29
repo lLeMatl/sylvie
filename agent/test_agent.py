@@ -2461,5 +2461,110 @@ _t103.join(timeout=5)
 check("userbot_lookup registered in JOB_HANDLERS and blocked in _PLAN_FORBIDDEN",
       "userbot_lookup" in agent.JOB_HANDLERS and "userbot_lookup" in agent._PLAN_FORBIDDEN)
 
+# ── Cycle 107: strict VPS privacy is fail-closed, not "encrypted files" ──
+# The strict agent must not create a workspace, execute a shell command,
+# read legacy state, or serialize a sensitive result. All fixtures are
+# synthetic and live only in this test's temporary directory.
+agent.STRICT_PRIVACY = True
+agent.E2E_KEY = "strict-agent-test-key-0123456789"
+agent.WORKSPACE = TMP / "strict-workspace-must-not-exist"
+agent._USERBOT = None
+agent._USERBOT_TRIED = False
+check("strict setup does not create workspace", agent.setup() is True and not agent.WORKSPACE.exists())
+
+_strict_write = agent.execute_job({"kind": "write", "path": "private.txt", "content": "DO-NOT-WRITE-107"})
+check("strict write job refused without file", not _strict_write["ok"] and not (agent.WORKSPACE / "private.txt").exists())
+_strict_term = agent.run_term("touch strict-term-must-not-exist")
+check("strict terminal refused", not _strict_term["ok"] and not (agent.WORKSPACE / "strict-term-must-not-exist").exists())
+_strict_state = agent.WORKSPACE / "state.json"
+agent.WORKSPACE.mkdir(parents=True, exist_ok=True)
+_strict_state.write_text('{"private":"DO-NOT-READ-107"}', encoding="utf-8")
+check("strict state read refuses legacy file", agent._read_state_json(_strict_state) is None)
+check("strict state write refuses file", agent._write_state_json(_strict_state, _strict_state.with_suffix(".tmp"), {"private": "DO-NOT-WRITE-107"}) is False)
+check("strict userbot disabled", agent._userbot_manager() is None)
+check("strict browser discovery and local URL resolution are disabled",
+      agent.find_browser() == "" and agent._page_url_or_local("https://example.invalid/private") == "")
+try:
+    agent._browser_ensure()
+    check("strict direct browser startup is refused", False)
+except RuntimeError:
+    check("strict direct browser startup is refused", True)
+
+# Exercise the userbot module itself, not only the agent's manager
+# wrapper. The environment flag is restored before the final checks.
+_old_strict_flag = os.environ.get("SYLVIE_STRICT_PRIVACY")
+os.environ["SYLVIE_STRICT_PRIVACY"] = "1"
+try:
+    _strict_mgr = _ub80mod.UserbotManager(str(agent.WORKSPACE))
+    _strict_status = _strict_mgr.status()
+    check("strict userbot status hides prior account/log state",
+          _strict_status["strictPrivacy"] is True and not _strict_status["available"]
+          and not _strict_status["configured"] and _strict_status["lastLog"] == []
+          and _strict_mgr.api_id == "" and _strict_mgr._proxy is None)
+    _strict_mgr.events.put_nowait({"text": "DO-NOT-DRAIN-107"})
+    check("strict userbot drain discards rather than reveals events", _strict_mgr.drain_events() == [])
+    _strict_factory_called = []
+    _strict_call = _strict_mgr._call(lambda: _strict_factory_called.append("called"))
+    check("strict userbot direct call refuses before factory execution",
+          not _strict_call["ok"] and not _strict_factory_called)
+    check("strict userbot login entry is refused", not _strict_mgr.login_step("start", "+10000000000")["ok"])
+    check("strict userbot does not create a session directory", not (agent.WORKSPACE / ".userbot").exists())
+finally:
+    if _old_strict_flag is None:
+        os.environ.pop("SYLVIE_STRICT_PRIVACY", None)
+    else:
+        os.environ["SYLVIE_STRICT_PRIVACY"] = _old_strict_flag
+
+check("strict direct voice/userbot/cron entries are refused",
+      not agent.run_tts_job({})["ok"]
+      and not agent.run_userbot_login({})["ok"]
+      and agent.run_cron_due() is None
+      and not agent.run_egress({})["ok"])
+agent.ensure_seed_skills()
+check("strict seed installer does not create skills", not (agent.WORKSPACE / "skills").exists())
+
+# Capture the bridge payload without network access. A sensitive result
+# must not be serialized or sent at all in strict mode.
+_bridge_calls = []
+_real_http_json = agent.http_json
+agent.http_json = lambda method, path, payload=None, timeout=10: _bridge_calls.append((method, path, payload)) or {}
+agent.post_result("job-107", {"ok": True, "output": "DO-NOT-SERIALIZE-107", "error": None})
+check("strict result is not serialized or sent", len(_bridge_calls) == 0 and "DO-NOT-SERIALIZE-107" not in str(_bridge_calls))
+_bridge_calls.clear()
+agent.http_json = lambda method, path, payload=None, timeout=10: _bridge_calls.append((method, path, payload)) or {"sealedJob": agent.seal_json(agent.E2E_KEY, None)}
+check("strict poll is liveness-only", agent.poll_once() is None and len(_bridge_calls) == 1 and "sealed" in _bridge_calls[0][2])
+_poll_opened = agent.unseal_json(agent.E2E_KEY, _bridge_calls[0][2]["sealed"])
+check("strict poll contains no cron/userbot payload", isinstance(_poll_opened, dict) and _poll_opened.get("strictPrivacy") is True and "cronNotes" not in _poll_opened and "userbotEvents" not in _poll_opened)
+agent.http_json = lambda method, path, payload=None, timeout=10: {"sealedJob": agent.seal_json(agent.E2E_KEY, {"kind": "term", "command": "DO-NOT-EXECUTE-107"})}
+try:
+    agent.poll_once()
+    check("strict poll rejects a returned job", False)
+except RuntimeError:
+    check("strict poll rejects a returned job", True)
+agent.http_json = lambda method, path, payload=None, timeout=10: {}
+try:
+    agent.poll_once()
+    check("strict poll rejects an unsealed response", False)
+except RuntimeError:
+    check("strict poll rejects an unsealed response", True)
+agent.http_json = _real_http_json
+
+agent._SEAL_DERIVE_CACHE.clear()
+agent.seal_text("strict-cache-secret-107", "synthetic")
+check("agent key cache does not retain plaintext secret as key",
+      all("strict-cache-secret-107" not in str(key) for key in agent._SEAL_DERIVE_CACHE))
+
+import contextlib as _contextlib
+import io as _io
+_log_buffer = _io.StringIO()
+with _contextlib.redirect_stdout(_log_buffer):
+    agent.log("DO-NOT-LOG-107", "private-path-107")
+check("strict dynamic logs are suppressed", "DO-NOT-LOG-107" not in _log_buffer.getvalue() and "private-path-107" not in _log_buffer.getvalue())
+
+# Restore mutable module state so this addition cannot mask earlier
+# tests if the file is reordered by a future maintainer.
+agent.STRICT_PRIVACY = False
+agent.WORKSPACE = TMP.resolve()
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

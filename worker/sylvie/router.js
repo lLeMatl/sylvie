@@ -1,3 +1,5 @@
+import { isStrictPrivacyMode } from "./security.js";
+
 // Provider registry and routing for the merged Sylvie Worker.
 //
 // Moved out of the Telegram pipeline (index.js) so provider selection
@@ -165,6 +167,10 @@ function chatCompletionsUrl(value, fallback) {
 
 export function buildProviders(env = {}) {
   const providers = [];
+  // Strict mode is a hard egress boundary, including keyless fallback
+  // lanes. Do not merely omit credentialed providers and accidentally
+  // send the same prompt to an anonymous one.
+  if (isStrictPrivacyMode(env)) return providers;
 
   if (env.GROQ_API_KEY) {
     providers.push({

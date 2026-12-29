@@ -3336,7 +3336,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   assert.ok(w110.includes("ubMeId110") && w110.includes("ev.meId"), "gate accepts account meId");
   assert.ok(w110.includes("SYLVIE_USERBOT_ID"), "userbot id secret honored");
   const ub110 = await readFile(new URL("../agent/userbot.py", import.meta.url), "utf8");
-  assert.ok(ub110.includes('"meId": self.state.get("meId")'), "agent serializes account meId");
+  assert.ok(ub110.includes('"meId": self.state.get("meId"),  # Cycle 110'), "agent serializes account meId");
   const ag110 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
   assert.ok(ag110.includes('VERSION = "1.43.0"'), "agent version bumped for Cycle 110");
   const dep110 = await readFile(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8");

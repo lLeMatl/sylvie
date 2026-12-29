@@ -51,6 +51,11 @@ on:
         description: "Install self-hosted Piper TTS + whisper.cpp STT + ffmpeg & default voice models on VPS"
         required: false
         default: "true"
+      strict_privacy:
+        description: "Fail-closed quarantine: disable Telegram/VPS jobs, userbot, browser, voice stack, and workspace snapshots"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -122,6 +127,9 @@ jobs:
           VPS_USER: ${{ steps.cfg.outputs.user }}
           VPS_PORT: ${{ inputs.vps_port }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+          STRICT_PRIVACY: ${{ inputs.strict_privacy }}
+          SYLVIE_DATA_KEY: ${{ secrets.SYLVIE_DATA_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           set -euo pipefail
           TOKEN="$(openssl rand -hex 32)"
@@ -135,6 +143,27 @@ jobs:
           printf '%s' "$E2E_KEY" > /tmp/agent-e2e-key.txt
           cd worker
           export PATH="$PWD/node_modules/.bin:$PATH"
+          if [ "$STRICT_PRIVACY" = "true" ]; then
+            if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
+              echo "::error::strict_privacy requires TELEGRAM_BOT_TOKEN to verify webhook removal"
+              exit 1
+            fi
+            # Stop plaintext delivery first. No Worker secret is changed
+            # until the live strict Worker and release version are verified
+            # below; a failed delete or preflight stops this workflow.
+            RESPONSE="$(curl -sS --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/deleteWebhook" \
+              -H 'Content-Type: application/json' \
+              -d '{"drop_pending_updates":true}')" || { echo "::error::strict webhook deletion failed"; exit 1; }
+            printf '%s' "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") is True else 1)' || { echo "::error::Telegram rejected strict webhook deletion"; exit 1; }
+            INFO="$(curl -sS --fail "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")" || { echo "::error::could not verify strict webhook state"; exit 1; }
+            printf '%s' "$INFO" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") is True and not d.get("result", {}).get("url") else 1)' || { echo "::error::Telegram webhook is still registered"; exit 1; }
+            if [ -z "${SYLVIE_DATA_KEY:-}" ]; then
+              echo "::error::strict_privacy requires the SYLVIE_DATA_KEY repository secret; refusing an unconfigured quarantine deploy"
+              exit 1
+            fi
+            echo "::add-mask::$SYLVIE_DATA_KEY"
+            echo "Strict webhook removal verified; strict Worker preflight follows."
+          fi
           # deploy.yml (deploy-bot) is the ONLY deployer: it injects
           # the SYLVIE_KV binding, so its version carries a different
           # store than a plain deploy here would. Redeploying from
@@ -142,25 +171,6 @@ jobs:
           # heartbeat store between KV and the DO fallback (Cycle 33).
           # Dispatch only provisions secrets and verifies; secrets
           # bind to the latest deployed version automatically.
-          if [ -n "$OWNER_CHAT_ID" ]; then
-            printf '%s' "$OWNER_CHAT_ID" | wrangler secret put SYLVIE_OWNER_CHAT_ID
-            echo "owner_set=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "owner_set=no" >> "$GITHUB_OUTPUT"
-          fi
-          # Dual-token grace (Cycle 35): publish the VPS's current
-          # token as SYLVIE_AGENT_TOKEN_PREV BEFORE the late primary
-          # flip, so the Worker accepts old and new throughout the
-          # rotation — the agent polls every 3s and any desync
-          # window became visible auth failures in /vpsstatus.
-          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
-          OLD_TOKEN="$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "grep -E '^SYLVIE_AGENT_TOKEN=' /opt/sylvie-agent/agent.env 2>/dev/null | cut -d= -f2-" 2>/dev/null | tr -d '\r\n' || true)"
-          if [ -n "$OLD_TOKEN" ]; then
-            printf '%s' "$OLD_TOKEN" | wrangler secret put SYLVIE_AGENT_TOKEN_PREV || echo "::warning::PREV token put failed; rotation may log a few auth failures"
-            echo "previous-token grace published"
-          else
-            echo "no existing agent token on the VPS (first dispatch) — skipping PREV grace"
-          fi
           CANDIDATES=""
           SUB="$(curl -s --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])' 2>/dev/null || true)"
           if [ -n "$SUB" ]; then CANDIDATES="https://telegram-bot.${SUB}.workers.dev"; fi
@@ -180,6 +190,39 @@ jobs:
             echo "::error::Live Worker version '$LIVE_VER' != repo '$EXPECTED_VER'. deploy.yml (deploy-bot) is the only deployer — wait for it to finish on the latest main commit, then re-dispatch."
             exit 1
           fi
+          if [ "$STRICT_PRIVACY" = "true" ]; then
+            LIVE_HEALTH="$(curl -s --max-time 15 "$WORKER_URL/health/live" || true)"
+            if ! printf '%s' "$LIVE_HEALTH" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("strictPrivacy") is True else 1)' 2>/dev/null; then
+              echo "::error::live Worker is not strict; run deploy.yml with strict_privacy first, then re-dispatch the strict agent"
+              exit 1
+            fi
+            # Only now mutate Worker secrets. The webhook is already off,
+            # and the live version/mode preflight has passed.
+            printf '%s' "$SYLVIE_DATA_KEY" | wrangler secret put SYLVIE_DATA_KEY
+            printf '%s' 'strict' | wrangler secret put SYLVIE_PRIVACY_MODE
+            printf '%s' '1' | wrangler secret put SYLVIE_STRICT_PRIVACY
+            wrangler secret put SYLVIE_E2E_KEY < /tmp/agent-e2e-key.txt
+            echo "Strict Worker preflight passed; strict secrets provisioned."
+          fi
+          if [ -n "$OWNER_CHAT_ID" ]; then
+            printf '%s' "$OWNER_CHAT_ID" | wrangler secret put SYLVIE_OWNER_CHAT_ID
+            echo "owner_set=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "owner_set=no" >> "$GITHUB_OUTPUT"
+          fi
+          # Dual-token grace (Cycle 35): publish the VPS's current
+          # token as SYLVIE_AGENT_TOKEN_PREV BEFORE the late primary
+          # flip, so the Worker accepts old and new throughout the
+          # rotation — the agent polls every 3s and any desync
+          # window became visible auth failures in /vpsstatus.
+          if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          OLD_TOKEN="$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "grep -E '^SYLVIE_AGENT_TOKEN=' /opt/sylvie-agent/agent.env 2>/dev/null | cut -d= -f2-" 2>/dev/null | tr -d '\r\n' || true)"
+          if [ -n "$OLD_TOKEN" ]; then
+            printf '%s' "$OLD_TOKEN" | wrangler secret put SYLVIE_AGENT_TOKEN_PREV || echo "::warning::PREV token put failed; rotation may log a few auth failures"
+            echo "previous-token grace published"
+          else
+            echo "no existing agent token on the VPS (first dispatch) — skipping PREV grace"
+          fi
           echo "worker_url=$WORKER_URL" >> "$GITHUB_OUTPUT"
           echo "Worker URL resolved: $WORKER_URL"
 
@@ -190,15 +233,21 @@ jobs:
           VPS_PORT: ${{ inputs.vps_port }}
           WORKSPACE: ${{ inputs.workspace }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+          STRICT_PRIVACY: ${{ inputs.strict_privacy }}
         run: |
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
           SSH="ssh -i ~/.ssh/id_key -p $VPS_PORT $HK -o ConnectTimeout=15"
           SUDO=""
           if $SSH "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
+          if [ "$STRICT_PRIVACY" = "true" ]; then
+            REMOTE_SETUP="$SUDO mkdir -p /opt/sylvie-agent && (id sylvie >/dev/null 2>&1 || $SUDO useradd --system --no-create-home --shell /usr/sbin/nologin sylvie) && $SUDO chown -R sylvie:sylvie /opt/sylvie-agent && ($SUDO usermod -aG sylvie $VPS_USER || true)"
+          else
+            REMOTE_SETUP="$SUDO mkdir -p /opt/sylvie-agent '$WORKSPACE' && (id sylvie >/dev/null 2>&1 || $SUDO useradd --system --no-create-home --shell /usr/sbin/nologin sylvie) && $SUDO chown -R sylvie:sylvie /opt/sylvie-agent '$WORKSPACE' && $SUDO chmod 2775 '$WORKSPACE' && ($SUDO usermod -aG sylvie $VPS_USER || true)"
+          fi
           ok=""
           for attempt in 1 2; do
-            if $SSH "$VPS_USER@$VPS_HOST" "$SUDO mkdir -p /opt/sylvie-agent '$WORKSPACE' && (id sylvie >/dev/null 2>&1 || $SUDO useradd --system --no-create-home --shell /usr/sbin/nologin sylvie) && $SUDO chown -R sylvie:sylvie /opt/sylvie-agent '$WORKSPACE' && $SUDO chmod 2775 '$WORKSPACE' && ($SUDO usermod -aG sylvie $VPS_USER || true)"; then ok=1; break; fi
+            if $SSH "$VPS_USER@$VPS_HOST" "$REMOTE_SETUP"; then ok=1; break; fi
             echo "ssh attempt $attempt failed; retrying"; sleep 5
           done
           [ -n "$ok" ] || { echo "::error::cannot SSH to the VPS (check VPS_HOST/VPS_USER/VPS_SSH_KEY/VPS_KNOWN_HOSTS)"; exit 1; }
@@ -207,6 +256,7 @@ jobs:
             "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/"
 
       - name: Install optional crypto accelerator on VPS (best-effort, Cycle 61)
+        if: inputs.strict_privacy != true
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
@@ -225,6 +275,7 @@ jobs:
             "python3 -c 'import telethon, websockets' 2>/dev/null && echo 'telethon+websockets already present (system python)' || { command -v pip3 >/dev/null 2>&1 && timeout 240 pip3 install -q --break-system-packages telethon[socks] websockets && echo 'telethon+websockets installed (system python)' || echo '::warning::telethon/websockets unavailable system-wide - the agent venv is verified post-start (Cycle 87)'; }" || echo "::warning::telethon step skipped"
 
       - name: Sync own-code snapshot into the agent workspace (best-effort)
+        if: inputs.strict_privacy != true
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
@@ -250,6 +301,7 @@ jobs:
             || echo "::warning::own-code snapshot extract failed (agent core unaffected; re-dispatch to retry)"
 
       - name: Ensure headless browser on VPS for screenshots (best-effort)
+        if: inputs.strict_privacy != true
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
@@ -296,6 +348,7 @@ jobs:
 
       - name: Probe VPS to Worker reachability (direct, then local proxy ports)
         id: probe
+        if: inputs.strict_privacy != true
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
@@ -331,7 +384,7 @@ jobs:
           esac
 
       - name: Install self-hosted Speech Stack on VPS (Piper TTS + whisper.cpp + ffmpeg, best-effort)
-        if: inputs.install_voice_stack != 'false'
+        if: inputs.strict_privacy != true && inputs.install_voice_stack != 'false'
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
@@ -457,8 +510,47 @@ jobs:
             [ "$attempt" = "3" ] && exit 1
           done
 
+      - name: Verify strict sealed liveness poll
+        if: inputs.strict_privacy == true
+        env:
+          WORKER_URL: ${{ steps.prov.outputs.worker_url }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/agent-token.txt
+          test -s /tmp/agent-e2e-key.txt
+          HEALTH="$(curl -s --max-time 15 "$WORKER_URL/health/live" || true)"
+          if ! printf '%s' "$HEALTH" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("strictPrivacy") is True else 1)'; then
+            echo "::error::Worker is not reporting strictPrivacy=true; deploy the strict Worker before starting the agent"
+            exit 1
+          fi
+          PAYLOAD="$(SYLVIE_E2E_KEY="$(cat /tmp/agent-e2e-key.txt)" node --input-type=module - <<'JS'
+          import { sealE2E } from "./worker/sylvie/security.js";
+          const sealed = await sealE2E(
+            { SYLVIE_E2E_KEY: process.env.SYLVIE_E2E_KEY },
+            { strictPrivacy: true, version: "workflow-probe", uptimeSec: 0 },
+          );
+          process.stdout.write(JSON.stringify({ sealed }));
+          JS
+          )"
+          for attempt in 1 2 3 4 5; do
+            BODY="$(curl -s --max-time 15 -w '\n%{http_code}' -X POST \
+              -H "Authorization: Bearer $(cat /tmp/agent-token.txt)" \
+              -H 'Content-Type: application/json' \
+              -d "$PAYLOAD" "$WORKER_URL/agent/poll" || true)"
+            CODE="$(printf '%s' "$BODY" | tail -n 1)"
+            if [ "$CODE" = "200" ] && printf '%s' "$BODY" | grep -q '"sealedJob"'; then
+              echo "Strict sealed liveness poll accepted (HTTP $CODE)."
+              exit 0
+            fi
+            echo "strict poll attempt $attempt: HTTP $CODE"
+            sleep 6
+          done
+          echo "::error::Worker rejected the strict sealed liveness poll"
+          exit 1
+
       - name: Verify the Worker accepts the fresh agent token (with retries)
         id: verify
+        if: inputs.strict_privacy != true
         run: |
           set -euo pipefail
           URL="${{ steps.prov.outputs.worker_url }}/agent/poll"
@@ -481,6 +573,7 @@ jobs:
 
       - name: Cloudflare WARP proxy for MTProto egress (best-effort, Cycle 85)
         id: warp
+        if: inputs.strict_privacy != true
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
@@ -532,6 +625,7 @@ jobs:
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          STRICT_PRIVACY: ${{ inputs.strict_privacy }}
         run: |
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
@@ -539,21 +633,50 @@ jobs:
             echo "SYLVIE_WORKER_URL=$WORKER_URL"
             echo "SYLVIE_AGENT_TOKEN=$(cat /tmp/agent-token.txt)"
             echo "SYLVIE_E2E_KEY=$(cat /tmp/agent-e2e-key.txt)"
-            echo "SYLVIE_AGENT_WORKSPACE=$WORKSPACE"
-            if [ -n "$PROXY" ]; then echo "SYLVIE_AGENT_PROXY=$PROXY"; fi
-            if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID=$TELEGRAM_API_ID"; fi
-            if [ -n "${TELEGRAM_API_HASH:-}" ]; then echo "TELEGRAM_API_HASH=$TELEGRAM_API_HASH"; fi
-            case "$WORKER_URL" in https://*) echo "SYLVIE_MT_RELAY=${WORKER_URL/https:/wss:}/telegram/mtproto-relay";; http://*) echo "SYLVIE_MT_RELAY=${WORKER_URL/http:/ws:}/telegram/mtproto-relay";; esac
+            if [ "$STRICT_PRIVACY" = "true" ]; then
+              echo "SYLVIE_PRIVACY_MODE=strict"
+              echo "SYLVIE_VPS_PRIVACY_MODE=strict"
+            else
+              echo "SYLVIE_AGENT_WORKSPACE=$WORKSPACE"
+              if [ -n "$PROXY" ]; then echo "SYLVIE_AGENT_PROXY=$PROXY"; fi
+              if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID=$TELEGRAM_API_ID"; fi
+              if [ -n "${TELEGRAM_API_HASH:-}" ]; then echo "TELEGRAM_API_HASH=$TELEGRAM_API_HASH"; fi
+              case "$WORKER_URL" in https://*) echo "SYLVIE_MT_RELAY=${WORKER_URL/https:/wss:}/telegram/mtproto-relay";; http://*) echo "SYLVIE_MT_RELAY=${WORKER_URL/http:/ws:}/telegram/mtproto-relay";; esac
+            fi
           } > /tmp/agent.env
-          if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID secret: present"; else echo "::warning::TELEGRAM_API_ID secret MISSING (userbot login will stay inert)"; fi
-          if [ -n "${TELEGRAM_API_HASH:-}" ]; then echo "TELEGRAM_API_HASH secret: present"; else echo "::warning::TELEGRAM_API_HASH secret MISSING (userbot login will stay inert)"; fi
+          if [ "$STRICT_PRIVACY" != "true" ]; then
+            if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID secret: present"; else echo "::warning::TELEGRAM_API_ID secret MISSING (userbot login will stay inert)"; fi
+            if [ -n "${TELEGRAM_API_HASH:-}" ]; then echo "TELEGRAM_API_HASH secret: present"; else echo "::warning::TELEGRAM_API_HASH secret MISSING (userbot login will stay inert)"; fi
+          fi
           scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 \
             /tmp/agent.env "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/agent.env"
           SUDO=""
           if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
+          WORKSPACE_SETUP=""
+          if [ "$STRICT_PRIVACY" != "true" ]; then WORKSPACE_SETUP="$SUDO install -d -o sylvie -g sylvie -m 700 $WORKSPACE/.userbot && "; fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 \
             "$VPS_USER@$VPS_HOST" \
-            "chmod 600 /opt/sylvie-agent/agent.env && $SUDO install -d -o sylvie -g sylvie -m 700 $WORKSPACE/.userbot && $SUDO cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/sylvie-agent.service && $SUDO systemctl daemon-reload && $SUDO systemctl enable sylvie-agent && $SUDO systemctl restart sylvie-agent && sleep 3 && systemctl is-active sylvie-agent"
+            "chmod 600 /opt/sylvie-agent/agent.env && $WORKSPACE_SETUP$SUDO cp /opt/sylvie-agent/sylvie-agent.service /etc/systemd/system/sylvie-agent.service && $SUDO systemctl daemon-reload && $SUDO systemctl enable sylvie-agent && $SUDO systemctl restart sylvie-agent && sleep 3 && systemctl is-active sylvie-agent"
+
+      - name: Verify strict Telegram webhook remains removed
+        # Run even after an earlier strict step fails: the final safety
+        # net must not be skipped while a plaintext webhook could remain.
+        if: always() && inputs.strict_privacy == true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
+            echo "::error::TELEGRAM_BOT_TOKEN is required for the final strict webhook check"
+            exit 1
+          fi
+          RESPONSE="$(curl -sS --fail -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/deleteWebhook" \
+            -H 'Content-Type: application/json' \
+            -d '{"drop_pending_updates":true}')" || { echo "::error::final strict webhook deletion failed"; exit 1; }
+          printf '%s' "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") is True else 1)' || { echo "::error::Telegram rejected the final strict webhook deletion"; exit 1; }
+          INFO="$(curl -sS --fail "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")" || { echo "::error::could not verify final strict webhook state"; exit 1; }
+          printf '%s' "$INFO" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") is True and not d.get("result", {}).get("url") else 1)' || { echo "::error::Telegram webhook is still registered after strict deployment"; exit 1; }
+          echo "Final strict webhook deletion verified."
 
       - name: Smoke-check agent connectivity from its journal
         env:
@@ -570,7 +693,7 @@ jobs:
           # Only judge lines after the latest agent startup banner:
           # pre-restart lines may carry poll failures from the
           # previous token during the rotation window.
-          SINCE_RESTART="$(printf '%s\n' "$LOG" | awk '/sylvie-agent [0-9.]+ workspace=/{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}')"
+          SINCE_RESTART="$(printf '%s\n' "$LOG" | awk '/sylvie-agent [0-9.]+ workspace=|sylvie-agent strict privacy ready/{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}')"
           if [ -z "$SINCE_RESTART" ]; then SINCE_RESTART="$LOG"; fi
           if printf '%s' "$SINCE_RESTART" | grep -qE 'poll ok|poll recovered'; then
             echo "Agent poll confirmed OK from the VPS."
@@ -583,6 +706,7 @@ jobs:
           fi
 
       - name: Verify userbot stack + Cloudflare relay smoke (Cycle 87)
+        if: inputs.strict_privacy != true
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
@@ -661,6 +785,7 @@ jobs:
           EOS
 
       - name: Verify heartbeat landed on the Worker (readback proof)
+        if: inputs.strict_privacy != true
         run: |
           set -euo pipefail
           URL="${{ steps.prov.outputs.worker_url }}/agent/status"
@@ -724,6 +849,7 @@ jobs:
           VPS_USER: ${{ steps.cfg.outputs.user }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
           PROXY: ${{ inputs.proxy || steps.probe.outputs.proxy }}
+          STRICT_PRIVACY: ${{ inputs.strict_privacy }}
         run: |
           {
             echo "## 🖥 Sylvie VPS agent — deployment summary"
@@ -732,20 +858,30 @@ jobs:
             echo "|---|---|"
             echo "| Worker URL | \`$WORKER_URL\` |"
             echo "| Agent token | provisioned to Worker + VPS (value never printed; rotated on every dispatch) |"
-            echo "| Bridge E2E key (Cycle 60) | provisioned to Worker + VPS (value never printed; sealed poll/jobs/results + encrypted agent state) |"
-            echo "| Token verify (/agent/poll) | ${VERIFY_RESULT:-unknown} |"
-            if [ "$OWNER_SET" = "yes" ]; then
-              echo "| SYLVIE_OWNER_CHAT_ID | ✅ set from dispatch input |"
+            if [ "$STRICT_PRIVACY" = "true" ]; then
+              echo "| Bridge E2E key | provisioned to Worker + VPS; strict liveness only |"
+              echo "| Token verify | sealed liveness poll (plaintext poll intentionally disabled) |"
+              echo "| VPS execution | disabled; no userbot, browser, voice stack, or workspace snapshot |"
             else
+              echo "| Bridge E2E key (Cycle 60) | provisioned to Worker + VPS (value never printed; sealed poll/jobs/results + encrypted agent state) |"
+              echo "| Token verify (/agent/poll) | ${VERIFY_RESULT:-unknown} |"
+            fi
+            if [ "$STRICT_PRIVACY" != "true" ] && [ "$OWNER_SET" = "yes" ]; then
+              echo "| SYLVIE_OWNER_CHAT_ID | ✅ set from dispatch input |"
+            elif [ "$STRICT_PRIVACY" != "true" ]; then
               echo "| SYLVIE_OWNER_CHAT_ID | ⚠️ not set — /vps stays owner-locked off. Re-run with owner_chat_id, or: \`wrangler secret put SYLVIE_OWNER_CHAT_ID\` |"
             fi
             echo "| VPS user | \`$VPS_USER\` |"
             echo "| SSH host key | $HOST_KEY_MODE |"
-            if [ -n "$PROXY" ]; then echo "| Filter-bypass proxy | \`$PROXY\` |"; else echo "| Filter-bypass proxy | none (direct) |"; fi
-            echo "| Own-code snapshot | synced to workspace/sylvie-src (read via /vpsfile sylvie-src/...) |"
-            echo ""
-            echo "### Next steps in Telegram"
-            echo "1. \`/vpsstatus\` — heartbeat should show a fresh agent"
-            echo "2. \`/vps uptime\` — first real command (owner chat only)"
-            echo "3. If the journal above shows poll failures, re-run this workflow with the \`proxy\` input set to your local bypass client (e.g. \`http://127.0.0.1:8118\`)."
+            if [ "$STRICT_PRIVACY" != "true" ]; then
+              if [ -n "$PROXY" ]; then echo "| Filter-bypass proxy | \`$PROXY\` |"; else echo "| Filter-bypass proxy | none (direct) |"; fi
+              echo "| Own-code snapshot | synced to workspace/sylvie-src (read via /vpsfile sylvie-src/...) |"
+              echo ""
+              echo "### Next steps in Telegram"
+              echo "1. \`/vpsstatus\` — heartbeat should show a fresh agent"
+              echo "2. \`/vps uptime\` — first real command (owner chat only)"
+              echo "3. If the journal above shows poll failures, re-run this workflow with the \`proxy\` input set to your local bypass client (e.g. \`http://127.0.0.1:8118\`)."
+            else
+              echo "| Strict privacy | Telegram and VPS execution routes intentionally refused; sealed liveness only |"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
