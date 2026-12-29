@@ -963,7 +963,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.69.0";
+const RELEASE_VERSION = "1.70.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2657,6 +2657,10 @@ export default {
       const senderGateMsg = ownerGateReply(ownerGateUser(env, fromId));
       const acctKey = accountKeyFor75(chatId, fromId);
       const token = env.TELEGRAM_BOT_TOKEN;
+      // Cycle 81: shared quiet-guest context for every long-running
+      // pipeline triggered from this message (thread + silent progress).
+      const isGroup81 = chatType73 != null && chatType73 !== "private";
+      const groupOpts81 = isGroup81 ? { isGroup: true, replyToMessageId: message.message_id ?? null } : null;
       if (!token) return okResponse();
 
       // Service messages (joins/leaves/pins/migrations) are not a
@@ -2774,7 +2778,7 @@ export default {
             } else {
               await clearPendingTts(env, acctKey);
               if (Date.now() - pend51.at < 10 * 60 * 1000 && text.length >= 2) {
-                ctx.waitUntil(handleTtsPipeline(token, chatId, pend51.onyx ? `با صدای مرد ${text}` : text, (env?.POLLINATIONS_API_KEY || "").trim(), env, { accountKey: acctKey }));
+                ctx.waitUntil(handleTtsPipeline(token, chatId, pend51.onyx ? `با صدای مرد ${text}` : text, (env?.POLLINATIONS_API_KEY || "").trim(), env, { accountKey: acctKey, ...(groupOpts81 || {}) }));
                 return okResponse();
               }
             }
@@ -3502,7 +3506,7 @@ export default {
             return okResponse();
           }
           await clearPendingTts(env, acctKey);
-          ctx.waitUntil(handleTtsPipeline(token, chatId, ttsText, (env?.POLLINATIONS_API_KEY || "").trim(), env, { accountKey: acctKey }));
+          ctx.waitUntil(handleTtsPipeline(token, chatId, ttsText, (env?.POLLINATIONS_API_KEY || "").trim(), env, { accountKey: acctKey, ...(groupOpts81 || {}) }));
           return okResponse();
         }
 
@@ -3512,7 +3516,7 @@ export default {
           const drawKey = `draw:${chatId}`;
           if (mediaInFlight.has(drawKey)) { ctx.waitUntil(sendMessage(token, chatId, "🎨 یک تصویر دیگر در حال ساخت است؛ لحظه‌ای صبر کنید…")); return okResponse(); }
           mediaInFlight.add(drawKey);
-          ctx.waitUntil(handleImageGenerationPipeline(token, chatId, prompt, env).finally(() => mediaInFlight.delete(drawKey)));
+          ctx.waitUntil(handleImageGenerationPipeline(token, chatId, prompt, env, groupOpts81 || {}).finally(() => mediaInFlight.delete(drawKey)));
           return okResponse();
         }
 
@@ -3520,7 +3524,7 @@ export default {
         // command -> default headlines, short news phrases).
         const searchQuery = detectSearchIntent(text);
         if (searchQuery !== null) {
-          ctx.waitUntil(handleWebSearchPipeline(token, chatId, searchQuery, env, acctKey));
+          ctx.waitUntil(handleWebSearchPipeline(token, chatId, searchQuery, env, acctKey, groupOpts81 || {}));
           return okResponse();
         }
 
@@ -4498,7 +4502,8 @@ export default {
               const sentCached = await sendTelegramFileBytes(token, chatId, cached.bytes, "screenshot.jpg", `📸 اسکرین‌شات: ${escapeHtml(target)} (کش)`);
               if (sentCached) return;
             }
-            const progressId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "📸", title: `در حال گرفتن اسکرین‌شات از ${target}`, request: waitSec > 0 ? `صبر ${waitSec} ثانیه‌ای تا لود کامل صفحه` : null }));
+            const shotOpts81 = isGroup81 ? { isGroup: true, replyToMessageId: message.message_id ?? null } : null;
+            const progressId = await sendProgressMessage(token, chatId, progressCard81(shotOpts81, { icon: "📸", title: `در حال گرفتن اسکرین‌شات از ${target}`, request: waitSec > 0 ? `صبر ${waitSec} ثانیه‌ای تا لود کامل صفحه` : null }), groupExtras81(shotOpts81));
             // VPS browser first when the agent reports one ready:
             // unlimited quota, real full-load waits, zero third-party caps.
             const hbNow = await agentHeartbeat(env).catch(() => null);
@@ -4580,7 +4585,8 @@ export default {
             return okResponse();
           }
           ctx.waitUntil((async () => {
-            const progressId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🌐", title: `در حال بازکردن ${target} در مرورگر VPS`, request: waitSec > 0 ? `صبر ${waitSec} ثانیه‌ای` : null }));
+            const shotOpts81b = isGroup81 ? { isGroup: true, replyToMessageId: message.message_id ?? null } : null;
+            const progressId = await sendProgressMessage(token, chatId, progressCard81(shotOpts81b, { icon: "🌐", title: `در حال بازکردن ${target} در مرورگر VPS`, request: waitSec > 0 ? `صبر ${waitSec} ثانیه‌ای` : null }), groupExtras81(shotOpts81b));
             const jobId = await enqueueAgentJob(env, { kind: "browse", url: target, waitSec, chatId }).catch(() => null);
             if (!jobId) {
               await replaceProgressMessage(token, chatId, progressId, "⚠️ صف VPS پر است یا ایجنت آنلاین نیست؛ کمی بعد دوباره تلاش کنید. وضعیت: ‏<code>/vpsstatus</code>");
@@ -4688,7 +4694,8 @@ export default {
             fileName,
             mimeType: docMime76 || undefined,
             caption: message.caption || "",
-            replyToMessageId: message.message_id || null,
+            isGroup: isGroup81,
+            replyToMessageId: message.message_id ?? null,
             speakerId: fromId ?? null,
           }));
           return okResponse();
@@ -4698,7 +4705,7 @@ export default {
           return okResponse();
         }
         const caption = message.caption || "محتوای این فایل را بررسی، تحلیل و نکات مهم آن را تشریح کن.";
-        ctx.waitUntil(handleDocumentPipeline(token, chatId, fileId, fileName, caption, env, acctKey));
+        ctx.waitUntil(handleDocumentPipeline(token, chatId, fileId, fileName, caption, env, acctKey, groupOpts81 || {}));
         return okResponse();
       }
 
@@ -4710,7 +4717,7 @@ export default {
         // faster and far less likely to time out.
         const visionPhoto76 = pickVisionPhoto76(message.photo) || message.photo[message.photo.length - 1];
         const caption = message.caption || "این تصویر را با جزییات کامل، استدلال دقیق و ساختاربندی تمیز تحلیل کن.";
-        ctx.waitUntil(handleVisionPipeline(token, chatId, visionPhoto76.file_id, caption, env, acctKey));
+        ctx.waitUntil(handleVisionPipeline(token, chatId, visionPhoto76.file_id, caption, env, acctKey, groupOpts81 || {}));
         return okResponse();
       }
 
@@ -4724,7 +4731,8 @@ export default {
           fileName: "video.mp4",
           mimeType: message.video.mime_type || "video/mp4",
           caption: message.caption || "",
-          replyToMessageId: message.message_id || null,
+          isGroup: isGroup81,
+          replyToMessageId: message.message_id ?? null,
           speakerId: fromId ?? null,
         }));
         return okResponse();
@@ -4739,7 +4747,8 @@ export default {
           fileName: defaultName,
           mimeType: defaultMime,
           caption: message.caption || "",
-          replyToMessageId: message.message_id || null,
+          isGroup: isGroup81,
+          replyToMessageId: message.message_id ?? null,
           speakerId: fromId ?? null,
         }));
         return okResponse();
@@ -5774,14 +5783,14 @@ async function fetchTtsSegment53(segText, voice53, apiKey53, env = {}) {
   throw lastErr55 || new Error("tts segment failed");
 }
 
-async function deliverCloudTtsFallback(token, chatId, clean, voice49 = "nova", apiKey53 = "", env = {}, progressMessageId = null, caption = "", quiet = false) {
+async function deliverCloudTtsFallback(token, chatId, clean, voice49 = "nova", apiKey53 = "", env = {}, progressMessageId = null, caption = "", quiet = false, groupOpts = null) {
   const tryAudio = async (u) => {
     const res = await telegramPost(token, "sendAudio", { chat_id: chatId, audio: u, caption, parse_mode: "HTML" }, 60000).catch(() => null);
     return Boolean(res && res.ok);
   };
   if (isPrivacyMode(env) && !apiKey53) {
     if (!quiet && progressMessageId) {
-      await replaceProgressMessage(token, chatId, progressMessageId, "🔒 حالت حریم خصوصی فعال است: تبدیل گفتار بدون کلید یا VPS فعال، متن شما را به سرویس بیرونی می‌فرستد. موتور صدای VPS را نصب کنید یا کلید POLLINATIONS_API_KEY بگذارید.").catch(() => {});
+      await replaceProgressMessage(token, chatId, progressMessageId, "🔒 حالت حریم خصوصی فعال است: تبدیل گفتار بدون کلید یا VPS فعال، متن شما را به سرویس بیرونی می‌فرستد. موتور صدای VPS را نصب کنید یا کلید POLLINATIONS_API_KEY بگذارید.", groupExtras81(groupOpts, { silent: false })).catch(() => {});
     } else if (progressMessageId) {
       await deleteTelegramMessage(token, chatId, progressMessageId).catch(() => {});
     }
@@ -5809,13 +5818,13 @@ async function deliverCloudTtsFallback(token, chatId, clean, voice49 = "nova", a
       const chunks = fetched76.filter(Boolean);
       if (chunks.length) {
         const merged = concatMp3Chunks(chunks);
-        sent = Boolean(await sendTelegramFileBytes(token, chatId, merged, "voice.mp3", caption));
+        sent = Boolean(await sendTelegramFileBytes(token, chatId, merged, "voice.mp3", caption, groupExtras81(groupOpts, { silent: false })));
       }
     } catch {}
   }
   if (!sent && !quiet) {
     if (progressMessageId) {
-      await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ خطا در ارسال فایل صوتی. می‌توانید صوت را از اینجا گوش دهید:\n${buildTtsAudioUrl(clean, "fa", voice49)}\n<i>یا دوباره تلاش کنید:</i> <code>/tts ${escapeHtml(clean.slice(0, 100))}</code>`).catch(() => {});
+      await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ خطا در ارسال فایل صوتی. می‌توانید صوت را از اینجا گوش دهید:\n${buildTtsAudioUrl(clean, "fa", voice49)}\n<i>یا دوباره تلاش کنید:</i> <code>/tts ${escapeHtml(clean.slice(0, 100))}</code>`, groupExtras81(groupOpts, { silent: false })).catch(() => {});
     }
   } else if (progressMessageId) {
     await deleteTelegramMessage(token, chatId, progressMessageId).catch(() => {});
@@ -5831,9 +5840,10 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "", env = {}, opt
   }).catch(() => {});
 
   const quiet = Boolean(opts.quiet);
+  const progressExtra = groupExtras81(opts);
   const progressMessageId = quiet
     ? null
-    : await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🗣", title: "در حال تبدیل متن به گفتار صوتی…" }));
+    : await sendProgressMessage(token, chatId, progressCard81(opts, { icon: "🗣", title: "در حال تبدیل متن به گفتار صوتی…" }), progressExtra);
 
   const pref = opts.voicePref || await loadVoicePref(env, opts.accountKey || chatId).catch(() => DEFAULT_VOICE_PREF);
   const choice = resolveVoiceChoice(text, pref);
@@ -5865,11 +5875,11 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "", env = {}, opt
     if (jobId) return;
   }
 
-  await deliverCloudTtsFallback(token, chatId, clean, voice49, apiKey53, env, progressMessageId, caption, quiet);
+  await deliverCloudTtsFallback(token, chatId, clean, voice49, apiKey53, env, progressMessageId, caption, quiet, opts);
 }
 
 
-async function handleImageGenerationPipeline(token, chatId, prompt, env = {}) {
+async function handleImageGenerationPipeline(token, chatId, prompt, env = {}, opts = {}) {
   // Cycle 59 privacy mode: the free image endpoint carries the
   // prompt in the URL path to a third party. Refuse instead.
   if (isPrivacyMode(env)) {
@@ -5882,7 +5892,9 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}) {
     body: JSON.stringify({ chat_id: chatId, action: "upload_photo" })
   }).catch(() => {});
 
-  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🎨", title: "در حال خلق تصویر هوش مصنوعی…", request: prompt }));
+  const imageOpts81 = opts || {};
+  const imageExtra81 = groupExtras81(imageOpts81);
+  const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(imageOpts81, { icon: "🎨", title: "در حال خلق تصویر هوش مصنوعی…", request: prompt }), imageExtra81);
   const caption = `✨ <b>تصویر ساخته‌شده با هوش مصنوعی:</b>\n<i>"${escapeHtml(prompt)}"</i>`;
   const extractFileId = async (res) => {
     try {
@@ -5893,7 +5905,10 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}) {
     return null;
   };
   const trySendByUrl = async (url) => {
-    const res = await telegramPost(token, "sendPhoto", { chat_id: chatId, photo: url, caption, parse_mode: "HTML" }, 60000).catch(() => null);
+    const photoPayload81 = { chat_id: chatId, photo: url, caption, parse_mode: "HTML" };
+    const answerExtra81 = groupExtras81(imageOpts81, { silent: false });
+    if (answerExtra81?.replyToMessageId) photoPayload81.reply_to_message_id = answerExtra81.replyToMessageId;
+    const res = await telegramPost(token, "sendPhoto", photoPayload81, 60000).catch(() => null);
     if (!res || !res.ok) return null;
     return (await extractFileId(res)) || "ok";
   };
@@ -5958,13 +5973,13 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}) {
       }
     });
     if (imageBytes76) {
-      const uploaded = await sendTelegramFileBytes(token, chatId, imageBytes76, "sylvie-image.jpg", caption).catch(() => null);
+      const uploaded = await sendTelegramFileBytes(token, chatId, imageBytes76, "sylvie-image.jpg", caption, groupExtras81(imageOpts81, { silent: false })).catch(() => null);
       if (uploaded) sent = uploaded;
     }
   }
 
   if (!sent) {
-    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ ساخت/ارسال تصویر ناموفق بود. می‌توانید مستقیماً از لینک ببینید:\n${imageUrl}`);
+    await replaceProgressMessage(token, chatId, progressMessageId, `⚠️ ساخت/ارسال تصویر ناموفق بود. می‌توانید مستقیماً از لینک ببینید:\n${imageUrl}`, groupExtras81(imageOpts81, { silent: false }));
   } else {
     if (sent !== "ok") {
       drawFileIdByPrompt.set(promptKey, sent);
@@ -5975,8 +5990,10 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}) {
 }
 
 
-async function handleWebSearchPipeline(token, chatId, query, env, accountKey = null) {
-  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🔍", title: "در حال جستجوی وب…", request: query }));
+async function handleWebSearchPipeline(token, chatId, query, env, accountKey = null, opts = {}) {
+  const searchOpts81 = opts || {};
+  const searchExtra81 = groupExtras81(searchOpts81);
+  const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(searchOpts81, { icon: "🔍", title: "در حال جستجوی وب…", request: query }), searchExtra81);
 
   const webResults = isPrivacyMode(env) ? null : await searchWeb(query);
   const searchPrompt = isPrivacyMode(env)
@@ -6015,7 +6032,15 @@ function taskProgressBar73(done, total, width = 12) {
   const filled = Math.min(width, Math.max(0, Math.round((Number(done) || 0) / t * width)));
   return "▰".repeat(filled) + "▱".repeat(width - filled);
 }
-function taskCardHtml73({ icon = "✨", title, request = null, steps = null, detail = null, elapsedSec = null, requesterLabel = null } = {}) {
+function taskCardHtml73({ icon = "✨", title, request = null, steps = null, detail = null, elapsedSec = null, requesterLabel = null, compact = false } = {}) {
+  // Cycle 81: a shared room sees ONE quiet line — no re-quote of the
+  // caller, no checklist, no bars. Compact keeps the title verbatim so
+  // support tooling (and tests) can still match on the underlying title.
+  if (compact) {
+    const bits = [`${icon} <b>${escapeHtml(title || "در حال انجام…")}</b>`];
+    if (elapsedSec != null) bits.push(`⏱ ${faDuration73(elapsedSec)}`);
+    return bits.join(" · ");
+  }
   const lines = [`${icon} <b>${escapeHtml(title || "در حال انجام…")}</b>`];
   if (requesterLabel) lines.push(`👤 <i>${escapeHtml(requesterLabel)}</i>`);
   if (request) lines.push(`<blockquote>${escapeHtml(String(request).trim().slice(0, 140))}</blockquote>`);
@@ -6038,6 +6063,21 @@ function taskCardHtml73({ icon = "✨", title, request = null, steps = null, det
 // Cycle 74: the thinking card is staged (understand → context →
 // generate) so waiting is explained and occupied, not idle —
 // uncertain, unexplained waits feel longest (Maister 1985).
+// Cycle 81: one place that turns pipeline opts ({ isGroup,
+// replyToMessageId }) into the quiet-guest send extras long-running
+// pipelines use in a group: compact one-line placeholder card, silent
+// delivery, and a reply thread pointing at the triggering message.
+function groupExtras81(opts, { silent = true } = {}) {
+  if (!opts || !opts.isGroup) return null;
+  const id = Number(opts.replyToMessageId);
+  const extra = {};
+  if (Number.isFinite(id) && id > 0) extra.replyToMessageId = id;
+  if (silent) extra.disableNotification = true;
+  return extra;
+}
+function progressCard81(opts, card) {
+  return taskCardHtml73(opts?.isGroup ? { ...card, compact: true } : card);
+}
 function aiThinkingCard73(userText, requesterLabel = null, stage = 0, elapsedSec = null, compact = false) {
   // Cycle 80: group rooms get a single quiet line — a progress bar
   // plus a checklist reposted into a shared room is noise, and edits
@@ -6555,11 +6595,12 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     } else if (messageId) {
       await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
     }
-    if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim(), env, { accountKey: acct75 });
+    if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim(), env, { accountKey: acct75, ...(inGroup80 ? { isGroup: true, replyToMessageId: aiOpts.replyToMessageId || null } : {}) });
     else if (wantVoiceReply && finalReply55 && finalReply55.length <= 1500 && voicePref.replyMode !== "off") {
       await handleTtsPipeline(token, chatId, finalReply55, (env?.POLLINATIONS_API_KEY || "").trim(), env, {
         accountKey: acct75,
         quiet: true,
+        isGroup: inGroup80 || undefined,
         replyToMessageId: aiOpts.replyToMessageId || null,
         voicePref,
         voiceOverride: vrIntent?.voiceHint || null,
@@ -6694,9 +6735,10 @@ async function deliverFinalResponse(token, chatId, fullText, extra = null) {
   }
 }
 
-async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, env, accountKey = null) {
+async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, env, accountKey = null, opts = {}) {
   const acctDoc75 = accountKey || String(chatId);
-  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "📄", title: "فایل دریافت شد؛ در حال بررسی…", request: fileName }));
+  const docExtra81 = groupExtras81(opts);
+  const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(opts, { icon: "📄", title: "فایل دریافت شد؛ در حال بررسی…", request: fileName }), docExtra81);
 
   try {
     const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
@@ -6756,9 +6798,10 @@ function pickVisionPhoto76(photos) {
   return sized76[sized76.length - 1];
 }
 
-async function handleVisionPipeline(token, chatId, fileId, caption, env, accountKey = null) {
+async function handleVisionPipeline(token, chatId, fileId, caption, env, accountKey = null, opts = {}) {
   const acctVis75 = accountKey || String(chatId);
-  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "👁", title: "تصویر دریافت شد؛ در حال پردازش بینایی ماشین…" }));
+  const visExtra81 = groupExtras81(opts);
+  const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(opts, { icon: "👁", title: "تصویر دریافت شد؛ در حال پردازش بینایی ماشین…" }), visExtra81);
 
   try {
     const fileInfo = await fetchWithTimeout(`https://api.telegram.org/bot${token}/getFile?file_id=${fileId}`, {}, 30000).then(r => r.json());
@@ -6933,7 +6976,8 @@ async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessa
 }
 
 async function handleVoicePipeline(token, chatId, fileId, env, opts = {}) {
-  const progressMessageId = await sendProgressMessage(token, chatId, taskCardHtml73({ icon: "🎙", title: "صوت دریافت شد؛ در حال پیاده‌سازی متن…" }));
+  const voiceExtra81 = groupExtras81(opts);
+  const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(opts, { icon: "🎙", title: "صوت دریافت شد؛ در حال پیاده‌سازی متن…" }), voiceExtra81);
 
   try {
     const voicePref = await loadVoicePref(env, opts.accountKey || chatId).catch(() => DEFAULT_VOICE_PREF);
@@ -7391,6 +7435,7 @@ async function telegramPost(token, method, payload, timeoutMs = 10000) {
 }
 
 async function sendTelegramFileBytes(token, chatId, bytes, filename, caption = "", opts = {}) {
+  opts = opts || {}; // tolerate explicit null from callers
   const { kind, ext } = classifyMediaUrl(`https://files.local/${filename}`);
   const methodByKind = { photo: ["sendPhoto", "photo"], video: ["sendVideo", "video"], audio: ["sendAudio", "audio"], voice: ["sendVoice", "voice"], animation: ["sendAnimation", "animation"], sticker: ["sendSticker", "sticker"], document: ["sendDocument", "document"] };
   const [method, field] = methodByKind[kind] || methodByKind.document;
@@ -7495,18 +7540,18 @@ async function sendMessage(token, chatId, text, extra = null) {
   return res;
 }
 
-async function sendProgressMessage(token, chatId, text) {
-  const res = await sendMessage(token, chatId, text);
+async function sendProgressMessage(token, chatId, text, extra = null) {
+  const res = await sendMessage(token, chatId, text, extra);
   const data = await res.json().catch(() => ({}));
   return data?.result?.message_id ?? null;
 }
 
-async function replaceProgressMessage(token, chatId, progressId, text) {
+async function replaceProgressMessage(token, chatId, progressId, text, extra = null) {
   if (progressId) {
     const res = await editMessage(token, chatId, progressId, text);
     if (res.ok) return true;
   }
-  await sendMessage(token, chatId, text);
+  await sendMessage(token, chatId, text, extra);
   return false;
 }
 

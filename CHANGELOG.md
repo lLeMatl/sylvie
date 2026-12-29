@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.70.0] - 2026-12-29
+
+### Quiet-guest media pipelines + completion pass (Cycle 81)
+Cycle 80 made the AI reply a quiet one-liner in groups; every
+*other* long-running pipeline still posted its verbose task card
+(TTS, image generation, web search, document ingest, vision,
+voice/STT, VPS screenshot/browse). All of them now follow the
+same quiet-guest contract in groups:
+
+- One silent, `reply_to`-threaded, single-line placeholder
+  («🗣 در حال تبدیل متن به گفتار صوتی…» — title kept verbatim,
+  progress bar/checklist/caller re-quote gone), via a shared
+  `taskCardHtml73({ compact: true })` + `progressCard81`.
+- The audio/photo/document/voice **answer itself is still a normal
+  audible, threaded message** — only the interim card is silent.
+- `sendTelegramFileBytes` now tolerates explicit `null` opts
+  (defense-in-depth; a dropped-opts caller can no longer throw).
+- Fixed a Cycle 81 self-inflicted scope bug: a `groupExtras81`
+  call inside `deliverCloudTtsFallback` referenced an out-of-scope
+  `opts` — runtime ReferenceError swallowed by `catch {}`, silently
+  downgrading keyless TTS to the error fallback. Caught by the
+  handler-smoke suite (exit-code verified this time) and fixed by
+  threading `groupOpts` through properly.
+- `.env.example` added at the repo root: every allow-listed secret
+  with placeholders and Persian/English comments — including the
+  family pair `SYLVIE_OWNER_CHAT_ID` / `SYLVIE_MOTHER_CHAT_ID`
+  (registered by the operator on 2026-12-29; the families's
+  «پدر/مادر» policy goes live on the next Worker deploy).
+- New handler-smoke coverage: group TTS placeholder is a single
+  line, silent, threaded, carries no bar/checklist; PV contrast
+  keeps the audible, thread-free placeholder; the audio answer
+  still lands.
+- Version 1.70.0.
+
 ## [1.69.0] - 2026-12-29
 
 ### Group replies overhauled: appearance, quality, latency (Cycle 80)

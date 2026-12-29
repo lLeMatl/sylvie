@@ -2645,6 +2645,51 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ Access-model smoke: family PV + name-call groups + user gates!");
 }
 
+// Cycle 81: long-running media pipelines in groups follow the same
+// quiet-guest contract as the AI pipeline — one silent, threaded,
+// single-line placeholder; no token chatter; the answer still lands.
+{
+  const env81 = { ...env, SYLVIE_OWNER_CHAT_ID: "555" };
+  async function send81(chatId, chatType, fromId, text81, firstName = "U") {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq,
+        message: { message_id: seq, chat: { id: chatId, type: chatType }, from: { id: fromId, first_name: firstName }, text: text81 },
+      }),
+    });
+    const before = pending.length;
+    const res = await worker.fetch(req, env81, ctx);
+    assert.strictEqual(res.status, 200, `group media send must answer 200: ${text81}`);
+    await Promise.allSettled(pending.splice(before));
+    return seq;
+  }
+  const bodyOf = (c) => { try { return JSON.parse(c.init?.body || "{}"); } catch { return {}; } };
+  calls.length = 0;
+  const msgId81 = await send81(-720, "supergroup", 555, "/tts بگو تست گروه", "Owner");
+  const sendBodies = calls.filter((c) => c.url.includes("/sendMessage")).map(bodyOf);
+  const progress = sendBodies.find((b) => String(b.text || "").includes("در حال تبدیل متن به گفتار صوتی"));
+  assert.ok(progress, "group TTS must send the progress placeholder");
+  assert.ok(!String(progress.text).includes("\n"), "group progress placeholder must be a single line");
+  assert.ok(!String(progress.text).includes("blockquote"), "group progress placeholder must not re-quote the caller");
+  assert.strictEqual(progress.disable_notification, true, "group progress placeholder must be silent");
+  assert.strictEqual(progress.reply_to_message_id, msgId81, "group progress placeholder must thread onto the triggering message");
+  assert.ok(!String(progress.text).includes("از ۳"), "group placeholder carries no progress bar/checklist");
+  assert.ok(calls.some((c) => c.url.includes("/sendAudio")), "the audio answer itself is still delivered");
+  // PV contrast: the placeholder is audible there (no silent flag).
+  calls.length = 0;
+  const pvMsgId81 = await send81(8890021, "private", 555, "/tts بگو تست خصوصی", "Owner");
+  const pvBodies = calls.filter((c) => c.url.includes("/sendMessage")).map(bodyOf);
+  const pvProgress = pvBodies.find((b) => String(b.text || "").includes("در حال تبدیل متن به گفتار صوتی"));
+  assert.ok(pvProgress, "PV TTS must send the progress placeholder");
+  assert.ok(!pvProgress.disable_notification, "PV progress placeholder stays audible");
+  assert.ok(!pvProgress.reply_to_message_id, "PV placeholder does not force a reply thread");
+  console.log("✓ Cycle 81 quiet-guest media: silent threaded single-line placeholder in groups!");
+}
+
+
 // Cycle 75 per-user accounts in groups: memory, conversation and
 // mode are scoped to the person — never pooled under group/owner.
 // (Group turns below address Sylvie by name, per the name-call rule.)
