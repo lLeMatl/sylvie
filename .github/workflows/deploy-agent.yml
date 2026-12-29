@@ -795,9 +795,11 @@ jobs:
                   detail = detail.replace(token, "[redacted]")
               print("::error::relay handshake failed:", type(e).__name__, detail[:240])
               response = getattr(e, "response", None)
+              print("::error::relay diagnostic: response_present=%s status_attr=%s" % (
+                  response is not None, hasattr(e, "status_code")))
               status = getattr(response, "status_code", getattr(e, "status_code", None))
               if status is not None:
-                  print("relay HTTP status:", status)
+                  print("::error::relay HTTP status: %s" % status)
               body = getattr(response, "body", b"") or b""
               if isinstance(body, str):
                   body = body.encode("utf-8", "replace")
@@ -808,9 +810,9 @@ jobs:
                   "strict privacy mode: MTProto relay disabled",
               }
               if text in safe_bodies:
-                  print("relay error body:", text)
+                  print("::error::relay error body: %s" % text)
               elif text:
-                  print("relay error body length:", len(body), "(unrecognized body withheld)")
+                  print("::error::relay error body length: %d (unrecognized body withheld)" % len(body))
               sys.exit(1)
           PYEOF
           EOS
