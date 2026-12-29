@@ -221,6 +221,8 @@ jobs:
           # functional). Best-effort only: never fail the dispatch.
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
             "python3 -c 'import cryptography' 2>/dev/null && echo 'cryptography already present' || { command -v pip3 >/dev/null 2>&1 && timeout 180 pip3 install -q --break-system-packages cryptography && echo 'cryptography installed (native ChaCha20 on)' || echo '::warning::cryptography unavailable - pure-Python ChaCha20 fallback will be used'; }" || echo "::warning::crypto accelerator step skipped (agent fallback unaffected)"
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
+            "python3 -c 'import telethon' 2>/dev/null && echo 'telethon already present (system python)' || { command -v pip3 >/dev/null 2>&1 && timeout 240 pip3 install -q --break-system-packages telethon && echo 'telethon installed (system python)' || echo '::warning::telethon unavailable system-wide - venv re-exec fallback will be used'; }" || echo "::warning::telethon step skipped"
 
       - name: Sync own-code snapshot into the agent workspace (best-effort)
         env:
@@ -494,6 +496,8 @@ jobs:
             if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID=$TELEGRAM_API_ID"; fi
             if [ -n "${TELEGRAM_API_HASH:-}" ]; then echo "TELEGRAM_API_HASH=$TELEGRAM_API_HASH"; fi
           } > /tmp/agent.env
+          if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID secret: present"; else echo "::warning::TELEGRAM_API_ID secret MISSING (userbot login will stay inert)"; fi
+          if [ -n "${TELEGRAM_API_HASH:-}" ]; then echo "TELEGRAM_API_HASH secret: present"; else echo "::warning::TELEGRAM_API_HASH secret MISSING (userbot login will stay inert)"; fi
           scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 \
             /tmp/agent.env "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/agent.env"
           SUDO=""

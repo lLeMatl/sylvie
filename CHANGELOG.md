@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.73.0] - 2026-12-29
+
+### Userbot login bootstrap + venv interpreter fix (Cycle 82)
+- Root-cause fix for «یوزربات جواب نمی‌دهد» after the first deploy, two stacked bugs: (1) Telethon was installed only into the agent venv while the systemd unit runs the agent with the system python, so the import always failed and the userbot stayed inert — the agent now re-execs once into the venv interpreter when present (loop-guarded by `SYLVIE_AGENT_REEXEC`, stdlib fallback intact), and the deploy workflow also installs Telethon system-wide (`--break-system-packages`) with a verify echo. (2) The first `/ublogin` could never work from Saved Messages: an unauthorized MTProto client receives no dialog events, so the bootstrap command itself was invisible. Login commands (`/ublogin`, `/ubcode`, `/ubpass`, `/ublogout`, `/ubstatus`) are now shared between surfaces via `handleUbLoginText80` — the bot PV (owner-only) drives the pre-login bootstrap, and the same commands keep working in Saved Messages after login. Before this fix, telling the user to «/ublogin در Saved Messages بفرستید» for the first login was wrong; the correct first step is the bot chat.
+- Deploy diagnostics: the agent deploy now logs secret *presence* (never values) for `TELEGRAM_API_ID`/`TELEGRAM_API_HASH` and a warning when missing, so a misnamed secret is visible in the Actions log instead of silent inertness.
+- Agent 1.24.0.
+
 ## [1.72.0] - 2026-12-29
 
 ### Userbot completeness pass (Cycle 83)
