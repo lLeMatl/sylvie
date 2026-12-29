@@ -2033,7 +2033,7 @@ console.log("✓ /start displays preset skill names!");
     await Promise.allSettled(pending.splice(0));
   }
   assert.strictEqual(providerBodies.length, 60, "61st AI call in a minute must be blocked before providers");
-  assert.ok(telegramTexts().some((t) => t.includes("محدودیت موقت نرخ درخواست")), "rate-limited user must get a clear message");
+  assert.ok(telegramTexts().some((t) => t.includes("کمی شلوغ شدم")), "rate-limited user must get a clear message");
   console.log("✓ AI rate limiter (60/min per chat)!");
 }
 

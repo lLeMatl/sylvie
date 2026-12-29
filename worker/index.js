@@ -957,7 +957,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.66.0";
+const RELEASE_VERSION = "1.67.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -969,6 +969,7 @@ const ANSWER_QUALITY_GUIDANCE = `[Answer quality doctrine (always apply):
 - Structure only when it helps: short answers stay plain sentences; longer answers use bold-titled bullet lines (never pipe tables) and fenced code blocks with a language tag.
 - Be accurate over fluent: if unsure, say so plainly with your best bounded answer — never invent citations, links, numbers, quotes, or sources. Prefer attached live findings when present.
 - Write Persian the way a courteous native speaker actually talks (polite colloquial, محاوره‌ای ملایم): contracted spoken verbs (می‌خوام، می‌شه، می‌تونه، نمی‌خواد), object marker رو, اون/اگه/واسه, attached copula (خوبه), همیشه خطابِ «شما» — never bookish رسمی stiffness (می‌خواهم، می‌شود، خواهشمند است) and never street slang or تو-forms; exceptions only when the user explicitly asks for a formal/official text; if the user writes Finglish (Latin-script Persian), answer in Finglish. Idiomatic word order, no translationese; keep established technical terms in English where Persian speakers normally do.
+- Never answer with a bare acknowledgement alone («چشم», «حتماً», «باشه», «چشم، چشم») — the message must carry the actual substance of the answer; acknowledgements are seasoning, not the dish.
 - End cleanly: no filler closing and no unsolicited follow-up offers; a concrete next step only when it truly helps.]`;
 
 // Cycle 59: every response carries the same hardening headers. The
@@ -4626,6 +4627,8 @@ export default {
           speakerId: fromId ?? null,
           rateKey: chatType73 && chatType73 !== "private" ? `${chatId}:${fromId}` : chatId,
           requesterLabel: chatType73 && chatType73 !== "private" ? (message.from?.first_name || message.from?.username || null) : null,
+          isGroup: chatType73 != null && chatType73 !== "private",
+          replyToMessageId: message.message_id ?? null,
         }));
         return okResponse();
       }
@@ -5996,7 +5999,16 @@ function taskCardHtml73({ icon = "✨", title, request = null, steps = null, det
 // Cycle 74: the thinking card is staged (understand → context →
 // generate) so waiting is explained and occupied, not idle —
 // uncertain, unexplained waits feel longest (Maister 1985).
-function aiThinkingCard73(userText, requesterLabel = null, stage = 0, elapsedSec = null) {
+function aiThinkingCard73(userText, requesterLabel = null, stage = 0, elapsedSec = null, compact = false) {
+  // Cycle 78: group rooms get a single quiet line — a progress bar
+  // plus a checklist reposted into a shared room is noise, and edits
+  // that big are exactly what makes the bot look heavy there.
+  if (compact) {
+    const bits = ["✨ <b>دارم فکر می‌کنم…</b>"];
+    if (requesterLabel) bits.push(`👤 <i>${escapeHtml(String(requesterLabel).trim().slice(0, 48))}</i>`);
+    if (elapsedSec != null) bits.push(`⏱ ${faDuration73(elapsedSec)}`);
+    return bits.join(" · ");
+  }
   const labels = ["درک درخواست", "بازیابی حافظه و زمینه", "تولید پاسخ"];
   const steps = labels.map((label, i) => ({
     label,
@@ -6016,19 +6028,26 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // Cycle 67/73: speaker identity comes through aiOpts.speakerId —
   // the godmode persona and the sensitive deferral depend on it.
   const speakerId = aiOpts.speakerId ?? aiOpts.requesterId ?? aiOpts.accountKey ?? null;
+  // Cycle 78: a group is a shared room — the bot must behave as a
+  // quiet guest: silent threaded placeholder, no token-drip edits
+  // (Telegram edits never ping anyway; the room just sees flicker),
+  // and one clean final answer on the same threaded message.
+  const inGroup78 = Boolean(aiOpts.isGroup);
+  const triggerMsgId78 = Number(aiOpts.replyToMessageId);
+  const hasThread78 = inGroup78 && Number.isFinite(triggerMsgId78) && triggerMsgId78 > 0;
+  const groupSendExtra78 = inGroup78
+    ? { ...(hasThread78 ? { replyToMessageId: triggerMsgId78 } : {}), disableNotification: true }
+    : null;
+  const groupFinalExtra78 = hasThread78 ? { replyToMessageId: triggerMsgId78 } : null;
+  const editThrottleMs78 = inGroup78 ? 2500 : 1000;
   // Cycle 73: in groups the AI budget keys per user so one member
   // cannot starve the chat; PV keeps the chat key.
   if (!tryAcquireAiSlot(aiOpts.rateKey || chatId)) {
     const wait73 = aiRetryAfterSec73(aiOpts.rateKey || chatId);
-    await sendMessage(token, chatId, `⏳ <b>محدودیت موقت نرخ درخواست:</b> حدوداً ${faDigits73(wait73)} ثانیهٔ دیگر دوباره تلاش کنید.`);
+    await sendMessage(token, chatId, `⏳ کمی شلوغ شدم! حدود ${faDigits73(wait73)} ثانیهٔ دیگر دوباره بفرستید.`, groupFinalExtra78);
     return;
   }
   const acct75 = aiOpts.accountKey || String(chatId);
-  fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, action: "typing" })
-  }).catch(() => {});
 
   // Cycle 73 task registry: the placeholder's stop button cancels
   // this pipeline run (requester or owner only, enforced in the
@@ -6044,13 +6063,35 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   const unregisterAiTask73 = () => { activeAiTasks73.delete(aiTask73.id); };
   const pipeStart73 = Date.now();
   let thinkingTicker73 = null;
+  // Cycle 78: Telegram's typing action lasts ~5s — refresh it while
+  // the model works so the room sees live activity until the final
+  // answer lands (perceived latency, not real latency, but felt).
+  let typingTicker78 = null;
+  const stopTypingTicker78 = () => {
+    if (typingTicker78) { clearInterval(typingTicker78); typingTicker78 = null; }
+  };
+  const postTyping = () => fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, action: "typing" })
+  }).catch(() => {});
+  let typingTicks78 = 0;
+  postTyping(); // immediate, so the room sees typing from second zero
+  typingTicker78 = setInterval(() => {
+    typingTicks78 += 1;
+    if (typingTicks78 > 20) { stopTypingTicker78(); return; } // ~80s ceiling
+    postTyping();
+  }, 4000);
+  try { typingTicker78.unref?.(); } catch {}
   let firstTokenSeen73 = false;
   const stopThinkingTicker73 = () => {
     if (thinkingTicker73) { clearInterval(thinkingTicker73); thinkingTicker73 = null; }
+    stopTypingTicker78();
   };
   const stopMarkup73 = { inline_keyboard: [[{ text: "⏹ توقف", callback_data: `taskstop:${aiTask73.id}` }]] };
   const finalizeStopped73 = async () => {
     stopThinkingTicker73();
+    stopTypingTicker78();
     unregisterAiTask73();
     const stoppedText = "⏹ <b>متوقف شد</b>\n<blockquote>این تسک توسط کاربر متوقف شد.</blockquote>";
     if (messageId) {
@@ -6066,7 +6107,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   let earlyMessageId = reusableMessageId || null;
   let earlyPlaceholderDataP = null;
   if (!earlyMessageId) {
-    earlyPlaceholderDataP = sendMessageWithKeyboard(token, chatId, aiThinkingCard73(userText, aiOpts.requesterLabel), stopMarkup73)
+    earlyPlaceholderDataP = sendMessageWithKeyboard(token, chatId, aiThinkingCard73(userText, aiOpts.requesterLabel, 0, null, inGroup78), stopMarkup73, groupSendExtra78)
       .then((res) => res.json().catch(() => ({})))
       .catch(() => ({}));
   }
@@ -6103,6 +6144,9 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   let systemPrompt = getSkillPrompt(activeSkill);
   systemPrompt += "\n\n" + buildFocusedCapabilitiesPrompt(activeSkill);
   systemPrompt += "\n\n" + ANSWER_QUALITY_GUIDANCE;
+  if (inGroup78) {
+    systemPrompt += "\n\n[Group room: one tight message, a few short sentences at most unless depth is explicitly asked for; no preamble, no recap of the question, no unsolicited bullets — the whole room reads every word.]";
+  }
   if (resolvedSkill.source === "one-shot" || resolvedSkill.source === "auto") {
     systemPrompt += `\n\n[Skill routing: ${activeSkill} selected by ${resolvedSkill.source} for this turn.]`;
   }
@@ -6295,6 +6339,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   let messageId = reusableMessageId;
   let accumulatedText = "";
   let lastEditTime = 0;
+  let lastEditLen78 = 0; // chars shown at the last committed edit
   let isInitialSent = Boolean(reusableMessageId);
   let isEditing = false;
 
@@ -6316,20 +6361,35 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // would strip the keyboard); failures stay silent mid-stream.
   const editWithStop73 = async (text) => {
     if (!messageId) return null;
+    const desc78 = async (res) => {
+      try { return String((await res.clone().json())?.description || ""); } catch { return ""; }
+    };
     let res = await telegramPost(token, "editMessageText", {
       chat_id: chatId, message_id: messageId, text: markdownToTelegramHtml(text), parse_mode: "HTML", reply_markup: stopMarkup73,
     }).catch(() => null);
     if (res && res.ok) return res;
+    if (res && (await desc78(res)).toLowerCase().includes("message is not modified")) return res;
     res = await telegramPost(token, "editMessageText", {
       chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text), reply_markup: stopMarkup73,
     }).catch(() => null);
     return res;
   };
 
+  // Cycle 78 (battle-tested OSS pattern, deadronos/pi-durable-phoenix
+  // & grinev/opencode-telegram-bot): commit stream previews at ≥1s
+  // intervals and only when ≥80 new chars accumulated — jitter-free,
+  // 429-free, and cheap enough for Telegram's per-chat budget.
+  const MIN_EDIT_DELTA_78 = 80;
   const queueEdit = async () => {
     if (isEditing || !messageId) return;
+    // Cycle 78: in a group the room never sees token-drip frames —
+    // the placeholder stays a quiet one-line "thinking…" until the
+    // final answer replaces it in a single clean edit.
+    if (inGroup78) return;
+    if (accumulatedText.length - lastEditLen78 < MIN_EDIT_DELTA_78) return;
     isEditing = true;
     lastEditTime = Date.now();
+    lastEditLen78 = accumulatedText.length;
     const shownQ55 = extractLeakedTtsCommand(accumulatedText);
     await editWithStop73(styleFaReply(shownQ55 ? shownQ55.cleaned : accumulatedText, userText, env) + " ✍️").catch(() => {});
     isEditing = false;
@@ -6341,13 +6401,13 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // the wait feeling occupied and bounded. Reusable progress
   // messages (search/document callers) keep their own card.
   if (messageId && !reusableMessageId) {
-    await editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000))).catch(() => {});
+    await editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000), inGroup78)).catch(() => {});
     let ticks73 = 0;
     thinkingTicker73 = setInterval(() => {
       if (firstTokenSeen73 || aiTask73.cancelled || ticks73 >= 10) { stopThinkingTicker73(); return; }
       ticks73++;
       if (!isEditing) {
-        editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000))).catch(() => {});
+        editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000), inGroup78)).catch(() => {});
       }
     }, 4000);
     try { thinkingTicker73.unref?.(); } catch {}
@@ -6410,11 +6470,16 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
           if (!isInitialSent && accumulatedText.length >= 15) {
             isInitialSent = true;
             lastEditTime = now;
-            const shownI55 = extractLeakedTtsCommand(accumulatedText);
-            const sendRes = await sendMessageWithKeyboard(token, chatId, styleFaReply(shownI55 ? shownI55.cleaned : accumulatedText, userText, env) + " ✍️", stopMarkup73);
-            const sendData = await sendRes.json().catch(() => ({}));
-            if (sendData?.result?.message_id) { messageId = sendData.result.message_id; aiTask73.messageId = messageId; }
-          } else if (messageId && now - lastEditTime >= 850) {
+            if (inGroup78) {
+              // no partial-text message in rooms; keep the placeholder
+              lastEditLen78 = accumulatedText.length;
+            } else {
+              const shownI55 = extractLeakedTtsCommand(accumulatedText);
+              const sendRes = await sendMessageWithKeyboard(token, chatId, styleFaReply(shownI55 ? shownI55.cleaned : accumulatedText, userText, env) + " ✍️", stopMarkup73, groupSendExtra78);
+              const sendData = await sendRes.json().catch(() => ({}));
+              if (sendData?.result?.message_id) { messageId = sendData.result.message_id; aiTask73.messageId = messageId; lastEditLen78 = accumulatedText.length; }
+            }
+          } else if (messageId && now - lastEditTime >= editThrottleMs78) {
             queueEdit();
           }
         }
@@ -6427,6 +6492,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
 
   const finishWithReply70 = async (provider, startTime, ttftMs) => {
     stopThinkingTicker73();
+    stopTypingTicker78();
     unregisterAiTask73();
     recordStats(provider.id, Date.now() - startTime, true, null, { ttftMs: ttftMs ?? undefined });
     // Cycle 55: execute a leaked "/tts ..." line as real TTS instead
@@ -6443,9 +6509,9 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       memoryStore.remember(acct75, "assistant", finalReply55).catch(() => {});
       if (messageId) {
         const editRes = await editMessage(token, chatId, messageId, finalReply55).catch(() => null);
-        if (!editRes?.ok) await deliverFinalResponse(token, chatId, finalReply55);
+        if (!editRes?.ok) await deliverFinalResponse(token, chatId, finalReply55, groupFinalExtra78);
       } else {
-        await deliverFinalResponse(token, chatId, finalReply55);
+        await deliverFinalResponse(token, chatId, finalReply55, groupFinalExtra78);
       }
     } else if (messageId) {
       await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
@@ -6542,17 +6608,17 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   if (aiTask73.cancelled) { await finalizeStopped73(); return; }
   stopThinkingTicker73();
   unregisterAiTask73();
-  const failureText = "⚠️ خطا در پردازش پیام از طریق همهٔ ارائه‌دهنده‌ها. لطفاً چند ثانیه صبر کنید و دوباره پیامتان را بفرستید؛ اگر ادامه داشت، /doctor را بزنید.";
+  const failureText = "⚠️ الان نتوانستم پاسخ بدهم؛ چند ثانیه بعد دوباره بفرستید. اگر باز هم نشد، کمی صبر کنید و دوباره تلاش کنید.";
   if (messageId) {
     const editRes = await editMessage(token, chatId, messageId, failureText).catch(() => null);
     if (editRes && editRes.ok) return;
   }
-  await sendMessage(token, chatId, failureText).catch(() => {});
+  await sendMessage(token, chatId, failureText, groupFinalExtra78).catch(() => {});
 }
 
-async function deliverFinalResponse(token, chatId, fullText) {
+async function deliverFinalResponse(token, chatId, fullText, extra = null) {
   if (fullText.length <= 4000) {
-    await sendMessage(token, chatId, fullText);
+    await sendMessage(token, chatId, fullText, extra);
     return;
   }
 
@@ -6574,8 +6640,10 @@ async function deliverFinalResponse(token, chatId, fullText) {
     remaining = remaining.slice(splitIdx);
   }
 
+  let firstChunk = true;
   for (const chunk of chunks) {
-    await sendMessage(token, chatId, chunk.trim());
+    await sendMessage(token, chatId, chunk.trim(), firstChunk && extra ? { replyToMessageId: extra.replyToMessageId } : null);
+    firstChunk = false;
   }
 }
 
@@ -7304,11 +7372,17 @@ async function sendPhoto(token, chatId, photoUrl, caption) {
   return null;
 }
 
-async function sendMessage(token, chatId, text) {
+async function sendMessage(token, chatId, text, extra = null) {
   const html = markdownToTelegramHtml(text);
-  const res = await telegramPost(token, "sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML" });
+  const payload = { chat_id: chatId, text: html, parse_mode: "HTML" };
+  if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
+  if (extra?.disableNotification) payload.disable_notification = true;
+  const res = await telegramPost(token, "sendMessage", payload);
   if (!res.ok) {
-    return telegramPost(token, "sendMessage", { chat_id: chatId, text: stripTelegramHtml(text) });
+    const plain = { chat_id: chatId, text: stripTelegramHtml(text) };
+    if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) plain.disable_notification = true;
+    return telegramPost(token, "sendMessage", plain);
   }
   return res;
 }
@@ -7335,11 +7409,17 @@ async function deleteTelegramMessage(token, chatId, messageId) {
   } catch {}
 }
 
-async function sendMessageWithKeyboard(token, chatId, text, keyboard) {
+async function sendMessageWithKeyboard(token, chatId, text, keyboard, extra = null) {
   const html = markdownToTelegramHtml(text);
-  const res = await telegramPost(token, "sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML", reply_markup: keyboard });
+  const payload = { chat_id: chatId, text: html, parse_mode: "HTML", reply_markup: keyboard };
+  if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
+  if (extra?.disableNotification) payload.disable_notification = true;
+  const res = await telegramPost(token, "sendMessage", payload);
   if (!res.ok) {
-    return telegramPost(token, "sendMessage", { chat_id: chatId, text: stripTelegramHtml(text), reply_markup: keyboard });
+    const plain = { chat_id: chatId, text: stripTelegramHtml(text), reply_markup: keyboard };
+    if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) plain.disable_notification = true;
+    return telegramPost(token, "sendMessage", plain);
   }
   return res;
 }

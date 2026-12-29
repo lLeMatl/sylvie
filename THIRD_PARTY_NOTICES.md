@@ -13,6 +13,27 @@ This project incorporates/adapts material from the following open-source project
   normalization rules follow standard Persian conventions
   (cf. roshan-research/hazm).
 
+## Cycle 78 group-UX design references (2026-12-29)
+
+- **deadronos/pi-durable-phoenix** (issue #23, MIT) and
+  **grinev/opencode-telegram-bot** (issue #268) — no code vendored.
+  Their battle-tested streaming rules (commit previews at ≥1s
+  intervals, skip edits under ~80 new chars, ignore
+  "message is not modified", adaptive throttle to avoid
+  Telegram 429s) were reimplemented in `worker/index.js`
+  (`queueEdit` delta guard, `editWithStop73` not-modified
+  tolerance), in this repo's own idiom.
+- **Telegram Bot API documentation**, **GramIO UX patterns guide**
+  and a public Telegram streaming explainer (tgway.com) — the
+  "quiet guest in shared rooms" pattern (silent one-line
+  placeholder, no token-drip edits in groups, single clean final
+  edit, `reply_to_message_id` threading) was reimplemented; these
+  are documentation references, not code.
+- Bot API 9.3 `sendMessageDraft` native streaming was reviewed and
+  deliberately NOT wired: it needs per-bot opt-in and could not be
+  live-tested from this workspace; tracked as future work instead
+  of shipping an untested path.
+
 ## Cycle 38 multi-repo additions (2026-12-28)
 
 Audited upstream projects whose needed subsets are vendored
