@@ -1033,7 +1033,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.95.0";
+const RELEASE_VERSION = "1.96.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept

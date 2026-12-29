@@ -1,4 +1,4 @@
-# Cycle 103 — Real Telegram Numeric ID Awareness & `/id` Lookup (Worker 1.95.0)
+# Cycle 104 — Real Telegram Numeric ID Awareness & `/id` Lookup (Worker 1.96.0)
 
 _Date: 2026-12-29 · Branch: `arena/cc01930d-sylvie` · Status: unit, handler-smoke, privacy, security, Python agent tests & wrangler dry-run green._
 

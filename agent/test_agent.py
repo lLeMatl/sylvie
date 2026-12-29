@@ -2122,6 +2122,15 @@ check("dead client is replaced by a fresh one during login",
       _rB.get("stage") == "code_sent" and _mgr80.client is not _dead, str(_rB))
 _mgr80._make_client = _origMake
 _mgr80.client = _prevA
+# Cycle 102: Worker jobs carry chatId as a string; caches are int-keyed.
+_mgr80._entity_cache[9230279480] = "ENT102"
+_r102 = _asyncio80.run_coroutine_threadsafe(_mgr80._resolve("9230279480"), _mgr80.loop).result(timeout=10)
+check("resolve accepts string chatId against int cache", _r102 == "ENT102", str(_r102))
+_mgr80._remember_sent("9230279480", 424242)
+check("remember_sent stores int key (echo suppression parity)",
+      (9230279480, 424242) in _mgr80._sent_ids and ("9230279480", 424242) not in _mgr80._sent_ids)
+_mgr80._sent_ids.pop((9230279480, 424242), None)
+del _mgr80._entity_cache[9230279480]
 _mgr80.state["stage"] = "connected"
 
 # Userbot send/receive safety.

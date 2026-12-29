@@ -639,7 +639,7 @@ console.log("✓ Natural-language ID intent detector (12 true positives, 8 true 
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer ag-tok" },
       body: JSON.stringify({
-        agentVersion: "1.36.0",
+        agentVersion: "1.38.0",
         userbotEvents: [
           {
             chatId: "-100606060",
