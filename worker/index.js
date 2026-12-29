@@ -987,7 +987,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.75.0";
+const RELEASE_VERSION = "1.76.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2355,6 +2355,7 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
   if (/flood/i.test(errTxt80)) return "❌ تلگرام فعلاً محدودیت گذاشته است؛ چند دقیقهٔ دیگر دوباره تلاش کنید.";
   if (/ApiIdInvalid|api_id|API_ID/i.test(errTxt80)) return "❌ کلیدهای API نامعتبرند. TELEGRAM_API_ID و TELEGRAM_API_HASH را در Secrets بررسی کنید و ایجنت را دوباره مستقر کنید.";
   if (/userbot unavailable|module missing|No module named/i.test(errTxt80)) return "❌ ماژول یوزربات روی ایجنت نیست یا بارگذاری نشده است. «Deploy VPS agent» را دوباره اجرا کنید.";
+  if (/disconnected|not connected/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام برقرار نیست و در تلاش مجدد است؛ چند لحظه صبر کنید و دوباره /ublogin بفرستید. وضعیت لحظه‌ای را با /ubstatus ببینید.";
   if (/timeout/i.test(errTxt80)) return "❌ اتصال به تلگرام از VPS در مهلت مقرر برقرار نشد (احتمالاً مسیر مستقیم مسدود یا کند است). با /ubstatus «وضعیت اتصال» و خط پروکسی را ببینید؛ اگر پروکسی خاموش بود، هنگام اجرای Deploy VPS agent پروکسی لوکال VPS را تنظیم کنید.";
   if (/cannot start|telethon|credentials/i.test(errTxt80)) return "❌ موتور یوزربات روی ایجنت آماده نیست (Telethon یا کلیدها نیستند). «Deploy VPS agent» را دوباره اجرا کنید و با /ubstatus چک کنید.";
   return `❌ خطا: ${escapeHtml(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200)}`;

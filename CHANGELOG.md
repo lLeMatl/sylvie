@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.76.0] - 2026-12-29
+
+### Cloudflare WARP as the MTProto intermediary bridge (Cycle 85)
+- Live-fire bug #5: `/ubstatus` showed the truth — telethon available, API keys configured, but `proxyUsed=false` and stage stuck at connecting with `Cannot send requests while disconnected` on login. The VPS has no local bypass proxy and its direct path to Telegram DCs hangs. Per the owner's instruction («پل واسطه یوزربات خود کلودفلر باشه»), the deploy workflow now installs **Cloudflare WARP** on the VPS in **proxy mode** (local SOCKS/HTTP proxy on 127.0.0.1:40000 — no default-route or SSH changes), verifies Telegram reachability through it, and only then wires `SYLVIE_AGENT_PROXY=http://127.0.0.1:40000` into the agent env (explicit input/probe still win). Best-effort throughout: any failure leaves the previous direct/probe behavior untouched and logs a warning.
+- Login robustness: jobs arriving mid-connect now wait out the connection window (`_wait_connected`, 20s) instead of failing instantly with Telethon's disconnected error; the Worker maps disconnected/not-connected failures to Persian retry guidance. Stale connect errors are cleared at each new attempt so `/ubstatus` never shows a previous attempt's error as current.
+- Agent 1.27.0.
+
 ## [1.75.0] - 2026-12-29
 
 ### MTProto network resilience: proxy + bounded waits (Cycle 84)
