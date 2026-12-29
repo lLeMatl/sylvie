@@ -35,6 +35,8 @@ jobs:
         run: node test/test_security_hardening.mjs
       - name: Access policy tests («پدر»/«مادر», group name-call, sensitive gate)
         run: node test/test_access_policy.mjs
+      - name: Strict privacy quarantine tests
+        run: node test/test_strict_privacy.mjs
       - name: Syntax check (Worker entry and Sylvie modules)
         run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: VPS agent unit tests (stdlib python, no network)

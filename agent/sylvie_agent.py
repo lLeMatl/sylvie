@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.41.0"
+VERSION = "1.43.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -86,6 +86,20 @@ try:
 except ValueError:
     TERM_TIMEOUT = 15
 
+# Cycle 107: strict VPS privacy is a separate, explicit switch so the
+# existing compatibility privacy mode does not silently change the
+# self-hosted voice features. strict/zero-knowledge (or the VPS-specific
+# flag) disables every persistent workspace, userbot, cron, and job path.
+def _privacy_value(name):
+    return _env(name).strip().lower()
+
+
+STRICT_PRIVACY = (
+    _privacy_value("SYLVIE_VPS_PRIVACY_MODE") in {"1", "true", "yes", "on", "strict", "zero-knowledge", "zero_knowledge"}
+    or _privacy_value("SYLVIE_PRIVACY_MODE") in {"strict", "zero-knowledge", "zero_knowledge"}
+    or _privacy_value("SYLVIE_STRICT_PRIVACY") in {"1", "true", "yes", "on"}
+)
+
 _OPENER = None
 
 
@@ -101,7 +115,21 @@ def scrub_secrets(text):
 
 
 def log(*parts):
+    if STRICT_PRIVACY:
+        # Journald is persistent storage too. Dynamic messages can contain
+        # prompts, paths, chat ids, command output, or provider errors, so
+        # strict mode emits no dynamic log payload at all.
+        print(time.strftime("[%Y-%m-%d %H:%M:%S]"), "[strict-privacy] dynamic log suppressed", flush=True)
+        return
     print(time.strftime("[%Y-%m-%d %H:%M:%S]"), *[scrub_secrets(x) for x in parts], flush=True)
+
+
+def log_safe(message):
+    """Emit a fixed, non-sensitive operational event in strict mode."""
+    if STRICT_PRIVACY:
+        print(time.strftime("[%Y-%m-%d %H:%M:%S]"), "[strict-privacy]", scrub_secrets(str(message)), flush=True)
+    else:
+        log(message)
 
 
 # ---------------------------------------------------------------------------
@@ -509,7 +537,9 @@ _SEAL_DERIVE_CACHE = {}
 
 
 def _seal_derive(secret, domain):
-    cache_id = (str(secret), domain)
+    # Never retain the plaintext secret as a cache key. The digest is
+    # only an isolate/process-local lookup identifier, not a stored key.
+    cache_id = (hashlib.sha256(str(secret).encode("utf-8")).hexdigest(), domain)
     hit = _SEAL_DERIVE_CACHE.get(cache_id)
     if hit is not None:
         return hit
@@ -590,7 +620,9 @@ def _poll_sleep():
 
 
 def _read_state_json(path):
-    """Load a state file: sealed (Cycle 60) or legacy plaintext JSON."""
+    """Load state; strict privacy never reads a VPS state file."""
+    if STRICT_PRIVACY:
+        return None
     try:
         raw = Path(path).read_text(encoding="utf-8")
     except Exception:
@@ -606,6 +638,10 @@ def _read_state_json(path):
 
 
 def _write_state_json(path, tmp_path, obj):
+    # Defense in depth for cron/feed/plan callers: even an accidental
+    # direct call cannot create a plaintext or sealed user-data file.
+    if STRICT_PRIVACY:
+        return False
     text = json.dumps(obj)
     secret = _state_secret()
     if secret:
@@ -1305,6 +1341,8 @@ def _egress_status():
 
 def _egress_init():
     """Probe baselines so status/heartbeat carry a real exit IP."""
+    if STRICT_PRIVACY:
+        return
     _EGRESS["lastRotate"] = time.time()
     _EGRESS["nextRotateAt"] = time.time() + _egress_next_rotate_delay()
     # Direct baseline first: the health gate compares pool probes
@@ -1409,6 +1447,9 @@ def _egress_harvest():
 
 
 def run_egress(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     action = str((job or {}).get("action") or "status").lower()
     if action == "rotate":
         cls = "telegram" if str(job.get("cls") or "") == "telegram" else "pentest"
@@ -1441,6 +1482,12 @@ def _err(message, output="", truncated=False):
 
 def _ok(output, truncated=False):
     return {"ok": True, "error": None, "output": output, "truncated": truncated}
+
+
+def _strict_job_denied():
+    if STRICT_PRIVACY:
+        return _err("strict privacy mode: VPS jobs are disabled; no user data is processed or stored")
+    return None
 
 
 def resolve_in_workspace(user_path):
@@ -1519,6 +1566,9 @@ def _scrubbed_env():
 
 
 def run_term(cmd):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     cmd = str(cmd or "")
     if not cmd.strip():
         return _err("empty command")
@@ -1562,6 +1612,9 @@ def run_term(cmd):
 
 
 def run_ls(user_path):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     target = resolve_in_workspace(user_path or ".")
     if not target.exists():
         return _err("not found: %s" % user_path)
@@ -1584,6 +1637,9 @@ B64_CAP = 1000000
 
 
 def run_read(user_path, encoding=None, start_line=0, line_count=0):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     target = resolve_in_workspace(user_path or "")
     if not target.is_file():
         return _err("not a file: %s" % user_path)
@@ -1629,6 +1685,9 @@ WRITE_CAP = 12000
 
 
 def run_write(user_path, content):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     content = "" if content is None else str(content)
     if len(content) > WRITE_CAP:
         return _err("content too large (%d > %d chars)" % (len(content), WRITE_CAP))
@@ -1646,6 +1705,8 @@ def run_write(user_path, content):
 
 def snapshot_stats():
     """Own-code snapshot presence for the Worker's /vpsstatus line."""
+    if STRICT_PRIVACY:
+        return {}
     src = WORKSPACE / "sylvie-src"
     if not src.is_dir():
         return {}
@@ -1669,6 +1730,8 @@ def _is_snap_browser(path):
     """True when the binary is a snap build/stub (Cycle 79): snap
     chromium under a service user needs XDG_RUNTIME_DIR + often
     still fails; a deb/apt browser is strictly preferable."""
+    if STRICT_PRIVACY:
+        return False
     try:
         rp = os.path.realpath(path)
         if "/snap/" in rp or rp.startswith("/snap/"):
@@ -1688,6 +1751,8 @@ def _is_snap_browser(path):
 
 
 def find_browser():
+    if STRICT_PRIVACY:
+        return ""
     cands = []
     for cand in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "firefox"):
         found = shutil.which(cand)
@@ -1708,6 +1773,8 @@ def _page_url_or_local(url):
     `file:///absolute/in-workspace/path`. Anything else (spaces,
     quotes, other extensions, escaping paths) returns "".
     """
+    if STRICT_PRIVACY:
+        return ""
     url = str(url or "").strip()
     if re.match(r"^https?://[^\s\"'<>]+$", url):
         return url
@@ -1738,6 +1805,9 @@ def run_shot(url, wait_sec=0):
     as a single argv entry (never through a shell), so a hostile
     URL cannot become a flag or a second command.
     """
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     url = _page_url_or_local(url)
     if not url:
         return _err("shot needs an http(s) url or a workspace file path (.html/.svg/.txt/.md)")
@@ -1822,6 +1892,9 @@ def run_grep(pattern, user_path=""):
     Caps: 100-char pattern, 400 files scanned, 50 matches,
     512 KiB per file, binary extensions skipped.
     """
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     pat = str(pattern or "").strip()
     if not pat:
         return _err("pattern needed: grep <text> [path]")
@@ -1872,6 +1945,9 @@ def run_browse(url, wait_sec=0):
     the page with JS running (--virtual-time-budget lets the SPA
     settle), then dumps the rendered DOM for the Worker to turn
     into readable text. URL is argv-only, never shell."""
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     url = _page_url_or_local(url)
     if not url:
         return _err("browse needs an http(s) url or a workspace file path (.html/.svg/.txt/.md)")
@@ -2171,6 +2247,8 @@ def _skill_requirements(head, skill_dir=None):
 
 def _seed_one(target, body):
     global _seed_error
+    if STRICT_PRIVACY:
+        return
     try:
         if not target.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -2188,6 +2266,8 @@ def ensure_seed_skills():
     the rest, and the first failure is remembered for the heartbeat
     (`seedError`) instead of being silently swallowed (Cycle 34).
     """
+    if STRICT_PRIVACY:
+        return
     base = WORKSPACE / "skills"
     for name, body in _SEED_SKILLS.items():
         _seed_one(base / name / "SKILL.md", body)
@@ -2201,6 +2281,8 @@ def ensure_seed_skills():
 
 
 def _skills_count():
+    if STRICT_PRIVACY:
+        return 0
     try:
         base = WORKSPACE / "skills"
         if not base.is_dir():
@@ -2259,6 +2341,9 @@ def _parse_skill_frontmatter(text):
 
 
 def run_skills_list():
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     ensure_seed_skills()
     base = WORKSPACE / "skills"
     disabled = _disabled_skills()
@@ -2294,6 +2379,9 @@ def run_skills_list():
 
 
 def run_skill_read(name):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     name = str(name or "").strip()
     if not re.match(r"^[a-z0-9][a-z0-9-]*$", name):
         return _err("invalid skill name")
@@ -2474,6 +2562,8 @@ def _cron_execute(rec):
 
 def run_cron_due(now_ts=None):
     """Execute due cron jobs; queue notes for the next poll."""
+    if STRICT_PRIVACY:
+        return None
     now = int(time.time()) if now_ts is None else int(now_ts)
     state = _cron_load()
     notes = []
@@ -2544,6 +2634,9 @@ def _fmt_ts(ts):
 
 
 def run_cron_job(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     action = str((job or {}).get("action") or "list")
     now = int(time.time())
     state = _cron_load()
@@ -2807,6 +2900,9 @@ def _skill_tree_files(owner, repo, commit, dir_path):
 
 
 def run_skillinstall(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     url = str((job or {}).get("url") or "").strip()
     if not url:
         return _err("skillinstall needs url")
@@ -2876,6 +2972,9 @@ def run_skilldelete(job):
     symlinks and the skills root itself. Owner-invoked via the
     panel (Worker gates); never schedulable (excluded from cron /
     plan payloads like skillinstall)."""
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     name = str((job or {}).get("name") or "").strip()
     if not re.match(r"^[a-z0-9][a-z0-9-]*$", name) or len(name) > 64:
         return _err("skilldelete needs a slug name")
@@ -2916,6 +3015,8 @@ def _plan_load(pid):
 
 
 def _plan_save(state):
+    if STRICT_PRIVACY:
+        return
     plans_dir = WORKSPACE / "plans"
     plans_dir.mkdir(parents=True, exist_ok=True)
     tmp = plans_dir / (".%s.json.tmp-%d" % (state["id"], os.getpid()))
@@ -2966,6 +3067,9 @@ def _plan_summary(state):
 
 
 def run_plan(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     job = job or {}
     action = str(job.get("action") or "run").lower()
     if action == "list":
@@ -3130,6 +3234,9 @@ def _feeds_save(state):
 
 
 def run_feedwatch(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     job = job or {}
     action = str(job.get("action") or "scan").lower()
     state = _feeds_load()
@@ -3354,6 +3461,9 @@ def _pdf_read_file(user_path):
 
 
 def run_pdf(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     job = job or {}
     action = str(job.get("action") or "info").lower()
     user_path = str(job.get("path") or "").strip()
@@ -3545,6 +3655,8 @@ def _ws_read_message(sock):
 
 
 def _ws_connect(url, timeout=10):
+    if STRICT_PRIVACY:
+        raise RuntimeError("browser network access disabled by strict privacy mode")
     parts = urllib.parse.urlsplit(url)
     host = parts.hostname or "127.0.0.1"
     port = parts.port or 80
@@ -3597,6 +3709,8 @@ def _browser_close_internal():
 
 
 def _browser_try_launch(browser, port, profile, headless_flag, proxy_flag=None):
+    if STRICT_PRIVACY:
+        return None, None
     args = [browser, headless_flag, "--remote-debugging-port=%d" % port,
             "--user-data-dir=%s" % profile, "--no-sandbox", "--disable-gpu",
             "--disable-dev-shm-usage", "--window-size=1280,900", "about:blank"]
@@ -3621,6 +3735,9 @@ def _browser_try_launch(browser, port, profile, headless_flag, proxy_flag=None):
 
 
 def _browser_ensure():
+    if STRICT_PRIVACY:
+        _browser_close_internal()
+        raise RuntimeError("browser disabled by strict privacy mode")
     sess = _BROWSER_SESSION
     proc = sess.get("proc")
     if proc and proc.poll() is None and sess.get("sock"):
@@ -3669,6 +3786,8 @@ def _browser_ensure():
 
 
 def _cdp_call(method, params=None):
+    if STRICT_PRIVACY:
+        raise RuntimeError("browser protocol disabled by strict privacy mode")
     sess = _BROWSER_SESSION
     sock = sess["sock"]
     mid = sess["next_id"]
@@ -3712,6 +3831,9 @@ def _browser_selector(selector):
 
 
 def run_browser(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     job = job or {}
     action = str(job.get("action") or "open").lower()
     if action == "close":
@@ -3841,6 +3963,9 @@ JOB_SPECS = {
 
 
 def run_tools():
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     out, trunc = cap_output(json.dumps(JOB_SPECS, indent=1, ensure_ascii=False))
     return _ok(out, trunc)
 
@@ -3867,6 +3992,9 @@ def _ub_proxy_provider():
 
 def _userbot_manager():
     global _USERBOT, _USERBOT_TRIED, _USERBOT_LAST_TRY, _USERBOT_ERROR
+    if STRICT_PRIVACY:
+        _USERBOT_ERROR = "disabled by strict privacy mode"
+        return None
     if _USERBOT is not None:
         return _USERBOT
     # Cycle 83: a failed import used to be cached forever (dead until
@@ -3917,6 +4045,9 @@ def _userbot_requeue(events):
 
 
 def run_userbot_send(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -3931,6 +4062,9 @@ def run_userbot_send(job):
 
 
 def run_userbot_edit(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -3940,6 +4074,9 @@ def run_userbot_edit(job):
 
 
 def run_userbot_delete(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -3948,6 +4085,9 @@ def run_userbot_delete(job):
 
 
 def run_userbot_file(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -3963,6 +4103,9 @@ def run_userbot_file(job):
 
 
 def run_userbot_action(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -3971,6 +4114,9 @@ def run_userbot_action(job):
 
 
 def run_userbot_login(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -3985,6 +4131,9 @@ def run_userbot_login(job):
 
 
 def run_userbot_lookup(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -4035,6 +4184,8 @@ _VOICE_STATUS_CACHE = {"ts": 0.0, "val": None}
 
 
 def _load_voice_engine_module():
+    if STRICT_PRIVACY:
+        raise RuntimeError("voice engine disabled by strict privacy mode")
     try:
         import voice_engine as _ve
         return _ve
@@ -4048,6 +4199,8 @@ def _load_voice_engine_module():
 
 def _voice_engine():
     global _VOICE_ENGINE
+    if STRICT_PRIVACY:
+        raise RuntimeError("voice engine disabled by strict privacy mode")
     if _VOICE_ENGINE is None:
         ve = _load_voice_engine_module()
         _VOICE_ENGINE = ve.VoiceEngine(WORKSPACE, proxy=PROXY, opener=_OPENER, logger=log)
@@ -4057,6 +4210,8 @@ def _voice_engine():
 
 
 def _voice_status_cached(force=False):
+    if STRICT_PRIVACY:
+        return {"piperReady": False, "whisperReady": False, "ffmpeg": False, "installedTts": [], "installedStt": []}
     now = time.time()
     if not force and _VOICE_STATUS_CACHE["val"] is not None and (now - _VOICE_STATUS_CACHE["ts"]) < 60.0:
         return _VOICE_STATUS_CACHE["val"]
@@ -4070,6 +4225,8 @@ def _voice_status_cached(force=False):
 
 
 def _fetch_blob_bytes(blob_id):
+    if STRICT_PRIVACY:
+        raise RuntimeError("blob access disabled by strict privacy mode")
     bid = re.sub(r"[^A-Za-z0-9_.-]", "", str(blob_id or "").strip())
     if not bid or ".." in bid:
         raise ValueError("invalid blobId")
@@ -4108,6 +4265,9 @@ def _fetch_blob_bytes(blob_id):
 
 
 def run_tts_job(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     job = job or {}
     text = str(job.get("text") or "").strip()
     if not text:
@@ -4140,6 +4300,9 @@ def run_tts_job(job):
 
 
 def run_stt_job(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     job = job or {}
     audio_bytes = b""
     if job.get("audioB64"):
@@ -4171,6 +4334,9 @@ def run_stt_job(job):
 
 
 def run_voice_job(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     job = job or {}
     action = str(job.get("action") or "status").strip().lower()
     eng = _voice_engine()
@@ -4219,6 +4385,9 @@ def run_voice_job(job):
 
 
 def execute_job(job):
+    denied = _strict_job_denied()
+    if denied:
+        return denied
     kind = (job or {}).get("kind")
     handler = JOB_HANDLERS.get(kind)
     if not handler:
@@ -4246,6 +4415,7 @@ def execute_job(job):
 
 
 _poll_state = {"ok": 0, "fail_streak": 0}
+_UB_JOB_UNSEAL_DROPS = 0  # Cycle 109: sealed jobs dropped at unseal
 
 
 def worker_host():
@@ -4280,7 +4450,40 @@ def note_poll_result(ok):
     return None
 
 
+def _strict_poll_once():
+    """Strict liveness only: no workspace reads, jobs, or user events."""
+    if not E2E_KEY:
+        raise RuntimeError("strict privacy requires SYLVIE_E2E_KEY")
+    payload = {
+        "version": VERSION,
+        "uptimeSec": int(time.time() - STARTED),
+        "strictPrivacy": True,
+    }
+    resp = http_json(
+        "POST", "/agent/poll", {"sealed": seal_json(E2E_KEY, payload)}, timeout=30,
+    )
+    if not isinstance(resp, dict) or not isinstance(resp.get("sealedJob"), str):
+        raise RuntimeError("strict privacy requires a sealed empty liveness response")
+    sealed_job = resp["sealedJob"]
+    # Authenticate the envelope and require JSON null. A missing response,
+    # invalid ciphertext, or any non-null job is a failed liveness check;
+    # strict mode never executes or serializes a returned job.
+    opened_text = unseal_text(E2E_KEY, sealed_job)
+    if opened_text is None:
+        raise RuntimeError("strict privacy liveness response authentication failed")
+    try:
+        opened = json.loads(opened_text)
+    except Exception:
+        raise RuntimeError("strict privacy liveness response is invalid") from None
+    if opened is not None:
+        raise RuntimeError("strict privacy Worker returned a job; refusing execution")
+    return None
+
+
 def poll_once():
+    global _UB_JOB_UNSEAL_DROPS
+    if STRICT_PRIVACY:
+        return _strict_poll_once()
     _b = find_browser()
     payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED),
                "browser": os.path.basename(_b) if _b else ""}
@@ -4302,7 +4505,10 @@ def poll_once():
         pass
     _ub_events = []
     try:
-        payload["userbot"] = _userbot_status()
+        _ubs109 = _userbot_status()
+        if isinstance(_ubs109, dict):
+            _ubs109["jobsUnsealDropped"] = int(_UB_JOB_UNSEAL_DROPS or 0)  # Cycle 109
+        payload["userbot"] = _ubs109
         _ub_events = _userbot_drain()
         if _ub_events:
             payload["userbotEvents"] = _ub_events
@@ -4332,6 +4538,7 @@ def poll_once():
         if sealed_job:
             job = unseal_json(E2E_KEY, sealed_job)
             if not isinstance(job, dict):
+                _UB_JOB_UNSEAL_DROPS += 1  # Cycle 109
                 log("sealed job failed to unseal - dropping it")
                 return None
             return job
@@ -4340,6 +4547,12 @@ def poll_once():
 
 
 def post_result(job_id, result):
+    if STRICT_PRIVACY:
+        # Never serialize or send a job result in strict mode, even if a
+        # caller accidentally invokes this function with sensitive output.
+        # The Worker also rejects this route; an outer job id is metadata
+        # we do not need to disclose in the quarantine mode.
+        return
     inner = {
         "jobId": job_id,
         "ok": bool(result.get("ok")),
@@ -4362,8 +4575,20 @@ def post_result(job_id, result):
 def setup():
     global _OPENER
     if not WORKER_URL or not TOKEN:
-        log("FATAL: SYLVIE_WORKER_URL and SYLVIE_AGENT_TOKEN must be set")
+        log_safe("FATAL: worker URL and agent token are required")
         return False
+    if STRICT_PRIVACY:
+        if not E2E_KEY:
+            log_safe("FATAL: strict privacy requires SYLVIE_E2E_KEY")
+            return False
+        # Do not create WORKSPACE, seed skills, start userbot, initialize
+        # egress state, or inspect voice/model files in this mode. If this
+        # process was switched from compatibility mode, close any cached
+        # browser transport/process before entering liveness-only operation.
+        _browser_close_internal()
+        _OPENER = make_opener()
+        log_safe("strict privacy agent ready; persistence and jobs disabled")
+        return True
     WORKSPACE.mkdir(parents=True, exist_ok=True)
     ensure_seed_skills()
     log("seeded skills:", _skills_count(), "seedError=", _seed_error)
@@ -4386,6 +4611,11 @@ def setup():
 
 def run_cycle():
     """One poll/execute/post cycle. Returns True if a job ran."""
+    if STRICT_PRIVACY:
+        # Liveness only. No cron, job execution, result serialization, or
+        # workspace access is allowed on this path.
+        poll_once()
+        return False
     try:
         run_cron_due()
     except Exception as exc:
@@ -4434,20 +4664,24 @@ def _maybe_reexec_venv():
 
 
 def main():
-    _maybe_reexec_venv()
+    if not STRICT_PRIVACY:
+        _maybe_reexec_venv()
     if not setup():
         return 2
-    log(
-        "sylvie-agent %s workspace=%s worker=%s proxy=%s allowlist=%s"
-        % (
-            VERSION,
-            WORKSPACE,
-            WORKER_URL,
-            "explicit" if PROXY else "env/default",
-            "on" if TERM_ALLOWLIST else "off",
+    if STRICT_PRIVACY:
+        log_safe("sylvie-agent strict privacy ready")
+    else:
+        log(
+            "sylvie-agent %s workspace=%s worker=%s proxy=%s allowlist=%s"
+            % (
+                VERSION,
+                WORKSPACE,
+                WORKER_URL,
+                "explicit" if PROXY else "env/default",
+                "on" if TERM_ALLOWLIST else "off",
+            )
         )
-    )
-    log("egress:", _egress_status())
+        log("egress:", _egress_status())
     stopped = {"flag": False}
 
     def on_signal(signum, frame):
@@ -4460,20 +4694,29 @@ def main():
             ran = run_cycle()
         except urllib.error.URLError as exc:
             note_poll_result(False)
-            log("poll failed:", type(exc).__name__, str(exc)[:200])
+            if STRICT_PRIVACY:
+                log_safe("poll failed: " + type(exc).__name__)
+            else:
+                log("poll failed:", type(exc).__name__, str(exc)[:200])
             time.sleep(min(30.0, POLL_INTERVAL * 4))
             continue
         except Exception as exc:
             note_poll_result(False)
-            log("poll failed:", type(exc).__name__, str(exc)[:200])
+            if STRICT_PRIVACY:
+                log_safe("poll failed: " + type(exc).__name__)
+            else:
+                log("poll failed:", type(exc).__name__, str(exc)[:200])
             time.sleep(_poll_sleep())
             continue
         _pm = note_poll_result(True)
         if _pm:
-            log(_pm, "worker=", worker_host())
+            if STRICT_PRIVACY:
+                log_safe(_pm)
+            else:
+                log(_pm, "worker=", worker_host())
         if not ran:
             time.sleep(_poll_sleep())
-    log("stopped")
+    log_safe("stopped")
     return 0
 
 

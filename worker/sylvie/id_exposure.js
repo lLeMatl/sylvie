@@ -24,7 +24,7 @@
 //      Keybase) run ONLY in private chat (never publicly embarrassing or doxing
 //      group participants in front of bystanders).
 
-import { isPrivacyMode, scrubLogValue } from "./security.js";
+import { isPrivacyMode, isStrictPrivacyMode, scrubLogValue } from "./security.js";
 import { assertPublicUrl } from "./netguard.js";
 import {
   escapeIdentityHtml,
@@ -944,10 +944,11 @@ export async function analyzeIdExposure({
 
   // Cooldown guard (from r4venrudy/rudy-breach-checker MIT) for live non-cached runs
   const privacyBlocked = isPrivacyMode(env);
+  const strictPrivacy = isStrictPrivacyMode(env);
   const cacheIdentity = cleanId || `user:${cleanUname}`;
   const profileSig = profile ? `${profile.isScam ? 1 : 0}${profile.isFake ? 1 : 0}${profile.bio ? profile.bio.length : 0}` : "0";
   const cacheKey = `${cacheIdentity}|${cleanUname}|${profileSig}|${isPrivate ? "pv" : "grp"}|${callerIsOwner ? "o" : "g"}|${privacyBlocked ? "priv" : "live"}`;
-  if (!forceRefresh) {
+  if (!forceRefresh && !strictPrivacy) {
     const cached = exposureCache.get(cacheKey);
     if (cached && Date.now() - cached.at < EXPOSURE_CACHE_TTL_MS) {
       return cached.result;
@@ -955,7 +956,7 @@ export async function analyzeIdExposure({
   }
 
   // Per-caller short rate-limit when NOT testing or using cached results (4s cooldown)
-  if (!forceRefresh) {
+  if (!forceRefresh && !strictPrivacy) {
     const now = Date.now();
     const last = lookupCooldown.get(cacheKey) || 0;
     if (now - last < 4000 && exposureCache.has(cacheKey)) {
@@ -1119,7 +1120,7 @@ export async function analyzeIdExposure({
     inlineKeyboard,
   };
 
-  if (assessed.length > 0 || privacyBlocked) {
+  if (!strictPrivacy && (assessed.length > 0 || privacyBlocked)) {
     if (exposureCache.size >= MAX_CACHE_ENTRIES) exposureCache.clear();
     exposureCache.set(cacheKey, { at: Date.now(), result });
   }

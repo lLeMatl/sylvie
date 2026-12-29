@@ -7,12 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Telegram Numeric ID Breach/Exposure Audit & Hardening Advisor (`/idcheck`, Cycle 109)
-- **Multi-lane PII-masked exposure audit (`worker/sylvie/id_exposure.js`)**: adds `/idcheck` & `/leakcheck` commands, Persian/English natural-language intent detection (`detectNaturalCommandIntent`), `🧰 جعبه‌ابزار → 🛡 امنیت آیدی` (`tool_security_help`), and `🛡 بررسی نشت و امنیت` (`id_leak_self` / `id_leak_id:<id>` / `id_leak_user:<username>`) action buttons directly on `/id` and `/info` cards.
+### Telegram Numeric ID Breach/Exposure Audit & Hardening Advisor (`/idcheck`, Cycle 111)
+- **Multi-lane PII-masked exposure audit (`worker/sylvie/id_exposure.js`)**: adds `/idcheck` & `/leakcheck` commands, Persian/English natural-language intent detection (`detectNaturalCommandIntent`), `🧰 جعبه‌ابزار → 🛡 امنیت و حسابرسی` (`tool_security_help`), and `🛡 بررسی نشت و امنیت اکانت` (`id_leak_self` / `id_leak_id:<id>` / `id_leak_user:<username>`) action buttons directly on `/id` and `/info` cards.
 - **Strictly verified & isolated lookup lanes**: queries CAS (`api.cas.chat`), LOLS (`api.lols.bot`), local profile/bio PII signals (`isScam`/`isFake`/bio phones/emails/crypto seeds), `5500ms`-budgeted public web/OSINT (`searchWeb` with strict boundary matching for numeric IDs, `@username`, and `t.me/c/<channel_id>`), Private-Chat-only username OSINT (`HudsonRock`, `LeakLens` JSON/SSE with honest `degraded: true` handling, `ProxyNova COMB` hashed/masked, `Keybase` identity graph), and Owner-PV-only deep breach adapters (`LEAKOSINT_API_KEY`, SSRF-guarded HTTPS `BREACH_API_URL` + validated header auth).
 - **Telegram account creation-era estimation & scraper-era awareness (`worker/sylvie/identity.js`)**: 56-anchor ID-to-month interpolation (`estimateTelegramAccountAge`) displayed on detailed `/info` cards (`تخمین ساخت`), AI identity grounding, and `/idcheck` reports, automatically highlighting the 2013–2021 phone↔ID scraping era plus datacenter region context (`DC 1–5`).
-- **Actionable triage, hardening checklist & strict privacy boundaries**: classifies exposure types (`infostealer`, `credential_combo`, `phone_id_dump`, `scam_flag`, `bio_pii`, `public_web_mention`, `identity_graph`) with incident triage ordering (malware scan before session/password rotation), zero breach persistence in KV, PII/secret redaction, `SYLVIE_PRIVACY_MODE=1` full offline mode (zero outbound fetches), and balanced Telegram HTML section budgeting.
+- **Actionable triage, hardening checklist & strict privacy boundaries**: classifies exposure types (`infostealer`, `credential_combo`, `phone_id_dump`, `scam_flag`, `bio_pii`, `public_web_mention`, `identity_graph`) with incident triage ordering (malware scan before session/password rotation), zero breach persistence in KV, PII/secret redaction, `SYLVIE_PRIVACY_MODE=1` / strict-privacy full offline mode (zero outbound fetches, zero RAM retention in strict mode), and balanced Telegram HTML section budgeting.
 - **Coverage & CI**: added `test/test_id_exposure.mjs` (unit + mocked Worker webhook/callback/group/SSRF/stranger fail-closed verification), wired into `worker/package.json` & `.github/workflows/test.yml`, documented optional keys in `.env.example` & `.github/workflows/deploy.yml`, and updated `THIRD_PARTY_NOTICES.md`.
+
+## [1.102.0] - 2026-12-29
+
+### Saved Messages answered at the userbot account id (Cycle 110) — the actual no-reply root cause
+Owner clarification: the userbot runs on account `9230279480` while `SYLVIE_OWNER_CHAT_ID` is `8987218679` — **two different accounts**. The private self-chat gate required `chatId === SYLVIE_OWNER_CHAT_ID`, but every Saved Messages event from the userbot account carries `chatId === 9230279480`, so the gate silently dropped all of them (the `owner-mismatch` stage Cycle 109's trace was built to reveal). The owner set the `SYLVIE_USERBOT_ID` GitHub secret (9230279480) and asked for replies in Saved Messages at that id.
+
+- **Gate**: private self-chat is now also accepted when `chatId === fromId === <userbot account id>`, where the id comes from the agent-asserted `meId` event field or the `SYLVIE_USERBOT_ID` / `SYLVIE_USERBOT_ME_ID` / `USERBOT_ID` env secrets. Still owner-only: a normal incoming private chat has `chatId===fromId===the other person`, never our own id.
+- **Agent**: serialized events carry `meId` (account id from manager state).
+- **Deploy**: `deploy.yml` passes `SYLVIE_USERBOT_ID`, `SYLVIE_USERBOT_ME_ID`, `USERBOT_ID`, `SYLVIE_USERBOT_REPORT_CHAT_ID` secrets to the Worker (env block, MASTER_ENV allow-list, injection loop).
+- **`/ubstatus`**: owner-match line also matches when the userbot-id secret equals the account id; bug-report chat falls back to the userbot id secrets.
+
+Worker 1.102.0, agent 1.43.0. (Merged over PR #302's strict-privacy quarantine cycle; both feature sets verified by the full suite.)
+
+## [1.101.0] - 2026-12-29
+
+### Userbot no-reply: stop faking send success, gate-stage trace, owner-key match (Cycle 109)
+Owner live-fire after Cycle 108 instrumentation: `/ubstatus` showed «دریافتی ۱ · در صف ۱» — the test message dispatched and queued on the agent — yet still no reply, and (owner's theory) blame on the Iranian VPS/Telegram filtering. Static audit of the delivery path found the real silence class:
+
+- **`sendHtmlSafe` faked success**: when the `userbot_send` job ran on the agent and *failed* (`rec.ok === false`), it still returned pseudo-`ok` ("queued" treated as "sent"), so the pipeline never fell back and never reported. Now: a failed job (or nothing queueable) reports via the bug-loop and **falls through to the Bot API** — the owner always gets the reply (in the bot chat) instead of silence. Still-queued jobs keep the optimistic path.
+- **`_call` only recorded exceptions**: `ok:False` *returns* (peer not resolvable, floodwait…) vanished — `/ubstatus` looked clean while every send failed. `_call` now records those into `lastJobError` and stamps `lastJobOkAt` on success.
+- **Resolve-to-self hardened**: `_resolve` special-cases our own id via `get_me()` and `_after_login` seeds the self peer — Saved Messages sends no longer depend on session-cache luck.
+- **Gate-stage trace**: `handleUserbotEvent80` reports its exit stage (`owner-mismatch`, `echo`, `accepted-pipeline`, …); the poll handler persists the last one to `sylvie:diag:ub_last_event`.
+- **`/ubstatus` answers the remaining questions in one screenshot**: drained count («تحویل‌شده به ورکر»), last ok job age, sealed-job unseal drops, Worker seen-vs-gate-dropped counters, last gate stage, and whether `SYLVIE_OWNER_CHAT_ID` matches the userbot account id («هم‌خوان/ناهم‌خوان») — the one mismatch that silently eats self-chat events at the gate.
+
+Note on the relay architecture (owner's filtering theory): in relay mode the VPS never talks to Telegram directly — the Cloudflare DO dials the DC; frames + dispatched events already prove that leg works. Worker 1.101.0, agent 1.42.0.
 
 ## [1.100.0] - 2026-12-29
 

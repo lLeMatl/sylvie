@@ -7,7 +7,7 @@ import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { SKILL_BODIES } from "./skill-bodies.js";
 import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
-import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
+import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, isStrictPrivacyMode, privacyConfigurationErrors, sealStoreKey, sealCompatibilityStoreKey, storageAad, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { styleFaReply } from "./sylvie/persian.js";
 import { bindSelfHeal78, noteFailure78, learnedTimeoutMult78, diagnoseAndHeal78, getSelfHealSnapshot78, loadLedger78 } from "./sylvie/selfheal.js";
@@ -149,6 +149,7 @@ function ownerGateReply(gate) {
 const OWNER_LIST_CAPS = { selfrules: { max: 20, chars: 300 }, proposals: { max: 50, chars: 500 } };
 const localOwnerLists = new Map();
 async function loadOwnerList(env, kind) {
+  if (isStrictPrivacyMode(env)) return [];
   const key = `sylvie:owner:${kind}`;
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
@@ -165,6 +166,7 @@ async function loadOwnerList(env, kind) {
   return localOwnerLists.get(kind) || [];
 }
 async function saveOwnerList(env, kind, list) {
+  if (isStrictPrivacyMode(env)) return false;
   localOwnerLists.set(kind, list);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
@@ -230,6 +232,7 @@ async function agentAuthorized(env, request) {
 }
 
 async function loadAgentQueue(env) {
+  if (isStrictPrivacyMode(env)) return [];
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
     try {
@@ -243,6 +246,7 @@ async function loadAgentQueue(env) {
   return [...localAgentQueue];
 }
 async function saveAgentQueue(env, queue) {
+  if (isStrictPrivacyMode(env)) return false;
   localAgentQueue.length = 0;
   localAgentQueue.push(...queue);
   const kv = env?.SYLVIE_KV || null;
@@ -251,6 +255,7 @@ async function saveAgentQueue(env, queue) {
   }
 }
 async function loadAgentPending(env) {
+  if (isStrictPrivacyMode(env)) return {};
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
     try {
@@ -264,6 +269,7 @@ async function loadAgentPending(env) {
   return Object.fromEntries(localAgentPending);
 }
 async function saveAgentPending(env, pending) {
+  if (isStrictPrivacyMode(env)) return false;
   localAgentPending.clear();
   for (const [k, v] of Object.entries(pending)) localAgentPending.set(k, v);
   const kv = env?.SYLVIE_KV || null;
@@ -272,6 +278,10 @@ async function saveAgentPending(env, pending) {
   }
 }
 async function enqueueAgentJob(env, job) {
+  // Strict privacy disables the VPS execution plane altogether. In
+  // particular, do not even copy a prompt into an in-memory queue: a
+  // misconfigured agent must not become a second plaintext datastore.
+  if (isStrictPrivacyMode(env)) return null;
   const queue = await loadAgentQueue(env);
   if (queue.length >= AGENT_QUEUE_MAX) return null;
   job.id = `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -297,6 +307,7 @@ const AGENT_BLOB_TTL_SEC = 600;
 const localAgentBlobs = new Map();
 
 async function storeAgentBlob(env, blobId, bytes, meta = {}) {
+  if (isStrictPrivacyMode(env)) throw new Error("strict privacy mode: agent blobs are disabled");
   const safeId = String(blobId || "").replace(/[^A-Za-z0-9_.-]/g, "");
   if (!safeId) throw new Error("invalid blob id");
   const b64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
@@ -329,6 +340,7 @@ async function storeAgentBlob(env, blobId, bytes, meta = {}) {
 }
 
 async function loadAgentBlob(env, blobId, chunkIdx = null) {
+  if (isStrictPrivacyMode(env)) return null;
   const safeId = String(blobId || "").replace(/[^A-Za-z0-9_.-]/g, "");
   if (!safeId || safeId.includes("..")) return null;
   const wantChunk = chunkIdx !== null && chunkIdx !== undefined && Number.isInteger(chunkIdx) && chunkIdx >= 0;
@@ -385,6 +397,7 @@ async function loadAgentBlob(env, blobId, chunkIdx = null) {
 }
 
 async function deleteAgentBlob(env, blobId) {
+  if (isStrictPrivacyMode(env)) return;
   const safeId = String(blobId || "").replace(/[^A-Za-z0-9_.-]/g, "");
   if (!safeId) return;
   localAgentBlobs.delete(safeId);
@@ -428,6 +441,7 @@ const PENDING_TTS_PREFIX = "sylvie:pending-tts:";
 const userVoicePrefs = new Map();
 
 async function loadVoicePref(env, chatId) {
+  if (isStrictPrivacyMode(env)) return { ...DEFAULT_VOICE_PREF };
   const key = String(chatId);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
@@ -444,6 +458,7 @@ async function loadVoicePref(env, chatId) {
 }
 
 async function saveVoicePref(env, chatId, pref) {
+  if (isStrictPrivacyMode(env)) return { ...DEFAULT_VOICE_PREF };
   const norm = normalizeVoicePref(pref);
   const key = String(chatId);
   userVoicePrefs.set(key, norm);
@@ -455,6 +470,7 @@ async function saveVoicePref(env, chatId, pref) {
 }
 
 async function setPendingTts(env, chatId, payload) {
+  if (isStrictPrivacyMode(env)) return false;
   pendingTtsByChat.set(chatId, payload);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
@@ -463,6 +479,7 @@ async function setPendingTts(env, chatId, payload) {
 }
 
 async function loadPendingTts(env, chatId) {
+  if (isStrictPrivacyMode(env)) return null;
   const local = pendingTtsByChat.get(chatId);
   if (local) return local;
   const kv = env?.SYLVIE_KV || null;
@@ -482,6 +499,7 @@ async function loadPendingTts(env, chatId) {
 }
 
 async function clearPendingTts(env, chatId) {
+  if (isStrictPrivacyMode(env)) return;
   pendingTtsByChat.delete(chatId);
   const kv = env?.SYLVIE_KV || null;
   if (kv && typeof kv.delete === "function") {
@@ -489,6 +507,7 @@ async function clearPendingTts(env, chatId) {
   }
 }
 async function agentHeartbeat(env) {
+  if (isStrictPrivacyMode(env)) return null;
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
     try {
@@ -540,13 +559,17 @@ function normalizeAgentUserbotHb(u) {
       lastEventAgeSec: u.lastEventAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastEventAgeSec)) || 0)),
       lastEventChatId: u.lastEventChatId == null ? null : String(u.lastEventChatId).slice(0, 24),
       lastJobError: u.lastJobError == null ? null : String(u.lastJobError).slice(0, 160),
+      // Cycle 109: drained count + last ok job + sealed-job drops.
+      eventsDrained: u.eventsDrained == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.eventsDrained)) || 0)),
+      lastJobOkAgeSec: u.lastJobOkAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastJobOkAgeSec)) || 0)),
+      jobsUnsealDropped: u.jobsUnsealDropped == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.jobsUnsealDropped)) || 0)),
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
   } catch {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, eventsDrained: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, lastLog: null };
   }
 }
 
@@ -564,6 +587,7 @@ function userbotStableKey88(u) {
 let lastTouchError88 = null;
 
 async function touchAgentHeartbeat(env, info = {}) {
+  if (isStrictPrivacyMode(env)) return;
   const now = Date.now();
   // Isolate-local fast path: most polls land here and skip KV entirely.
   if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < 60000) {
@@ -643,6 +667,7 @@ async function touchAgentHeartbeat(env, info = {}) {
   }
 }
 async function loadAgentResult(env, jobId) {
+  if (isStrictPrivacyMode(env)) return null;
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
     try {
@@ -709,6 +734,7 @@ function presenceTtlOf(present, failed) {
 }
 
 async function readPresenceLedger(env, chatId) {
+  if (isStrictPrivacyMode(env)) return null;
   const kv = withStore(env)?.SYLVIE_KV;
   if (!kv || typeof kv.get !== "function") return null;
   try {
@@ -724,6 +750,7 @@ async function readPresenceLedger(env, chatId) {
 }
 
 async function writePresenceLedger(env, chatId, present, source) {
+  if (isStrictPrivacyMode(env)) return;
   const kv = withStore(env)?.SYLVIE_KV;
   if (!kv || typeof kv.put !== "function") return;
   try {
@@ -732,6 +759,7 @@ async function writePresenceLedger(env, chatId, present, source) {
 }
 
 function rememberPresence(env, ctx, chatId, present, source) {
+  if (isStrictPrivacyMode(env)) return;
   ownerPresenceCache.set(chatId, { present: Boolean(present), expires: Date.now() + presenceTtlOf(present, false) });
   const now = Date.now();
   if (now - (lastPresencePersist.get(chatId) || 0) < 2 * 60 * 1000) return; // durable write throttled; isolate cache is always fresh
@@ -758,7 +786,8 @@ function noticeAllowed(key) {
   return true;
 }
 
-async function probeOwnerPresence(token, chatId, ownerId) {
+async function probeOwnerPresence(token, chatId, ownerId, env = null) {
+  if (isStrictPrivacyMode(env)) return { present: false, ok: false };
   const numeric = Number(ownerId);
   const userId = Number.isSafeInteger(numeric) ? numeric : ownerId;
   // 1) getChatMember — authoritative when the bot may query the member.
@@ -823,6 +852,7 @@ async function probeOwnerPresence(token, chatId, ownerId) {
 }
 
 async function ownerPresentInChat(env, token, chatId, senderId, ctx) {
+  if (isStrictPrivacyMode(env)) return false;
   const ownerId = getOwnerId(env);
   if (!ownerId) return true; // policy disabled (zero-config keeps old behavior)
   if (isOwnerUserId(env, senderId)) {
@@ -843,7 +873,7 @@ async function ownerPresentInChat(env, token, chatId, senderId, ctx) {
           return stored.present;
         }
       }
-      const probed = await probeOwnerPresence(token, chatId, ownerId);
+      const probed = await probeOwnerPresence(token, chatId, ownerId, env);
       if (probed.ok) {
         ownerPresenceCache.set(chatId, { present: probed.present, expires: now + presenceTtlOf(probed.present, false) });
         lastPresencePersist.set(chatId, now);
@@ -950,6 +980,7 @@ function skillStateKeys56(chatId) {
   };
 }
 async function ensureSkillStateLoaded56(env, chatId) {
+  if (isStrictPrivacyMode(env)) return;
   if (chatId == null) return;
   const cid56 = String(chatId);
   let pr56 = skillStateLoadPromises56.get(cid56);
@@ -995,6 +1026,7 @@ async function ensureSkillStateLoaded56(env, chatId) {
   await pr56.catch(() => {});
 }
 async function saveSkillState56(env, chatId) {
+  if (isStrictPrivacyMode(env)) return;
   const kv56 = env?.SYLVIE_KV;
   if (!kv56 || chatId == null) return;
   const keys56 = skillStateKeys56(chatId);
@@ -1046,7 +1078,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.100.0";
+const RELEASE_VERSION = "1.102.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1603,8 +1635,10 @@ export class SylvieStore extends DurableObjectBase94 {
     // Node-harness fallback base.
     super(ctx, env);
     this.storage = ctx.storage;
+    this.env = env;
   }
   async kvGet(key) {
+    if (isStrictPrivacyMode(this.env)) return null;
     const rec = await this.storage.get(key);
     if (rec == null) return null;
     if (typeof rec === "object" && "v" in rec) {
@@ -1617,16 +1651,19 @@ export class SylvieStore extends DurableObjectBase94 {
     return typeof rec === "string" ? rec : JSON.stringify(rec);
   }
   async kvPut(key, value, ttlSec) {
+    if (isStrictPrivacyMode(this.env)) throw new Error("strict privacy mode: Durable Object writes are disabled");
     const exp = ttlSec && Number(ttlSec) > 0 ? Date.now() + Number(ttlSec) * 1000 : 0;
     await this.storage.put(key, { v: String(value), exp });
   }
   async kvDelete(key) {
+    if (isStrictPrivacyMode(this.env)) return false;
     await this.storage.delete(key);
   }
 }
 
 let lastDoAdapterError90 = null;
 function doKvAdapter(env) {
+  if (isStrictPrivacyMode(env)) return strictFailClosedStore();
   // Cycle 92: NEVER cache the adapter/stub across requests — a stub
   // created in one request handler cannot perform I/O in another
   // ("Cannot perform I/O on behalf of a different request", named
@@ -1638,12 +1675,23 @@ function doKvAdapter(env) {
   };
   const adapter = {
     __sylvieDoStore: true,
-    get: (k) => stub.kvGet(k).catch((e) => { noteErr90("kvGet", e); return null; }),
+    get: (k) => stub.kvGet(k).catch((e) => {
+      noteErr90("kvGet", e);
+      if (isStrictPrivacyMode(env)) throw e;
+      return null;
+    }),
     put: async (k, v, opts) => {
       try { await stub.kvPut(k, v, (opts && opts.expirationTtl) || 0); return true; }
-      catch (e) { noteErr90("kvPut", e); return false; }
+      catch (e) {
+        noteErr90("kvPut", e);
+        if (isStrictPrivacyMode(env)) throw e;
+        return false;
+      }
     },
-    delete: (k) => stub.kvDelete(k).catch((e) => { noteErr90("kvDelete", e); }),
+    delete: (k) => stub.kvDelete(k).catch((e) => {
+      noteErr90("kvDelete", e);
+      if (isStrictPrivacyMode(env)) throw e;
+    }),
   };
   return adapter;
 }
@@ -1659,6 +1707,7 @@ function doKvAdapter(env) {
 // WHY the agent looks absent instead of guessing.
 const diagBumpSeen88 = new Map();
 async function bumpDiagCounter(env, kind) {
+  if (isStrictPrivacyMode(env)) return;
   const kv = env?.SYLVIE_KV || null;
   recordDiagError(kind);
   if (!kv) return;
@@ -1675,6 +1724,7 @@ async function bumpDiagCounter(env, kind) {
   } catch {}
 }
 async function readDiagCounter(env, kind) {
+  if (isStrictPrivacyMode(env)) return 0;
   let stored = 0;
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
@@ -1682,7 +1732,7 @@ async function readDiagCounter(env, kind) {
   }
   let local = 0;
   try {
-    for (const e of getDiagSnapshot().recentErrors) if (e && e.code === kind) local += 1;
+    for (const e of getDiagSnapshot(env).recentErrors) if (e && e.code === kind) local += 1;
   } catch {}
   return Math.max(stored, local);
 }
@@ -1698,6 +1748,7 @@ async function readDiagCounter(env, kind) {
 // moves it); deletes hit both. Kill-switch: SYLVIE_STORE_DO=off
 // restores KV-primary (note: DO-only writes then become invisible).
 function doFusedKv(env, rawKv) {
+  if (isStrictPrivacyMode(env)) return strictFailClosedStore();
   // Cycle 92: fresh per request (see doKvAdapter) — no caching.
   const dout = doKvAdapter(env);
   return {
@@ -1706,53 +1757,156 @@ function doFusedKv(env, rawKv) {
       try {
         const v = await dout.get(k);
         if (v != null) return v;
-      } catch (e) { lastDoAdapterError90 = "fusedGet: " + String(e?.message || e).slice(0, 200); }
+      } catch (e) {
+        lastDoAdapterError90 = "fusedGet: " + String(e?.message || e).slice(0, 200);
+        if (isStrictPrivacyMode(env)) throw e;
+      }
       if (rawKv && typeof rawKv.get === "function") {
-        try { return await rawKv.get(k, opts); } catch { return null; }
+        try { return await rawKv.get(k, opts); } catch (e) {
+          if (isStrictPrivacyMode(env)) throw e;
+          return null;
+        }
       }
       return null;
     },
     put: (k, v, opts) => dout.put(k, v, opts),
     delete: async (k) => {
-      try { await dout.delete(k); } catch {}
+      let failure = null;
+      try { await dout.delete(k); } catch (e) { failure = e; }
       if (rawKv && typeof rawKv.delete === "function") {
-        try { await rawKv.delete(k); } catch {}
+        try { await rawKv.delete(k); } catch (e) { failure ||= e; }
       }
+      if (failure && isStrictPrivacyMode(env)) throw failure;
     },
   };
 }
 
-function withStore(env) {
+function strictFailClosedStore() {
+  return {
+    __sylvieEncStore: true,
+    __sylvieStrict: true,
+    get: async () => null,
+    put: async () => { throw new Error("strict privacy mode: storage writes are disabled"); },
+    delete: async () => false,
+    list: async () => ({ keys: [], list_complete: true }),
+  };
+}
+
+export function withStore(env) {
   if (!env) return env;
+  const strict = isStrictPrivacyMode(env);
   let base = env;
-  if (env.SYLVIE_DO && !env.SYLVIE_KV?.__sylvieDoStore && String(env.SYLVIE_STORE_DO || "on").toLowerCase() !== "off") {
+  let kv = env.SYLVIE_KV || null;
+
+  // Unwrap our previous normalization before applying the current env.
+  // Otherwise switching compatibility -> strict (or rotating a key) on a
+  // reused env object could silently retain the old wrapper and policy.
+  if (kv?.__sylvieRawStore) {
+    env = { ...env, SYLVIE_KV: kv.__sylvieRawStore };
+    base = env;
+    kv = base.SYLVIE_KV;
+  }
+  if (strict && !dataEncryptionEnabled(base)) {
+    return { ...base, SYLVIE_KV: strictFailClosedStore() };
+  }
+  if (!strict && env.SYLVIE_DO && !env.SYLVIE_KV?.__sylvieDoStore && String(env.SYLVIE_STORE_DO || "on").toLowerCase() !== "off") {
     try {
-      base = { ...env, SYLVIE_KV: doFusedKv(env, env.SYLVIE_KV || null) };
+      base = { ...base, SYLVIE_KV: doFusedKv(env, env.SYLVIE_KV || null) };
+      kv = base.SYLVIE_KV;
     } catch {
-      return env;
+      return strict ? { ...base, SYLVIE_KV: strictFailClosedStore() } : env;
     }
   }
-  // Cycle 59: at-rest encryption. With SYLVIE_DATA_KEY set, every
-  // value crossing the store is AES-256-GCM sealed (sylvie/security.js),
-  // so KV/DO contents hold ciphertext — memory entries, agent job
-  // output, owner lists — instead of readable text. Legacy plaintext
-  // reads back transparently and migrates on the next write. The
-  // __sylvieDoStore flag is preserved for storeKindOf.
-  const kv = base.SYLVIE_KV;
+  // A strict caller must never receive the raw binding, even when the
+  // mandatory key is absent or an older wrapper lacks the raw marker.
+  if (strict && (!kv || kv.__sylvieEncStore || kv.__sylvieDoStore)) {
+    return { ...base, SYLVIE_KV: strictFailClosedStore() };
+  }
   if (!kv || kv.__sylvieEncStore || !dataEncryptionEnabled(base)) return base;
+
   const wrapped = {
     ...(kv.__sylvieDoStore ? { __sylvieDoStore: true } : {}),
     __sylvieEncStore: true,
+    __sylvieStrict: strict,
+    // Internal only: lets a later withStore call unwrap and apply a new
+    // mode/key instead of retaining the previous policy indefinitely.
+    __sylvieRawStore: kv,
     get: async (k, opts) => {
-      const raw = await kv.get(k, opts);
-      if (raw == null) return raw;
-      // Unopenable ciphertext (rotated/removed key) reads as missing:
-      // stores then start clean rather than exposing plaintext.
-      return decryptText(base, String(raw));
+      const logicalKey = String(k);
+      const sealedKey = await sealStoreKey(base, logicalKey);
+      if (strict) {
+        // Delete both possible legacy names without calling get() on
+        // them. In particular, never read a plaintext value merely to
+        // discover that it is legacy and then discard it.
+        const legacyKey = await sealCompatibilityStoreKey(base, logicalKey);
+        let cleanupFailed = false;
+        for (const oldKey of new Set([logicalKey, legacyKey])) {
+          if (oldKey === sealedKey) continue;
+          try { await kv.delete(oldKey); } catch { cleanupFailed = true; }
+        }
+        if (cleanupFailed) return null;
+        let raw;
+        try { raw = await kv.get(sealedKey, opts); } catch { return null; }
+        if (raw == null) return null;
+        const value = String(raw);
+        if (!value.startsWith("enc:v2:")) {
+          await Promise.resolve(kv.delete(sealedKey)).catch(() => {});
+          return null;
+        }
+        return decryptText(base, value, storageAad(logicalKey));
+      }
+      let raw = await kv.get(sealedKey, opts);
+      if (raw == null && sealedKey !== logicalKey) raw = await kv.get(logicalKey, opts);
+      if (raw == null) return null;
+      const value = String(raw);
+      return decryptText(base, value, value.startsWith("enc:v2:") ? storageAad(logicalKey) : "");
     },
-    put: async (k, v, opts) => kv.put(k, await encryptText(base, String(v)), opts),
-    delete: (k) => kv.delete(k),
-    list: (opts) => (typeof kv.list === "function" ? kv.list(opts) : Promise.resolve({ keys: [], list_complete: true })),
+    put: async (k, v, opts) => {
+      const logicalKey = String(k);
+      const sealedKey = await sealStoreKey(base, logicalKey);
+      if (strict) {
+        const legacyKey = await sealCompatibilityStoreKey(base, logicalKey);
+        for (const oldKey of new Set([logicalKey, legacyKey])) {
+          if (oldKey !== sealedKey) await kv.delete(oldKey);
+        }
+      }
+      const sealedValue = await encryptText(base, String(v), strict ? storageAad(logicalKey) : "");
+      const written = await kv.put(sealedKey, sealedValue, opts);
+      if (strict && written === false) throw new Error("strict privacy mode: encrypted store write failed");
+      // Compatibility mode used logical keys for old records. Once a new
+      // sealed-key write succeeds, remove that old copy too; otherwise a
+      // later delete could fall back to and resurrect stale plaintext.
+      if (!strict && sealedKey !== logicalKey && written !== false) {
+        try { await kv.delete(logicalKey); } catch {}
+      }
+      return written;
+    },
+    delete: async (k) => {
+      const logicalKey = String(k);
+      const sealedKey = await sealStoreKey(base, logicalKey);
+      const legacyKey = await sealCompatibilityStoreKey(base, logicalKey);
+      let result;
+      let failure = null;
+      // Delete every name that could contain an older value. In
+      // compatibility mode the logical-key fallback must not resurrect a
+      // record after the sealed-key record has been deleted.
+      for (const oldKey of new Set([logicalKey, legacyKey, sealedKey])) {
+        try {
+          const deleted = await kv.delete(oldKey);
+          if (oldKey === sealedKey) result = deleted;
+        } catch (e) {
+          failure ||= e;
+        }
+      }
+      if (failure) throw failure;
+      return result;
+    },
+    // HMAC keys are deliberately one-way. Returning sealed keys from
+    // list() would expose a stable pseudonym and break prefix semantics;
+    // strict mode fails closed with an empty listing instead.
+    list: strict
+      ? async () => ({ keys: [], list_complete: true })
+      : (opts) => (typeof kv.list === "function" ? kv.list(opts) : Promise.resolve({ keys: [], list_complete: true })),
   };
   return { ...base, SYLVIE_KV: wrapped };
 }
@@ -2114,6 +2268,7 @@ async function mtProxyCountries(items, env) {
 }
 
 async function loadMtProxyDead(env) {
+  if (isStrictPrivacyMode(env)) return new Map();
   const now = Date.now();
   if (mtproxyDeadMemo && now - mtproxyDeadMemo.ts < 60000) return mtproxyDeadMemo.map;
   const map = new Map();
@@ -2131,6 +2286,7 @@ async function loadMtProxyDead(env) {
 }
 
 async function saveMtProxyDead(env, map) {
+  if (isStrictPrivacyMode(env)) return;
   try {
     const now = Date.now();
     const rows = [...map.entries()]
@@ -2143,6 +2299,11 @@ async function saveMtProxyDead(env, map) {
 }
 
 async function loadMtProxiesInner(env, force = false) {
+  if (isStrictPrivacyMode(env)) {
+    mtproxyMemo = null;
+    mtproxyDeadMemo = null;
+    return { ts: Date.now(), items: [], stats: { checked: 0, alive: 0, verified: 0 } };
+  }
   const now = Date.now();
   const fresh = (c) => c && Array.isArray(c.items) && c.items.length > 0 && now - (c.ts || 0) < MTPROXY_CACHE_TTL_MS;
   let prevCache = null;
@@ -2285,6 +2446,7 @@ async function loadMtProxiesInner(env, force = false) {
 
 // Single-flight: concurrent /proxy asks share one harvest.
 function startMtProxyHarvest(env, force = false) {
+  if (isStrictPrivacyMode(env)) return Promise.resolve({ ts: Date.now(), items: [], stats: { checked: 0, alive: 0, verified: 0 } });
   if (mtproxyInflight) return mtproxyInflight;
   const p = loadMtProxiesInner(env, force);
   mtproxyInflight = p;
@@ -2293,6 +2455,7 @@ function startMtProxyHarvest(env, force = false) {
 }
 
 async function loadMtProxies(env, force = false) {
+  if (isStrictPrivacyMode(env)) return { ts: Date.now(), items: [], stats: { checked: 0, alive: 0, verified: 0 } };
   if (mtproxyInflight) {
     try { await mtproxyInflight; } catch {}
     if (!force && mtproxyMemo) return mtproxyMemo;
@@ -2308,6 +2471,7 @@ async function loadMtProxies(env, force = false) {
 // the handler's placeholder message.
 const MTPROXY_STALE_GRACE_MS = 60 * 60 * 1000;
 async function loadMtProxiesFast(env, force = false) {
+  if (isStrictPrivacyMode(env)) return { record: { ts: Date.now(), items: [], stats: { checked: 0, alive: 0, verified: 0 } }, refreshP: null };
   const now = Date.now();
   const usable = (c) => c && Array.isArray(c.items) && c.items.length > 0;
   const freshAge = (c) => now - (c?.ts || 0) < MTPROXY_CACHE_TTL_MS;
@@ -2376,6 +2540,12 @@ export class MtprotoRelayDO {
   }
 
   async fetch(request) {
+    // The main Worker route is guarded too, but this class is exported and
+    // its binding can be invoked directly. Refuse before authentication,
+    // WebSocket upgrade, or any cloudflare:sockets connection in quarantine.
+    if (isStrictPrivacyMode(this.env)) {
+      return new Response("strict privacy mode: MTProto relay disabled", { status: 403 });
+    }
     try {
       const expected = this.env?.SYLVIE_AGENT_TOKEN || "";
       const auth = request.headers.get("Authorization") || "";
@@ -2467,16 +2637,77 @@ export class MtprotoRelayDO {
 
 const sylvieWorker = {
   async fetch(request, env, ctx) {
-    env = withStore(env);
-    CURRENT_ENV80 = env;
-    bindSelfHeal78(env, { onEscalate: handleSelfHealEscalation78 });
+    // Strict privacy is fail-closed at the trust boundary, not a warning
+    // printed after plaintext has already been accepted or stored.
+    const strictConfigErrors = privacyConfigurationErrors(env);
+    if (strictConfigErrors.length) {
+      return jsonResponse({
+        status: "error",
+        // Report only the mode and public release version so deployment
+        // preflight can distinguish an incomplete strict Worker from an
+        // older/non-strict deployment without exposing any stored data.
+        strictPrivacy: true,
+        version: RELEASE_VERSION,
+        error: "strict_privacy_configuration_incomplete",
+        details: strictConfigErrors,
+      }, 503);
+    }
     const pathname = new URL(request.url).pathname;
+    const strictPrivacy = isStrictPrivacyMode(env);
+    if (strictPrivacy) {
+      // Cycle 107: a Telegram Bot API update is plaintext by the time it
+      // reaches this Worker, and Telegram also exposes chat metadata. A
+      // Worker-held SYLVIE_DATA_KEY cannot make that zero-knowledge. Until
+      // a client-held-key transport exists, strict mode must not parse or
+      // route the webhook at all. Only health and an authenticated, sealed
+      // liveness poll are available; every other route fails closed before
+      // request.json(), a Durable Object, or a Telegram egress is touched.
+      if (pathname === "/agent/poll") {
+        if (request.method !== "POST") return methodNotAllowedResponse(["POST"]);
+        const auth = await agentAuthorized(env, request);
+        if (auth === "disabled") return jsonResponse({ error: "agent bridge disabled" }, 503);
+        if (!auth) return jsonResponse({ error: "unauthorized" }, 401);
+        let body = null;
+        try { body = await request.json(); } catch { body = null; }
+        if (!body || typeof body !== "object" || Array.isArray(body)
+          || Object.keys(body).some((key) => key !== "sealed") || typeof body.sealed !== "string") {
+          return jsonResponse({ error: "sealed poll required in strict privacy mode" }, 400);
+        }
+        const opened = await unsealE2E(env, body.sealed);
+        const livenessKeys = new Set(["strictPrivacy", "version", "uptimeSec"]);
+        if (!opened || typeof opened !== "object" || Array.isArray(opened) || opened.strictPrivacy !== true
+          || Object.keys(opened).some((key) => !livenessKeys.has(key))
+          || (opened.version != null && (typeof opened.version !== "string" || opened.version.length > 64))
+          || (opened.uptimeSec != null && (!Number.isFinite(opened.uptimeSec) || opened.uptimeSec < 0))) {
+          return jsonResponse({ error: "sealed strict poll rejected" }, 400);
+        }
+        // Deliberately do not touch the store or retain even the minimal
+        // heartbeat. The response is an authenticated empty liveness job;
+        // no job, result, identity, cron note, or userbot event is accepted.
+        const sealedEmpty = await sealE2E(env, null);
+        if (!sealedEmpty) return jsonResponse({ error: "sealing unavailable" }, 503);
+        return jsonResponse({ sealedJob: sealedEmpty });
+      }
+      if (pathname !== "/health/live" && pathname !== "/health") {
+        return jsonResponse({ error: "strict privacy mode: Telegram and VPS routes are disabled" }, 403);
+      }
+    }
+    // Strict health is intentionally store-free: constructing the DO
+    // adapter or binding the self-heal ledger would violate the
+    // liveness-only boundary even though no user update is parsed.
+    if (!strictPrivacy) env = withStore(env);
+    if (strictPrivacy) {
+      bindSelfHeal78(env);
+    } else {
+      CURRENT_ENV80 = env;
+      bindSelfHeal78(env, { onEscalate: handleSelfHealEscalation78 });
+    }
     if (pathname === "/health/live" || pathname === "/health") {
       if (request.method !== "GET" && request.method !== "HEAD") {
         return methodNotAllowedResponse(["GET", "HEAD"]);
       }
       if (pathname === "/health/live") {
-        return jsonResponse({ status: "pass", version: RELEASE_VERSION });
+        return jsonResponse({ status: "pass", version: RELEASE_VERSION, strictPrivacy: isStrictPrivacyMode(env) });
       }
       const circuits = getCircuitStatus();
       const circuitsOpen = Object.values(circuits).filter((c) => c.open).length;
@@ -2596,6 +2827,14 @@ async function ubStatusText80(env) {
   const hb = await agentHeartbeat(env).catch(() => null);
   const u = hb?.userbot || null;
   if (!u) return "🤖 <b>یوزربات</b>\nاطلاعاتی از ایجنت نرسیده است.";
+  // Cycle 109: Worker-side event counters + last-event trace.
+  let ubSeen109 = 0, ubDropped109 = 0, ubLast109 = null;
+  try { ubSeen109 = await readDiagCounter(env, "ub_events_seen"); } catch {}
+  try { ubDropped109 = await readDiagCounter(env, "ub_event_dropped"); } catch {}
+  try {
+    const kv109 = env?.SYLVIE_KV || null;
+    if (kv109) { const raw109 = await kv109.get("sylvie:diag:ub_last_event"); if (raw109) ubLast109 = JSON.parse(raw109); }
+  } catch {}
   const yn = (b) => (b ? "✅" : "❌");
   let t = "🤖 <b>وضعیت یوزربات</b>\n";
   t += `موتور یوزربات نصب است: ${yn(u.available)}\n`;
@@ -2633,6 +2872,21 @@ async function ubStatusText80(env) {
     if (u.eventsQueued !== null && u.eventsQueued !== undefined) bits108.push(`در صف ${u.eventsQueued}`);
     if (u.lastEventAgeSec !== null && u.lastEventAgeSec !== undefined) bits108.push(`آخرین رویداد ${u.lastEventAgeSec} ثانیه پیش`);
     t += `\nرویدادهای یوزربات: ${bits108.join(" · ")}`;
+  }
+  if (u.eventsDrained !== null && u.eventsDrained !== undefined) t += `\nرویدادهای تحویل‌شده به ورکر: ${u.eventsDrained}`;
+  if (u.lastJobOkAgeSec !== null && u.lastJobOkAgeSec !== undefined) t += `\nآخرین کار موفق یوزربات: ${u.lastJobOkAgeSec} ثانیه پیش`;
+  if (u.jobsUnsealDropped) t += `\nجاب‌های دورریخته‌شده در ایجنت (سیل): ${u.jobsUnsealDropped}`;
+  if (ubSeen109 || ubDropped109) t += `\nرویدادهای ورودی ورکر: رسیده ${ubSeen109} · ردشده توسط گیت ${ubDropped109}`;
+  if (ubLast109 && ubLast109.at) {
+    const stFa109 = { "owner-mismatch": "رد شد: ناهم‌خوانی شناسهٔ مالک", "echo": "رد شد: اکو", "empty-text": "رد شد: متن خالی", "group-unaddressed": "رد شد: گروه بدون خطاب", "group-outgoing": "رد شد: پیام خروجی گروه", "channel-silent": "رد شد: کانال", "bad-chatid": "رد شد: شناسهٔ نامعتبر", "media-empty": "رد شد: رسانه بدون متن", "invalid-ev": "رد شد: رویداد نامعتبر", "accepted-pipeline": "پذیرفته و پردازش شد", "accepted-command": "پذیرفته: دستور", "accepted-login": "پذیرفته: ورود", "accepted-natid": "پذیرفته: دستور طبیعی", "accepted-groupid": "پذیرفته: /id گروه", "accepted-sensitive": "پذیرفته: اعلان دسترسی", "accepted-media": "پذیرفته: رسانه", "accepted-toolarge": "پذیرفته: اعلان حجم فایل" }[String(ubLast109.stage || "")] || String(ubLast109.stage || "?");
+    t += `\nآخرین رویداد یوزربات: ${escapeHtml(stFa109)} · ${Math.max(0, Math.round((Date.now() - Number(ubLast109.at)) / 1000))} ثانیه پیش`;
+  }
+  {
+    const ownerCfg109 = String(env?.SYLVIE_OWNER_CHAT_ID || "");
+    const ubCfg110 = String(env?.SYLVIE_USERBOT_ID || env?.SYLVIE_USERBOT_ME_ID || env?.USERBOT_ID || "");
+    const cfgMatch110 = Boolean(u.meId) && ((ownerCfg109 !== "" && ownerCfg109 === String(u.meId)) || (ubCfg110 !== "" && ubCfg110 === String(u.meId)));
+    const cfgShown110 = (ubCfg110 !== "" && ubCfg110 === String(u.meId)) ? ubCfg110 : (ownerCfg109 || ubCfg110);
+    if (cfgShown110 && u.meId) t += `\nشناسهٔ مالک (…${escapeHtml(cfgShown110.slice(-4))}): ${cfgMatch110 ? "هم‌خوان با حساب یوزربات ✅" : "ناهم‌خوان با حساب یوزربات ❌"}`;
   }
   if (u.lastJobError) t += `\nآخرین خطای کار یوزربات: ${escapeHtml(u.lastJobError)}`;
   if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(u.lastLog[u.lastLog.length - 1]).slice(0, 160)}`;
@@ -2847,60 +3101,71 @@ async function ubDispatchCommand(env, chatId, ownerId, ev, text) {
   await Promise.allSettled(tasks);
 }
 
-async function handleUserbotEvent80(env, ev) {
-  if (!ev || typeof ev !== "object") return false;
+async function handleUserbotEvent80(env, ev, trace80) {
+  const __done109 = (v, s) => { try { if (trace80) trace80.stage = s; } catch {} return v; };
+  if (isStrictPrivacyMode(env)) return __done109(false, "strict-privacy");
+  if (!ev || typeof ev !== "object") return __done109(false, "invalid-ev");
   const chatId = String(ev.chatId || "");
-  if (!/^-?\d{1,20}$/.test(chatId) || chatId === "0") return false;
+  if (!/^-?\d{1,20}$/.test(chatId) || chatId === "0") return __done109(false, "bad-chatid");
   const chatType = ["private", "group", "channel"].includes(ev.chatType) ? ev.chatType : "group";
   const text = String(ev.text || "").slice(0, 4000);
   const hasMedia80 = typeof ev.mediaB64 === "string" && ev.mediaB64.length > 0;
   const ubIdentities = extractUserbotEventIdentities(ev);
   if (!text.trim() && !hasMedia80) {
-    if (ubIdentities && chatType !== "private") observeChatIdentitiesMem(chatId, ubIdentities);
-    return false;
+    if (ubIdentities && chatType !== "private") observeChatIdentitiesMem(chatId, ubIdentities, env);
+    return __done109(false, "empty-text");
   }
-  if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return false;
+  if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return __done109(false, "echo");
   const ownerId = String(env.SYLVIE_OWNER_CHAT_ID || "");
   const fromId = String(ev.fromId || "");
   if (chatType === "private") {
     // Only the owner talking to himself (Saved Messages) may command
     // the account — nobody else can steer Sylvie through this surface.
-    const selfChat = Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId);
-    if (!selfChat) return false;
+    // Cycle 110: the userbot runs on its OWN account (its Saved
+    // Messages chatId is the account id, e.g. 9230279480) while
+    // SYLVIE_OWNER_CHAT_ID is the owner's bot-chat account
+    // (different number) — requiring chatId===ownerId ate every
+    // Saved Messages event. Accept self-chat by the account's
+    // own id (agent-asserted meId or the SYLVIE_USERBOT_ID
+    // secret): a normal incoming private chat has
+    // chatId===fromId===the OTHER person, never our own id.
+    const ubMeId110 = String(ev.meId || env.SYLVIE_USERBOT_ID || env.SYLVIE_USERBOT_ME_ID || env.USERBOT_ID || "");
+    const selfChat = (Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId)) || (Boolean(ubMeId110) && chatId === ubMeId110 && fromId === ubMeId110);
+    if (!selfChat) return __done109(false, "owner-mismatch");
   } else if (chatType === "channel" && !(ownerId && fromId === ownerId)) {
     // Same policy as the bot surface: channels are silent for non-owners.
-    return false;
+    return __done109(false, "channel-silent");
   } else {
     // Loop prevention + addressed-only: passively keep RAM directory up
     // to date for observed non-self speakers (0 KV, 0 API, 0 AI calls).
-    if (ev.outgoing) return false;
-    if (ubIdentities) observeChatIdentitiesMem(chatId, ubIdentities);
-    if (!ev.mentionsOwner && !ev.replyToOwner && !isSylvieAddressed(text)) return false;
+    if (ev.outgoing) return __done109(false, "group-outgoing");
+    if (ubIdentities) observeChatIdentitiesMem(chatId, ubIdentities, env);
+    if (!ev.mentionsOwner && !ev.replyToOwner && !isSylvieAddressed(text)) return __done109(false, "group-unaddressed");
   }
   ubMark80(chatId);
   if (ubIdentities) await persistChatIdentities(env, chatId, ubIdentities).catch(() => {});
   if (!hasMedia80 && ev.hasMedia && chatType === "private" && !text.trim()) {
     await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, "📎 این فایل برای ارسال از راه یوزربات بزرگ است (بیش از ۶ مگابایت). از راه بات بفرستید تا کامل بررسی کنم.").catch(() => {});
-    return true;
+    return __done109(true, "accepted-toolarge");
   }
   if (hasMedia80) {
     if (chatType === "private") {
       await handleUserbotMedia80(env, chatId, ev).catch(() => {});
-      return true;
+      return __done109(true, "accepted-media");
     }
-    if (!text.trim()) return false;
+    if (!text.trim()) return __done109(false, "media-empty");
   }
   // A forwarded message is someone else's text: never run it as a command.
   if (chatType === "private" && !ev.forwarded) {
-    if (await handleUbLoginText80(env, chatId, text)) return true;
+    if (await handleUbLoginText80(env, chatId, text)) return __done109(true, "accepted-login");
     if (text.trim().startsWith("/")) {
       await ubDispatchCommand(env, chatId, ownerId, ev, text.trim());
-      return true;
+      return __done109(true, "accepted-command");
     }
     const ubNaturalPv = detectNaturalCommandIntent(text);
     if (ubNaturalPv && (ubNaturalPv.command === "/id" || ubNaturalPv.command === "/info" || ubNaturalPv.command === "/idcheck")) {
       await ubDispatchCommand(env, chatId, ownerId, ev, ubNaturalPv.rewritten);
-      return true;
+      return __done109(true, "accepted-natid");
     }
   }
   // In a group the speaker is the real sender, never the owner by default.
@@ -2915,7 +3180,7 @@ async function handleUserbotEvent80(env, ev) {
       if (noticeAllowed(`sensitive:${chatId}:${speakerId}`)) {
         await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, SENSITIVE_OWNER_ONLY_NOTICE, { replyToMessageId: ev.msgId || null });
       }
-      return true;
+      return __done109(true, "accepted-sensitive");
     }
   }
   // Deterministic /id, /info, or /idcheck (slash or natural intent) on Userbot groups too
@@ -2942,7 +3207,7 @@ async function handleUserbotEvent80(env, ev) {
         isUserbotSurface: true,
         replyExtra: ev.msgId ? { replyToMessageId: ev.msgId, disableNotification: true } : { disableNotification: true },
       });
-      return true;
+      return __done109(true, "accepted-groupid");
     }
   }
   await handleUnifiedAiPipeline(env.TELEGRAM_BOT_TOKEN, chatId, text, env, null, {
@@ -2959,7 +3224,7 @@ async function handleUserbotEvent80(env, ev) {
       speakerName: String(ev.fromName || ev.username || "") || null,
     } : {}),
   });
-  return true;
+  return __done109(true, "accepted-pipeline");
 }
 
     if (pathname === "/telegram/mtproto-relay") {
@@ -3040,7 +3305,15 @@ async function handleUserbotEvent80(env, ev) {
           for (const ev80 of info.userbotEvents.slice(0, 20)) {
             // Cycle 108: inbound-event counters (seen vs gate-dropped).
             bumpDiagCounter(env, "ub_events_seen").catch(() => {});
-            ctx.waitUntil(handleUserbotEvent80(env, ev80).then((ok80) => { if (!ok80) bumpDiagCounter(env, "ub_event_dropped").catch(() => {}); }).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
+            const trace109 = {};
+            ctx.waitUntil(handleUserbotEvent80(env, ev80, trace109).then(async (ok80) => {
+              if (!ok80) bumpDiagCounter(env, "ub_event_dropped").catch(() => {});
+              // Cycle 109: last-event trace — WHICH gate stage ate it.
+              try {
+                const kv109 = env?.SYLVIE_KV || null;
+                if (kv109) await kv109.put("sylvie:diag:ub_last_event", JSON.stringify({ at: Date.now(), chatId: String(ev80.chatId || ""), accepted: Boolean(ok80), stage: String(trace109.stage || "?") }));
+              } catch {}
+            }).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
           }
         }
         const queue = await loadAgentQueue(env);
@@ -3315,7 +3588,7 @@ async function handleUserbotEvent80(env, ev) {
                   isBot: Boolean(nm.user.is_bot),
                   kind: "user",
                 }],
-              });
+              }, env);
             }
           }
         }
@@ -3420,7 +3693,7 @@ async function handleUserbotEvent80(env, ev) {
         || message.channel_chat_created || message.message_auto_delete_timer_changed
         || message.migrate_to_chat_id || message.migrate_from_chat_id) {
         if (identities67 && (!getOwnerId(env) || ownerPresenceCache.get(chatId)?.present !== false)) {
-          observeChatIdentitiesMem(chatId, identities67);
+          observeChatIdentitiesMem(chatId, identities67, env);
         }
         return okResponse();
       }
@@ -3461,7 +3734,7 @@ async function handleUserbotEvent80(env, ev) {
             if (isOwnerUserId(env, fromId)) noteOwnerActivity(env, ctx, chatId);
             if (!isSylvieAddressed(addressedText67)) {
               if (identities67 && ownerPresenceCache.get(chatId)?.present !== false) {
-                observeChatIdentitiesMem(chatId, identities67);
+                observeChatIdentitiesMem(chatId, identities67, env);
               }
               logEvent("info", "access_group_not_addressed", {});
               return okResponse();
@@ -5673,6 +5946,7 @@ const stickyGuardSkills = {}; // chatId -> Set<guard slug>; OFF by default
 const disabledSkills51 = new Set();
 let disabledLoadPromise51 = null;
 function ensureDisabledLoaded51(env) {
+  if (isStrictPrivacyMode(env)) return Promise.resolve();
   if (disabledLoadPromise51) return disabledLoadPromise51;
   disabledLoadPromise51 = (async () => {
     try {
@@ -5689,6 +5963,7 @@ function ensureDisabledLoaded51(env) {
   return disabledLoadPromise51;
 }
 async function persistDisabled51(env) {
+  if (isStrictPrivacyMode(env)) return;
   try { await env?.SYLVIE_KV?.put("sylvie:disabled-skills", JSON.stringify([...disabledSkills51])); } catch {}
 }
 const GUARD_DESC53 = Object.fromEntries(GUARD_SLUGS.map((slug53) => {
@@ -6702,6 +6977,9 @@ async function handleInlineQuery(token, inlineQuery, env) {
     : query;
 
   const answerViaProviders = async () => {
+    if (isStrictPrivacyMode(env)) {
+      return "🔒 حالت حریم خصوصی سخت‌گیرانه فعال است؛ سرویس بیرونی مدل زبانی غیرفعال است.";
+    }
     const messages = [
       { role: "system", content: "پاسخ را بسیار دقیق، خوانا، جذاب و فشرده، دقیقاً به زبان کاربر بنویس. هرگز ادعا نکن به اینترنت/جستجو دسترسی نداری؛ این بات جستجوی زندهٔ وب دارد." },
       { role: "user", content: inlineUserText }
@@ -6816,6 +7094,9 @@ async function handleExportChatPipeline(token, chatId, env, accountKey = null) {
 }
 
 async function fetchPollinationsAudio53(segText, voice53, apiKey53, env = {}) {
+  // Privacy mode covers keyed POSTs too: an API key authenticates the
+  // caller but does not make sending the user's text private.
+  if (isPrivacyMode(env)) throw new Error("privacy mode: external TTS disabled");
   // Cycle 53/55: Pollinations generation needs a valid secret
   // key for fresh text (cache hits are served keyless); with a
   // configured key we POST the OpenAI-compatible speech
@@ -6881,9 +7162,9 @@ async function deliverCloudTtsFallback(token, chatId, clean, voice49 = "nova", a
     const res = await telegramPost(token, "sendAudio", { chat_id: chatId, audio: u, caption, parse_mode: "HTML" }, 60000).catch(() => null);
     return Boolean(res && res.ok);
   };
-  if (isPrivacyMode(env) && !apiKey53) {
+  if (isPrivacyMode(env)) {
     if (!quiet && progressMessageId) {
-      await replaceProgressMessage(token, chatId, progressMessageId, "🔒 حالت حریم خصوصی فعال است: تبدیل گفتار بدون کلید یا VPS فعال، متن شما را به سرویس بیرونی می‌فرستد. موتور صدای VPS را نصب کنید یا کلید POLLINATIONS_API_KEY بگذارید.", groupExtras81(groupOpts, { silent: false })).catch(() => {});
+      await replaceProgressMessage(token, chatId, progressMessageId, "🔒 حالت حریم خصوصی فعال است: هیچ سرویس ابری TTS، حتی با کلید API، متن شما را دریافت نمی‌کند. از موتور صدای محلی VPS استفاده کنید.", groupExtras81(groupOpts, { silent: false })).catch(() => {});
     } else if (progressMessageId) {
       await deleteTelegramMessage(token, chatId, progressMessageId).catch(() => {});
     }
@@ -6926,6 +7207,10 @@ async function deliverCloudTtsFallback(token, chatId, clean, voice49 = "nova", a
 }
 
 async function handleTtsPipeline(token, chatId, text, apiKey = "", env = {}, opts = {}) {
+  if (isStrictPrivacyMode(env)) {
+    await sendMessage(token, chatId, "🔒 حالت حریم خصوصی سخت‌گیرانه: تبدیل متن به صدا روی VPS یا سرویس ابری غیرفعال است.").catch(() => {});
+    return;
+  }
   postChatAction80(token, chatId, "record_voice");
 
   const quiet = Boolean(opts.quiet);
@@ -6969,6 +7254,12 @@ async function handleTtsPipeline(token, chatId, text, apiKey = "", env = {}, opt
 
 
 async function handleImageGenerationPipeline(token, chatId, prompt, env = {}, opts = {}) {
+  // Strict mode has no VPS browser/image backend either; the ordinary
+  // privacy mode may still use the explicit remote image service.
+  if (isStrictPrivacyMode(env)) {
+    await sendMessage(token, chatId, "🔒 حالت حریم خصوصی سخت‌گیرانه: تولید تصویر و سرویس مرورگر VPS غیرفعال است.").catch(() => {});
+    return;
+  }
   // Cycle 59 privacy mode: the free image endpoint carries the
   // prompt in the URL path to a third party. Refuse instead.
   if (isPrivacyMode(env)) {
@@ -7081,6 +7372,10 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}, op
 // (Cycle 102 wording). owner live-fire: «تازه ترین خبرها» was
 // answered with the literal command text and nothing executed.
 async function executeFetchCommand104(token, chatId, fetchUrl, env, acctKey) {
+  if (isStrictPrivacyMode(env)) {
+    await sendMessage(token, chatId, "🔒 حالت حریم خصوصی سخت‌گیرانه: دریافت صفحه و ذخیرهٔ محتوای آن غیرفعال است.").catch(() => {});
+    return;
+  }
   try {
     const body = await fetchPublicText(fetchUrl, { maxChars: 60000 });
     const readable = htmlToText(body, 60000);
@@ -7104,6 +7399,10 @@ async function executeFetchCommand104(token, chatId, fetchUrl, env, acctKey) {
 }
 
 async function handleWebSearchPipeline(token, chatId, query, env, accountKey = null, opts = {}) {
+  if (isStrictPrivacyMode(env)) {
+    await sendMessage(token, chatId, "🔒 حالت حریم خصوصی سخت‌گیرانه: جستجوی وب و ارسال پرسش به سرویس بیرونی غیرفعال است.").catch(() => {});
+    return;
+  }
   const searchOpts81 = opts || {};
   const searchExtra81 = groupExtras81(searchOpts81);
   const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(searchOpts81, { icon: "🔍", title: "در حال جستجوی وب…", request: query }), searchExtra81);
@@ -7216,6 +7515,13 @@ function aiThinkingCard73(userText, requesterLabel = null, stage = 0, elapsedSec
 }
 
 async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMessageId = null, aiOpts = {}) {
+  if (isStrictPrivacyMode(env)) {
+    // No provider, prompt, history, or recalled memory may leave the
+    // Worker in strict mode. This check must precede placeholders,
+    // memory reads, and provider construction.
+    await sendMessage(token, chatId, "🔒 حالت حریم خصوصی سخت‌گیرانه: پردازش ابری هوش مصنوعی غیرفعال است؛ هیچ پرامپتی به سرویس بیرونی ارسال نمی‌شود.").catch(() => {});
+    return;
+  }
   // Cycle 67/73: speaker identity comes through aiOpts.speakerId —
   // the godmode persona and the sensitive deferral depend on it.
   const speakerId = aiOpts.speakerId ?? aiOpts.requesterId ?? aiOpts.accountKey ?? null;
@@ -7465,7 +7771,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     const injectedNames51 = new Set();
     const dollarRefs51 = [...new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]))]
       .filter((n) => !Object.prototype.hasOwnProperty.call(ALL_SKILLS, n)).slice(0, 3);
-    if (env?.SYLVIE_KV) {
+    if (env?.SYLVIE_KV && !isStrictPrivacyMode(env)) {
       for (const dynName of dollarRefs51) {
         const dynBody = await env.SYLVIE_KV.get("dynskill:" + dynName).catch(() => null);
         if (dynBody) {
@@ -8038,6 +8344,10 @@ function pickVisionPhoto76(photos) {
 }
 
 async function handleVisionPipeline(token, chatId, fileId, caption, env, accountKey = null, opts = {}) {
+  if (isPrivacyMode(env)) {
+    await sendMessage(token, chatId, "🔒 حالت حریم خصوصی فعال است: ارسال تصویر به سرویس بینایی ابری غیرفعال است.").catch(() => {});
+    return;
+  }
   const acctVis75 = accountKey || String(chatId);
   const visExtra81 = groupExtras81(opts);
   const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(opts, { icon: "👁", title: "تصویر دریافت شد؛ در حال پردازش بینایی ماشین…" }), visExtra81);
@@ -8133,6 +8443,12 @@ async function handleVisionPipeline(token, chatId, fileId, caption, env, account
 }
 
 async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessageId = null, opts = {}) {
+  if (isStrictPrivacyMode(env)) {
+    const msg = "🔒 حالت حریم خصوصی سخت‌گیرانه: ارسال صدا به سرویس ابری غیرفعال است.";
+    if (progressMessageId) await replaceProgressMessage(token, chatId, progressMessageId, msg);
+    else await sendMessage(token, chatId, msg);
+    return false;
+  }
   const groqKey = env?.GROQ_API_KEY;
   if (!groqKey) {
     const msg = "سرویس تبدیل گفتار به متن پیکربندی نشده است (موتور Whisper VPS یا GROQ_API_KEY).";
@@ -8226,6 +8542,10 @@ async function runCloudGroqSttFallback(token, chatId, fileId, env, progressMessa
 }
 
 async function handleVoicePipeline(token, chatId, fileId, env, opts = {}) {
+  if (isStrictPrivacyMode(env)) {
+    await sendMessage(token, chatId, "🔒 حالت حریم خصوصی سخت‌گیرانه: پردازش صدا و ارسال آن به VPS یا سرویس ابری غیرفعال است.").catch(() => {});
+    return;
+  }
   const voiceExtra81 = groupExtras81(opts);
   const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(opts, { icon: "🎙", title: "صوت دریافت شد؛ در حال پیاده‌سازی متن…" }), voiceExtra81);
 
@@ -8337,6 +8657,7 @@ async function handleVoicePipeline(token, chatId, fileId, env, opts = {}) {
 async function handleSelfHealEscalation78(info) {
   try {
     const env = info.__env || null;
+    if (isStrictPrivacyMode(env)) return;
     if (!env?.SYLVIE_KV) return;
     const props = await loadOwnerList(env, "proposals").catch(() => []);
     if (props.length < OWNER_LIST_CAPS.proposals.max && !props.some((p78) => String(p78.text || "").includes(info.sigId))) {
@@ -8352,7 +8673,7 @@ async function handleSelfHealEscalation78(info) {
 
 async function sendSelfHealReport78(token, chatId, env, run = false) {
   await loadLedger78(env).catch(() => {});
-  let snap = getSelfHealSnapshot78();
+  let snap = getSelfHealSnapshot78(env);
   let runLine = "";
   if (run) {
     const top78 = snap.top[0];
@@ -8362,7 +8683,7 @@ async function sendSelfHealReport78(token, chatId, env, run = false) {
       runLine = r?.action
         ? `\n▶ اقدام خودکار روی «${escapeHtml(top78.family)}»: <b>${escapeHtml(r.action)}</b> — ${escapeHtml(r.detail || "")}`
         : `\n▶ اقدامی انجام نشد (${escapeHtml(r?.skipped || "خطا")}).`;
-      snap = getSelfHealSnapshot78();
+      snap = getSelfHealSnapshot78(env);
     }
   }
   const topLines = snap.top.length
@@ -8388,7 +8709,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
   const configuredProviders = new Set(buildProviders(env).map((p) => p.id));
   const circuits = getCircuitStatus();
   const openCircuits = Object.keys(circuits).filter((id) => circuits[id].open);
-  const diag = getDiagSnapshot();
+  const diag = getDiagSnapshot(env);
   const quarantined = await readQuarantineCount(env).catch(() => diag.isolateQuarantined);
   const rulesCount = (await loadOwnerList(env, "selfrules").catch(() => [])).length;
   const propsCount = (await loadOwnerList(env, "proposals").catch(() => [])).length;
@@ -8420,7 +8741,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
 
   // Cycle 80: surface stubborn failure signatures in /doctor.
   try {
-    const shSnap = getSelfHealSnapshot78();
+    const shSnap = getSelfHealSnapshot78(env);
     const hot = (shSnap.top || []).find((s78) => s78.count >= 8);
     if (hot) hints.push(`الگوی خطای تکراری «${hot.family}» (${hot.count} بار) دیده شده و اقدامات خودترمیمی آن را کامل رفع نکرده‌اند؛ جزئیات و درس‌ها: دستور <code>/selfheal</code> — اگر خطرناک است <code>SYLVIE_SELF_HEAL=off</code> بگذارید.`);
   } catch {}
@@ -8434,7 +8755,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `⏱ uptime این isolate: ${uptimeMin} دقیقه · ابزارها: ${TOOL_CATALOG.length} · مهارت‌ها: ${Object.keys(SKILL_PRESETS).length}\n\n` +
     `<b>قابلیت‌ها</b>\n` +
-    `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))} · لحن فارسی: ${String(env?.SYLVIE_FA_STYLE || "").trim().toLowerCase() === "off" ? "رسمی (غیرفعال)" : "محاوره‌ای مؤدبانه"} · خودترمیمی: ${getSelfHealSnapshot78().enabled ? `فعال (${getSelfHealSnapshot78().sigCount} الگو · ${getSelfHealSnapshot78().totalActions} اقدام)` : "خاموش"}\n\n` +
+    `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))} · لحن فارسی: ${String(env?.SYLVIE_FA_STYLE || "").trim().toLowerCase() === "off" ? "رسمی (غیرفعال)" : "محاوره‌ای مؤدبانه"} · خودترمیمی: ${getSelfHealSnapshot78(env).enabled ? `فعال (${getSelfHealSnapshot78(env).sigCount} الگو · ${getSelfHealSnapshot78(env).totalActions} اقدام)` : "خاموش"}\n\n` +
     `▫️ رمزنگاری در حالت سکون (SYLVIE_DATA_KEY): ${boolFa(dataEncryptionEnabled(env))} · حالت حریم خصوصی (SYLVIE_PRIVACY_MODE): ${boolFa(isPrivacyMode(env))} · پل VPS رمز‌شده (SYLVIE_E2E_KEY): ${boolFa(e2eEnabled(env))}\n\n` +
     `<b>سیاست دسترسی («پدر»، Cycle 67)</b>\n` +
     `▫️ ${env.SYLVIE_OWNER_CHAT_ID
@@ -8880,7 +9201,7 @@ const ubBugSeen86 = new Map();
 async function bugReportToUserbot80(env, source, errText, jobId = "", originChatId = "") {
   try {
     if (!env?.SYLVIE_AGENT_TOKEN) return false;
-    const reportChat = String(env.SYLVIE_USERBOT_REPORT_CHAT_ID || "9230279480");
+    const reportChat = String(env.SYLVIE_USERBOT_REPORT_CHAT_ID || env.SYLVIE_USERBOT_ID || env.SYLVIE_USERBOT_ME_ID || env.USERBOT_ID || "9230279480");  // Cycle 110
     if (String(originChatId) === reportChat && String(source).includes("userbot")) return false;
     const err = String(errText || "").slice(0, 800);
     if (!err.trim()) return false;
@@ -8921,6 +9242,7 @@ function ubPseudoRes80(ok, messageId = 0) {
 }
 
 async function ubWaitResult80(env, jobId, timeoutMs = 6000) {
+  if (isStrictPrivacyMode(env)) return null;
   if (!jobId) return null;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -9011,6 +9333,8 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
       if (!chunks.length) return ubPseudoRes80(false);
       let lastId = 0;
       let anyQueued = false;
+      let anyOk109 = false;
+      let failedErr109 = "";
       for (let i = 0; i < chunks.length; i++) {
         const jobId = await enqueueAgentJob(CURRENT_ENV80, {
           kind: "userbot_send",
@@ -9024,11 +9348,21 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
         ubRememberEcho80(chatId, chunks[i]);
         const rec = await ubWaitResult80(CURRENT_ENV80, jobId, i === chunks.length - 1 ? 6000 : 3500);
         if (rec && rec.ok) {
+          anyOk109 = true;
           const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
           if (Number.isFinite(mid) && mid > 0) lastId = mid;
+        } else if (rec && !rec.ok) {
+          failedErr109 = String(rec.error || "userbot_send failed").slice(0, 200);
         }
       }
-      return ubPseudoRes80(anyQueued, lastId);
+      // Cycle 109: "queued" is not "sent" — if the agent ran the
+      // job and it FAILED, or nothing could be queued at all,
+      // do not fake success: report it and fall through to the
+      // Bot API below so the owner still gets the reply instead
+      // of silence. A job still queued after the wait (rec null)
+      // keeps the optimistic path — the agent delivers it.
+      if (anyOk109 || (anyQueued && !failedErr109)) return ubPseudoRes80(anyQueued, lastId);
+      if (failedErr109) await bugReportToUserbot80(CURRENT_ENV80, "userbot_send", failedErr109).catch(() => {});
     } catch {}
   }
   const payload = {
