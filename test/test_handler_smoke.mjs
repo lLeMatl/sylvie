@@ -1644,20 +1644,37 @@ const sendAttempts = calls.filter((c) => c.url.includes("/sendMessage"));
 assert.ok(sendAttempts.length >= 2, "429 on sendMessage must be retried once");
 console.log("✓ Telegram 429 retry honors retry_after!");
 
-// News intent without /search ("چخبر") must route to live web search:
-// the model receives the live-findings block and the capability
-// instruction, instead of claiming it has no internet access.
+// News intent ("چخبر", "سیلوی خبرها") must route to the news pipeline:
+// the news handler sends a progress message and fetches channel posts,
+// not falling through to the LLM or VPS agent.
 calls.length = 0;
 providerBodies.length = 0;
 await send("چخبر");
-assert.ok(calls.some((c) => c.url.includes("duckduckgo.com")), "چخبر must trigger a web search");
-const newsBody = providerBodies.join("\n");
-assert.ok(newsBody.includes("یافته") && newsBody.includes("زنده وب"), "live findings must be passed to the model");
-assert.ok(newsBody.includes("آخرین خبر تست"), "live finding text must reach the model");
-assert.ok(newsBody.includes("UNTRUSTED_DATA_SEARCH_RESULTS_") && newsBody.includes("END_UNTRUSTED_DATA_SEARCH_RESULTS_"), "web findings must be framed as untrusted data");
-assert.ok(newsBody.includes("live web search"), "system prompt must state the bot has web search");
-assert.ok(!calls.some((c) => c.url.includes("/sendMessage") && String(c.init.body || "").includes("در حال تفکر")), "search progress must be reused as the placeholder, not duplicated");
-console.log("✓ news intent (چخبر) routes to live search with findings!");
+const newsCalls = calls.filter((c) => c.url.includes("/sendMessage"));
+assert.ok(newsCalls.length > 0, "چخبر must trigger the news pipeline");
+const newsProgress = newsCalls.some((c) => String(c.init.body || "").includes("در حال دریافت خبرها"));
+assert.ok(newsProgress, "news pipeline must send progress message");
+console.log("✓ news intent (چخبر) routes to news pipeline!");
+
+// "سیلوی خبرها" must also route to news pipeline
+calls.length = 0;
+providerBodies.length = 0;
+await send("سیلوی خبرها");
+const newsCalls2 = calls.filter((c) => c.url.includes("/sendMessage"));
+assert.ok(newsCalls2.length > 0, "سیلوی خبرها must trigger the news pipeline");
+const newsProgress2 = newsCalls2.some((c) => String(c.init.body || "").includes("در حال دریافت خبرها"));
+assert.ok(newsProgress2, "news pipeline must send progress for سیلوی خبرها");
+console.log("✓ news intent (سیلوی خبرها) routes to news pipeline!");
+
+// "سلام، چه خبر؟" must NOT route to news pipeline (general chat)
+calls.length = 0;
+providerBodies.length = 0;
+await send("سلام، چه خبر؟");
+const generalCalls = calls.filter((c) => c.url.includes("/sendMessage"));
+const generalProgress = generalCalls.some((c) => String(c.init.body || "").includes("در حال دریافت خبرها"));
+assert.ok(!generalProgress, "general chat with خبر must NOT trigger news pipeline");
+assert.ok(providerBodies.length >= 1, "general chat must still call a provider");
+console.log("✓ general chat with خبر does NOT trigger news pipeline!");
 
 // Bare "سرچ کن" without a topic searches default headlines (served
 // from the search cache populated above — routing is proven by the

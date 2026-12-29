@@ -2740,6 +2740,27 @@ export function detectNaturalCommandIntent(raw) {
   const jwt = text.match(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/);
   if (jwt) return hit("/jwt", jwt[0]);
 
+  // News feed intent: "سیلوی خبرها", "سیلوی چخبر", "خبرها رو بگی",
+  // "اخبارล่าสุด رو بفرست" — rewritten to /news so the news pipeline
+  // runs instead of falling through to the LLM or VPS agent.
+  {
+    const newsBody = m
+      .replace(/^سیلوی\s*/i, "")
+      .replace(/^(?:لطفا\s+|می\s*(?:تونی|شه|روی|خودی)?\s*)?/i, "")
+      .replace(/[؟?.!]\s*$/g, "")
+      .trim();
+    const newsRe = /^(?:خبر(?:ها|های|های اخیر|اخیر)?|اخبار|اخبارล่าสุด|خبرล่าสุด|چخبر)(?:\s+(?:رو|را)?\s+(?:بگی|بگیر|برام|برنامه|بفرست|بيار)|\s+چیه|\s*چیه)?$/i;
+    const newsRe2 = /^(?:خبرها|اخبار|چخبر)\s+(?:از|در|روی)?\s*@?([a-z0-9_]+)$/i;
+    const nm1 = newsBody.match(newsRe);
+    const nm2 = newsBody.match(newsRe2);
+    if (nm1) return hit("/news");
+    if (nm2) return hit("/news", "@" + nm2[1]);
+    // "خبرها رو بگی" / "اخبارล่าสุด رو بفرست" with body prefix
+    if (/^خبر(?:ها|های)?\s+(?:رو|را)?\s+(?:بگی|بگیر|برام|برنامه|بفرست|بيار)|^اخبار\s+(?:رو|را)?\s+(?:بگی|بگیر|برام|برنامه|بفرست|بيار)/i.test(newsBody)) {
+      return hit("/news");
+    }
+  }
+
   // Hash *computation* ("هش کن: hello") must precede identification,
   // whose gate also contains the bare word هش.
   if (/(?:هش|hash|md5|sha-?256|sha-?1)\s*(?:کن|بگیر|بساز|محاسبه\s*کن)/i.test(m)) {

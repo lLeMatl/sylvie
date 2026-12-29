@@ -2072,15 +2072,17 @@ export default {
           return okResponse();
         }
 
-        // News Feed Trigger (/news [channel], "خبرها", "اخبار")
-        if (text === "/news" || text.startsWith("/news ") || text === "خبرها" || text === "اخبار" || text === "خبر") {
+        // News Feed Trigger (/news [channel], "خبرها", "اخبار", "چخبر", "سیلوی خبرها")
+        // Exact match for /news, /news @channel, bare news words, and
+        // explicit news-request phrases (خبرها رو بگی / خبرها رو بفرست / etc.).
+        // Does NOT match general conversation containing "خبر" (e.g.
+        // "سلام، چه خبر؟" stays with the LLM).
+        const newsMatch = text.match(/^(?:\/news(?:\s+(.*))?|خبر(?:ها|ها\s+چیه)?|اخبار|چخبر)$/i) ||
+          (/^(?:سیلوی\s+)?(?:خبر(?:ها|های|های اخیر|اخیر)?|اخبار|چخبر)(?:\s+(?:رو|را)?\s+(?:بگی|بگیر|برام|برنامه|بفرست|بيار|\bبرنامه)|\s+چیه|\s*چیه)$/i.test(text) && !text.startsWith("/"));
+        if (text === "/news" || text.startsWith("/news ") || newsMatch) {
           let newsChannel = "BazChiShod";
           if (text.startsWith("/news ")) {
             newsChannel = text.slice("/news".length).trim();
-          } else if (text.startsWith("خبر") || text.startsWith("اخبار")) {
-            // Extract @channel or channel name after the trigger word
-            const m = text.match(/[@]?([A-Za-z0-9_]+)/);
-            if (m) newsChannel = m[1];
           }
           ctx.waitUntil(handleNewsPipeline(token, chatId, env, newsChannel));
           return okResponse();
