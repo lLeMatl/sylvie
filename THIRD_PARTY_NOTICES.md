@@ -2,7 +2,7 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
-## Cycle 106 Pro Telegram ID Inspector, UI Cards & Multi-Surface Parity (2026-12-29)
+## Cycle 107 Pro Telegram ID Inspector, UI Cards & Multi-Surface Parity (2026-12-29)
 
 - **MasterGroosha/my-id-bot** (MIT License) — patterns for
   personal inline-query ID cards (`is_personal: true`), `sender_chat`,

@@ -114,6 +114,17 @@ _log = logging.getLogger("sylvie.userbot")
 
 # Errors that mean "the pipe is broken" (not an answer from Telegram).
 _TRANSPORT_ERRORS = (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError, EOFError)
+# Cycle 106: relay-pump stall bound (seconds of inbound silence
+# before the pipe is declared dead and torn down). Telethon's own
+# keepalive pings every ~60s (client/updates.py _keepalive_loop)
+# and the manager watchdog pings every 45s, so 150s of silence on
+# a healthy pipe is impossible — it means a half-open relay whose
+# DC-side socket died silently (owner live-fire: framesIn froze
+# while framesOut grew and stage stayed "connected").
+try:
+    _RELAY_STALL_SEC = max(5.0, float(_env("SYLVIE_MT_STALL_SEC") or 150))
+except Exception:
+    _RELAY_STALL_SEC = 150.0
 
 
 def _ensure_log_capture():
@@ -298,14 +309,26 @@ def _relay_connection_class():
             # start. Attribute lookups in the loop/finally would
             # let a dying pump feed/EOF the NEXT incarnation's
             # reader if teardown timed out.
+            # Cycle 106: bounded recv. A half-open relay (WS alive,
+            # DO socket to the DC silently dead) starved every
+            # invoke behind stage=connected forever; now silence
+            # beyond _RELAY_STALL_SEC tears the pipe down (finally
+            # feeds EOF) so invokes fail fast and the watchdog /
+            # _invoke_retry rebuild onto a fresh socket.
             _ws = self._ws
             _reader = self._reader
             try:
-                async for msg in _ws:
+                while True:
+                    msg = await asyncio.wait_for(_ws.recv(), timeout=_RELAY_STALL_SEC)
                     if isinstance(msg, (bytes, bytearray)):
                         _RELAY_STATS["in"] += 1
                         _RELAY_STATS["lastIn"] = time.time()
                         _reader.feed_data(bytes(msg))
+            except (asyncio.TimeoutError, TimeoutError):
+                try:
+                    self._log.warning("relay pump silent %.0fs — tearing down dead pipe", _RELAY_STALL_SEC)
+                except Exception:
+                    pass
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -349,7 +372,7 @@ def _relay_connection_class():
 
 
 class UserbotManager:
-    def __init__(self, workspace, client_factory=None):
+    def __init__(self, workspace, client_factory=None, proxy_provider=None):
         self.workspace = workspace
         self.enabled = _env("SYLVIE_USERBOT", "on").lower() != "off"
         self.api_id = _env("TELEGRAM_API_ID") or _env("SYLVIE_TELEGRAM_API_ID")
@@ -362,6 +385,7 @@ class UserbotManager:
         self.loop = None
         self.client = None
         self._client_factory = client_factory
+        self._proxy_provider = proxy_provider  # Cycle 106: harvested-proxy fallback source (callable or None)
         self._pending_phone = None
         self._pending_hash = None  # Cycle 98: survives client rebuilds
         self._entity_cache = {}
@@ -384,12 +408,13 @@ class UserbotManager:
                       "transport": None}
 
     @staticmethod
-    def _proxy_tuple():
+    def _proxy_tuple(raw=None):
         # Cycle 84: MTProto must ride the same bypass as the agent's
         # HTTP egress — a direct VPS->Telegram-DC path can be slow or
         # blocked, which presented as a bare futures TimeoutError.
         # Proxy credentials are parsed for host/port only, never kept.
-        raw = _env("SYLVIE_AGENT_PROXY") or _env("SYLVIE_USERBOT_PROXY")
+        if raw is None:
+            raw = _env("SYLVIE_AGENT_PROXY") or _env("SYLVIE_USERBOT_PROXY")
         if not raw:
             return None
         try:
@@ -405,6 +430,27 @@ class UserbotManager:
             return (scheme, u.hostname, int(u.port))
         except Exception:
             return None
+
+    def _active_proxy(self):
+        # Cycle 106: the MTProto proxy tuple — env proxy first
+        # (SYLVIE_AGENT_PROXY / SYLVIE_USERBOT_PROXY, parsed at init),
+        # then the injected provider (egress pool pick: URL string or
+        # ready tuple). Never raises: transport selection must not
+        # die on a flaky pool.
+        if getattr(self, "_proxy", None):
+            return self._proxy
+        provider = getattr(self, "_proxy_provider", None)
+        if provider is None:
+            return None
+        try:
+            got = provider()
+        except Exception:
+            return None
+        if not got:
+            return None
+        if isinstance(got, tuple):
+            return got
+        return self._proxy_tuple(str(got))
 
     # -- capability probes -------------------------------------------------
     @property
@@ -438,6 +484,11 @@ class UserbotManager:
             "relayEnv": bool(_env("SYLVIE_MT_RELAY")),
             "wsLib": _ws_lib_ok(),
             "relayFailures": int(getattr(self, "_relay_failures", 0) or 0),
+            # Cycle 106: fallback state — relay declared down (3+
+            # straight failures) and whether a proxy bypass exists.
+            "relayDown": int(getattr(self, "_relay_failures", 0) or 0) >= 3,
+            "proxyFallback": bool(getattr(self, "_proxy", None) or getattr(self, "_proxy_provider", None)),
+            "stallSec": _RELAY_STALL_SEC,
             # Cycle 95: pipe vital signs (is the relay actually
             # flowing? is the stage honest? what did Telethon say?)
             "connAlive": (self.state.get("stage") == "connected"
@@ -462,21 +513,26 @@ class UserbotManager:
         # provisioned (SYLVIE_MT_RELAY from the deploy workflow), then
         # the env proxy, then direct. The choice is reported in the
         # heartbeat so /ubstatus can show which path is in use.
-        # Cycle 97: NEVER abandon the relay after N failures (the
-        # old "< 2" rule permanently fell back to direct after two
-        # transient failures — and direct cannot reach Telegram from
-        # this VPS, so the userbot died until agent restart). When
-        # a relay is configured it is ALWAYS the transport; _run
-        # retries it forever with backoff and _relay_failures is a
-        # diagnostic-only consecutive-failure counter (reset on
-        # success).
-        if _env("SYLVIE_MT_RELAY"):
-            try:
-                import websockets  # noqa: F401
-                return "relay"
-            except Exception:
-                return "proxy" if self._proxy else "direct"
-        return "proxy" if self._proxy else "direct"
+        # Cycle 97: NEVER fall back to DIRECT while a relay is
+        # configured (direct cannot reach Telegram from this VPS);
+        # the old "< 2 failures" rule died permanently on transient
+        # errors. Cycle 106: after 3 CONSECUTIVE relay failures —
+        # the counter resets only on a proven round trip (ping /
+        # probe success), not on a bare WS handshake — a proxy
+        # bypass takes over: the env proxy (SYLVIE_AGENT_PROXY,
+        # usually the same bypass the deploy workflow provisions)
+        # or the egress pool's healthy pick. If the proxy dies too,
+        # _run resets the counter and the relay gets a fresh chance:
+        # the two paths alternate under backoff instead of one
+        # corpse owning the userbot forever.
+        relay_ok = bool(_env("SYLVIE_MT_RELAY")) and _ws_lib_ok()
+        if relay_ok and int(getattr(self, "_relay_failures", 0) or 0) < 3:
+            return "relay"
+        if self._active_proxy():
+            return "proxy"
+        if relay_ok:
+            return "relay"
+        return "direct"
 
     def _protect_session(self):
         # Telethon stores the account key in "<session_path>.session".
@@ -492,7 +548,7 @@ class UserbotManager:
         self.state["transport"] = kind
         if self._client_factory is not None:
             try:
-                return self._client_factory(self.session_path, self.api_id, self.api_hash, self._proxy)
+                return self._client_factory(self.session_path, self.api_id, self.api_hash, self._active_proxy())
             except TypeError:
                 return self._client_factory(self.session_path, self.api_id, self.api_hash)
         from telethon import TelegramClient
@@ -534,8 +590,14 @@ class UserbotManager:
                       auto_reconnect=False)
         if kind == "relay":
             kwargs["connection"] = _relay_connection_class()
-        elif self._proxy:
-            kwargs["proxy"] = self._proxy
+        elif kind == "proxy":
+            _px106 = self._active_proxy()
+            if _px106:
+                kwargs["proxy"] = _px106
+            else:
+                # provider evaporated between selection and build —
+                # direct is still better than no client at all.
+                self.state["transport"] = "direct"
         client = TelegramClient(self.session_path, int(self.api_id), self.api_hash, **kwargs)
         self._protect_session()
         return client
@@ -818,7 +880,10 @@ class UserbotManager:
                 self.state["stage"] = "connected"
                 self.state["started"] = True
                 delay = 3
-                self._relay_failures = 0  # Cycle 97: resets on success
+                # Cycle 106: _relay_failures does NOT reset here — a
+                # bare WS handshake proves nothing about the DC
+                # socket behind the relay. It resets only on proven
+                # round trips (authorized probe below, monitor ping).
                 try:
                     if await asyncio.wait_for(client.is_user_authorized(), timeout=15):
                         me = await asyncio.wait_for(client.get_me(), timeout=15)
@@ -830,6 +895,7 @@ class UserbotManager:
                         self.state["loggedIn"] = False
                         self.state["meId"] = None
                         self.state["meUsername"] = None
+                    self._relay_failures = 0  # Cycle 106: probe round trips landed — pipe proven
                     self.state["error"] = None
                 except Exception as exc:
                     self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
@@ -847,6 +913,7 @@ class UserbotManager:
                         last_keep = time.time()
                         try:
                             await self._ping(client, 10)
+                            self._relay_failures = 0  # Cycle 106: round trip proven
                         except _TRANSPORT_ERRORS:
                             if self._login_busy or self.client is not client:
                                 continue  # a login took over meanwhile
@@ -861,11 +928,14 @@ class UserbotManager:
                 self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
                 self.state["stage"] = "connect_failed"
                 if self.state.get("transport") == "relay":
-                    # Cycle 97: diagnostic only — NEVER fall back
-                    # (direct cannot reach Telegram from this VPS).
-                    # _run retries the relay forever with backoff;
-                    # the counter resets on the next success.
+                    # Cycle 106: count toward the proxy-fallback
+                    # threshold (3 straight failures; resets only on
+                    # a proven round trip — see _transport_kind).
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
+                elif self.state.get("transport") == "proxy":
+                    # the fallback died too — fresh relay chance next
+                    # round; the backoff below paces the alternation.
+                    self._relay_failures = 0
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
             if died:
@@ -873,6 +943,8 @@ class UserbotManager:
                 self.state["error"] = "connection lost (watchdog); reconnecting"
                 if self.state.get("transport") == "relay":
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
+                elif self.state.get("transport") == "proxy":
+                    self._relay_failures = 0
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
             try:

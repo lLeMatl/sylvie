@@ -1683,6 +1683,126 @@ check("userbot proxy tuple unset -> None", _ub80mod.UserbotManager._proxy_tuple(
 _tmo84 = _mgr80._call(lambda: _asyncio80.sleep(3), timeout=1)
 check("userbot call timeout is stage-tagged",
       _tmo84.get("ok") is False and "timeout after 1s (stage=" in str(_tmo84.get("error")), str(_tmo84))
+
+# Cycle 106: relay-stall teardown + proxy-fallback transport selection
+def _bare_mgr106(**kw):
+    m = object.__new__(_ub80mod.UserbotManager)
+    m._proxy = kw.get("proxy")
+    m._proxy_provider = kw.get("provider")
+    m._relay_failures = kw.get("failures", 0)
+    return m
+
+
+_old_wslib106 = _ub80mod._ws_lib_ok
+_ub80mod._ws_lib_ok = lambda: True
+_relay_env106 = os.environ.get("SYLVIE_MT_RELAY")
+try:
+    os.environ["SYLVIE_MT_RELAY"] = "wss://relay.test/telegram/mtproto-relay"
+    check("transport relay preferred when healthy",
+          _bare_mgr106(proxy=("socks5", "127.0.0.1", 1080))._transport_kind() == "relay")
+    check("transport stays relay after 2 failures",
+          _bare_mgr106(proxy=("socks5", "127.0.0.1", 1080), failures=2)._transport_kind() == "relay")
+    check("transport falls back to env proxy at 3 failures",
+          _bare_mgr106(proxy=("socks5", "127.0.0.1", 1080), failures=3)._transport_kind() == "proxy")
+    check("transport falls back to provider proxy at 3 failures",
+          _bare_mgr106(provider=lambda: "socks5://127.0.0.1:1081", failures=3)._transport_kind() == "proxy")
+    check("relay down + no proxy anywhere still relay (never direct)",
+          _bare_mgr106(failures=9)._transport_kind() == "relay")
+    check("provider tuple passes through",
+          _bare_mgr106(provider=lambda: ("http", "127.0.0.1", 8118), failures=3)._active_proxy() == ("http", "127.0.0.1", 8118))
+    check("provider garbage parses to None",
+          _bare_mgr106(provider=lambda: "://nope", failures=3)._active_proxy() is None)
+    check("raising provider never breaks selection",
+          _bare_mgr106(provider=lambda: 1 / 0, failures=3)._transport_kind() == "relay")
+    os.environ.pop("SYLVIE_MT_RELAY", None)
+    check("no relay env + proxy -> proxy",
+          _bare_mgr106(proxy=("socks5", "127.0.0.1", 1080))._transport_kind() == "proxy")
+    check("no relay env + no proxy -> direct",
+          _bare_mgr106()._transport_kind() == "direct")
+finally:
+    _ub80mod._ws_lib_ok = _old_wslib106
+    if _relay_env106 is None:
+        os.environ.pop("SYLVIE_MT_RELAY", None)
+    else:
+        os.environ["SYLVIE_MT_RELAY"] = _relay_env106
+
+
+# pump stall: a silent peer must EOF the reader within the bound
+class _FakeReader106:
+    def __init__(self):
+        self.data = []
+        self.eof = False
+
+    def feed_data(self, chunk):
+        self.data.append(bytes(chunk))
+
+    def feed_eof(self):
+        self.eof = True
+
+
+class _FakeWs106:
+    def __init__(self, frames=()):
+        self._frames = list(frames)
+
+    async def recv(self):
+        if self._frames:
+            return self._frames.pop(0)
+        await _asyncio80.sleep(30)
+        return b"never"
+
+
+_ftnet106 = _tlmod100.ModuleType("telethon.network")
+_ftconn106 = _tlmod100.ModuleType("telethon.network.connection")
+
+
+class _FakeConnection106:
+    def __init__(self, *a, **k):
+        pass
+
+
+_ftconn106.Connection = _FakeConnection106
+_fttcp106 = _tlmod100.ModuleType("telethon.network.connection.tcpfull")
+
+
+class _FakeCodec106:
+    def __init__(self, conn=None):
+        pass
+
+    def encode_packet(self, data):
+        return data
+
+
+_fttcp106.FullPacketCodec = _FakeCodec106
+sys.modules["telethon.network"] = _ftnet106
+sys.modules["telethon.network.connection"] = _ftconn106
+sys.modules["telethon.network.connection.tcpfull"] = _fttcp106
+_old_relay_cls106 = getattr(_ub80mod, "_RELAY_CONN_CLS", None)
+_ub80mod._RELAY_CONN_CLS = None
+_stats_before106 = dict(_ub80mod._RELAY_STATS)  # Cycle-95 checks below demand pristine stats
+_stall_before106 = _ub80mod._RELAY_STALL_SEC
+_ub80mod._RELAY_STALL_SEC = 0.3
+try:
+    _cls106 = _ub80mod._relay_connection_class()
+    _conn106 = object.__new__(_cls106)
+    _conn106._ws = _FakeWs106()
+    _conn106._reader = _FakeReader106()
+    _conn106._log = __import__("logging").getLogger("t106")
+    _asyncio80.run(_asyncio80.wait_for(_conn106._pump_frames(), timeout=5))
+    check("pump tears down silent relay (stall-EOF)",
+          _conn106._reader.eof and not _conn106._reader.data)
+    _conn106._reader = _FakeReader106()
+    _conn106._ws = _FakeWs106([b"frame-one"])
+    _asyncio80.run(_asyncio80.wait_for(_conn106._pump_frames(), timeout=5))
+    check("pump feeds frames then stall-EOFs",
+          _conn106._reader.data == [b"frame-one"] and _conn106._reader.eof)
+finally:
+    _ub80mod._RELAY_STALL_SEC = _stall_before106
+    _ub80mod._RELAY_STATS.clear()
+    _ub80mod._RELAY_STATS.update(_stats_before106)
+    _ub80mod._RELAY_CONN_CLS = _old_relay_cls106
+    for _k106 in ("telethon.network", "telethon.network.connection", "telethon.network.connection.tcpfull"):
+        if sys.modules.get(_k106) in (_ftnet106, _ftconn106, _fttcp106):
+            sys.modules.pop(_k106, None)
 # Cycle 85: login waits out the connection window instead of failing disconnected
 _mgr80.state["stage"] = "connecting"
 

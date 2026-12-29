@@ -524,6 +524,9 @@ function normalizeAgentUserbotHb(u) {
       relayEnv: u.relayEnv === undefined ? null : Boolean(u.relayEnv),
       wsLib: u.wsLib === undefined ? null : Boolean(u.wsLib),
       relayFailures: u.relayFailures == null ? null : Math.min(99, Math.max(0, Number(u.relayFailures) || 0)),
+      // Cycle 106: proxy-fallback state (null = old agent).
+      relayDown: u.relayDown === undefined ? null : Boolean(u.relayDown),
+      proxyFallback: u.proxyFallback === undefined ? null : Boolean(u.proxyFallback),
       // Cycle 95: relay pipe vital signs (null = old agent).
       framesIn: u.framesIn == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesIn)) || 0)),
       framesOut: u.framesOut == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesOut)) || 0)),
@@ -535,7 +538,7 @@ function normalizeAgentUserbotHb(u) {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastLog: null };
   }
 }
 
@@ -548,7 +551,7 @@ function normalizeAgentUserbotHb(u) {
 // stored snapshot whenever a write happens for other reasons.
 function userbotStableKey88(u) {
   if (!u || typeof u !== "object") return "";
-  return [u.available, u.configured, u.loggedIn, u.meId || "", u.meUsername || "", u.transport || "", u.relayEnv, u.wsLib].join("|");
+  return [u.available, u.configured, u.loggedIn, u.meId || "", u.meUsername || "", u.transport || "", u.relayEnv, u.wsLib, u.proxyFallback].join("|");
 }
 let lastTouchError88 = null;
 
@@ -1035,7 +1038,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.98.0";
+const RELEASE_VERSION = "1.99.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2414,9 +2417,33 @@ export class MtprotoRelayDO {
       const pump = (async () => {
         try {
           const reader = socket.readable.getReader();
+          // Cycle 106: DC-socket watchdog. A half-open socket (no
+          // FIN/RST, just silence) black-holed every frame while
+          // the WS looked perfectly healthy — the agent starved
+          // behind stage=connected with framesIn frozen. Reads
+          // normally land at least every ~60s (Telethon keepalive
+          // pong + manager pings); 180s of read silence means a
+          // dead socket → close the WS so the agent reconnects
+          // onto a fresh one. socket.closed covers FIN/error
+          // fast paths.
+          let lastReadAt = Date.now();
+          let pending = reader.read();
+          if (socket.closed && typeof socket.closed.then === "function") {
+            socket.closed.then(() => closer()).catch(() => {});
+          }
           for (;;) {
-            const { done, value } = await reader.read();
+            const raced = await Promise.race([
+              pending.then((r) => ({ r })),
+              new Promise((res) => setTimeout(() => res(null), 15000)),
+            ]);
+            if (!raced) {
+              if (Date.now() - lastReadAt > 180000) break;
+              continue;
+            }
+            const { done, value } = raced.r;
             if (done) break;
+            lastReadAt = Date.now();
+            pending = reader.read();
             try { server.send(value); } catch { break; }
           }
         } catch {}
@@ -2579,6 +2606,8 @@ async function ubStatusText80(env) {
     if (u.relayEnv !== null) bits87.push(u.relayEnv ? "آدرس رله در ایجنت تنظیم شده ✅" : "آدرس رله در ایجنت تنظیم نشده ❌");
     if (u.wsLib !== null) bits87.push(u.wsLib ? "کتابخانهٔ websockets نصب است ✅" : "کتابخانهٔ websockets نصب نیست ❌");
     if (u.relayFailures) bits87.push(`تلاش‌های ناموفق رله: ${u.relayFailures}`);
+    // Cycle 106: designed fallback, not an error — say so plainly.
+    if (u.transport === "proxy" && u.relayDown) bits87.push("رله پاسخ نمی‌دهد؛ مسیر پشتیبان پروکسی فعال است");
     if (bits87.length) t += `\nرلهٔ کلودفلر: ${bits87.join(" · ")}`;
   }
   // Cycle 95: pipe vital signs — frames actually moving?

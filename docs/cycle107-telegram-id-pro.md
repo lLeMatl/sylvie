@@ -1,7 +1,7 @@
-# Cycle 106: Pro Telegram ID Inspector, Bot API 7.11+ Copy Cards & Multi-Surface UX
+# Cycle 107: Pro Telegram ID Inspector, Bot API 7.11+ Copy Cards & Multi-Surface UX
 
 ## Overview
-Cycle 106 upgrades Sylvie's Telegram ID subsystem (`1.98.0` Worker / `1.39.0` Agent) across functionality, visual UI, UX discoverability, and security hardening, drawing MIT-licensed design inspiration from `EvilNeko/TGID_bot`, `MasterGroosha/my-id-bot`, `RoxyBasicNeedBot/Telegram-ID-User-Info-Quick-ID-Bot`, and `vi2k6/Info-Bot`.
+Cycle 107 upgrades Sylvie's Telegram ID subsystem (`1.99.0` Worker / `1.40.0` Agent) across functionality, visual UI, UX discoverability, and security hardening, drawing MIT-licensed design inspiration from `EvilNeko/TGID_bot`, `MasterGroosha/my-id-bot`, `RoxyBasicNeedBot/Telegram-ID-User-Info-Quick-ID-Bot`, and `vi2k6/Info-Bot`.
 
 ## Key Upgrades
 - **Pro Telegram `<blockquote>` UI & Bot API 7.11+ `copy_text` Buttons**:

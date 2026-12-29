@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.39.0"
+VERSION = "1.40.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -3854,6 +3854,17 @@ _USERBOT_LAST_TRY = 0.0
 _USERBOT_ERROR = None
 
 
+def _ub_proxy_provider():
+    # Cycle 106: MTProto proxy-fallback source for the userbot
+    # manager — the egress pool's current healthy pick (or the env
+    # proxy when the pool is empty). Returns a proxy URL string or
+    # None; the manager parses it (socks5/http; credentials dropped).
+    try:
+        return _egress_active_proxy("telegram")
+    except Exception:
+        return None
+
+
 def _userbot_manager():
     global _USERBOT, _USERBOT_TRIED, _USERBOT_LAST_TRY, _USERBOT_ERROR
     if _USERBOT is not None:
@@ -3869,7 +3880,7 @@ def _userbot_manager():
     _USERBOT_LAST_TRY = now
     try:
         import userbot as _ubmod
-        _USERBOT = _ubmod.UserbotManager(WORKSPACE)
+        _USERBOT = _ubmod.UserbotManager(WORKSPACE, proxy_provider=_ub_proxy_provider)
         _USERBOT_ERROR = None
     except Exception as exc:
         _USERBOT_ERROR = "%s: %s" % (type(exc).__name__, str(exc)[:120])
