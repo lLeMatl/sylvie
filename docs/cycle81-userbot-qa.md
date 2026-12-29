@@ -208,3 +208,25 @@ KV writes, KV reads (the 1.2s poll alone is ~72k/day of the
 match the workload shape, and make the *current* error text
 visible in the status body — "limit exceeded for the day" ended
 a three-cycle mystery in one glance.
+
+## Cycle 90 follow-up (storeKind=do but probe false, kvPutError null)
+
+The fused store flipped production to DO (`storeKind:"do"`, KV
+quota errors gone) yet writes still didn't land: probe false,
+heartbeat age still growing. The DO adapter's RPC calls were
+failing and being swallowed (`catch -> false/null`) — invisible
+by construction, and never exercised in production before
+because raw KV always took precedence. Test fakes implement
+kvGet/kvPut as plain functions; they cannot reproduce RPC-shape
+failures.
+
+Fix before understanding: record the real error
+(`lastDoAdapterError90`) in every adapter catch, treat
+`put() === false` as failure in the status probe, surface
+`storeAdapterError` in `/agent/status`. One deploy later the
+exact RPC error text is in the annotations.
+
+Lesson #10: an adapter that catches everything must at least
+remember what it caught. `catch -> false/null` without keeping
+the error is a blackout machine — and untested-in-production
+paths (however well faked in tests) stay guilty until proven.

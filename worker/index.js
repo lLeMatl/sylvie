@@ -1015,7 +1015,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.81.0";
+const RELEASE_VERSION = "1.82.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1534,18 +1534,22 @@ export class SylvieStore {
 }
 
 const doKvByBinding = new WeakMap();
+let lastDoAdapterError90 = null;
 function doKvAdapter(env) {
   let adapter = doKvByBinding.get(env.SYLVIE_DO);
   if (adapter) return adapter;
   const stub = env.SYLVIE_DO.get(env.SYLVIE_DO.idFromName("sylvie-main"));
+  const noteErr90 = (where, e) => {
+    lastDoAdapterError90 = where + ": " + String(e?.message || e).slice(0, 200);
+  };
   adapter = {
     __sylvieDoStore: true,
-    get: (k) => stub.kvGet(k).catch(() => null),
+    get: (k) => stub.kvGet(k).catch((e) => { noteErr90("kvGet", e); return null; }),
     put: async (k, v, opts) => {
       try { await stub.kvPut(k, v, (opts && opts.expirationTtl) || 0); return true; }
-      catch { return false; }
+      catch (e) { noteErr90("kvPut", e); return false; }
     },
-    delete: (k) => stub.kvDelete(k).catch(() => {}),
+    delete: (k) => stub.kvDelete(k).catch((e) => { noteErr90("kvDelete", e); }),
   };
   doKvByBinding.set(env.SYLVIE_DO, adapter);
   return adapter;
@@ -1611,7 +1615,7 @@ function doFusedKv(env, rawKv) {
       try {
         const v = await dout.get(k);
         if (v != null) return v;
-      } catch {}
+      } catch (e) { lastDoAdapterError90 = "fusedGet: " + String(e?.message || e).slice(0, 200); }
       if (rawKv && typeof rawKv.get === "function") {
         try { return await rawKv.get(k, opts); } catch { return null; }
       }
@@ -2397,7 +2401,8 @@ export default {
         // a silent false here hid a frozen heartbeat for two deploys.
         const probeVal = String(Date.now());
         try {
-          await kv.put("sylvie:diag:store-probe", probeVal);
+          const putOk87 = await kv.put("sylvie:diag:store-probe", probeVal);
+          if (putOk87 === false) kvPutError = "store put returned false";
         } catch (e88) {
           kvPutError = String(e88?.message || e88).slice(0, 200);
         }
@@ -2422,6 +2427,7 @@ export default {
         voice: hb?.voice || null,
         kvPutError,
         touchError: lastTouchError88,
+        storeAdapterError: lastDoAdapterError90,
         workerVersion: RELEASE_VERSION,
       });
     }
