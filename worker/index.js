@@ -2641,6 +2641,26 @@ export class MtprotoRelayDO extends DurableObjectBase94 {
 
 const sylvieWorker = {
   async fetch(request, env, ctx) {
+    try {
+      return await sylvieWorker._fetch(request, env, ctx);
+    } catch (err) {
+      // Do not turn an internal exception into Cloudflare's opaque 500.
+      // Keep the response machine-readable and non-sensitive; the scrubbed
+      // message is useful in Workers Logs without exposing credentials or
+      // user content to the caller.
+      const errorType = String(err?.name || "Error").slice(0, 80);
+      const errorMessage = String(err?.message || err || "unknown").slice(0, 500);
+      try {
+        logEvent("error", "worker_fetch_failed", { errorType, error: errorMessage });
+      } catch {}
+      return jsonResponse({
+        error: "worker_fetch_failed",
+        errorType,
+        errorMessageLength: errorMessage.length,
+      }, 500);
+    }
+  },
+  async _fetch(request, env, ctx) {
     // Strict privacy is fail-closed at the trust boundary, not a warning
     // printed after plaintext has already been accepted or stored.
     const strictConfigErrors = privacyConfigurationErrors(env);

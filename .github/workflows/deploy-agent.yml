@@ -128,7 +128,7 @@ jobs:
           VPY=/opt/sylvie-agent/venv/bin/python3
           [ -x "$VPY" ] || VPY=python3
           "$VPY" - <<'PYEOF'
-          import asyncio, hashlib, json, re, sys, urllib.request
+          import asyncio, hashlib, json, re, sys, urllib.error, urllib.request
           try:
               import websockets
           except Exception as e:
@@ -151,6 +151,16 @@ jobs:
                       health = json.load(response)
                   print("::warning::relay diagnostic: live health HTTP=%d version=%s strictPrivacy=%s" % (
                       response.status, health.get("version"), health.get("strictPrivacy")))
+              except urllib.error.HTTPError as e:
+                  body = e.read()
+                  print("::warning::relay diagnostic: live health HTTP=%s content_type=%s body_bytes=%d sha256=%s" % (
+                      e.code, e.headers.get("Content-Type", "unknown"), len(body), hashlib.sha256(body).hexdigest()))
+                  try:
+                      parsed = json.loads(body.decode("utf-8", "replace"))
+                      if isinstance(parsed, dict):
+                          print("::warning::relay diagnostic: live health JSON keys: %s" % ",".join(sorted(str(k) for k in parsed)))
+                  except Exception:
+                      pass
               except Exception as e:
                   print("::error::relay diagnostic: live health failed: %s" % type(e).__name__)
           relay = env.get("SYLVIE_MT_RELAY", "").rstrip("/")
@@ -199,12 +209,16 @@ jobs:
               try:
                   parsed = json.loads(text)
                   if isinstance(parsed, dict):
-                      allowed = {"error", "message", "code", "status", "type", "reason"}
+                      allowed = {"error", "message", "code", "status", "type", "reason", "errorType", "errorMessageLength"}
                       keys = sorted(str(k) for k in parsed)
                       if all(k in allowed for k in keys):
                           print("::error::relay JSON keys: %s" % ",".join(keys))
                           for k, v in parsed.items():
-                              if isinstance(v, str):
+                              if k == "errorType" and isinstance(v, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", v):
+                                  print("::error::relay JSON exception class: %s" % v)
+                              elif k == "errorMessageLength" and isinstance(v, int):
+                                  print("::error::relay JSON exception message length: %d" % v)
+                              elif isinstance(v, str):
                                   print("::error::relay JSON field %s: string_length=%d digits=%s" % (
                                       k, len(v), any(ch.isdigit() for ch in v)))
                               else:
