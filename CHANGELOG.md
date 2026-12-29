@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.87.0] - 2026-12-29
+
+### Connection watchdog: no more stale "connected" (Cycle 95)
+Owner live-fire breakthrough: `/ubstatus` showed **transport=relay, stage=connected** — Telethon really talks to Telegram through Cloudflare now. But `/ublogin` wedged: `timeout after 60s (stage=connected)`. Root cause in code: `_run` parked forever (`await asyncio.Future()`) after the first successful connect — if the pipe later died idle (DO/DC eviction), stage stayed "connected" forever, `_wait_connected` was fooled, and login invokes hung on a dead connection with zero diagnostics.
+- **Monitor loop:** after connect, liveness is probed every 5s (`client.is_connected()`) plus a 45s `is_user_authorized` invoke keepalive (also keeps the relay DO warm); detected death → fresh client + reconnect loop, honest `disconnected`/`reconnecting` stages.
+- **Login self-heal:** invokes retry once after a bounded forced reconnect (`_invoke_retry`/`_force_reconnect`, monitor yields during it); timeouts now carry frame diagnostics.
+- **Pipe vital signs:** relay frame counters (in/out/last-frame age/opens) + a bounded Telethon log tail ride every heartbeat; `/ubstatus` shows «تردد رله» and flags a dead pipe explicitly.
+- Agent 1.30.0.
+
 ## [1.86.0] - 2026-12-29
 
 ### The base class lives in `cloudflare:workers`, not globalThis (Cycle 94)
