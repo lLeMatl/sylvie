@@ -1296,6 +1296,7 @@ class UserbotManager:
         ev_mentions = self._extract_mentions_from_msg(msg, text)
         out = {
             "chatId": bot_chat_id,
+            "meId": self.state.get("meId"),  # Cycle 110: account id for the Worker self-chat gate
             "chatType": chat_type,
             "chatTitle": str(getattr(chat, "title", "") or "")[:80],
             "chatUsername": getattr(chat, "username", None),
