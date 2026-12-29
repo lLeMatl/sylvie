@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.22.0"
+VERSION = "1.23.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -2900,7 +2900,7 @@ def run_skilldelete(job):
 # instead of starting over. Plans are data, never shell: each step is
 # one existing guarded job kind.
 PLAN_MAX_STEPS = 10
-_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete", "userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login"}
+_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete", "userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login", "userbot_action"}
 
 
 def _plan_path(pid):
@@ -3929,6 +3929,14 @@ def run_userbot_file(job):
     return _err(r.get("error") or "userbot file failed")
 
 
+def run_userbot_action(job):
+    mgr = _userbot_manager()
+    if mgr is None:
+        return _err("userbot unavailable")
+    r = mgr.action(job.get("chatId"), str(job.get("action") or "typing"), username=job.get("username"))
+    return _ok("userbot action") if r.get("ok") else _err(r.get("error") or "userbot action failed")
+
+
 def run_userbot_login(job):
     mgr = _userbot_manager()
     if mgr is None:
@@ -3955,6 +3963,7 @@ JOB_HANDLERS = {
     "userbot_delete": lambda j: run_userbot_delete(j),
     "userbot_file": lambda j: run_userbot_file(j),
     "userbot_login": lambda j: run_userbot_login(j),
+    "userbot_action": lambda j: run_userbot_action(j),
     "write": lambda j: run_write(j.get("path") or "", j.get("content")),
     "shot": lambda j: run_shot(j.get("url") or "", int(j.get("waitSec") or 0)),
     "skills": lambda j: run_skills_list(),

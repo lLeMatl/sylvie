@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.71.0] - 2026-12-29
+
+### Userbot completeness pass (Cycle 81)
+- **Inbound media over MTProto:** photos and voice/audio sent to the owner's account now reach the pipelines — the agent downloads the bytes (6 MiB cap, sealed poll transport) and the Worker feeds photos into the vision pipeline through a new raw-bytes adapter (`opts.photoBytes`, Bot API path untouched) and voice/audio into VPS Whisper via the existing blob+`stt` relay with the full `_meta` contract (voice-pref, reply mode, speaker/account scoping). Oversize or unsupported files answer with a clear Persian note instead of silence.
+- **Group addressing parity:** userbot group messages trigger on @mention, on reply to the account's own message (agent-side `replyToOwner` from sent-message tracking), or on the same name-address rule the bot uses (`isSylvieAddressed`) — Cycle 80 required the @mention only.
+- **Typing indicators ride the active transport:** all four `sendChatAction` sites go through `postChatAction80` (MTProto `userbot_action` jobs, coalesced per chat; Bot API otherwise). Media-by-URL sends skip the doomed Bot-API attempt on the userbot path and upload bytes through the account directly; the `userbot_file` payload cap rises to 6M base64 chars.
+- **Polished surfaces (persona QA, `docs/cycle81-userbot-qa.md`):** login failures map to friendly Persian guidance (wrong/expired code, wrong 2FA password, flood, invalid API keys) instead of raw Telethon errors; `/ubstatus` leads with Persian labels and shows the numeric account id; `/vpsstatus` gained a userbot line with connection state and the next step.
+- **Resilience:** Telethon client auto-sleeps through minor floods (`flood_sleep_threshold=30`) and retries connections (`connection_retries=5`).
+- Agent 1.23.0. Telethon re-verified as the right dependency (★12k, active 2026; Pyrogram archived 2024).
+
 ## [1.70.0] - 2026-12-29
 
 ### Sylvie is also a userbot (MTProto) (Cycle 81)
