@@ -2204,8 +2204,8 @@ console.log("✓ /start displays preset skill names!");
     calls.length = 0;
     await sendRawUpdate({ text: "سلام، این پیام برای تست خطای همه مدل‌هاست" });
     assert.ok(sentBodyTexts().some((t) => t.includes("دارم روش کار می‌کنم")), "failure path must start from the thinking placeholder");
-    assert.ok(!sentBodyTexts().some((t) => t.includes("خطا در پردازش")), "failure must not append a second error message");
-    assert.ok(editedBodyTexts().some((t) => t.includes("خطا در پردازش")), "failure must edit the placeholder into the error");
+    assert.ok(!sentBodyTexts().some((t) => t.includes("الان نتوانستم پاسخ بدهم")), "failure must not append a second error message");
+    assert.ok(editedBodyTexts().some((t) => t.includes("الان نتوانستم پاسخ بدهم")), "failure must edit the placeholder into the error");
   } finally {
     providerFailure = false;
   }
