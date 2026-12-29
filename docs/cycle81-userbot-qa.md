@@ -281,3 +281,21 @@ Lesson #13: when a dormant fallback becomes primary, expect a
 chain of latent runtime-shape bugs; instrument the adapter to
 record errors and fix layer by layer — each deploy buys the
 next exact error message.
+
+## Cycle 94 follow-up (globalThis.DurableObject is not the base)
+
+Production proves again (1.85.0 body): the extends expression
+degraded to a plain class because module Workers don't put the
+DurableObject base on globalThis. The canonical source is
+`import { DurableObject } from "cloudflare:workers"`; a dynamic
+import with catch-fallback keeps Node smoke harnesses working
+while production resolves the real base. Bundle inspection
+confirmed wrangler preserves the runtime dynamic import (the
+relay DO's `cloudflare:sockets` already depends on the same
+mechanism and its handshakes succeeded in production).
+
+Lesson #14: verify runtime-shape assumptions in the actual
+bundled artifact and the actual runtime's globals — `globalThis.X`
+presence differs between Node, service-worker format, and
+module Workers, and a fallback that silently degrades in prod
+is worse than a loud failure.

@@ -1015,7 +1015,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.85.0";
+const RELEASE_VERSION = "1.86.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1515,7 +1515,20 @@ function buildMainKeyboard(currentSkillKey, currentModeKey, guest = false) {
 // Cycle 89 (heartbeat frozen, probe false). The global fallback
 // keeps Node-based test harnesses (no Workers globals) importable;
 // in the real runtime globalThis.DurableObject is always present.
-export class SylvieStore extends (globalThis.DurableObject || class {}) {
+// Cycle 94: the RPC-capable base class lives in the
+// "cloudflare:workers" module — module Workers do NOT expose it as
+// globalThis.DurableObject (the Cycle 91-93 expression silently
+// degraded to a plain class in production: "does not support RPC"
+// returned at 1.85.0 after the super() fix). Dynamic import keeps
+// Node test harnesses loadable (resolution failure -> plain-class
+// fallback, tests only); production always resolves.
+let DurableObjectBase94;
+try {
+  ({ DurableObject: DurableObjectBase94 } = await import("cloudflare:workers"));
+} catch {
+  DurableObjectBase94 = class {};
+}
+export class SylvieStore extends DurableObjectBase94 {
   constructor(ctx, env) {
     // Cycle 93: derived-class constructors must call super() before
     // touching `this` (production-named: "Must call super constructor
