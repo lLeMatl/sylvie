@@ -609,10 +609,11 @@ async function touchAgentHeartbeat(env, info = {}) {
   const now = Date.now();
   // When writes hit the 1,000/day Workers KV Free quota directly (either KV-only
   // or after a DO quota fallback), throttle unchanged rewrites to 150s (~576/day,
-  // still well inside the 180s online window) instead of burning through the cap.
+  // still well inside the 180s online window). Even on DO Free tier, throttle to
+  // 120s (~720/day, also inside the 180s online window) instead of hammering DO.
   const hbThrottleMs = (lastKvFallbackError90 === "ok" || lastKvFallbackError90 === "quota" || storeKindOf(env) === "kv")
     ? 150000
-    : 60000;
+    : 120000;
   // Isolate-local fast path: most polls land here and skip KV entirely.
   if (localAgentHeartbeat && now - (localAgentHeartbeat.ts || 0) < hbThrottleMs) {
     // Capability changes (browser appeared, cron/skills counts moved,
@@ -1715,6 +1716,11 @@ let lastDoAdapterError90 = null;
 // Safe, non-sensitive fallback state for /agent/status. Do not put raw
 // storage exception text here: it can contain account or request details.
 let lastKvFallbackError90 = null;
+const DO_QUOTA_COOLDOWN_MS = 120000;
+let doQuotaCooldownUntil90 = 0;
+function isQuotaErrorMsg90(err) {
+  return /limit|quota|exceeded/i.test(String(err?.message || err || ""));
+}
 function doKvAdapter(env) {
   if (isStrictPrivacyMode(env)) return strictFailClosedStore();
   // Cycle 92: NEVER cache the adapter/stub across requests — a stub
@@ -1725,6 +1731,7 @@ function doKvAdapter(env) {
   const stub = env.SYLVIE_DO.get(env.SYLVIE_DO.idFromName("sylvie-main"));
   const noteErr90 = (where, e) => {
     lastDoAdapterError90 = where + ": " + String(e?.message || e).slice(0, 200);
+    if (isQuotaErrorMsg90(e)) doQuotaCooldownUntil90 = Date.now() + DO_QUOTA_COOLDOWN_MS;
   };
   const adapter = {
     __sylvieDoStore: true,
@@ -1734,8 +1741,11 @@ function doKvAdapter(env) {
       return null;
     }),
     put: async (k, v, opts) => {
-      try { await stub.kvPut(k, v, (opts && opts.expirationTtl) || 0); return true; }
-      catch (e) {
+      try {
+        await stub.kvPut(k, v, (opts && opts.expirationTtl) || 0);
+        doQuotaCooldownUntil90 = 0;
+        return true;
+      } catch (e) {
         noteErr90("kvPut", e);
         if (isStrictPrivacyMode(env)) throw e;
         return false;
@@ -1804,16 +1814,20 @@ function doFusedKv(env, rawKv) {
   if (isStrictPrivacyMode(env)) return strictFailClosedStore();
   // Cycle 92: fresh per request (see doKvAdapter) — no caching.
   const dout = doKvAdapter(env);
+  const canSkipCoolingDo = () => Boolean(rawKv && doQuotaCooldownUntil90 > Date.now());
   return {
     __sylvieDoStore: true,
     __sylvieRawKvBound: Boolean(rawKv),
     get: async (k, opts) => {
-      try {
-        const v = await dout.get(k);
-        if (v != null) return v;
-      } catch (e) {
-        lastDoAdapterError90 = "fusedGet: " + String(e?.message || e).slice(0, 200);
-        if (isStrictPrivacyMode(env)) throw e;
+      if (!canSkipCoolingDo()) {
+        try {
+          const v = await dout.get(k);
+          if (v != null) return v;
+        } catch (e) {
+          lastDoAdapterError90 = "fusedGet: " + String(e?.message || e).slice(0, 200);
+          if (isQuotaErrorMsg90(e)) doQuotaCooldownUntil90 = Date.now() + DO_QUOTA_COOLDOWN_MS;
+          if (isStrictPrivacyMode(env)) throw e;
+        }
       }
       if (rawKv && typeof rawKv.get === "function") {
         try { return await rawKv.get(k, opts); } catch (e) {
@@ -1825,10 +1839,12 @@ function doFusedKv(env, rawKv) {
     },
     put: async (k, v, opts) => {
       let doOk = false;
-      try { doOk = await dout.put(k, v, opts); } catch {}
-      if (doOk !== false) {
-        lastKvFallbackError90 = null;
-        return doOk;
+      if (!canSkipCoolingDo()) {
+        try { doOk = await dout.put(k, v, opts); } catch {}
+        if (doOk !== false) {
+          lastKvFallbackError90 = null;
+          return doOk;
+        }
       }
       // A DO free-tier duration/row quota is account-wide, not a
       // storage-format error. If a real KV binding is present, retain

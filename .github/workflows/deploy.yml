@@ -12,6 +12,15 @@ on:
         required: false
         default: false
         type: boolean
+      runner:
+        description: "Workflow runner (auto uses SYLVIE_RUNNER repo var or ubuntu-24.04; self-hosted is 100% free)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - ubuntu-24.04
+          - self-hosted
   push:
     branches: [main]
 
@@ -26,7 +35,7 @@ concurrency:
 jobs:
   deploy:
     name: Deploy Sylvie (Telegram Bot + AI Core) to Cloudflare Worker
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner != '' && inputs.runner != 'auto') && inputs.runner || vars.SYLVIE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

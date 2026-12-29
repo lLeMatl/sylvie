@@ -151,7 +151,14 @@ globalThis.fetch = async (url, init = {}) => {
 
 const worker = (await import("../worker/index.js")).default;
 const pending = [];
-const ctx = { waitUntil(p) { pending.push(Promise.resolve(p).catch(() => {})); } };
+const inflight = new Set();
+const ctx = {
+  waitUntil(p) {
+    const wrapped = Promise.resolve(p).catch(() => {}).finally(() => { inflight.delete(wrapped); });
+    inflight.add(wrapped);
+    pending.push(wrapped);
+  },
+};
 const env = { TELEGRAM_BOT_TOKEN: "test-token" };
 let seq = 0;
 
@@ -751,7 +758,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
         got.push(dj);
         await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: dj.id, ok: true, output: "781", meta: { messageId: 781 } });
       }
-      if (!dj && !pending.length) break;
+      if (!dj && !inflight.size) break;
       await new Promise((r) => setTimeout(r, 120));
     }
     await Promise.allSettled(pending.splice(0));

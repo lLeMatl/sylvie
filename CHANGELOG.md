@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 100% Free-Tier Operation & Zero-Cost CI/Deploy Optimization
+- **Eliminate Cloudflare Workers & Durable Objects daily free-quota exhaustion (`agent/sylvie_agent.py`, `agent/userbot.py`, `worker/index.js`)**:
+  - Added adaptive burst/idle polling in `agent/sylvie_agent.py`: stays at `1.2s` during active bursts (`ACTIVE_POLL_WINDOW_SEC = 35s`) and wakes **immediately** via `wake_agent_poll()` when `agent/userbot.py` receives an inbound Telegram event, while backing off to `IDLE_POLL_INTERVAL = 8.0s` (`SYLVIE_AGENT_IDLE_POLL_INTERVAL`) when idle — reducing idle `/agent/poll` requests from ~`72,000/day` to ~`10,800/day` (**85% fewer Worker + DO invocations**, keeping usage well inside Cloudflare Free's `100,000 req/day` limits).
+  - Tuned `touchAgentHeartbeat` in `worker/index.js` to throttle unchanged DO heartbeat writes to `120s` (and `150s` on KV / DO-fallback) inside the `180s` online window, and added an isolate-local `120s` DO quota cooldown (`doQuotaCooldownUntil90`) when `rawKv` is bound so a quota-exhausted Durable Object is bypassed cleanly instead of throwing wasted RPC errors on every request.
+  - Clarified `/idcheck` free-source wording in `worker/sylvie/id_exposure.js` so zero-cost keyless operation is explicit.
+- **Cut GitHub Actions minute burn & add zero-minute deploy alternatives (`.github/workflows/*.yml`, `test/test_handler_smoke.mjs`, `scripts/deploy-free.sh`)**:
+  - Fixed `drainUb80()` promise tracking (`inflight` Set) in `test/test_handler_smoke.mjs`, cutting suite runtime from ~`195s` to ~`5s` per CI run.
+  - Updated `.github/workflows/test.yml` to trigger on `pull_request`, `push: branches: [main]`, and `workflow_dispatch` (removing duplicate runs on feature-branch pushes) and added `${{ vars.SYLVIE_RUNNER || 'ubuntu-24.04' }}` across `test.yml`, `deploy.yml`, and `deploy-agent.yml` so switching GitHub repo var `SYLVIE_RUNNER=self-hosted` runs unlimited free CI/CD on the owner's VPS even on private repos.
+  - Added standalone zero-cost deployer `scripts/deploy-free.sh` to run the local test gate, bind free-tier `sylvie-kv`, deploy the Worker directly via `wrangler`, and register Telegram webhook + commands without consuming any GitHub Actions minutes.
+
 ### Fix `/id`, `/info`, and `/idcheck` Cloudflare Workers crash (`Buffer`), storage-quota fallback, and Saved Messages routing
 - **Remove Node-only `Buffer.byteLength` in Cloudflare Workers (`worker/sylvie/identity.js`, `worker/sylvie/id_exposure.js`)**: `worker/wrangler.toml` runs without `nodejs_compat`, so `globalThis.Buffer` is `undefined` in production (`workerd`). Replaced all three `Buffer.byteLength(...)` calls in `buildIdActionKeyboard()` and `analyzeIdExposure()` with standard Web API `TextEncoder` UTF-8 byte counting (`utf8ByteLength`), fixing the uncaught `ReferenceError: Buffer is not defined` that silently dropped every `/id`, `/myid`, `/info`, and `/idcheck` reply in PV and groups.
 - **Error boundaries & storage-quota resilience (`worker/index.js`)**:

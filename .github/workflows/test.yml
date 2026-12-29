@@ -1,5 +1,9 @@
 name: test
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 
@@ -10,7 +14,9 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    # Free tier: set repository variable SYLVIE_RUNNER=self-hosted to run
+    # unlimited CI on your VPS at zero GitHub Actions minutes cost.
+    runs-on: ${{ vars.SYLVIE_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
