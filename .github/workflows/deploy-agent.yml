@@ -209,13 +209,15 @@ jobs:
               try:
                   parsed = json.loads(text)
                   if isinstance(parsed, dict):
-                      allowed = {"error", "message", "code", "status", "type", "reason", "errorType", "errorMessageLength"}
+                      allowed = {"error", "message", "code", "status", "type", "reason", "errorType", "errorCode", "errorMessageLength"}
                       keys = sorted(str(k) for k in parsed)
                       if all(k in allowed for k in keys):
                           print("::error::relay JSON keys: %s" % ",".join(keys))
                           for k, v in parsed.items():
                               if k == "errorType" and isinstance(v, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", v):
                                   print("::error::relay JSON exception class: %s" % v)
+                              elif k == "errorCode" and isinstance(v, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,79}", v):
+                                  print("::error::relay JSON exception category: %s" % v)
                               elif k == "errorMessageLength" and isinstance(v, int):
                                   print("::error::relay JSON exception message length: %d" % v)
                               elif isinstance(v, str):

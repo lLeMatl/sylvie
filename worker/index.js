@@ -2645,17 +2645,25 @@ const sylvieWorker = {
       return await sylvieWorker._fetch(request, env, ctx);
     } catch (err) {
       // Do not turn an internal exception into Cloudflare's opaque 500.
-      // Keep the response machine-readable and non-sensitive; the scrubbed
-      // message is useful in Workers Logs without exposing credentials or
-      // user content to the caller.
+      // Keep both the response and Workers Logs machine-readable and
+      // non-sensitive. Arbitrary exception text can contain credentials or
+      // user content, so only a fixed category and message length are kept.
       const errorType = String(err?.name || "Error").slice(0, 80);
       const errorMessage = String(err?.message || err || "unknown").slice(0, 500);
+      const errorCode = /does not support RPC|different request/i.test(errorMessage) ? "durable_object_rpc"
+        : /Must call super|derived class/i.test(errorMessage) ? "durable_object_constructor"
+          : /websocket|status 101|upgrade/i.test(errorMessage) ? "websocket_upgrade"
+            : /cloudflare:sockets|tcp socket|socket/i.test(errorMessage) ? "tcp_socket"
+              : /strict privacy/i.test(errorMessage) ? "strict_privacy"
+                : /storage|durable object|\bKV\b/i.test(errorMessage) ? "storage"
+                  : "unknown";
       try {
-        logEvent("error", "worker_fetch_failed", { errorType, error: errorMessage });
+        logEvent("error", "worker_fetch_failed", { errorType, errorCode, errorMessageLength: errorMessage.length });
       } catch {}
       return jsonResponse({
         error: "worker_fetch_failed",
         errorType,
+        errorCode,
         errorMessageLength: errorMessage.length,
       }, 500);
     }
