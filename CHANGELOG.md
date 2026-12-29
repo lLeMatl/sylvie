@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.69.0] - 2026-12-29
+
+### Group replies overhauled: appearance, quality, latency (Cycle 80)
+Group answers felt bad on all three axes at once — noisy 7-line
+progress cards echoing the caller's own text, flickering
+token-drip edits, and bare-acknowledgement answers. The pipeline
+now treats a group as a shared room where the bot is a quiet
+guest (research: GramIO UX patterns, Telegram streaming guidance,
+open-source telegram bots with 429-free adaptive throttling):
+
+- Groups send a **single quiet line** as the working placeholder
+  («✨ دارم فکر می‌کنم… · 👤 نام · ⏱ ۱۲ ث») with the stop button —
+  no progress bar, no checklist, no re-quoting the caller, and it
+  goes out `reply_to_message_id`-threaded and **silent**
+  (`disable_notification`).
+- **No token-drip edits in groups.** The room sees only the
+  one-line placeholder and, at the end, one clean edit with the
+  complete answer (edits never ping). The placeholder keeps the
+  reply thread, so the answer stays attached to the question it
+  answers.
+- Private chats keep streaming but now commit previews at ≥1s
+  intervals and only when ≥80 new characters accumulated (the
+  battle-tested upstream rule), instead of every ~850ms.
+- Telegram **typing indicator now refreshes every 4s** until the
+  answer lands (it previously died after ~5s, making long answers
+  look hung); capped at ~80s and always stopped on finish.
+- Streaming edits that return "message is not modified" are now
+  accepted as-is instead of triggering a doomed duplicate edit.
+- Answer-quality doctrine gained a hard rule: never answer with a
+  bare acknowledgement alone («چشم»، «باشه») — the message must
+  carry the substance of the answer.
+- Copy pass for shared rooms: rate-limit reply is a friendly
+  sentence, the all-providers-failed text no longer points
+  strangers at the owner-only /doctor, and the father-absent
+  notice is one line instead of four.
+- New QA walkthrough doc (`docs/cycle80-group-qa.md`): live-fire
+  findings, honest UI/UX complaints from two scripted walks
+  (غلام حسین عسکری → UI, محمد جمشیدی → UX), the fix map, and an
+  explicit list of what was deliberately not done (Bot API 9.3
+  `sendMessageDraft` needs opt-in + live testing; group TTS/image
+  cards stay detailed for now).
+- Research credits: `THIRD_PARTY_NOTICES.md` (Cycle 80 design
+  references).
 ## [1.68.0] - 2026-12-29
 
 ### Browser-launch hardening + never-stop screenshot recovery (Cycle 79)
