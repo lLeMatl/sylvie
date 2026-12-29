@@ -246,12 +246,21 @@ jobs:
           if [ "$STRICT_MODE" = "true" ]; then
             printf '%s' 'strict' | wrangler secret put SYLVIE_PRIVACY_MODE
             printf '%s' '1' | wrangler secret put SYLVIE_STRICT_PRIVACY
-            if [ -z "${SYLVIE_DATA_KEY:-}" ] && [ ! -f /tmp/sylvie-data-key-present ]; then
-              echo "::error::strict mode requires SYLVIE_DATA_KEY; refusing deployment"
+            # Cycle 111: SYLVIE_E2E_KEY (and possibly SYLVIE_DATA_KEY)
+            # are provisioned directly on the Worker by deploy-agent
+            # (generated fresh per dispatch) and persist across
+            # deploys — they normally do NOT exist as GitHub secrets.
+            # Requiring the GitHub copy made every deploy-bot run
+            # refuse ("strict mode requires SYLVIE_E2E_KEY"). Accept
+            # env, MASTER_ENV marker, or an already-provisioned
+            # Worker secret; refuse only when the key exists nowhere.
+            EXISTING_SECRETS111="$(wrangler secret list 2>/dev/null || true)"
+            if [ -z "${SYLVIE_DATA_KEY:-}" ] && [ ! -f /tmp/sylvie-data-key-present ] && ! printf '%s' "$EXISTING_SECRETS111" | grep -q 'SYLVIE_DATA_KEY'; then
+              echo "::error::strict mode requires SYLVIE_DATA_KEY (GitHub secret or existing Worker secret); refusing deployment"
               exit 1
             fi
-            if [ -z "${SYLVIE_E2E_KEY:-}" ] && [ ! -f /tmp/sylvie-e2e-key-present ]; then
-              echo "::error::strict mode requires SYLVIE_E2E_KEY; refusing deployment"
+            if [ -z "${SYLVIE_E2E_KEY:-}" ] && [ ! -f /tmp/sylvie-e2e-key-present ] && ! printf '%s' "$EXISTING_SECRETS111" | grep -q 'SYLVIE_E2E_KEY'; then
+              echo "::error::strict mode requires SYLVIE_E2E_KEY (GitHub secret or existing Worker secret); refusing deployment"
               exit 1
             fi
           fi
