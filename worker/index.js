@@ -49,6 +49,11 @@ import {
   validTelegramId,
   resetLocalDirectory,
 } from "./sylvie/identity.js";
+import {
+  parseIdCheckCommandQuery,
+  runIdExposureInvestigation,
+  buildTelegramHardeningGuideHtml,
+} from "./sylvie/id_exposure.js";
 
 // Constant-time secret comparison and log scrubbing live in
 // sylvie/security.js (Cycle 59): timingSafeEqualStr is imported
@@ -3133,7 +3138,7 @@ async function handleUserbotEvent80(env, ev) {
       return true;
     }
     const ubNaturalPv = detectNaturalCommandIntent(text);
-    if (ubNaturalPv && (ubNaturalPv.command === "/id" || ubNaturalPv.command === "/info" || ubNaturalPv.command === "/free")) {
+    if (ubNaturalPv && (ubNaturalPv.command === "/id" || ubNaturalPv.command === "/info" || ubNaturalPv.command === "/idcheck" || ubNaturalPv.command === "/free")) {
       await ubDispatchCommand(env, chatId, effectiveSelfId, ev, ubNaturalPv.rewritten);
       return true;
     }
@@ -3153,11 +3158,27 @@ async function handleUserbotEvent80(env, ev) {
       return true;
     }
   }
-  // Deterministic /id or /info (slash or natural intent) on Userbot groups too
+  // Deterministic /id, /info, or /idcheck (slash or natural intent) on Userbot groups too
   if (inGroup && !ev.forwarded) {
     const trimmedGrp = text.trim();
-    const idParsed = parseIdCommandQuery(trimmedGrp);
-    const natGrp = !idParsed.isCommand ? detectNaturalCommandIntent(trimmedGrp) : null;
+    const expParsedGrp = parseIdCheckCommandQuery(trimmedGrp);
+    const idParsed = !expParsedGrp.isCommand ? parseIdCommandQuery(trimmedGrp) : { isCommand: false };
+    const natGrp = (!expParsedGrp.isCommand && !idParsed.isCommand) ? detectNaturalCommandIntent(trimmedGrp) : null;
+    if (expParsedGrp.isCommand || natGrp?.command === "/idcheck") {
+      await executeIdExposureReply({
+        env,
+        token: env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        identities: ubIdentities,
+        query: expParsedGrp.isCommand ? expParsedGrp.query : (natGrp?.args || ""),
+        isPrivate: false,
+        isGroup: true,
+        callerIsOwner: Boolean(ownerId && speakerId === ownerId),
+        isUserbotSurface: true,
+        replyExtra: ev.msgId ? { replyToMessageId: ev.msgId, disableNotification: true } : { disableNotification: true },
+      });
+      return true;
+    }
     const grpNatHit = natGrp && (natGrp.command === "/id" || natGrp.command === "/info");
     const grpIdQuery = idParsed.isCommand ? idParsed.query : (grpNatHit ? natGrp.args : null);
     const grpDetailed = idParsed.isCommand ? (idParsed.cmd === "info") : (natGrp?.command === "/info");
@@ -3772,8 +3793,8 @@ async function handleUserbotEvent80(env, ev) {
           ctx.waitUntil(sendHtmlSafe(token, chatId, "✅ کیبورد انتخاب بسته شد.", { replyMarkup: { remove_keyboard: true } }));
           return okResponse();
         }
-        // Allow "سیلوی /id ..." in groups as well as bare "/id ..."
-        text = text.replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info)\b)/i, "");
+        // Allow "سیلوی /id ..." and "سیلوی /idcheck ..." in groups as well as bare slash commands
+        text = text.replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info|idcheck|id_check|exposure|idleak|auditid|oshield)\b)/i, "");
 
         // Natural-language intent (Cycle 19): confident natural
         // phrasings rewrite to canonical slash commands so every
@@ -3899,6 +3920,29 @@ async function handleUserbotEvent80(env, ev) {
             return sendMessage(token, chatId, "⚠️ خطا در نمایش داشبورد حالت رایگان.").catch(() => {});
           }));
           return okResponse();
+        }
+
+        // Multi-source Telegram ID exposure & surface-web leak check (/idcheck, /exposure, /auditid)
+        {
+          const expCmd = parseIdCheckCommandQuery(text);
+          if (expCmd.isCommand) {
+            ctx.waitUntil(executeIdExposureReply({
+              env,
+              token,
+              chatId,
+              identities: identities67,
+              query: expCmd.query,
+              isPrivate: !isGroup81,
+              isGroup: isGroup81,
+              callerIsOwner: isOwnerUserId(env, fromId),
+              isUserbotSurface: ubSyntheticRequests.has(request),
+              replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+            }).catch((err) => {
+              logEvent("error", "id_exposure_failed", { where: expCmd.cmd, error: String(err?.message || err).slice(0, 200) });
+              return sendMessage(token, chatId, "⚠️ خطا در اجرای بررسی افشای آیدی؛ دوباره تلاش کنید.").catch(() => {});
+            }));
+            return okResponse();
+          }
         }
 
         // Telegram numeric ID lookup (/id, /myid, /info, and natural ID asks)
@@ -5800,11 +5844,30 @@ async function handleUserbotEvent80(env, ev) {
         return okResponse();
       }
 
-      // 3b. Captioned forwarded media asking for numeric ID (/id, /info, or "آیدی...")
+      // 3b. Captioned forwarded media asking for numeric ID (/id, /info, /idcheck, or natural asks)
       if (!message.text && message.caption) {
-        const capRaw = String(message.caption).trim().replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info)\b)/i, "");
-        const capCmd = parseIdCommandQuery(capRaw);
-        const capNat = !capCmd.isCommand ? detectNaturalCommandIntent(capRaw) : null;
+        const capRaw = String(message.caption).trim().replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info|idcheck|id_check|exposure|idleak|auditid|oshield)\b)/i, "");
+        const capExpCmd = parseIdCheckCommandQuery(capRaw);
+        const capCmd = !capExpCmd.isCommand ? parseIdCommandQuery(capRaw) : { isCommand: false };
+        const capNat = (!capExpCmd.isCommand && !capCmd.isCommand) ? detectNaturalCommandIntent(capRaw) : null;
+        if (capExpCmd.isCommand || capNat?.command === "/idcheck") {
+          ctx.waitUntil(executeIdExposureReply({
+            env,
+            token,
+            chatId,
+            identities: identities67,
+            query: capExpCmd.isCommand ? capExpCmd.query : (capNat.args || ""),
+            isPrivate: !isGroup81,
+            isGroup: isGroup81,
+            callerIsOwner: isOwnerUserId(env, fromId),
+            isUserbotSurface: ubSyntheticRequests.has(request),
+            replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+          }).catch((err) => {
+            logEvent("error", "id_exposure_failed", { where: "caption", error: String(err?.message || err).slice(0, 200) });
+            return sendMessage(token, chatId, "⚠️ خطا در بررسی افشای آیدی؛ دوباره تلاش کنید.").catch(() => {});
+          }));
+          return okResponse();
+        }
         const capNatHit = capNat && (capNat.command === "/id" || capNat.command === "/info");
         if (capCmd.isCommand || capNatHit) {
           ctx.waitUntil(executeIdLookupReply({
@@ -6257,6 +6320,10 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const idViewToggle = (rawToggleTarget === "self" || /^id:-?\d{1,20}$/.test(rawToggleTarget))
     ? { detailed: data.startsWith("id_detail_"), target: rawToggleTarget }
     : null;
+  const rawIdCheckTarget = data.startsWith("idcheck_run_") ? data.slice(12) : "";
+  const idCheckCbTarget = (rawIdCheckTarget === "self" || /^id:-?\d{1,20}$/.test(rawIdCheckTarget) || /^u:[A-Za-z][A-Za-z0-9_]{2,63}$/.test(rawIdCheckTarget))
+    ? rawIdCheckTarget
+    : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
@@ -6266,7 +6333,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "userdata_reset_yes", "userdata_reset_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no", "regsearchback",
     "voice_menu", "voice_refresh", "voice_mode_auto", "voice_mode_on", "voice_mode_off",
     "voice_pick_mana", "voice_pick_magnoliasis", "voice_pick_gyro", "voice_pick_gyrofem", "voice_pick_amir", "voice_pick_en",
-    "voice_spd_09", "voice_spd_10", "voice_spd_115", "id_open_picker",
+    "voice_spd_09", "voice_spd_10", "voice_spd_115", "id_open_picker", "idcheck_hardening",
   ]);
   const toastText = knownSkill
     ? `مهارت فعال شد: ${knownSkill.buttonLabel || knownSkillId}`
@@ -6278,6 +6345,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     : data === "free_refresh" ? "🔄 داشبورد رایگان بروز شد"
     : data === "vps_refresh" ? "🔄 وضعیت VPS بروز شد"
     : data === "vps_update_run" ? (isOwnerUserId(env, cbUserId) ? "⬇️ در حال ارسال دستور آپدیت VPS…" : "🔒 فقط مالک ربات")
+    : data === "idcheck_hardening" ? "🛡 راهنمای قفل حریم خصوصی تلگرام"
+    : idCheckCbTarget !== null ? "🔎 در حال بررسی منابع آزاد سطح اینترنت…"
     : skillAllSlug ? (stickyBundledSkills[acctKeyCb] === skillAllSlug ? `غیرفعال شد: ${skillAllSlug}` : `فعال شد: ${skillAllSlug}`)
     : regActIdx51 !== null ? (stickyRegistrySkills[acctKeyCb]?.has(regActIdx51) ? `غیرفعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}` : `فعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}`)
     : data.startsWith("guardtoggle_") ? `${stickyGuardSkills[acctKeyCb]?.has(data.slice(12)) ? "غیرفعال شد" : "فعال شد"}: ${data.slice(12)}`
@@ -6765,6 +6834,37 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     } else {
       await sendHtmlSafe(token, chatId, "👇 یکی از دکمه‌های زیر را بزنید تا لیست مخاطبین، ربات‌ها، گروه‌ها یا کانال‌های تلگرام باز شود و آیدی عددیش را بفرستم:", { replyMarkup: buildNativePickerReplyKeyboard() });
     }
+  } else if (data === "idcheck_hardening") {
+    await sendHtmlSafe(token, chatId, buildTelegramHardeningGuideHtml(), {
+      ...(messageId ? { replyToMessageId: messageId } : {}),
+      ...(isPrivateChatType(callbackQuery.message?.chat?.type) ? { disableNotification: false } : { disableNotification: true }),
+    });
+  } else if (idCheckCbTarget !== null) {
+    const cbChatObj = callbackQuery.message?.chat || { id: chatId, type: "private" };
+    const cbIdent = extractMessageIdentities({
+      chat: cbChatObj,
+      from: callbackQuery.from,
+    });
+    const isCbPrivate = isPrivateChatType(cbChatObj.type);
+    const targetQ = idCheckCbTarget === "self"
+      ? ""
+      : idCheckCbTarget.startsWith("u:")
+        ? `@${idCheckCbTarget.slice(2)}`
+        : idCheckCbTarget.slice(3);
+    const onExposureCard = String(callbackQuery.message?.text || "").includes("ممیزی امنیتی");
+    await executeIdExposureReply({
+      env,
+      token,
+      chatId,
+      identities: cbIdent,
+      query: targetQ,
+      isPrivate: isCbPrivate,
+      isGroup: !isCbPrivate,
+      callerIsOwner: isOwnerUserId(env, cbUserId),
+      isUserbotSurface: false,
+      editMessageId: onExposureCard ? messageId : null,
+      replyExtra: !onExposureCard && messageId ? { replyToMessageId: messageId, ...(!isCbPrivate ? { disableNotification: true } : {}) } : null,
+    });
   } else if (!handledCallbacks.has(data) && !knownSkill) {
     logEvent("warn", "unknown_callback", { dataLength: data.length });
   }
@@ -9443,6 +9543,71 @@ async function executeIdLookupReply({
   } else if (res.replyKeyboard && isPrivate && !isUserbotSurface) {
     extra.replyMarkup = res.replyKeyboard;
   } else if (res.inlineKeyboard && !isUserbotSurface) {
+    extra.replyMarkup = res.inlineKeyboard;
+  }
+  await sendHtmlSafe(token, chatId, res.html, extra);
+  return res;
+}
+
+async function executeIdExposureReply({
+  env,
+  token,
+  chatId,
+  identities,
+  query = "",
+  isPrivate = false,
+  isGroup = false,
+  callerIsOwner = false,
+  isUserbotSurface = false,
+  editMessageId = null,
+  replyExtra = null,
+}) {
+  let targetMsgId = editMessageId || null;
+  const canEditBotMsg = !isUserbotSurface && Boolean(token) && !(CURRENT_ENV80 && ubShould80(chatId));
+  if (canEditBotMsg) {
+    if (targetMsgId) {
+      await editHtmlSafe(token, chatId, targetMsgId, "🔎 <b>در حال بررسی مجدد منابع آزاد، آرشیوها و دیتابیس‌های افشا…</b>\n<i>لطفاً چند ثانیه صبر کنید…</i>", null).catch(() => {});
+    } else {
+      const progRes = await sendHtmlSafe(
+        token,
+        chatId,
+        "🔎 <b>در حال تحقیق چندلایهٔ آیدی در سطح وب، آرشیوها و دیتابیس‌های افشا…</b>\n<i>در حال استعلام موازی از منابع آزاد…</i>",
+        replyExtra,
+      ).catch(() => null);
+      const progJson = await progRes?.clone().json().catch(() => null);
+      const mid = progJson?.result?.message_id;
+      if (Number.isFinite(mid) && mid > 0) targetMsgId = mid;
+    }
+  }
+
+  const res = await runIdExposureInvestigation({
+    env,
+    token,
+    identities,
+    query,
+    chatId,
+    isPrivate,
+    isGroup,
+    callerIsOwner,
+    isUserbotSurface,
+    lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+  });
+
+  if (res.replyKeyboard && isPrivate && !isUserbotSurface) {
+    if (targetMsgId && !editMessageId) {
+      await deleteTelegramMessage(token, chatId, targetMsgId).catch(() => {});
+    }
+    await sendHtmlSafe(token, chatId, res.html, { ...(replyExtra || {}), replyMarkup: res.replyKeyboard });
+    return res;
+  }
+
+  if (canEditBotMsg && targetMsgId) {
+    await editHtmlSafe(token, chatId, targetMsgId, res.html, res.inlineKeyboard || null);
+    return res;
+  }
+
+  const extra = { ...(replyExtra || {}) };
+  if (res.inlineKeyboard && !isUserbotSurface) {
     extra.replyMarkup = res.inlineKeyboard;
   }
   await sendHtmlSafe(token, chatId, res.html, extra);
