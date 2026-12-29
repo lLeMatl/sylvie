@@ -4234,7 +4234,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   logEvent("info", "skill_routed", { skill: activeSkill, source: resolvedSkill.source });
 
   if (!chatMemory[chatId]) chatMemory[chatId] = [];
-  chatMemory[chatId].push({ role: "user", content: turnText });
+  // Persist reply context in the user turn so follow-up turns (and the
+  // LLM's own next turn) retain which message was being answered.
+  const memoryText = replyContext ? `${replyContext} ${turnText}` : turnText;
+  chatMemory[chatId].push({ role: "user", content: memoryText });
   // Cycle 47 functional knobs: uncensored mode keeps a longer
   // in-context window (24 vs 8) — a real context difference,
   // not just guidance text.
