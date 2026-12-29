@@ -494,23 +494,43 @@ async function agentHeartbeat(env) {
 function normalizeAgentUserbotHb(u) {
   // Cycle 80: userbot status piggybacked on the agent heartbeat.
   if (!u || typeof u !== "object") return null;
-  const meId = /^\d{1,20}$/.test(String(u.meId ?? "")) ? String(u.meId) : null;
-  return {
-    available: Boolean(u.available),
-    configured: Boolean(u.configured),
-    loggedIn: Boolean(u.loggedIn),
-    meId,
-    meUsername: u.meUsername ? String(u.meUsername).slice(0, 64) : null,
-    error: u.error ? String(u.error).slice(0, 160) : null,
-    stage: u.stage ? String(u.stage).slice(0, 32) : null,
-    proxyUsed: Boolean(u.proxyUsed),
-    transport: ["relay", "proxy", "direct"].includes(u.transport) ? u.transport : null,
-    // Cycle 87 relay diagnostics (null = old agent, field absent).
-    relayEnv: u.relayEnv === undefined ? null : Boolean(u.relayEnv),
-    wsLib: u.wsLib === undefined ? null : Boolean(u.wsLib),
-    relayFailures: u.relayFailures == null ? null : Math.min(99, Math.max(0, Number(u.relayFailures) || 0)),
-  };
+  try {
+    const meId = /^\d{1,20}$/.test(String(u.meId ?? "")) ? String(u.meId) : null;
+    return {
+      available: Boolean(u.available),
+      configured: Boolean(u.configured),
+      loggedIn: Boolean(u.loggedIn),
+      meId,
+      meUsername: u.meUsername ? String(u.meUsername).slice(0, 64) : null,
+      error: u.error ? String(u.error).slice(0, 160) : null,
+      stage: u.stage ? String(u.stage).slice(0, 32) : null,
+      proxyUsed: Boolean(u.proxyUsed),
+      transport: ["relay", "proxy", "direct"].includes(u.transport) ? u.transport : null,
+      // Cycle 87 relay diagnostics (null = old agent, field absent).
+      relayEnv: u.relayEnv === undefined ? null : Boolean(u.relayEnv),
+      wsLib: u.wsLib === undefined ? null : Boolean(u.wsLib),
+      relayFailures: u.relayFailures == null ? null : Math.min(99, Math.max(0, Number(u.relayFailures) || 0)),
+    };
+  } catch {
+    // Cycle 88: NEVER let normalization break heartbeat writes — a
+    // throw here silently froze the KV heartbeat record (Cycle 87
+    // live-fire root-cause hunt). Fail soft to a minimal shape.
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null };
+  }
 }
+
+// Cycle 88: heartbeat change-detection must EXCLUDE volatile fields
+// (stage/error/relayFailures flap on every connect-attempt cycle and
+// used to force a KV put every ~30-90s — enough to exhaust the KV
+// daily write quota, after which ALL heartbeat writes silently
+// failed and the record froze). Only stable identity/transport
+// fields trigger a write; volatile fields still ride along in the
+// stored snapshot whenever a write happens for other reasons.
+function userbotStableKey88(u) {
+  if (!u || typeof u !== "object") return "";
+  return [u.available, u.configured, u.loggedIn, u.meId || "", u.meUsername || "", u.transport || "", u.relayEnv, u.wsLib].join("|");
+}
+let lastTouchError88 = null;
 
 async function touchAgentHeartbeat(env, info = {}) {
   const now = Date.now();
@@ -538,15 +558,15 @@ async function touchAgentHeartbeat(env, info = {}) {
     const newVoice = normalizeAgentVoiceHb(info.voice);
     if (JSON.stringify(newVoice) !== JSON.stringify(localAgentHeartbeat.voice || null)) patch.voice = newVoice;
     const newUserbot = normalizeAgentUserbotHb(info.userbot);
-    if (JSON.stringify(newUserbot) !== JSON.stringify(localAgentHeartbeat.userbot || null)) patch.userbot = newUserbot;
+    if (userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot)) patch.userbot = newUserbot;
     if (Object.keys(patch).length) {
       localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
       const kv2 = env?.SYLVIE_KV || null;
       if (kv2) {
         try {
           const putOk = await kv2.put(AGENT_HEARTBEAT_KEY, JSON.stringify(localAgentHeartbeat));
-          if (putOk === false) await bumpDiagCounter(env, "agent_touch_failed");
-        } catch { await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); }
+          if (putOk === false) { lastTouchError88 = "kv.put returned false"; await bumpDiagCounter(env, "agent_touch_failed"); }
+        } catch (e88) { lastTouchError88 = String(e88?.message || e88).slice(0, 200); await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); }
       }
     }
     return;
@@ -564,7 +584,7 @@ async function touchAgentHeartbeat(env, info = {}) {
       ((info.seedError ? String(info.seedError).slice(0, 160) : null) !== (current.seedError || null)) ||
       ((info.egress ? String(info.egress).slice(0, 240) : null) !== (current.egress || null)) ||
       JSON.stringify(normalizeAgentVoiceHb(info.voice)) !== JSON.stringify(current.voice || null) ||
-      JSON.stringify(normalizeAgentUserbotHb(info.userbot)) !== JSON.stringify(current.userbot || null);
+      userbotStableKey88(normalizeAgentUserbotHb(info.userbot)) !== userbotStableKey88(current.userbot);
     if (!changed) return;
   }
   const record = {
@@ -587,8 +607,8 @@ async function touchAgentHeartbeat(env, info = {}) {
   if (kv) {
     try {
       const putOk = await kv.put(AGENT_HEARTBEAT_KEY, JSON.stringify(record));
-      if (putOk === false) await bumpDiagCounter(env, "agent_touch_failed");
-    } catch { await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); }
+      if (putOk === false) { lastTouchError88 = "kv.put returned false"; await bumpDiagCounter(env, "agent_touch_failed"); }
+    } catch (e88) { lastTouchError88 = String(e88?.message || e88).slice(0, 200); await bumpDiagCounter(env, "agent_touch_failed").catch(() => {}); }
   }
 }
 async function loadAgentResult(env, jobId) {
@@ -995,7 +1015,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.79.0";
+const RELEASE_VERSION = "1.80.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1540,10 +1560,17 @@ function doKvAdapter(env) {
 // auth failures and heartbeat-write failures survive isolates via
 // the store (KV or DO adapter), so /vpsstatus can tell the user
 // WHY the agent looks absent instead of guessing.
+const diagBumpSeen88 = new Map();
 async function bumpDiagCounter(env, kind) {
   const kv = env?.SYLVIE_KV || null;
   recordDiagError(kind);
   if (!kv) return;
+  // Cycle 88: diag counters are signals, not ledgers — coalesce KV
+  // writes per kind to at most one per minute so failure storms
+  // cannot burn the KV daily write quota.
+  const now88 = Date.now();
+  if (now88 - (diagBumpSeen88.get(kind) || 0) < 60000) return;
+  diagBumpSeen88.set(kind, now88);
   try {
     const key = `sylvie:diag:${kind}`;
     const cur = parseInt(await kv.get(key), 10) || 0;
@@ -2325,12 +2352,22 @@ export default {
       if (!auth) return jsonResponse({ error: "unauthorized" }, 401);
       const kv = env?.SYLVIE_KV || null;
       let storeWriteOk = false;
+      let kvPutError = null;
       if (kv) {
+        // Cycle 88: surface the actual KV put error (quota etc.) —
+        // a silent false here hid a frozen heartbeat for two deploys.
+        const probeVal = String(Date.now());
         try {
-          const probeVal = String(Date.now());
           await kv.put("sylvie:diag:store-probe", probeVal);
-          storeWriteOk = (await kv.get("sylvie:diag:store-probe")) === probeVal;
-        } catch { storeWriteOk = false; }
+        } catch (e88) {
+          kvPutError = String(e88?.message || e88).slice(0, 200);
+        }
+        if (!kvPutError) {
+          for (let pi88 = 0; pi88 < 3 && !storeWriteOk; pi88++) {
+            try { storeWriteOk = (await kv.get("sylvie:diag:store-probe")) === probeVal; } catch {}
+            if (!storeWriteOk) await new Promise((r) => setTimeout(r, 300));
+          }
+        }
       }
       const hb = await agentHeartbeat(env).catch(() => null);
       return jsonResponse({
@@ -2344,6 +2381,8 @@ export default {
         cronJobs: hb?.cronJobs ?? null,
         browser: hb?.browser || null,
         voice: hb?.voice || null,
+        kvPutError,
+        touchError: lastTouchError88,
         workerVersion: RELEASE_VERSION,
       });
     }

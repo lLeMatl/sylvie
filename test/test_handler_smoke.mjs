@@ -826,6 +826,13 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(ubText87.includes("websockets نصب نیست"), "/ubstatus must blame the missing websockets lib (Cycle 87)");
   assert.ok(ubText87.includes("تلاش‌های ناموفق رله: 2"), "/ubstatus must show the relay failure count (Cycle 87)");
   assert.ok(ubText87.includes("آدرس رله در ایجنت تنظیم شده"), "/ubstatus must confirm the relay env (Cycle 87)");
+  // Cycle 88: /agent/status must surface kvPutError/touchError keys
+  // (null when storage is healthy) — the frozen-heartbeat postmortem.
+  const stResp88 = await worker.fetch(new Request("http://worker.local/agent/status", { headers: { Authorization: "Bearer smoke-agent-token" } }), agentEnv, ctx);
+  assert.strictEqual(stResp88.status, 200, "agent status must answer 200 (Cycle 88)");
+  const stBody88 = await stResp88.json();
+  assert.ok("kvPutError" in stBody88 && stBody88.kvPutError === null, "status body must carry kvPutError=null when healthy (Cycle 88)");
+  assert.ok("touchError" in stBody88, "status body must carry touchError (Cycle 88)");
   console.log("✓ Cycle 80 userbot events -> pipeline -> userbot_send jobs (loop-safe)!");
 }
 
