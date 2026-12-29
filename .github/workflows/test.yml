@@ -29,6 +29,8 @@ jobs:
         run: node test/test_handler_smoke.mjs
       - name: Telegram identity & /id lookup tests
         run: node test/test_identity.mjs
+      - name: Telegram numeric ID breach/exposure & hardening tests
+        run: node test/test_id_exposure.mjs
       - name: Security hardening tests (encryption, scrubbing, privacy mode)
         run: node test/test_security_hardening.mjs
       - name: Access policy tests («پدر»/«مادر», group name-call, sensitive gate)

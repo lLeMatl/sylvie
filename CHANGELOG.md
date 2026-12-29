@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Telegram Numeric ID Breach/Exposure Audit & Hardening Advisor (`/idcheck`, Cycle 111)
+- **Multi-lane PII-masked exposure audit (`worker/sylvie/id_exposure.js`)**: adds `/idcheck` & `/leakcheck` commands, Persian/English natural-language intent detection (`detectNaturalCommandIntent`), `🧰 جعبه‌ابزار → 🛡 امنیت و حسابرسی` (`tool_security_help`), and `🛡 بررسی نشت و امنیت اکانت` (`id_leak_self` / `id_leak_id:<id>` / `id_leak_user:<username>`) action buttons directly on `/id` and `/info` cards.
+- **Strictly verified & isolated lookup lanes**: queries CAS (`api.cas.chat`), LOLS (`api.lols.bot`), local profile/bio PII signals (`isScam`/`isFake`/bio phones/emails/crypto seeds), `5500ms`-budgeted public web/OSINT (`searchWeb` with strict boundary matching for numeric IDs, `@username`, and `t.me/c/<channel_id>`), Private-Chat-only username OSINT (`HudsonRock`, `LeakLens` JSON/SSE with honest `degraded: true` handling, `ProxyNova COMB` hashed/masked, `Keybase` identity graph), and Owner-PV-only deep breach adapters (`LEAKOSINT_API_KEY`, SSRF-guarded HTTPS `BREACH_API_URL` + validated header auth).
+- **Telegram account creation-era estimation & scraper-era awareness (`worker/sylvie/identity.js`)**: 56-anchor ID-to-month interpolation (`estimateTelegramAccountAge`) displayed on detailed `/info` cards (`تخمین ساخت`), AI identity grounding, and `/idcheck` reports, automatically highlighting the 2013–2021 phone↔ID scraping era plus datacenter region context (`DC 1–5`).
+- **Actionable triage, hardening checklist & strict privacy boundaries**: classifies exposure types (`infostealer`, `credential_combo`, `phone_id_dump`, `scam_flag`, `bio_pii`, `public_web_mention`, `identity_graph`) with incident triage ordering (malware scan before session/password rotation), zero breach persistence in KV, PII/secret redaction, `SYLVIE_PRIVACY_MODE=1` / strict-privacy full offline mode (zero outbound fetches, zero RAM retention in strict mode), and balanced Telegram HTML section budgeting.
+- **Coverage & CI**: added `test/test_id_exposure.mjs` (unit + mocked Worker webhook/callback/group/SSRF/stranger fail-closed verification), wired into `worker/package.json` & `.github/workflows/test.yml`, documented optional keys in `.env.example` & `.github/workflows/deploy.yml`, and updated `THIRD_PARTY_NOTICES.md`.
+
 ## [1.102.0] - 2026-12-29
 
 ### Saved Messages answered at the userbot account id (Cycle 110) — the actual no-reply root cause

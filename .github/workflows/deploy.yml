@@ -231,6 +231,8 @@ jobs:
               "SYLVIE_GODMODE", "SYLVIE_ALLOWED_CHAT_IDS",
               "SYLVIE_AGENT_TOKEN", "SYLVIE_OWNER_CHAT_ID", "SYLVIE_MOTHER_CHAT_ID", "SYLVIE_USERBOT_ID", "SYLVIE_USERBOT_ME_ID", "USERBOT_ID", "SYLVIE_USERBOT_REPORT_CHAT_ID",
               "SYLVIE_DATA_KEY", "SYLVIE_PRIVACY_MODE", "SYLVIE_STRICT_PRIVACY", "SYLVIE_E2E_KEY",
+              "LEAKOSINT_API_KEY", "BREACH_API_URL", "BREACH_API_KEY", "BREACH_API_KEY_HEADER",
+          }
           }
           parsed = {}
           for raw_line in os.environ.get("SYLVIE_MASTER_ENV", "").splitlines():

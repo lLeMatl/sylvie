@@ -441,7 +441,7 @@ export function buildHelpText() {
     `━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای:</b>\n${media}\n\n` +
     `🔹 <b>ابزارها:</b>\n${tools}\n` +
-    `▫️<code>/id · /info [نام|@کاربر]</code>:آیدی و مشخصات تلگرام`;
+    `▫️<code>/id · /info · /idcheck [هدف]</code>:آیدی و نشت`;
   return helpCache;
 }
 
@@ -511,6 +511,7 @@ const RUNTIME_BOT_COMMANDS = [
   { command: "start", fa: "شروع گفتگو و نمایش منوی اصلی", en: "Start and open the main menu" },
   { command: "id", fa: "آیدی عددی خود، ریپلای، فوروارد، @کاربر یا چند هدف با کپی سریع", en: "Get numeric Telegram IDs (self, reply, forward, @user, multi-target, picker)" },
   { command: "info", fa: "جزئیات کامل پروفایل، گروه، کانال یا رسانه (file_id)", en: "Full profile, chat/member stats & media file_id inspector" },
+  { command: "idcheck", fa: "بررسی تطابق آیدی عددی با دیتای افشاشده، ریسک و راهنمای امنیت", en: "Check Telegram numeric ID exposure/breach signals & security hardening" },
   { command: "voice", fa: "تنظیمات صدای پایپر و پاسخ ویسی", en: "Piper TTS voice, speed & auto voice-reply settings" },
   { command: "clear", fa: "پاک‌کردن حافظهٔ گفتگوی جاری", en: "Clear the current conversation" },
   { command: "memory", fa: "مشاهدهٔ حافظهٔ بلندمدت ذخیره‌شده", en: "View saved long-term memory" },
@@ -3659,6 +3660,26 @@ export function detectNaturalCommandIntent(raw) {
 
   if (has("وضعیت بات چطوره", "سلامت بات چطوره", "بات کار می‌کنه", "بات سالمه", "همه‌چیز مرتبه", "سرور چطوره", "وضعیت بات رو بگو")) return hit("/doctor");
   if (has("وضعیت مدل‌ها", "مدل‌ها چطورن", "کدوم مدل الان", "پیشرفت مدل")) return hit("/status");
+
+  // Telegram numeric ID exposure / breach check intent ("آیدی عددی ...
+  // تو دیتای افشاشده هست؟", "بررسی نشت آیدی", "check telegram id leak").
+  // Must run BEFORE generic /id lookup and NEVER hijack fenced code or URLs.
+  if (!/```/.test(text) && !/https?:\/\//i.test(text)) {
+    const leakStripped = m
+      .replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*/i, "")
+      .replace(/[؟?!.,:؛]+$/g, "")
+      .trim();
+    const hasLeakAsk = /(?:افشا\s*شده|لورفته|لو\s*رفته|نشت(?:\s*داده|\s*اطلاعات|\s*آیدی|\s*داشته|\s*پیدا)?|نشتی|درز\s*(?:داده|اطلاعات)|دیتابیس\s*(?:نشت|لورفته|افشا)|دیتا\s*های\s*(?:افشا|لورفته)|تطابق\s*(?:آیدی|شناسه|دیتا)|پخش\s*شده|هک\s*شده|اسکم|leak|breach|expos|pwn|dump|infostealer|stealer)/i.test(leakStripped);
+    const hasTgSubject = /(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه(?:\s*عددی)?|اکانت(?:\s*تلگرام)?|حساب(?:\s*تلگرام)?|تلگرام|telegram\s*(?:id|account|user)|numeric\s*id|@[A-Za-z][A-Za-z0-9_]{2,63}|(?<!\d)-?\d{6,15}(?!\d))/i.test(leakStripped);
+    const nonTgPlatform = /(?:اینستا|instagram|توییتر|twitter|دیسکورد|discord|واتساپ|whatsapp|روبیکا|ایتا|سروش|سایت|دامنه|وبسایت|website|domain|کد\s*برنامه|سورس\s*کد)/i.test(leakStripped);
+    if (hasLeakAsk && hasTgSubject && !nonTgPlatform && leakStripped.length <= 240) {
+      const idToken = text.match(/(?<!\d)(-?(?:100)?\d{5,15})(?!\d)/);
+      const unameToken = text.match(/(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{2,63})\b/);
+      if (idToken) return hit("/idcheck", idToken[1]);
+      if (unameToken) return hit("/idcheck", `@${unameToken[1]}`);
+      return hit("/idcheck", "");
+    }
+  }
 
   // Telegram numeric ID & inspector queries ("آیدی من چنده", "آیدی @foo و @bar",
   // "مشخصات کامل @foo", "آیدی این چت"): rewrite clean lookup asks to
