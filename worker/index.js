@@ -505,6 +505,10 @@ function normalizeAgentUserbotHb(u) {
     stage: u.stage ? String(u.stage).slice(0, 32) : null,
     proxyUsed: Boolean(u.proxyUsed),
     transport: ["relay", "proxy", "direct"].includes(u.transport) ? u.transport : null,
+    // Cycle 87 relay diagnostics (null = old agent, field absent).
+    relayEnv: u.relayEnv === undefined ? null : Boolean(u.relayEnv),
+    wsLib: u.wsLib === undefined ? null : Boolean(u.wsLib),
+    relayFailures: u.relayFailures == null ? null : Math.min(99, Math.max(0, Number(u.relayFailures) || 0)),
   };
 }
 
@@ -991,7 +995,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.78.0";
+const RELEASE_VERSION = "1.79.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2405,6 +2409,16 @@ async function ubStatusText80(env) {
   t += `\nاتصال از طریق پروکسی VPS: ${yn(u.proxyUsed)}`;
   const trFa86 = u.transport === "relay" ? "رلهٔ کلودفلر ✅" : u.transport === "proxy" ? "پروکسی VPS" : u.transport === "direct" ? "مستقیم (بدون واسطه)" : "";
   if (trFa86) t += `\nترانسپورت یوزربات: ${trFa86}`;
+  // Cycle 87: when the relay is NOT the live transport, say exactly
+  // why (missing env / missing websockets lib / repeated failures) —
+  // a transport nobody can see into stays broken forever.
+  if (u.transport !== "relay" && (u.relayEnv !== null || u.wsLib !== null || u.relayFailures !== null)) {
+    const bits87 = [];
+    if (u.relayEnv !== null) bits87.push(u.relayEnv ? "آدرس رله در ایجنت تنظیم شده ✅" : "آدرس رله در ایجنت تنظیم نشده ❌");
+    if (u.wsLib !== null) bits87.push(u.wsLib ? "کتابخانهٔ websockets نصب است ✅" : "کتابخانهٔ websockets نصب نیست ❌");
+    if (u.relayFailures) bits87.push(`تلاش‌های ناموفق رله: ${u.relayFailures}`);
+    if (bits87.length) t += `\nرلهٔ کلودفلر: ${bits87.join(" · ")}`;
+  }
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
   if (u.meId) t += `\nشناسهٔ عددی حساب: ${escapeHtml(u.meId)}`;
   if (u.error) t += `\nخطای اخیر: ${escapeHtml(u.error)}`;
@@ -2423,7 +2437,12 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
     _meta: { via: "userbot" },
   }).catch(() => null);
   if (!jobId) return "❌ صف ایجنت پر است؛ چند لحظهٔ دیگر دوباره تلاش کنید.";
-  const rec = await ubWaitResult80(env, jobId, 12000);
+  // Cycle 87: the login job legitimately needs up to ~45s on the
+  // agent (wait-connected 20s + send-code 25s). The old 12s wait made
+  // EVERY not-yet-connected login report «ایجنت پاسخ نداد» (the exact
+  // symptom of Cycles 84-86). The caller now runs this handler under
+  // ctx.waitUntil, so waiting 55s is off Telegram's webhook clock.
+  const rec = await ubWaitResult80(env, jobId, 55000);
   const stage = rec?.meta?.stage || (rec?.ok ? String(rec.output || "") : "");
   if (rec && rec.ok) {
     if (stage === "code_sent") return "📲 کد تأیید ارسال شد. حالا بفرستید:\n/ubcode &lt;کد&gt;";
@@ -3328,7 +3347,9 @@ async function handleUserbotEvent80(env, ev) {
           // the owner's phone). The MTProto client sees no events
           // until authorized, so the FIRST /ublogin must land here;
           // after login the same commands work in Saved Messages too.
-          await handleUbLoginText80(env, chatId, text);
+          // Cycle 87: login waits (bounded 55s now) must not hold the
+          // Telegram webhook response hostage — run off-clock.
+          ctx.waitUntil(handleUbLoginText80(env, chatId, text).catch(() => {}));
           return okResponse();
         }
 
@@ -8098,7 +8119,7 @@ async function ubWaitResult80(env, jobId, timeoutMs = 6000) {
         if (raw) { try { return JSON.parse(raw); } catch { return null; } }
       } catch {}
     }
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, timeoutMs > 20000 ? 1000 : 300));
   }
   return null;
 }

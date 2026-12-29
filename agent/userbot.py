@@ -40,6 +40,23 @@ def _strip_tags(text):
 _RELAY_CONN_CLS = None
 
 
+def _relay_url(relay, ip, port):
+    # Cycle 87: normalize the provisioned relay base URL (a trailing
+    # slash from SYLVIE_WORKER_URL used to risk a "//telegram/..."
+    # path that the Worker route would never match).
+    base = str(relay or "").rstrip("/")
+    sep = "&" if "?" in base else "?"
+    return "%s%shost=%s&port=%s" % (base, sep, ip, port)
+
+
+def _ws_lib_ok():
+    try:
+        import websockets  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 def _relay_connection_class():
     """Cycle 86: Telethon transport over the Cloudflare relay.
 
@@ -72,18 +89,27 @@ def _relay_connection_class():
             if not relay:
                 raise ConnectionError("SYLVIE_MT_RELAY is not configured")
             token = _env("SYLVIE_AGENT_TOKEN")
-            sep = "&" if "?" in relay else "?"
-            url = "%s%shost=%s&port=%s" % (relay, sep, self._ip, self._port)
+            url = _relay_url(relay, self._ip, self._port)
             headers = {"Authorization": "Bearer " + token} if token else {}
             budget = timeout or 20
+            # Cycle 87: bounded handshake (open_timeout) so a dead
+            # relay fails in ~10s and the fallback accounting engages,
+            # instead of hanging inside Telethon's retry loop.
+            kw = {"max_size": None, "open_timeout": 10}
             try:
                 ws = await asyncio.wait_for(
-                    websockets.connect(url, additional_headers=headers, max_size=None),
+                    websockets.connect(url, additional_headers=headers, **kw),
                     timeout=budget)
             except TypeError:
-                ws = await asyncio.wait_for(
-                    websockets.connect(url, extra_headers=headers, max_size=None),
-                    timeout=budget)
+                kw.pop("open_timeout", None)
+                try:
+                    ws = await asyncio.wait_for(
+                        websockets.connect(url, additional_headers=headers, **kw),
+                        timeout=budget)
+                except TypeError:
+                    ws = await asyncio.wait_for(
+                        websockets.connect(url, extra_headers=headers, **kw),
+                        timeout=budget)
             self._ws = ws
             self._reader = asyncio.StreamReader(limit=2 ** 24)
             self._codec = self.packet_codec(self)
@@ -215,6 +241,12 @@ class UserbotManager:
             "stage": self.state.get("stage"),
             "proxyUsed": bool(getattr(self, "_proxy", None)),
             "transport": self.state.get("transport"),
+            # Cycle 87: WHY the relay is (not) engaged must be visible
+            # in /ubstatus — env present? websockets importable in
+            # THIS interpreter? how many relay attempts already failed?
+            "relayEnv": bool(_env("SYLVIE_MT_RELAY")),
+            "wsLib": _ws_lib_ok(),
+            "relayFailures": int(getattr(self, "_relay_failures", 0) or 0),
         }
 
     # -- lifecycle ----------------------------------------------------------
