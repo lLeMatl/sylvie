@@ -247,3 +247,19 @@ Lesson #11: know your runtime's magic requirements — RPC needs
 SQLite DOs need migrations. And keep the error-recording
 instrumentation: it converted a three-cycle mystery into a
 one-deploy diagnosis, twice.
+
+## Cycle 92 follow-up ("Cannot perform I/O on behalf of a different request")
+
+Cycle 91 unblocked RPC and immediately exposed the next layer:
+the adapter/fused store were WeakMap-cached by binding, so a DO
+stub born in one request handler was reused in later requests —
+which the runtime forbids for I/O objects. Fixed by building the
+adapter fresh per `withStore` call and making fusion idempotent
+per request (`__sylvieDoStore` guard). Node fakes never reproduce
+request-scoped I/O rules; only production did, twice in a row,
+each time named precisely by the Cycle 90 error recorder.
+
+Lesson #12: in Workers, request-scoped objects (stubs, streams,
+request bodies) must never be cached across handlers. Fresh per
+request is cheap; stale across requests is a runtime error —
+and, if caught-and-swallowed, a silent store freeze.
