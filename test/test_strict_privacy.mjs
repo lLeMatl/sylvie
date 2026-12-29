@@ -308,6 +308,12 @@ assert.strictEqual(storeAccesses, 0, "no strict HTTP route may touch the raw KV 
   const strictSecretWrite = agentDeploy.indexOf("wrangler secret put SYLVIE_DATA_KEY");
   assert.ok(strictPreflight >= 0 && strictSecretWrite > strictPreflight, "strict agent preflight precedes Worker secret rotation");
   assert.ok(agentDeploy.includes("if: always() && inputs.strict_privacy == true"), "final webhook check runs after earlier strict failures");
+  assert.ok(deploy.includes("exit_strict_privacy:"), "standard recovery has an explicit operator input");
+  assert.ok(deploy.includes("EXIT_STRICT_DEPLOY: ${{ inputs.exit_strict_privacy }}"), "recovery input reaches the deploy shell");
+  assert.ok(deploy.includes("printf '%s' '0' | wrangler secret put SYLVIE_STRICT_PRIVACY"), "standard deploys clear the quarantine flag");
+  assert.ok(deploy.includes("Telegram webhook registration verified"), "webhook registration is verified, not assumed from curl success");
+  assert.ok(deploy.includes("live Worker is in strict quarantine"), "ordinary deploys refuse to silently leave a live strict worker");
+  assert.ok(agentDeploy.includes("live Worker is not verified standard"), "standard agent preflight refuses a strict live Worker");
 }
 console.log("✓ strict Worker boundary: sealed liveness, no heartbeat writes, no Telegram/VPS route side effects!");
 console.log("🎉 ALL STRICT PRIVACY TESTS COMPLETED AND FULLY VERIFIED!");

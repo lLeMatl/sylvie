@@ -203,6 +203,13 @@ jobs:
             printf '%s' '1' | wrangler secret put SYLVIE_STRICT_PRIVACY
             wrangler secret put SYLVIE_E2E_KEY < /tmp/agent-e2e-key.txt
             echo "Strict Worker preflight passed; strict secrets provisioned."
+          else
+            LIVE_HEALTH="$(curl -s --max-time 15 "$WORKER_URL/health/live" || true)"
+            if ! printf '%s' "$LIVE_HEALTH" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("strictPrivacy") is False else 1)' 2>/dev/null; then
+              echo "::error::live Worker is not verified standard; run deploy-bot with exit_strict_privacy=true before the standard agent"
+              exit 1
+            fi
+            echo "Standard Worker preflight passed; strictPrivacy=false."
           fi
           if [ -n "$OWNER_CHAT_ID" ]; then
             printf '%s' "$OWNER_CHAT_ID" | wrangler secret put SYLVIE_OWNER_CHAT_ID

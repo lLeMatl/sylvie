@@ -47,13 +47,23 @@ partly encrypted bot as private.
   transition until the service or isolate is recycled; strict routes do not
   expose them, but recycling and artifact purging are separate operational
   steps.
-- Deployment order is fail-closed: `deploy.yml` with `strict_privacy` removes
-  and verifies the Telegram webhook before secret upload/deployment, and
-  `deploy-agent.yml` verifies a healthy strict live Worker before rotating
-  Worker secrets. If the GitHub copy of `SYLVIE_E2E_KEY` is absent, `deploy.yml`
-  checks only Cloudflare secret names and preserves an existing key without
-  reading its value; missing keys from both sources still refuse deployment.
-  The agent workflow repeats the webhook deletion check as a final safety net.
+- Deployment order is fail-closed: `deploy.yml` with `strict_privacy=true`
+  removes and verifies the Telegram webhook before secret upload/deployment,
+  and `deploy-agent.yml` verifies a healthy strict live Worker before rotating
+  Worker secrets. Strict quarantine is opt-in; old GitHub/MASTER_ENV strict
+  values do not silently re-enable it on a standard deploy. Standard deploys
+  clear `SYLVIE_STRICT_PRIVACY` and convert legacy strict values to the
+  compatibility privacy mode (`SYLVIE_PRIVACY_MODE=1`), preserving the
+  non-quarantine privacy protections.
+- If the live Worker is strict, an ordinary deploy refuses with an actionable
+  error. The deliberate recovery is `deploy.yml` with
+  `strict_privacy=false` and `exit_strict_privacy=true`; it verifies live
+  `strictPrivacy=false`, then verifies both Telegram `setWebhook` and
+  `getWebhookInfo` before reporting recovery. If the GitHub copy of
+  `SYLVIE_E2E_KEY` is absent during a strict deploy, `deploy.yml` checks only
+  Cloudflare secret names and preserves an existing key without reading its
+  value; missing keys from both sources still refuse deployment. The agent
+  workflow repeats the webhook deletion check as a final strict safety net.
   No legacy-data purge is performed by either workflow.
 
 ## Required design for a genuine zero-knowledge deployment
