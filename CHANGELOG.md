@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.93.0] - 2026-12-29
+
+### Userbot security and reliability (Cycle 101, owner-supplied improvement pass)
+- Group/channel speakers are no longer treated as the owner; guests pass the same sensitive-request gate as on the bot; channels are silent for non-owners.
+- Slash commands work in Saved Messages (dispatched through the normal webhook handler with its owner gates); forwarded messages are never run as commands.
+- Echo suppression matches formatted replies; inbound echoes wait for in-flight sends.
+- A group id is never retried as a positive user id (no "positive twin" resolution to a stranger).
+- No double send after a transport error; plain-text fallback decodes entities; unchanged edits succeed.
+- Media is never downloaded while the account id is unknown (and only Saved Messages media is fetched, in memory); the id lookup is retried on keepalive.
+- `.session` file is really chmod 0600 (dir 0700); failed logout is reported; a dead userbot thread restarts; abandoned jobs are cancelled; a failed poll requeues events once.
+- Inbound messages whose chat/sender was not cached are fetched instead of dropped; supergroups report as `group`; `@mention` needs an exact username.
+- Sent files keep their name (in-memory upload); typing/recording indicators stay visible; a client build error no longer kills the userbot thread; the echo guard trims oldest-first.
+
+### Login owns its client (Cycle 101)
+Owner live-fire: `/ublogin` died with `send_code failed after reconnect: … Cannot send requests while disconnected (stage=connected …)`.
+- A client that does not come back after a forced reconnect is replaced with a fresh one instead of being declared connected.
+- The background monitor no longer replaces or disconnects the client while a login step is running.
+- Liveness proof and keepalive use a real `help.getNearestDc` round trip (`is_user_authorized()` is cached and sent nothing).
+- `send_code` first budget 10s → 20s; an authorized session found after a reconnect is never sent a code.
+- `/ubcode` accepts separated digits (`1-2-3-4-5`, any digit script); the bot asks for that form.
+- A rebuilt, unauthorized client no longer reports a stale `loggedIn`.
+- Failed login steps write the recent Telethon log to the journal.
+- Reproduced and verified with a simulated sender, not against live Telegram.
+- Agent 1.36.0.
+
 ## [1.92.0] - 2026-12-29
 
 ### Raw-invoke login — no more bundled sign_in chain (Cycle 100)

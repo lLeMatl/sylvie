@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.35.0"
+VERSION = "1.36.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -3899,6 +3899,12 @@ def _userbot_drain(limit=20):
         return []
 
 
+def _userbot_requeue(events):
+    mgr = _userbot_manager()
+    if mgr is not None and events:
+        mgr.requeue_events(events)
+
+
 def run_userbot_send(job):
     mgr = _userbot_manager()
     if mgr is None:
@@ -4269,6 +4275,7 @@ def poll_once():
         }
     except Exception:
         pass
+    _ub_events = []
     try:
         payload["userbot"] = _userbot_status()
         _ub_events = _userbot_drain()
@@ -4286,9 +4293,16 @@ def poll_once():
         payload["cronJobs"] = 0
         payload["skillsCount"] = None
         payload["seedError"] = None
+    try:
+        if E2E_KEY:
+            resp = http_json("POST", "/agent/poll",
+                             {"sealed": seal_json(E2E_KEY, payload)}, timeout=30)
+        else:
+            resp = http_json("POST", "/agent/poll", payload)
+    except Exception:
+        _userbot_requeue(_ub_events)
+        raise
     if E2E_KEY:
-        resp = http_json("POST", "/agent/poll",
-                         {"sealed": seal_json(E2E_KEY, payload)}, timeout=30)
         sealed_job = resp.get("sealedJob")
         if sealed_job:
             job = unseal_json(E2E_KEY, sealed_job)
@@ -4297,7 +4311,6 @@ def poll_once():
                 return None
             return job
         return resp.get("job")
-    resp = http_json("POST", "/agent/poll", payload)
     return resp.get("job")
 
 

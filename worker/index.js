@@ -1021,7 +1021,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.92.0";
+const RELEASE_VERSION = "1.93.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2380,7 +2380,7 @@ export class MtprotoRelayDO {
   }
 }
 
-export default {
+const sylvieWorker = {
   async fetch(request, env, ctx) {
     env = withStore(env);
     CURRENT_ENV80 = env;
@@ -2567,7 +2567,7 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
   const rec = await ubWaitResult80(env, jobId, 55000);
   const stage = rec?.meta?.stage || (rec?.ok ? String(rec.output || "") : "");
   if (rec && rec.ok) {
-    if (stage === "code_sent") return "📲 کد تأیید ارسال شد. حالا بفرستید:\n/ubcode &lt;کد&gt;";
+    if (stage === "code_sent") return "📲 کد تأیید ارسال شد. رقم‌ها را حتماً با خط تیره بفرستید (وگرنه تلگرام کد را باطل می‌کند):\n/ubcode 1-2-3-4-5";
     if (stage === "password_needed") return "🔐 حساب رمز دومرحله‌ای دارد. بفرستید:\n/ubpass &lt;رمز&gt;";
     if (stage === "logged_in") return rec.meta?.meUsername ? `✅ یوزربات وصل شد: @${escapeHtml(rec.meta.meUsername)}` : "✅ یوزربات وصل شد.";
     if (stage === "logged_out") return "👋 یوزربات از حساب خارج شد.";
@@ -2668,14 +2668,38 @@ async function handleUbLoginText80(env, chatId, rawText) {
     return true;
   }
   const step = cmd === "ublogin" ? "start" : cmd === "ubcode" ? "code" : "password";
-  const value = step === "password" ? rest.slice(0, 200) : rest.split(/\s+/)[0] || "";
+  const value = step === "password" ? rest.slice(0, 200) : step === "code" ? rest.slice(0, 40) : rest.split(/\s+/)[0] || "";
   if (!value) {
-    const hint = step === "start" ? "📱 شماره را بفرستید:\n/ublogin +98…" : step === "code" ? "🔢 کد را بفرستید:\n/ubcode <کد>" : "🔐 رمز را بفرستید:\n/ubpass <رمز>";
+    const hint = step === "start" ? "📱 شماره را بفرستید:\n/ublogin +98…" : step === "code" ? "🔢 کد را با خط تیره بفرستید:\n/ubcode 1-2-3-4-5" : "🔐 رمز را بفرستید:\n/ubpass <رمز>";
     await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, hint).catch(() => {});
     return true;
   }
   await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await handleUserbotLoginCmd80(env, chatId, step, value)).catch(() => {});
   return true;
+}
+
+// Run a Saved Messages slash command through the normal webhook handler,
+// so it gets the same commands and owner gates as the bot chat.
+async function ubDispatchCommand(env, chatId, ownerId, ev, text) {
+  const headers = { "Content-Type": "application/json" };
+  if (env.TELEGRAM_WEBHOOK_SECRET) headers["x-telegram-bot-api-secret-token"] = env.TELEGRAM_WEBHOOK_SECRET;
+  const request = new Request("https://sylvie.internal/", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      message: {
+        message_id: Number(ev.msgId) || 0,
+        date: Number(ev.ts) || Math.floor(Date.now() / 1000),
+        chat: { id: Number(chatId), type: "private" },
+        from: { id: Number(ownerId), first_name: String(ev.fromName || "") },
+        text,
+      },
+    }),
+  });
+  ubSyntheticRequests.add(request);
+  const tasks = [];
+  await sylvieWorker.fetch(request, env, { waitUntil: (p) => tasks.push(p) });
+  await Promise.allSettled(tasks);
 }
 
 async function handleUserbotEvent80(env, ev) {
@@ -2694,6 +2718,9 @@ async function handleUserbotEvent80(env, ev) {
     // the account — nobody else can steer Sylvie through this surface.
     const selfChat = Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId);
     if (!selfChat) return false;
+  } else if (chatType === "channel" && !(ownerId && fromId === ownerId)) {
+    // Same policy as the bot surface: channels are silent for non-owners.
+    return false;
   } else {
     // Loop prevention + addressed-only: the account's own outgoing
     // messages never trigger, and incoming ones need an @mention.
@@ -2712,13 +2739,39 @@ async function handleUserbotEvent80(env, ev) {
     }
     if (!text.trim()) return false;
   }
-  if (chatType === "private" && (await handleUbLoginText80(env, chatId, text))) {
-    return true;
+  // A forwarded message is someone else's text: never run it as a command.
+  if (chatType === "private" && !ev.forwarded) {
+    if (await handleUbLoginText80(env, chatId, text)) return true;
+    if (text.trim().startsWith("/")) {
+      await ubDispatchCommand(env, chatId, ownerId, ev, text.trim());
+      return true;
+    }
   }
-  const speakerId = ownerId || fromId || chatId;
+  // In a group the speaker is the real sender, never the owner by default.
+  const inGroup = chatType !== "private";
+  const speakerId = inGroup ? (fromId || chatId) : ownerId;
+  if (inGroup && ownerId && speakerId !== ownerId) {
+    const probe = text.trim();
+    const cls = classifySensitiveRequest(probe);
+    const adminCmd = /^(\/clear\b|\/export\b|خروجی چت|دانلود چت|\/skill\s+godmode\b)/i.test(probe);
+    if (cls.sensitive || adminCmd) {
+      logEvent("info", "access_sensitive_owner_only", { reason: adminCmd ? "owner-command" : cls.reason });
+      if (noticeAllowed(`sensitive:${chatId}:${speakerId}`)) {
+        await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, SENSITIVE_OWNER_ONLY_NOTICE, { replyToMessageId: ev.msgId || null });
+      }
+      return true;
+    }
+  }
   await handleUnifiedAiPipeline(env.TELEGRAM_BOT_TOKEN, chatId, text, env, null, {
     speakerId,
+    requesterId: speakerId,
     accountKey: `ub80:${chatId}:${speakerId}`,
+    ...(inGroup ? {
+      isGroup: true,
+      replyToMessageId: ev.msgId || null,
+      rateKey: `${chatId}:${speakerId}`,
+      requesterLabel: String(ev.fromName || ev.username || "") || null,
+    } : {}),
   });
   return true;
 }
@@ -3164,7 +3217,8 @@ async function handleUserbotEvent80(env, ev) {
       // Cycle 80: a Bot API update in this chat means the conversation
       // is on the bot surface — clear any userbot routing mark so this
       // chat's replies go through the bot (last-surface-wins).
-      try { ubActiveChats80.delete(String(chatId)); } catch {}
+      // (A Saved Messages command is not a bot-surface update.)
+      try { if (!ubSyntheticRequests.has(request)) ubActiveChats80.delete(String(chatId)); } catch {}
       // only; group = everyone, but only while the owner is a member
       // of the chat, and sensitive matters never leave his hands;
       // channel = silent for non-owners. Runs BEFORE any heavy work
@@ -5263,6 +5317,8 @@ async function handleUserbotEvent80(env, ev) {
     }
   }
 };
+
+export default sylvieWorker;
 
 const chatMemory = {};
 const userModes = {};
@@ -8148,6 +8204,9 @@ function postChatAction80(token, chatId, action) {
 // instead of the Bot API. The mark is time-boxed and chat-scoped;
 // env is deployment-constant, so isolate-local state is safe here.
 const ubActiveChats80 = new Map();
+// Updates built from Saved Messages commands. Module scope (each fetch
+// call must see the same set); a WeakSet cannot be forged from outside.
+const ubSyntheticRequests = new WeakSet();
 
 // Echo suppression (Worker layer): texts this Worker sent through the
 // account, per chat. If such a text arrives back as an MTProto event
@@ -8155,7 +8214,12 @@ const ubActiveChats80 = new Map();
 const ubEcho80 = new Map();
 
 function ubNormalize80(text) {
-  return String(text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 500);
+  // Telegram returns the plain text: tags are gone (no extra space) and
+  // entities are decoded. Match that, or formatted replies echo forever.
+  return String(text || "")
+    .replace(/<\/?[a-zA-Z][^>]*>/g, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ").trim().slice(0, 500);
 }
 
 function ubRememberEcho80(chatId, text) {
