@@ -726,7 +726,7 @@ calls.length = 0;
 await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: job79.id, ok: false, error: 'browser produced no screenshot: cannot create XDG_RUNTIME_DIR folder "/run/user/993/snap.chromium": mkdir: Permission denied' });
 const photoUpload79 = calls.find((c) => (c.url.includes("/sendDocument") || c.url.includes("/sendPhoto")) && c.init?.body instanceof FormData);
 assert.ok(photoUpload79, "VPS browser crash must still deliver a photo via the online ladder (Cycle 79)");
-assert.ok(String(photoUpload79.init.body.get("caption") || "").includes("ترمیمش می‌کنم"), "delivered photo must tell the user self-repair is on it (Cycle 79)");
+assert.ok(String(photoUpload79.init.body.get("caption") || "").includes("ترمیم می‌کنم 🧠"), "delivered photo must tell the user self-repair is on it (Cycle 79, Cycle 102 copy)");
 assert.ok(!telegramTexts().join("\n").includes("XDG_RUNTIME_DIR"), "raw chromium stderr must never reach the user (Cycle 79)");
 console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + clean message)!");
 

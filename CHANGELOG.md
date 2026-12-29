@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.94.0] - 2026-12-29
+
+### Group answers: فوق‌العاده like PV, grounded in reality (Cycle 102)
+Evidence: live group log — «در گروه مثل پیوی عمل نمی‌کند؛ قابلیت‌های غیرحساس باید با ظاهر فوق‌العاده و واقعاً اجرا شوند».
+- System prompts now carry a **grounded NOW block** (full fa-IR · `Asia/Tehran` clock — CLDR Persian solar calendar, no new dependency) plus a **speaker identity line** (display name sanitized, numeric id validated). Date/time/day and id answers are quoted, never invented; the doctrine forbids unverifiable success claims.
+- Group long-running operations render the **full staged task card** again (Cycle 80/81's one-line "compact" variant removed); silence in a shared room comes from `disable_notification` + reply threading only. Group edit cadence 2500 → 1000 ms, same as PV.
+- **godmode doctrine is owner-only** (injected only for the owner speaker, or zero-config private chat); groups can no longer be told "godmode is active" — internal modes/flags are never named aloud in a shared room.
+- Freshness questions («زنده است یا مرده؟», «درگذشت», «آخرین وضعیت», «جدیدترین») force the live **web pipeline** with the raw question as query — real, citable findings instead of a promised-then-silent analysis.
+- Natural «فچ کن …» / «این صفحه رو بخون …» / «fetch» with any URL routes to the real `/fetch` handler; `/fetch` failures now **name the real reason** (HTTP status / timeout / DNS / private-target) with a concrete next step.
+- Voice replies: caption now says «🎧 فایل صوتی»; screenshot fallback is labeled as **online fallback with unverified freshness** (primary VPS failure recorded + repaired by the self-heal ledger).
+- Prompt-injection hardening: Telegram display names are sanitized (control chars/brackets/newlines stripped, 64-char cap) and ids regex-validated before reaching the system prompt; new Cycle 102 source/behavior tests (**311 checks green**).
+- Docs: `docs/cycle102-group-parity.md` (persona audits: «غلام حسین عسکری» — UI; «محمد جمشیدی» — UX; security audit; honest limits).
+
 ## [1.93.0] - 2026-12-29
 
 ### Userbot security and reliability (Cycle 101, owner-supplied improvement pass)
