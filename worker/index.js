@@ -2533,8 +2533,12 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
 // TCP socket (cloudflare:sockets). VPS->Telegram direct reachability
 // therefore no longer matters. Token-gated (the agent bridge token)
 // and restricted to literal IPv4 targets on MTProto ports.
-export class MtprotoRelayDO {
+export class MtprotoRelayDO extends DurableObjectBase94 {
   constructor(ctx, env) {
+    // Use the same runtime base as SylvieStore. Besides enabling the
+    // current Durable Object contract, this avoids production-only
+    // WebSocket-upgrade failures hidden by plain-class Node mocks.
+    super(ctx, env);
     this.ctx = ctx;
     this.env = env;
   }

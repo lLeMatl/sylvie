@@ -49,6 +49,14 @@ const workerModule = await import("../worker/index.js");
 const worker = workerModule.default;
 const { withStore } = workerModule;
 
+// Both Durable Objects must use Cloudflare's runtime base. A plain relay
+// class can pass a Node mock but fail a production WebSocket upgrade.
+assert.strictEqual(
+  Object.getPrototypeOf(workerModule.MtprotoRelayDO.prototype),
+  Object.getPrototypeOf(workerModule.SylvieStore.prototype),
+  "MTProto relay and persistent store must share the DurableObject runtime base",
+);
+
 // The exported relay binding is a separate entry point from the main
 // Worker route. It must fail before opening a TCP/WebSocket connection.
 {
