@@ -1015,7 +1015,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.82.0";
+const RELEASE_VERSION = "1.83.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1508,7 +1508,14 @@ function buildMainKeyboard(currentSkillKey, currentModeKey, guest = false) {
 // present it still wins (see withStore); the DO is the safety net
 // that guarantees persistence either way.
 // ---------------------------------------------------------------------------
-export class SylvieStore {
+// Cycle 91: direct RPC (stub.kvGet/kvPut above) REQUIRES the class
+// to extend DurableObject — the plain-class declaration made every
+// RPC throw "does not support RPC", silently swallowed since
+// Cycle 29 and fatal once the store flipped DO-preferred in
+// Cycle 89 (heartbeat frozen, probe false). The global fallback
+// keeps Node-based test harnesses (no Workers globals) importable;
+// in the real runtime globalThis.DurableObject is always present.
+export class SylvieStore extends (globalThis.DurableObject || class {}) {
   constructor(ctx, env) {
     this.storage = ctx.storage;
   }
