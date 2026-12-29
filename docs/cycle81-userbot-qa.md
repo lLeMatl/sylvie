@@ -49,3 +49,21 @@ honest, fixes mapped to code. (Same ritual as `docs/cycle80-group-qa.md`.)
 - `disable_notification` روی MTProto معادل ندارد (silent جداگانه
   در Telethon نیازمند پارامتر جداست)؛ تلاش اول بات روی مسیر
   یوزربات رد می‌شود و پیام عادی از اکانت می‌رود.
+
+## Cycle 82 follow-up (live-fire: «جواب نمیده»)
+
+The first real deploy exposed two stacked bugs the test suites could
+not see (fake Telethon client + string needles):
+
+1. **Venv mismatch:** Telethon lived in `/opt/sylvie-agent/venv`
+   while the unit runs `/usr/bin/python3` — import failed, userbot
+   inert. Fixed by guarded self re-exec into the venv interpreter
+   plus a system-wide install in the deploy workflow.
+2. **Bootstrap chicken-and-egg:** `/ublogin` was only handled in
+   userbot events, but an unauthorized client receives no events.
+   Fixed by sharing the ub commands with the bot surface
+   (owner-only), which is where the first login now happens.
+
+Lesson recorded: string-needle tests prove presence, not runtime
+wiring; the venv/system-python split and the event-availability
+ordering are exactly the class of bug only a live login catches.

@@ -1551,6 +1551,21 @@ _saved_aid80 = os.environ.pop("TELEGRAM_API_ID", None)
 _saved_ah80 = os.environ.pop("TELEGRAM_API_HASH", None)
 _mgr_off80 = _ub80mod.UserbotManager(str(TMP))
 check("userbot inert without credentials", _mgr_off80.configured is False and _mgr_off80.start() is False)
+
+# Cycle 82: venv re-exec target resolution (service runs system python,
+# telethon lives in the venv — the agent must re-exec to import it)
+_fake_py82 = TMP / "fake-venv-python"
+_fake_py82.write_text("#!/bin/sh\n")
+_fake_py82.chmod(0o755)
+os.environ["SYLVIE_AGENT_VENV_PYTHON"] = str(_fake_py82)
+os.environ.pop("SYLVIE_AGENT_REEXEC", None)
+check("venv re-exec target resolves to venv python", agent._venv_reexec_target() == str(_fake_py82))
+os.environ["SYLVIE_AGENT_REEXEC"] = "1"
+check("venv re-exec suppressed after re-exec (loop guard)", agent._venv_reexec_target() is None)
+os.environ.pop("SYLVIE_AGENT_REEXEC", None)
+os.environ["SYLVIE_AGENT_VENV_PYTHON"] = sys.executable
+check("venv re-exec suppressed for current interpreter", agent._venv_reexec_target() is None)
+os.environ.pop("SYLVIE_AGENT_VENV_PYTHON", None)
 if _saved_aid80 is not None:
     os.environ["TELEGRAM_API_ID"] = _saved_aid80
 if _saved_ah80 is not None:

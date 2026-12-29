@@ -985,7 +985,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.72.0";
+const RELEASE_VERSION = "1.73.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2349,6 +2349,7 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
   if (/PasswordHashInvalid|password.*invalid|invalid.*password/i.test(errTxt80)) return "❌ رمز دومرحله‌ای اشتباه است. دوباره بفرستید: /ubpass …";
   if (/flood/i.test(errTxt80)) return "❌ تلگرام فعلاً محدودیت گذاشته است؛ چند دقیقهٔ دیگر دوباره تلاش کنید.";
   if (/ApiIdInvalid|api_id|API_ID/i.test(errTxt80)) return "❌ کلیدهای API نامعتبرند. TELEGRAM_API_ID و TELEGRAM_API_HASH را در Secrets بررسی کنید و ایجنت را دوباره مستقر کنید.";
+  if (/cannot start|telethon|credentials/i.test(errTxt80)) return "❌ موتور یوزربات روی ایجنت آماده نیست (Telethon یا کلیدها نیستند). «Deploy VPS agent» را دوباره اجرا کنید و با /ubstatus چک کنید.";
   return `❌ خطا: ${escapeHtml(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200)}`;
 }
 
@@ -2409,6 +2410,34 @@ async function handleUserbotMedia80(env, chatId, ev) {
   return true;
 }
 
+async function handleUbLoginText80(env, chatId, rawText) {
+  // Cycle 82: shared by BOTH surfaces — the userbot self-chat (after
+  // login) and the bot PV (the pre-login bootstrap: an unauthorized
+  // MTProto client receives NO dialog events, so the first /ublogin
+  // can only ever arrive through the bot). True when it was a ub command.
+  const cmdM = String(rawText || "").trim().match(/^\/(ublogin|ubcode|ubpass|ublogout|ubstatus)(?:\s+([\s\S]+))?$/);
+  if (!cmdM) return false;
+  const cmd = cmdM[1];
+  const rest = String(cmdM[2] || "").trim();
+  if (cmd === "ubstatus") {
+    await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await ubStatusText80(env)).catch(() => {});
+    return true;
+  }
+  if (cmd === "ublogout") {
+    await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await handleUserbotLoginCmd80(env, chatId, "logout", "")).catch(() => {});
+    return true;
+  }
+  const step = cmd === "ublogin" ? "start" : cmd === "ubcode" ? "code" : "password";
+  const value = step === "password" ? rest.slice(0, 200) : rest.split(/\s+/)[0] || "";
+  if (!value) {
+    const hint = step === "start" ? "📱 شماره را بفرستید:\n/ublogin +98…" : step === "code" ? "🔢 کد را بفرستید:\n/ubcode <کد>" : "🔐 رمز را بفرستید:\n/ubpass <رمز>";
+    await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, hint).catch(() => {});
+    return true;
+  }
+  await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await handleUserbotLoginCmd80(env, chatId, step, value)).catch(() => {});
+  return true;
+}
+
 async function handleUserbotEvent80(env, ev) {
   if (!ev || typeof ev !== "object") return false;
   const chatId = String(ev.chatId || "");
@@ -2443,29 +2472,8 @@ async function handleUserbotEvent80(env, ev) {
     }
     if (!text.trim()) return false;
   }
-  if (chatType === "private") {
-    const cmdM = text.trim().match(/^\/(ublogin|ubcode|ubpass|ublogout|ubstatus)(?:\s+([\s\S]+))?$/);
-    if (cmdM) {
-      const cmd = cmdM[1];
-      const rest = String(cmdM[2] || "").trim();
-      if (cmd === "ubstatus") {
-        await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await ubStatusText80(env)).catch(() => {});
-        return true;
-      }
-      if (cmd === "ublogout") {
-        await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await handleUserbotLoginCmd80(env, chatId, "logout", "")).catch(() => {});
-        return true;
-      }
-      const step = cmd === "ublogin" ? "start" : cmd === "ubcode" ? "code" : "password";
-      const value = step === "password" ? rest.slice(0, 200) : rest.split(/\s+/)[0] || "";
-      if (!value) {
-        const hint = step === "start" ? "📱 شماره را بفرستید:\n/ublogin +98…" : step === "code" ? "🔢 کد را بفرستید:\n/ubcode &lt;کد&gt;" : "🔐 رمز را بفرستید:\n/ubpass &lt;رمز&gt;";
-        await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, hint).catch(() => {});
-        return true;
-      }
-      await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, await handleUserbotLoginCmd80(env, chatId, step, value)).catch(() => {});
-      return true;
-    }
+  if (chatType === "private" && (await handleUbLoginText80(env, chatId, text))) {
+    return true;
   }
   const speakerId = ownerId || fromId || chatId;
   await handleUnifiedAiPipeline(env.TELEGRAM_BOT_TOKEN, chatId, text, env, null, {
@@ -3210,12 +3218,13 @@ async function handleUserbotEvent80(env, ev) {
         }
 
         // VPS agent status (/vpsstatus) — allowed chats, like /doctor
-        if (text === "/ubstatus") {
-          // Cycle 80: userbot transport status (also answerable from
-          // the bot surface so setup can be diagnosed before login).
-          ctx.waitUntil((async () => {
-            await sendMessage(token, chatId, await ubStatusText80(env)).catch(() => {});
-          })());
+        if (/^\/(ublogin|ubcode|ubpass|ublogout|ubstatus)(?:\s|$)/.test(text.trim()) && isOwnerUserId(env, message.from?.id ?? chatId)) {
+          // Cycle 82: userbot login bootstrap + status on the bot
+          // surface (owner-only — family must not drive logins to
+          // the owner's phone). The MTProto client sees no events
+          // until authorized, so the FIRST /ublogin must land here;
+          // after login the same commands work in Saved Messages too.
+          await handleUbLoginText80(env, chatId, text);
           return okResponse();
         }
 

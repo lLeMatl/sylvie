@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.23.0"
+VERSION = "1.24.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -4348,7 +4348,39 @@ def run_cycle():
     return True
 
 
+def _venv_reexec_target():
+    # Cycle 82: the systemd unit runs the agent with the SYSTEM
+    # python, but Telethon (and the voice stack) live in the agent
+    # venv — without this the userbot can never import telethon.
+    # Re-exec once into the venv interpreter when it exists; the env
+    # flag prevents loops, and a missing venv keeps the stdlib-only
+    # system-python path working exactly as before.
+    if os.environ.get("SYLVIE_AGENT_REEXEC") == "1":
+        return None
+    venv_py = os.environ.get("SYLVIE_AGENT_VENV_PYTHON", "/opt/sylvie-agent/venv/bin/python3")
+    try:
+        if os.path.realpath(venv_py) == os.path.realpath(sys.executable):
+            return None
+        if os.path.isfile(venv_py) and os.access(venv_py, os.X_OK):
+            return venv_py
+    except Exception:
+        return None
+    return None
+
+
+def _maybe_reexec_venv():
+    target = _venv_reexec_target()
+    if not target:
+        return
+    os.environ["SYLVIE_AGENT_REEXEC"] = "1"
+    try:
+        os.execv(target, [target] + sys.argv)
+    except Exception:
+        pass
+
+
 def main():
+    _maybe_reexec_venv()
     if not setup():
         return 2
     log(
