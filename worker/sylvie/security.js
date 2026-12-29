@@ -21,8 +21,15 @@
 //     parameters (q=, prompt=, text=...) never reach Workers Logs.
 //   * Privacy mode (SYLVIE_PRIVACY_MODE=1): features whose only
 //     implementation sends user content in a URL to a third party
-//     (QR rendering, keyless/Google TTS, prompt-in-URL image
-//     generation) refuse with an explanation instead of leaking.
+//     (QR rendering, prompt-in-URL image generation, live web
+//     search, external screenshots/vision/STT) refuse with an
+//     explanation instead of leaking. Exception by owner directive:
+//     TTS is exempt from compatibility privacy mode — explicit
+//     voice requests («یه ویس بده بگو سلام») and voice replies run
+//     on cloud providers (keyed POST, keyless GET, Google fallback)
+//     even when VPS Piper is unavailable. Only strict quarantine
+//     (SYLVIE_PRIVACY_MODE=strict / SYLVIE_STRICT_PRIVACY=1) blocks
+//     cloud TTS, fail-closed.
 
 const ENC_PREFIX = "enc:v1:";
 const ENC_V2_PREFIX = "enc:v2:";
