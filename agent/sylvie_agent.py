@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.38.0"
+VERSION = "1.42.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -3979,6 +3979,17 @@ _USERBOT_LAST_TRY = 0.0
 _USERBOT_ERROR = None
 
 
+def _ub_proxy_provider():
+    # Cycle 106: MTProto proxy-fallback source for the userbot
+    # manager — the egress pool's current healthy pick (or the env
+    # proxy when the pool is empty). Returns a proxy URL string or
+    # None; the manager parses it (socks5/http; credentials dropped).
+    try:
+        return _egress_active_proxy("telegram")
+    except Exception:
+        return None
+
+
 def _userbot_manager():
     global _USERBOT, _USERBOT_TRIED, _USERBOT_LAST_TRY, _USERBOT_ERROR
     if STRICT_PRIVACY:
@@ -3997,7 +4008,7 @@ def _userbot_manager():
     _USERBOT_LAST_TRY = now
     try:
         import userbot as _ubmod
-        _USERBOT = _ubmod.UserbotManager(WORKSPACE)
+        _USERBOT = _ubmod.UserbotManager(WORKSPACE, proxy_provider=_ub_proxy_provider)
         _USERBOT_ERROR = None
     except Exception as exc:
         _USERBOT_ERROR = "%s: %s" % (type(exc).__name__, str(exc)[:120])
@@ -4404,6 +4415,7 @@ def execute_job(job):
 
 
 _poll_state = {"ok": 0, "fail_streak": 0}
+_UB_JOB_UNSEAL_DROPS = 0  # Cycle 109: sealed jobs dropped at unseal
 
 
 def worker_host():
@@ -4469,6 +4481,7 @@ def _strict_poll_once():
 
 
 def poll_once():
+    global _UB_JOB_UNSEAL_DROPS
     if STRICT_PRIVACY:
         return _strict_poll_once()
     _b = find_browser()
@@ -4492,7 +4505,10 @@ def poll_once():
         pass
     _ub_events = []
     try:
-        payload["userbot"] = _userbot_status()
+        _ubs109 = _userbot_status()
+        if isinstance(_ubs109, dict):
+            _ubs109["jobsUnsealDropped"] = int(_UB_JOB_UNSEAL_DROPS or 0)  # Cycle 109
+        payload["userbot"] = _ubs109
         _ub_events = _userbot_drain()
         if _ub_events:
             payload["userbotEvents"] = _ub_events
@@ -4522,6 +4538,7 @@ def poll_once():
         if sealed_job:
             job = unseal_json(E2E_KEY, sealed_job)
             if not isinstance(job, dict):
+                _UB_JOB_UNSEAL_DROPS += 1  # Cycle 109
                 log("sealed job failed to unseal - dropping it")
                 return None
             return job

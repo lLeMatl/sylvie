@@ -1683,6 +1683,184 @@ check("userbot proxy tuple unset -> None", _ub80mod.UserbotManager._proxy_tuple(
 _tmo84 = _mgr80._call(lambda: _asyncio80.sleep(3), timeout=1)
 check("userbot call timeout is stage-tagged",
       _tmo84.get("ok") is False and "timeout after 1s (stage=" in str(_tmo84.get("error")), str(_tmo84))
+
+# Cycle 108: inbound-event counters + lastJobError observability
+import queue as _queue108
+import types as _types108
+
+
+def _bare_mgr108():
+    m = object.__new__(_ub80mod.UserbotManager)
+    m.events = _queue108.Queue()
+    m._sent_ids = {}
+    m._entity_cache = {}
+    m._send_lock = None
+    m.client = None
+    m.state = {"meId": 9230279480, "meUsername": "fool", "lastEventAt": None, "lastEventChat": None, "lastJobError": None}
+    return m
+
+
+def _fake_event108(chat_id, sender_id, text, mid, *, out=False, private=True):
+    chat = _types108.SimpleNamespace(id=chat_id)
+    sender = _types108.SimpleNamespace(id=sender_id, first_name="FOOL", last_name="", bot=False, username="fool")
+    message = _types108.SimpleNamespace(id=mid, message=text, text=text, reply_to_msg_id=None, fwd_from=None, entities=[], file=None, photo=None)
+    return _types108.SimpleNamespace(
+        chat=chat, sender=sender, message=message, out=out,
+        is_private=private, is_group=not private, is_channel=False,
+        sender_id=sender_id)
+
+
+_mgr108 = _bare_mgr108()
+_asyncio80.run(_mgr108._on_event(_fake_event108(9230279480, 9230279480, "سلام تست", 555)))
+check("on_event counts dispatch + queues self-chat",
+      _mgr108._events_seen == 1 and _mgr108._events_queued == 1 and _mgr108.events.qsize() == 1
+      and _mgr108.state.get("lastEventChat") == 9230279480)
+_q108 = _mgr108.events.get_nowait()
+check("self-chat event serializes private fields",
+      _q108.get("chatType") == "private" and _q108.get("fromId") == 9230279480 and _q108.get("text") == "سلام تست")
+_mgr108._sent_ids[(9230279480, 556)] = True
+_asyncio80.run(_mgr108._on_event(_fake_event108(9230279480, 9230279480, "اکو", 556, out=True)))
+check("own echo suppressed but dispatch counted",
+      _mgr108._events_seen == 2 and _mgr108._events_queued == 1)
+_asyncio80.run(_mgr108._on_event(_fake_event108(-100999, 555000111, "گروه تست", 777, private=False)))
+check("group incoming queues with group type",
+      _mgr108._events_queued == 2 and _mgr108.events.get_nowait().get("chatType") == "group")
+check("lastJobError recorded on job timeout", "timeout after 1s" in str(_mgr80.state.get("lastJobError") or ""))
+
+# Cycle 109: _call records ok:False RETURNS (not just exceptions)
+# + drain_events counter. The ok:False class (peer not resolvable,
+# floodwait) used to vanish silently — /ubstatus looked clean
+# while every userbot_send failed.
+_r109 = _mgr80._call(lambda: _asyncio80.sleep(0, result={"ok": False, "error": "peer not resolvable: 9230279480"}), timeout=5)
+check("call records ok:False return into lastJobError",
+      _r109.get("ok") is False and "peer not resolvable" in str(_mgr80.state.get("lastJobError") or ""))
+_r109b = _mgr80._call(lambda: _asyncio80.sleep(0, result={"ok": True}), timeout=5)
+check("call stamps lastJobOkAt on success",
+      _r109b.get("ok") is True and bool(_mgr80.state.get("lastJobOkAt")))
+_asyncio80.run(_mgr108._on_event(_fake_event108(9230279480, 9230279480, "تست درین", 888)))
+_d109 = _mgr108.drain_events()
+check("drain_events returns + counts drained events",
+      len(_d109) == 1 and getattr(_mgr108, "_events_drained", 0) == 1)
+
+# Cycle 106: relay-stall teardown + proxy-fallback transport selection
+def _bare_mgr106(**kw):
+    m = object.__new__(_ub80mod.UserbotManager)
+    m._proxy = kw.get("proxy")
+    m._proxy_provider = kw.get("provider")
+    m._relay_failures = kw.get("failures", 0)
+    return m
+
+
+_old_wslib106 = _ub80mod._ws_lib_ok
+_ub80mod._ws_lib_ok = lambda: True
+_relay_env106 = os.environ.get("SYLVIE_MT_RELAY")
+try:
+    os.environ["SYLVIE_MT_RELAY"] = "wss://relay.test/telegram/mtproto-relay"
+    check("transport relay preferred when healthy",
+          _bare_mgr106(proxy=("socks5", "127.0.0.1", 1080))._transport_kind() == "relay")
+    check("transport stays relay after 2 failures",
+          _bare_mgr106(proxy=("socks5", "127.0.0.1", 1080), failures=2)._transport_kind() == "relay")
+    check("transport falls back to env proxy at 3 failures",
+          _bare_mgr106(proxy=("socks5", "127.0.0.1", 1080), failures=3)._transport_kind() == "proxy")
+    check("transport falls back to provider proxy at 3 failures",
+          _bare_mgr106(provider=lambda: "socks5://127.0.0.1:1081", failures=3)._transport_kind() == "proxy")
+    check("relay down + no proxy anywhere still relay (never direct)",
+          _bare_mgr106(failures=9)._transport_kind() == "relay")
+    check("provider tuple passes through",
+          _bare_mgr106(provider=lambda: ("http", "127.0.0.1", 8118), failures=3)._active_proxy() == ("http", "127.0.0.1", 8118))
+    check("provider garbage parses to None",
+          _bare_mgr106(provider=lambda: "://nope", failures=3)._active_proxy() is None)
+    check("raising provider never breaks selection",
+          _bare_mgr106(provider=lambda: 1 / 0, failures=3)._transport_kind() == "relay")
+    os.environ.pop("SYLVIE_MT_RELAY", None)
+    check("no relay env + proxy -> proxy",
+          _bare_mgr106(proxy=("socks5", "127.0.0.1", 1080))._transport_kind() == "proxy")
+    check("no relay env + no proxy -> direct",
+          _bare_mgr106()._transport_kind() == "direct")
+finally:
+    _ub80mod._ws_lib_ok = _old_wslib106
+    if _relay_env106 is None:
+        os.environ.pop("SYLVIE_MT_RELAY", None)
+    else:
+        os.environ["SYLVIE_MT_RELAY"] = _relay_env106
+
+
+# pump stall: a silent peer must EOF the reader within the bound
+class _FakeReader106:
+    def __init__(self):
+        self.data = []
+        self.eof = False
+
+    def feed_data(self, chunk):
+        self.data.append(bytes(chunk))
+
+    def feed_eof(self):
+        self.eof = True
+
+
+class _FakeWs106:
+    def __init__(self, frames=()):
+        self._frames = list(frames)
+
+    async def recv(self):
+        if self._frames:
+            return self._frames.pop(0)
+        await _asyncio80.sleep(30)
+        return b"never"
+
+
+_ftnet106 = _tlmod100.ModuleType("telethon.network")
+_ftconn106 = _tlmod100.ModuleType("telethon.network.connection")
+
+
+class _FakeConnection106:
+    def __init__(self, *a, **k):
+        pass
+
+
+_ftconn106.Connection = _FakeConnection106
+_fttcp106 = _tlmod100.ModuleType("telethon.network.connection.tcpfull")
+
+
+class _FakeCodec106:
+    def __init__(self, conn=None):
+        pass
+
+    def encode_packet(self, data):
+        return data
+
+
+_fttcp106.FullPacketCodec = _FakeCodec106
+sys.modules["telethon.network"] = _ftnet106
+sys.modules["telethon.network.connection"] = _ftconn106
+sys.modules["telethon.network.connection.tcpfull"] = _fttcp106
+_old_relay_cls106 = getattr(_ub80mod, "_RELAY_CONN_CLS", None)
+_ub80mod._RELAY_CONN_CLS = None
+_stats_before106 = dict(_ub80mod._RELAY_STATS)  # Cycle-95 checks below demand pristine stats
+_stall_before106 = _ub80mod._RELAY_STALL_SEC
+_ub80mod._RELAY_STALL_SEC = 0.3
+try:
+    _cls106 = _ub80mod._relay_connection_class()
+    _conn106 = object.__new__(_cls106)
+    _conn106._ws = _FakeWs106()
+    _conn106._reader = _FakeReader106()
+    _conn106._log = __import__("logging").getLogger("t106")
+    _asyncio80.run(_asyncio80.wait_for(_conn106._pump_frames(), timeout=5))
+    check("pump tears down silent relay (stall-EOF)",
+          _conn106._reader.eof and not _conn106._reader.data)
+    _conn106._reader = _FakeReader106()
+    _conn106._ws = _FakeWs106([b"frame-one"])
+    _asyncio80.run(_asyncio80.wait_for(_conn106._pump_frames(), timeout=5))
+    check("pump feeds frames then stall-EOFs",
+          _conn106._reader.data == [b"frame-one"] and _conn106._reader.eof)
+finally:
+    _ub80mod._RELAY_STALL_SEC = _stall_before106
+    _ub80mod._RELAY_STATS.clear()
+    _ub80mod._RELAY_STATS.update(_stats_before106)
+    _ub80mod._RELAY_CONN_CLS = _old_relay_cls106
+    for _k106 in ("telethon.network", "telethon.network.connection", "telethon.network.connection.tcpfull"):
+        if sys.modules.get(_k106) in (_ftnet106, _ftconn106, _fttcp106):
+            sys.modules.pop(_k106, None)
 # Cycle 85: login waits out the connection window instead of failing disconnected
 _mgr80.state["stage"] = "connecting"
 
@@ -2186,12 +2364,13 @@ check("_peer_bot_id converts int/PeerUser/PeerChat/PeerChannel cleanly",
       and _mgr80._peer_bot_id(_pb_c) == -777222
       and _mgr80._peer_bot_id(_pb_ch) == -100888333)
 
-_es_u = _mgr80._entity_summary(_types80.SimpleNamespace(id=9911, first_name="Ali", last_name="R", username="ali_r", bot=False))
-check("_entity_summary formats Telethon user cleanly",
-      _es_u["id"] == 9911 and _es_u["name"] == "Ali R" and _es_u["username"] == "ali_r" and _es_u["kind"] == "user")
-_es_c = _mgr80._entity_summary(_types80.SimpleNamespace(channel_id=3344, title="NewsCh", username="news_ch", broadcast=True))
+_es_u = _mgr80._entity_summary(_types80.SimpleNamespace(id=9911, first_name="Ali", last_name="R", username="ali_r", bot=False, premium=True, verified=True, phone="989121112233", photo=_types80.SimpleNamespace(dc_id=4)))
+check("_entity_summary formats Telethon user cleanly with non-sensitive badges and NO phone leak",
+      _es_u["id"] == 9911 and _es_u["name"] == "Ali R" and _es_u["username"] == "ali_r" and _es_u["kind"] == "user"
+      and _es_u["isPremium"] is True and _es_u["isVerified"] is True and _es_u.get("dcId") == 4 and "phone" not in _es_u)
+_es_c = _mgr80._entity_summary(_types80.SimpleNamespace(channel_id=3344, title="NewsCh", username="news_ch", broadcast=True, participants_count=2500))
 check("_entity_summary formats Telethon channel cleanly",
-      _es_c["id"] == -1003344 and _es_c["name"] == "NewsCh" and _es_c["kind"] == "channel")
+      _es_c["id"] == -1003344 and _es_c["name"] == "NewsCh" and _es_c["kind"] == "channel" and _es_c.get("memberCount") == 2500)
 
 _ev_enriched = _types80.SimpleNamespace(
     chat=_types80.SimpleNamespace(id=-100999, title="Grp", username=None),
@@ -2266,6 +2445,10 @@ check("lookup_target resolves group participant without touching personal dialog
 _lu_miss = _m103.lookup_target("-100999", "UnknownName", group_only=True)
 check("lookup_target group_only=True blocks personal dialog enumeration on name miss",
       _lu_miss.get("ok") and _lu_miss["matches"] == [] and not _m103.client.dialog_searched)
+
+_lu_num_grp = _m103.lookup_target("-100999", "777888", group_only=True)
+check("lookup_target group_only=True blocks private session lookup by bare numeric ID",
+      777888 not in _m103.client.entities_asked and not _lu_num_grp.get("matches"))
 
 _lu_uname = _m103.lookup_target("-100999", "@public_u", group_only=True)
 check("lookup_target resolves explicit @username via get_entity",

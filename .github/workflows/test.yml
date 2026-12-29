@@ -27,6 +27,8 @@ jobs:
         run: node test/test_sylvie_core.mjs
       - name: Handler smoke tests (mocked Telegram + providers)
         run: node test/test_handler_smoke.mjs
+      - name: Telegram identity & /id lookup tests
+        run: node test/test_identity.mjs
       - name: Security hardening tests (encryption, scrubbing, privacy mode)
         run: node test/test_security_hardening.mjs
       - name: Access policy tests («پدر»/«مادر», group name-call, sensitive gate)

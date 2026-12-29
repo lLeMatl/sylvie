@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.101.0] - 2026-12-29
+
+### Userbot no-reply: stop faking send success, gate-stage trace, owner-key match (Cycle 109)
+Owner live-fire after Cycle 108 instrumentation: `/ubstatus` showed «دریافتی ۱ · در صف ۱» — the test message dispatched and queued on the agent — yet still no reply, and (owner's theory) blame on the Iranian VPS/Telegram filtering. Static audit of the delivery path found the real silence class:
+
+- **`sendHtmlSafe` faked success**: when the `userbot_send` job ran on the agent and *failed* (`rec.ok === false`), it still returned pseudo-`ok` ("queued" treated as "sent"), so the pipeline never fell back and never reported. Now: a failed job (or nothing queueable) reports via the bug-loop and **falls through to the Bot API** — the owner always gets the reply (in the bot chat) instead of silence. Still-queued jobs keep the optimistic path.
+- **`_call` only recorded exceptions**: `ok:False` *returns* (peer not resolvable, floodwait…) vanished — `/ubstatus` looked clean while every send failed. `_call` now records those into `lastJobError` and stamps `lastJobOkAt` on success.
+- **Resolve-to-self hardened**: `_resolve` special-cases our own id via `get_me()` and `_after_login` seeds the self peer — Saved Messages sends no longer depend on session-cache luck.
+- **Gate-stage trace**: `handleUserbotEvent80` reports its exit stage (`owner-mismatch`, `echo`, `accepted-pipeline`, …); the poll handler persists the last one to `sylvie:diag:ub_last_event`.
+- **`/ubstatus` answers the remaining questions in one screenshot**: drained count («تحویل‌شده به ورکر»), last ok job age, sealed-job unseal drops, Worker seen-vs-gate-dropped counters, last gate stage, and whether `SYLVIE_OWNER_CHAT_ID` matches the userbot account id («هم‌خوان/ناهم‌خوان») — the one mismatch that silently eats self-chat events at the gate.
+
+Note on the relay architecture (owner's filtering theory): in relay mode the VPS never talks to Telegram directly — the Cloudflare DO dials the DC; frames + dispatched events already prove that leg works. Worker 1.101.0, agent 1.42.0.
+
+## [1.100.0] - 2026-12-29
+
+### Userbot inbound observability: event counters, loop liveness, last job error (Cycle 108)
+Owner live-fire: «جواب نمیده یوزربات» — `/ubstatus` showed connected/logged-in/relay with frames moving, yet Saved Messages got no replies. Offline reproduction with real Telethon 1.46 objects proved the agent's serialize/queue path correct for outgoing self-chat events (the `NewMessage()` filter passes everything), so the break is in live dispatch/delivery state that was previously invisible. This cycle makes every layer boundary self-reporting instead of guessing:
+
+- **Agent counters**: `_events_seen`/`_events_queued` increment in `_on_event`; `lastEventAt`/`lastEventChat` stamped on queue; exposed via heartbeat (`eventsSeen`, `eventsQueued`, `lastEventAgeSec`, `lastEventChatId`).
+- **Loop liveness**: the monitor checks Telethon's `_updates_handle` — a finished update-loop task (dispatch dead while sender looks connected) now forces a rebuild and records `_updates_error` in state instead of idling forever behind a healthy-looking stage.
+- **Last job error**: `_call` records `lastJobError` (timeout snapshot / transport error / not-running) — send failures are no longer masked into silence.
+- **Stale error hygiene**: monitor ping success clears `state.error` (the bare `TimeoutError:` from a slow post-connect probe used to stick forever).
+- **Worker**: heartbeat passthrough for the new fields; `/ubstatus` renders «رویدادهای یوزربات: دریافتی N · در صف M · آخرین رویداد …» and «آخرین خطای کار یوزربات»; poll handler bumps `ub_events_seen`/`ub_event_dropped` diag counters so gate drops are countable.
+
+Worker 1.100.0, agent 1.41.0.
+## [1.99.0] - 2026-12-29
+
+### Pro Telegram ID Cards, `/info` Inspector, Copy Buttons & Multi-Surface UX (Cycle 107)
+- **Pro Telegram HTML Card UI & Bot API 7.11+ one-tap `copy_text` buttons**: `worker/sylvie/identity.js` renders structured `<blockquote>` / `<blockquote expandable>` cards with tree metadata rows, clickable `https://t.me/` & `tg://user?id=` profile links, badges (`⭐️ پریمیوم`, `🤖 ربات`, `✓ تأییدشده`, `👑 مالک گروه`, `🛡 ادمین`, `🧵 انجمن`, `🌐 DC`), UTF-8 safe capping, compact mobile-friendly `copy_text` inline buttons across both PV and Groups, and automatic `copy_text` fallback stripping in `sendHtmlSafe`/`editHtmlSafe`.
+- **Rich `/info` Inspector & Media Metadata (`extractMediaMeta`)**: separates compact `/id` from detailed `/info` (with live `id_detail_self` / `id_compact_self` toggle), live `getChatMember` silent group-member lookup (`probeGroupMemberById`), live group/channel stats (`enrichChatInfoViaBotApi`: member count, bio, linked chat, slow mode), forward timestamps (Tehran + UTC), author signature, and media `file_id` / `file_unique_id` / sticker pack inspection.
+- **Inline Mode, Deep-Link, Tools Menu, Batch Queries & Public `t.me` Hint**: `handleInlineQuery` serves personal `is_personal: true` `/id` & `id @username` cards with `copy_text`; `/start id_<numericId>` deep-links resolve immediately; `🧰 جعبه‌ابزار` exposes `🆔 آیدی تلگرام` (`tool_id_card`); multi-target `/id @a @b` & `"علی و مهدی"` queries resolve in parallel with unified missing-target reporting; privacy-mode-gated `probePublicTmeUsername` surfaces public existence hints when Bot API hides personal numeric IDs.
+- **Anonymous proxy-bot clarity & strict security hardening**: Telegram system proxies (`1087968824` GroupAnonymousBot, `136817688` Channel_Bot, `777000`) no longer pollute chat directories and merge cleanly with group identity cards; groups NEVER probe global `getChat(userId)` for non-member private DM profiles; `id_detail_*`/`id_compact_*` callbacks strictly validate targets; `agent/userbot.py` `_entity_summary` exposes non-sensitive badges (`isPremium`, `isVerified`, `dcId`, `memberCount`) without ever returning `phone`, while `group_only=True` blocks bare numeric ID private-session lookups.
+- **`docs/cycle107-telegram-id-pro.md`**: architecture, security audit, and UI/UX review summary; `test/test_identity.mjs` wired into CI & deploy workflows.
+- Agent 1.40.0.
+
+## [1.98.0] - 2026-12-29
+
+### Relay half-open black hole fixed; proxy fallback for the VPS userbot (Cycle 106)
+Owner live-fire: the VPS agent errored on every userbot job (`timeout after 35s (stage=connected framesIn=92 framesOut=150 lastFrameAge=34s)`) while `/ubstatus` claimed connected. Root cause: the Cloudflare relay DO's TCP socket to the Telegram DC died half-open (no FIN/RST) — reads hung forever, agent writes vanished into kernel buffers, and WS ping/pong at the edge stayed green, so nothing ever noticed.
+
+- **DO watchdog** (`MtprotoRelayDO`): the DC-socket pump races each read against a 15s tick and closes the WS after 180s of read silence (healthy cadence is ~60s); `socket.closed` fast-paths FIN/error. The agent reconnects onto a fresh socket instead of starving.
+- **Agent pump stall teardown**: `_pump_frames` bounds every `ws.recv()` with `_RELAY_STALL_SEC` (default 150s, `SYLVIE_MT_STALL_SEC` env) — silence tears the pipe down (EOF) so invokes fail fast and the watchdog/`_invoke_retry` rebuild immediately, instead of burning full 35s job budgets behind a corpse connection.
+- **Proxy fallback (the "VPN" path)**: after 3 consecutive relay failures (the counter now resets only on proven round trips — ping/probe success — not on bare WS handshakes), the userbot switches to a proxy bypass: `SYLVIE_AGENT_PROXY` env (already provisioned by the deploy workflow from `$PROXY`) or the egress pool's healthy pick via the injected `proxy_provider`. If the proxy dies too, the counter resets and the paths alternate under backoff. Direct is still never chosen while a relay is configured; `/ubstatus` shows relay/proxy state honestly.
+- Worker 1.98.0, agent 1.39.0. Coverage: transport-selection matrix + pump stall-EOF unit tests in `agent/test_agent.py`; DO watchdog + fallback rendering in pipeline Test 106 / handler smoke.
+
 ## [1.97.0] - 2026-12-29
 
 ### Real Telegram Numeric ID Awareness & `/id` Lookup (Cycle 105)

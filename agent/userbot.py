@@ -124,6 +124,17 @@ _log = logging.getLogger("sylvie.userbot")
 
 # Errors that mean "the pipe is broken" (not an answer from Telegram).
 _TRANSPORT_ERRORS = (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError, EOFError)
+# Cycle 106: relay-pump stall bound (seconds of inbound silence
+# before the pipe is declared dead and torn down). Telethon's own
+# keepalive pings every ~60s (client/updates.py _keepalive_loop)
+# and the manager watchdog pings every 45s, so 150s of silence on
+# a healthy pipe is impossible — it means a half-open relay whose
+# DC-side socket died silently (owner live-fire: framesIn froze
+# while framesOut grew and stage stayed "connected").
+try:
+    _RELAY_STALL_SEC = max(5.0, float(_env("SYLVIE_MT_STALL_SEC") or 150))
+except Exception:
+    _RELAY_STALL_SEC = 150.0
 
 
 def _ensure_log_capture():
@@ -316,14 +327,26 @@ def _relay_connection_class():
             # start. Attribute lookups in the loop/finally would
             # let a dying pump feed/EOF the NEXT incarnation's
             # reader if teardown timed out.
+            # Cycle 106: bounded recv. A half-open relay (WS alive,
+            # DO socket to the DC silently dead) starved every
+            # invoke behind stage=connected forever; now silence
+            # beyond _RELAY_STALL_SEC tears the pipe down (finally
+            # feeds EOF) so invokes fail fast and the watchdog /
+            # _invoke_retry rebuild onto a fresh socket.
             _ws = self._ws
             _reader = self._reader
             try:
-                async for msg in _ws:
+                while True:
+                    msg = await asyncio.wait_for(_ws.recv(), timeout=_RELAY_STALL_SEC)
                     if isinstance(msg, (bytes, bytearray)):
                         _RELAY_STATS["in"] += 1
                         _RELAY_STATS["lastIn"] = time.time()
                         _reader.feed_data(bytes(msg))
+            except (asyncio.TimeoutError, TimeoutError):
+                try:
+                    self._log.warning("relay pump silent %.0fs — tearing down dead pipe", _RELAY_STALL_SEC)
+                except Exception:
+                    pass
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -367,7 +390,7 @@ def _relay_connection_class():
 
 
 class UserbotManager:
-    def __init__(self, workspace, client_factory=None):
+    def __init__(self, workspace, client_factory=None, proxy_provider=None):
         self.workspace = workspace
         self.strict_privacy = _strict_privacy()
         # A Telethon session is an account credential and a datastore of
@@ -384,6 +407,7 @@ class UserbotManager:
         self.loop = None
         self.client = None
         self._client_factory = client_factory
+        self._proxy_provider = proxy_provider  # Cycle 106: harvested-proxy fallback source (callable or None)
         self._pending_phone = None
         self._pending_hash = None  # Cycle 98: survives client rebuilds
         self._entity_cache = {}
@@ -391,6 +415,8 @@ class UserbotManager:
         # their NewMessage echoes must never re-enter the pipeline
         # (self-chat loop prevention, agent-side layer).
         self._sent_ids = {}  # insertion-ordered
+        self._events_seen = 0  # Cycle 108: inbound dispatch observability
+        self._events_queued = 0
         self._action_tasks = {}
         self._send_lock = None  # created on the userbot loop
         self._relay_failures = 0
@@ -404,15 +430,16 @@ class UserbotManager:
         self._proxy = None if self.strict_privacy else self._proxy_tuple()
         self.state = {"started": False, "loggedIn": False, "meId": None,
                       "meUsername": None, "error": None, "stage": "idle",
-                      "transport": None}
+                      "transport": None, "lastEventAt": None, "lastEventChat": None, "lastJobError": None, "lastJobOkAt": None}
 
     @staticmethod
-    def _proxy_tuple():
+    def _proxy_tuple(raw=None):
         # Cycle 84: MTProto must ride the same bypass as the agent's
         # HTTP egress — a direct VPS->Telegram-DC path can be slow or
         # blocked, which presented as a bare futures TimeoutError.
         # Proxy credentials are parsed for host/port only, never kept.
-        raw = _env("SYLVIE_AGENT_PROXY") or _env("SYLVIE_USERBOT_PROXY")
+        if raw is None:
+            raw = _env("SYLVIE_AGENT_PROXY") or _env("SYLVIE_USERBOT_PROXY")
         if not raw:
             return None
         try:
@@ -428,6 +455,27 @@ class UserbotManager:
             return (scheme, u.hostname, int(u.port))
         except Exception:
             return None
+
+    def _active_proxy(self):
+        # Cycle 106: the MTProto proxy tuple — env proxy first
+        # (SYLVIE_AGENT_PROXY / SYLVIE_USERBOT_PROXY, parsed at init),
+        # then the injected provider (egress pool pick: URL string or
+        # ready tuple). Never raises: transport selection must not
+        # die on a flaky pool.
+        if getattr(self, "_proxy", None):
+            return self._proxy
+        provider = getattr(self, "_proxy_provider", None)
+        if provider is None:
+            return None
+        try:
+            got = provider()
+        except Exception:
+            return None
+        if not got:
+            return None
+        if isinstance(got, tuple):
+            return got
+        return self._proxy_tuple(str(got))
 
     # -- capability probes -------------------------------------------------
     @property
@@ -473,6 +521,20 @@ class UserbotManager:
             "relayEnv": bool(_env("SYLVIE_MT_RELAY")),
             "wsLib": _ws_lib_ok(),
             "relayFailures": int(getattr(self, "_relay_failures", 0) or 0),
+            # Cycle 106: fallback state — relay declared down (3+
+            # straight failures) and whether a proxy bypass exists.
+            "relayDown": int(getattr(self, "_relay_failures", 0) or 0) >= 3,
+            "proxyFallback": bool(getattr(self, "_proxy", None) or getattr(self, "_proxy_provider", None)),
+            "stallSec": _RELAY_STALL_SEC,
+            # Cycle 108: inbound-event vital signs — did the
+            # owner's Saved Messages even dispatch?
+            "eventsSeen": int(getattr(self, "_events_seen", 0) or 0),
+            "eventsQueued": int(getattr(self, "_events_queued", 0) or 0),
+            "eventsDrained": int(getattr(self, "_events_drained", 0) or 0),  # Cycle 109
+            "lastJobOkAgeSec": (int(time.time() - self.state["lastJobOkAt"]) if self.state.get("lastJobOkAt") else None),
+            "lastEventAgeSec": (int(time.time() - self.state["lastEventAt"]) if self.state.get("lastEventAt") else None),
+            "lastEventChatId": self.state.get("lastEventChat"),
+            "lastJobError": self.state.get("lastJobError"),
             # Cycle 95: pipe vital signs (is the relay actually
             # flowing? is the stage honest? what did Telethon say?)
             "connAlive": (self.state.get("stage") == "connected"
@@ -497,21 +559,26 @@ class UserbotManager:
         # provisioned (SYLVIE_MT_RELAY from the deploy workflow), then
         # the env proxy, then direct. The choice is reported in the
         # heartbeat so /ubstatus can show which path is in use.
-        # Cycle 97: NEVER abandon the relay after N failures (the
-        # old "< 2" rule permanently fell back to direct after two
-        # transient failures — and direct cannot reach Telegram from
-        # this VPS, so the userbot died until agent restart). When
-        # a relay is configured it is ALWAYS the transport; _run
-        # retries it forever with backoff and _relay_failures is a
-        # diagnostic-only consecutive-failure counter (reset on
-        # success).
-        if _env("SYLVIE_MT_RELAY"):
-            try:
-                import websockets  # noqa: F401
-                return "relay"
-            except Exception:
-                return "proxy" if self._proxy else "direct"
-        return "proxy" if self._proxy else "direct"
+        # Cycle 97: NEVER fall back to DIRECT while a relay is
+        # configured (direct cannot reach Telegram from this VPS);
+        # the old "< 2 failures" rule died permanently on transient
+        # errors. Cycle 106: after 3 CONSECUTIVE relay failures —
+        # the counter resets only on a proven round trip (ping /
+        # probe success), not on a bare WS handshake — a proxy
+        # bypass takes over: the env proxy (SYLVIE_AGENT_PROXY,
+        # usually the same bypass the deploy workflow provisions)
+        # or the egress pool's healthy pick. If the proxy dies too,
+        # _run resets the counter and the relay gets a fresh chance:
+        # the two paths alternate under backoff instead of one
+        # corpse owning the userbot forever.
+        relay_ok = bool(_env("SYLVIE_MT_RELAY")) and _ws_lib_ok()
+        if relay_ok and int(getattr(self, "_relay_failures", 0) or 0) < 3:
+            return "relay"
+        if self._active_proxy():
+            return "proxy"
+        if relay_ok:
+            return "relay"
+        return "direct"
 
     def _protect_session(self):
         if self.strict_privacy:
@@ -531,7 +598,7 @@ class UserbotManager:
         self.state["transport"] = kind
         if self._client_factory is not None:
             try:
-                return self._client_factory(self.session_path, self.api_id, self.api_hash, self._proxy)
+                return self._client_factory(self.session_path, self.api_id, self.api_hash, self._active_proxy())
             except TypeError:
                 return self._client_factory(self.session_path, self.api_id, self.api_hash)
         from telethon import TelegramClient
@@ -573,8 +640,14 @@ class UserbotManager:
                       auto_reconnect=False)
         if kind == "relay":
             kwargs["connection"] = _relay_connection_class()
-        elif self._proxy:
-            kwargs["proxy"] = self._proxy
+        elif kind == "proxy":
+            _px106 = self._active_proxy()
+            if _px106:
+                kwargs["proxy"] = _px106
+            else:
+                # provider evaporated between selection and build —
+                # direct is still better than no client at all.
+                self.state["transport"] = "direct"
         client = TelegramClient(self.session_path, int(self.api_id), self.api_hash, **kwargs)
         self._protect_session()
         return client
@@ -859,7 +932,10 @@ class UserbotManager:
                 self.state["stage"] = "connected"
                 self.state["started"] = True
                 delay = 3
-                self._relay_failures = 0  # Cycle 97: resets on success
+                # Cycle 106: _relay_failures does NOT reset here — a
+                # bare WS handshake proves nothing about the DC
+                # socket behind the relay. It resets only on proven
+                # round trips (authorized probe below, monitor ping).
                 try:
                     if await asyncio.wait_for(client.is_user_authorized(), timeout=15):
                         me = await asyncio.wait_for(client.get_me(), timeout=15)
@@ -871,6 +947,7 @@ class UserbotManager:
                         self.state["loggedIn"] = False
                         self.state["meId"] = None
                         self.state["meUsername"] = None
+                    self._relay_failures = 0  # Cycle 106: probe round trips landed — pipe proven
                     self.state["error"] = None
                 except Exception as exc:
                     self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
@@ -884,10 +961,26 @@ class UserbotManager:
                     if not self._client_alive(client):
                         died = True
                         break
+                    # Cycle 108: a dead Telethon update loop (task
+                    # done) stops ALL dispatch while the sender
+                    # still looks connected — rebuild instead of
+                    # idling forever behind a healthy stage.
+                    _uh108 = getattr(client, "_updates_handle", None)
+                    try:
+                        _uh_done108 = _uh108 is not None and hasattr(_uh108, "done") and _uh108.done()
+                    except Exception:
+                        _uh_done108 = False
+                    if _uh_done108:
+                        _uerr108 = getattr(client, "_updates_error", None)
+                        self.state["error"] = ("update loop died: %s: %s" % (type(_uerr108).__name__, str(_uerr108)[:140])) if _uerr108 is not None else "update loop ended while connected (Cycle 108)"
+                        died = True
+                        break
                     if time.time() - last_keep >= 45:
                         last_keep = time.time()
                         try:
                             await self._ping(client, 10)
+                            self._relay_failures = 0  # Cycle 106: round trip proven
+                            self.state["error"] = None  # Cycle 108: pipe proven — clear stale probe errors
                         except _TRANSPORT_ERRORS:
                             if self._login_busy or self.client is not client:
                                 continue  # a login took over meanwhile
@@ -902,11 +995,14 @@ class UserbotManager:
                 self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
                 self.state["stage"] = "connect_failed"
                 if self.state.get("transport") == "relay":
-                    # Cycle 97: diagnostic only — NEVER fall back
-                    # (direct cannot reach Telegram from this VPS).
-                    # _run retries the relay forever with backoff;
-                    # the counter resets on the next success.
+                    # Cycle 106: count toward the proxy-fallback
+                    # threshold (3 straight failures; resets only on
+                    # a proven round trip — see _transport_kind).
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
+                elif self.state.get("transport") == "proxy":
+                    # the fallback died too — fresh relay chance next
+                    # round; the backoff below paces the alternation.
+                    self._relay_failures = 0
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
             if died:
@@ -914,6 +1010,8 @@ class UserbotManager:
                 self.state["error"] = "connection lost (watchdog); reconnecting"
                 if self.state.get("transport") == "relay":
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
+                elif self.state.get("transport") == "proxy":
+                    self._relay_failures = 0
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
             try:
@@ -946,9 +1044,10 @@ class UserbotManager:
 
     # -- inbound serialization ---------------------------------------------
     async def _on_event(self, event):
-        if self.strict_privacy:
+        if getattr(self, "strict_privacy", _strict_privacy()):
             return
         try:
+            self._events_seen = getattr(self, "_events_seen", 0) + 1  # Cycle 108
             if getattr(event, "out", False):
                 async with self._sending():
                     pass
@@ -972,14 +1071,21 @@ class UserbotManager:
                     ev.update(media)
             except Exception:
                 pass
+            _put108 = False
             try:
                 self.events.put_nowait(ev)
+                _put108 = True
             except queue.Full:
                 try:
                     self.events.get_nowait()
                     self.events.put_nowait(ev)
+                    _put108 = True
                 except Exception:
                     pass
+            if _put108:
+                self._events_queued = getattr(self, "_events_queued", 0) + 1
+                self.state["lastEventAt"] = time.time()
+                self.state["lastEventChat"] = ev.get("chatId")
         except Exception:
             pass
 
@@ -1058,13 +1164,32 @@ class UserbotManager:
         uname = getattr(ent, "username", None)
         is_bot = bool(getattr(ent, "bot", False))
         kind = "channel" if getattr(ent, "broadcast", False) else ("group" if (title or str(eid).startswith("-")) else "user")
-        return {
+        dc_id = getattr(getattr(ent, "photo", None), "dc_id", None)
+        try:
+            dc_id = int(dc_id) if isinstance(dc_id, int) and 1 <= dc_id <= 10 else None
+        except Exception:
+            dc_id = None
+        p_count = getattr(ent, "participants_count", None)
+        try:
+            p_count = int(p_count) if isinstance(p_count, int) and p_count >= 0 else None
+        except Exception:
+            p_count = None
+        out = {
             "id": eid,
             "name": name or (("@%s" % uname) if uname else ("Peer %s" % eid)),
             "username": uname,
             "isBot": is_bot,
             "kind": kind,
+            "isPremium": bool(getattr(ent, "premium", False)),
+            "isVerified": bool(getattr(ent, "verified", False)),
+            "isScam": bool(getattr(ent, "scam", False)),
+            "isFake": bool(getattr(ent, "fake", False)),
         }
+        if dc_id is not None:
+            out["dcId"] = dc_id
+        if p_count is not None:
+            out["memberCount"] = p_count
+        return out
 
     def _extract_mentions_from_msg(self, msg, text):
         out = []
@@ -1197,7 +1322,7 @@ class UserbotManager:
         return out
 
     def drain_events(self, limit=20):
-        if self.strict_privacy:
+        if getattr(self, "strict_privacy", _strict_privacy()):
             while True:
                 try:
                     self.events.get_nowait()
@@ -1210,6 +1335,8 @@ class UserbotManager:
                 out.append(self.events.get_nowait())
             except queue.Empty:
                 break
+        if out:
+            self._events_drained = getattr(self, "_events_drained", 0) + len(out)  # Cycle 109
         return out
 
     def requeue_events(self, events):
@@ -1231,10 +1358,24 @@ class UserbotManager:
         if self.strict_privacy:
             return {"ok": False, "error": "userbot disabled by strict privacy mode"}
         if self.loop is None or self.client is None:
+            self.state["lastJobError"] = "userbot not running"  # Cycle 108
             return {"ok": False, "error": "userbot not running"}
         fut = asyncio.run_coroutine_threadsafe(factory(), self.loop)
         try:
-            return fut.result(timeout=timeout)
+            _res109 = fut.result(timeout=timeout)
+            # Cycle 109: ok:False RETURNS (peer not resolvable,
+            # floodwait, ...) used to vanish silently — only
+            # exceptions were recorded, so /ubstatus looked
+            # clean while every userbot_send failed.
+            try:
+                if isinstance(_res109, dict):
+                    if _res109.get("ok") is True:
+                        self.state["lastJobOkAt"] = time.time()
+                    elif _res109.get("ok") is False and _res109.get("error"):
+                        self.state["lastJobError"] = str(_res109["error"])[:160]
+            except Exception:
+                pass
+            return _res109
         except Exception as exc:
             fut.cancel()  # do not let an abandoned job act later
             # Cycle 98: a phase-tagged TimeoutError raised inside
@@ -1243,8 +1384,12 @@ class UserbotManager:
             # empty) gets the generic snapshot text.
             if type(exc).__name__ == "TimeoutError" and not str(exc):
                 _snap = _relay_stats_snapshot()
-                return {"ok": False, "error": "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])}
-            return {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
+                _msg108 = "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])
+                self.state["lastJobError"] = _msg108  # Cycle 108
+                return {"ok": False, "error": _msg108}
+            _msg108 = "%s: %s" % (type(exc).__name__, str(exc)[:160])
+            self.state["lastJobError"] = _msg108  # Cycle 108
+            return {"ok": False, "error": _msg108}
 
     async def _resolve(self, bot_id, username=None):
         if self.strict_privacy:
@@ -1252,6 +1397,21 @@ class UserbotManager:
         bot_id = _peer_key(bot_id)
         if bot_id in self._entity_cache:
             return self._entity_cache[bot_id]
+        # Cycle 109: sending to ourselves (Saved Messages) must
+        # never depend on session-cache luck — get_me always
+        # resolves the self peer.
+        try:
+            _me_id109 = self.state.get("meId")
+        except Exception:
+            _me_id109 = None
+        if _me_id109 is not None and str(bot_id) == str(_peer_key(_me_id109)):
+            try:
+                _me109 = await self.client.get_me()
+                if _me109 is not None:
+                    self._entity_cache[bot_id] = _me109
+                    return _me109
+            except Exception:
+                pass
         candidates = []
         for cand in (bot_id, username and ("@%s" % username)):
             if cand is not None and cand not in candidates:
@@ -1384,6 +1544,16 @@ class UserbotManager:
                     return {"ok": False, "error": "invalid username"}
                 try:
                     ent = await self.client.get_entity("@" + uname)
+                    rec = self._entity_summary(ent)
+                    if rec:
+                        matches.append(rec)
+                except Exception as exc:
+                    if type(exc).__name__ == "FloodWaitError":
+                        return self._flood(exc)
+            # 1b) PV-only numeric ID lookup from owner's MTProto session cache
+            elif not group_only and re.match(r"^-?\d{5,20}$", q):
+                try:
+                    ent = await self.client.get_entity(int(q))
                     rec = self._entity_summary(ent)
                     if rec:
                         matches.append(rec)
@@ -1584,6 +1754,11 @@ class UserbotManager:
             self.state["loggedIn"] = True
             self.state["meId"] = getattr(me, "id", None)
             self.state["meUsername"] = getattr(me, "username", None)
+            try:
+                if getattr(me, "id", None) is not None:
+                    self._entity_cache[me.id] = me  # Cycle 109: seed self peer
+            except Exception:
+                pass
         except Exception:
             pass
         self._pending_phone = None

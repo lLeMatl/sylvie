@@ -441,7 +441,7 @@ export function buildHelpText() {
     `━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای:</b>\n${media}\n\n` +
     `🔹 <b>ابزارها:</b>\n${tools}\n` +
-    `▫️<code>/id [نام|@نام‌کاربری]</code>:آیدی عددی تلگرام`;
+    `▫️<code>/id · /info [نام|@کاربر]</code>:آیدی و مشخصات تلگرام`;
   return helpCache;
 }
 
@@ -509,7 +509,8 @@ const botCommandsCaches = {};
 // conversation/memory lifecycle commands.
 const RUNTIME_BOT_COMMANDS = [
   { command: "start", fa: "شروع گفتگو و نمایش منوی اصلی", en: "Start and open the main menu" },
-  { command: "id", fa: "آیدی عددی خود، فرد ریپلای‌شده، فوروارد یا @نام‌کاربری", en: "Get numeric Telegram ID (self, reply, forward, @username, or picker)" },
+  { command: "id", fa: "آیدی عددی خود، ریپلای، فوروارد، @کاربر یا چند هدف با کپی سریع", en: "Get numeric Telegram IDs (self, reply, forward, @user, multi-target, picker)" },
+  { command: "info", fa: "جزئیات کامل پروفایل، گروه، کانال یا رسانه (file_id)", en: "Full profile, chat/member stats & media file_id inspector" },
   { command: "voice", fa: "تنظیمات صدای پایپر و پاسخ ویسی", en: "Piper TTS voice, speed & auto voice-reply settings" },
   { command: "clear", fa: "پاک‌کردن حافظهٔ گفتگوی جاری", en: "Clear the current conversation" },
   { command: "memory", fa: "مشاهدهٔ حافظهٔ بلندمدت ذخیره‌شده", en: "View saved long-term memory" },
@@ -3659,40 +3660,47 @@ export function detectNaturalCommandIntent(raw) {
   if (has("وضعیت بات چطوره", "سلامت بات چطوره", "بات کار می‌کنه", "بات سالمه", "همه‌چیز مرتبه", "سرور چطوره", "وضعیت بات رو بگو")) return hit("/doctor");
   if (has("وضعیت مدل‌ها", "مدل‌ها چطورن", "کدوم مدل الان", "پیشرفت مدل")) return hit("/status");
 
-  // Telegram numeric ID queries ("آیدی من چنده", "آیدی عددی @foo رو بده",
-  // "آیدی علی چنده", "آیدی این چت چنده"): rewrite clean lookup asks to
-  // /id while leaving conceptual questions ("آیدی عددی چیه؟"), other
-  // platforms ("آیدی اینستا"), and compound AI questions to the LLM.
+  // Telegram numeric ID & inspector queries ("آیدی من چنده", "آیدی @foo و @bar",
+  // "مشخصات کامل @foo", "آیدی این چت"): rewrite clean lookup asks to
+  // /id or /info while leaving conceptual questions ("آیدی عددی چیه؟") and
+  // other platforms ("آیدی اینستا") to the LLM.
   {
     const idStripped = m
       .replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*/i, "")
       .replace(/[؟?!.,:؛]+$/g, "")
       .trim();
-    const hasIdKeyword = /(?:^|\s)(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه(?:\s*عددی)?|user\s*id|chat\s*id|telegram\s*id|numeric\s*id|tg\s*id)(?=$|\s|م|ش|ت|مون|شون|ها|[؟?!.,:؛])/i.test(idStripped)
+    const wantsFullInfo = /(?:^|\s)(?:اینفو|پروفایل\s*(?:تلگرام|من|خودم)|مشخصات\s*(?:تلگرام|اکانت|کاربری|من|خودم|(?:کامل\s+)?(?:این\s+)?(?:کاربر|گروه|کانال|پیام|فایل|استیکر|اکانت|@[A-Za-z][A-Za-z0-9_]*))|اطلاعات\s*(?:کامل\s*)?(?:اکانت|کاربری|تلگرام|(?:این\s+)?(?:گروه|کانال|استیکر|کاربر|پروفایل)))(?=$|\s|[؟?!.,:؛])/i.test(idStripped)
+      || (/(?:^|\s)جزئیات\s*کامل(?=$|\s|[؟?!.,:؛])/i.test(idStripped) && /(?:آیدی|ایدی|شناسه|تلگرام|اکانت|پروفایل|کاربر|گروه|کانال|استیکر|فایل|@|خودم|\bمن\b)/i.test(idStripped));
+    const cmdChoice = wantsFullInfo ? "/info" : "/id";
+    const hasIdKeyword = wantsFullInfo
+      || /(?:^|\s)(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه(?:\s*عددی)?|چت\s*آیدی|user\s*id|chat\s*id|telegram\s*id|numeric\s*id|tg\s*id|file\s*id|فایل\s*آیدی)(?=$|\s|م|ش|ت|مون|شون|ها|[؟?!.,:؛])/i.test(idStripped)
       || /\bmy\s+id\b|\bget\s+id\b|\bid\s+of\b/i.test(idStripped);
     const nonTgOrConcept = /(اینستا|instagram|توییتر|twitter|دیسکورد|discord|واتساپ|whatsapp|روبیکا|ایتا|سروش|کلاب|گیم|بازی|پیج|idpay|آیدی\s*پی|پیشنهاد|بساز|بذارم|مناسب|خفن|قشنگ|زیبا|آیدی\s*جدید|عوض\s*کن|تغییر\s*بده|چرا\s*آیدی|چطور\s*بسازم|تفاوت|فرقش|به\s*چه\s*درد|یعنی\s*چی|توضیح\s*بده|suggest|generate|create)/i.test(idStripped)
       || /^(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه)(?:\s*عددی|\s*تلگرام)?\s*(?:چیه|چی\s*هست|چیست)\s*[؟?]?$/i.test(idStripped)
       || /(?:در\s*بار[هه‌]?\s*ش|توضیح|نظرت|تحلیل|کیه\s*و)/i.test(idStripped);
-    if (hasIdKeyword && !nonTgOrConcept && idStripped.length <= 140) {
-      const unameHit = text.match(/(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{2,63})\b/);
-      if (unameHit) return hit("/id", `@${unameHit[1]}`);
-      const isAskAction = /(?:چنده|چیه|چی\s*هست|چیست|بده|بگو|بفرست|پیدا\s*کن|نشون\s*بده|دربیار|ببین|می\s*خوام|لازمه|what\s*(?:is|'s)|get|show|find|give|check|tell)/i.test(idStripped)
+    if (hasIdKeyword && !nonTgOrConcept && idStripped.length <= 160) {
+      const allUnames = [...text.matchAll(/(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{2,63})\b/g)].map((x) => `@${x[1]}`);
+      if (allUnames.length) {
+        const uniq = [...new Set(allUnames)].slice(0, 5);
+        return hit(cmdChoice, uniq.join(" "));
+      }
+      const isAskAction = wantsFullInfo
+        || /(?:چنده|چیه|چی\s*هست|چیست|بده|بگو|بفرست|پیدا\s*کن|نشون\s*بده|دربیار|ببین|می\s*خوام|لازمه|what\s*(?:is|'s)|get|show|find|give|check|tell)/i.test(idStripped)
         || /^(?:آیدی|ایدی|شناسه)(?:\s*عددی)?(?:م|من|خودم|ش|ایشون|این|گروه|چت)?$/i.test(idStripped);
       if (isAskAction) {
         if (/(?:گروه|چت|کانال|group|chat|channel)/i.test(idStripped) && !/(?:من|خودم|شخص|کاربر|فرد|عضو)/i.test(idStripped)) {
-          return hit("/id", "گروه");
+          return hit(cmdChoice, "گروه");
         }
         if (/(?:خودم|من\b|my\s+(?:telegram\s+|numeric\s+)?id|آیدیم|ایدیم|آیدی\s*من|شناسه\s*من|شناسه\s*عددی\s*من|آیدی\s*عددی\s*من|آیدی\s*عددیم)/i.test(idStripped)) {
-          return hit("/id", "");
+          return hit(cmdChoice, "");
         }
-        if (/(?:آیدیش|ایدیش|آیدی\s*عددیش|این\s*(?:شخص|کاربر|فرد|پیام|اکانت|نفر|طرف)|اون\s*(?:شخص|کاربر|فرد|طرف|نفر)|اونی\s*که|ایشون|ریپلای|فوروارد|مال\s*کیه)/i.test(idStripped)) {
-          return hit("/id", "");
+        if (/(?:آیدیش|ایدیش|آیدی\s*عددیش|این\s*(?:شخص|کاربر|فرد|پیام|اکانت|نفر|طرف|استیکر|فایل)|اون\s*(?:شخص|کاربر|فرد|طرف|نفر)|اونی\s*که|ایشون|ریپلای|فوروارد|مال\s*کیه)/i.test(idStripped)) {
+          return hit(cmdChoice, "");
         }
-        // Extract explicit target name (e.g., "آیدی عددی علی رو بده", "آیدی علی چنده")
         const tailSep = tailAfterSep(idStripped);
         let targetName = tailSep;
         if (!targetName) {
-          const nm = idStripped.match(/(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه)\s*(?:عددی|تلگرام)?\s*(?:کاربر|شخص|آقای|خانم|اکانت)?\s*(.+?)\s*(?:رو|را|چنده|چیه|چی\s*هست|چیست|بده|بگو|بفرست|پیدا\s*کن|نشون\s*بده|دربیار|لطفا|برام)?$/i)
+          const nm = idStripped.match(/(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه|مشخصات|جزئیات)\s*(?:عددی|تلگرام|کامل)?\s*(?:کاربر|شخص|آقای|خانم|اکانت)?\s*(.+?)\s*(?:رو|را|چنده|چیه|چی\s*هست|چیست|بده|بگو|بفرست|پیدا\s*کن|نشون\s*بده|دربیار|لطفا|برام)?$/i)
             || idStripped.match(/(?:user\s*id|telegram\s*id|id)\s+(?:of|for)\s+(.+)$/i);
           targetName = nm ? nm[1] : "";
         }
@@ -3705,11 +3713,11 @@ export function detectNaturalCommandIntent(raw) {
           .replace(/(?:^|\s)(?:رو|را|چنده|چیه|چی\s*هست|چیست|بده|بگو|بفرست|پیدا\s*کن|نشون\s*بده|نشان\s*بده|دربیار|لطفا|لطفاً|برام|واسم)(?=\s|$)/gi, " ")
           .replace(/\s+/g, " ")
           .trim();
-        if (!targetName || /^(?:این|اون|من|خودم|کاربر|شخص|فرد|اکانت|طرف)$/i.test(targetName)) {
-          return hit("/id", "");
+        if (!targetName || /^(?:این|اون|من|خودم|کاربر|شخص|فرد|اکانت|طرف|استیکر|فایل|پروفایل|تلگرام)$/i.test(targetName)) {
+          return hit(cmdChoice, "");
         }
         if (targetName.length >= 2 && targetName.length <= 60) {
-          return hit("/id", targetName);
+          return hit(cmdChoice, targetName);
         }
       }
     }

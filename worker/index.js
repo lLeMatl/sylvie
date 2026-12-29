@@ -42,8 +42,10 @@ import {
   resolveTargetIdentity,
   buildIdentityGroundingLines,
   buildNativePickerReplyKeyboard,
+  buildIdActionKeyboard,
   sanitizeDisplayLabel,
   normalizeUsername,
+  validTelegramId,
 } from "./sylvie/identity.js";
 
 // Constant-time secret comparison and log scrubbing live in
@@ -541,18 +543,31 @@ function normalizeAgentUserbotHb(u) {
       relayEnv: u.relayEnv === undefined ? null : Boolean(u.relayEnv),
       wsLib: u.wsLib === undefined ? null : Boolean(u.wsLib),
       relayFailures: u.relayFailures == null ? null : Math.min(99, Math.max(0, Number(u.relayFailures) || 0)),
+      // Cycle 106: proxy-fallback state (null = old agent).
+      relayDown: u.relayDown === undefined ? null : Boolean(u.relayDown),
+      proxyFallback: u.proxyFallback === undefined ? null : Boolean(u.proxyFallback),
       // Cycle 95: relay pipe vital signs (null = old agent).
       framesIn: u.framesIn == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesIn)) || 0)),
       framesOut: u.framesOut == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesOut)) || 0)),
       lastFrameAgeSec: u.lastFrameAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastFrameAgeSec)) || 0)),
       connAlive: u.connAlive === undefined ? null : Boolean(u.connAlive),
+      // Cycle 108: inbound-event observability (null = old agent).
+      eventsSeen: u.eventsSeen == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.eventsSeen)) || 0)),
+      eventsQueued: u.eventsQueued == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.eventsQueued)) || 0)),
+      lastEventAgeSec: u.lastEventAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastEventAgeSec)) || 0)),
+      lastEventChatId: u.lastEventChatId == null ? null : String(u.lastEventChatId).slice(0, 24),
+      lastJobError: u.lastJobError == null ? null : String(u.lastJobError).slice(0, 160),
+      // Cycle 109: drained count + last ok job + sealed-job drops.
+      eventsDrained: u.eventsDrained == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.eventsDrained)) || 0)),
+      lastJobOkAgeSec: u.lastJobOkAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastJobOkAgeSec)) || 0)),
+      jobsUnsealDropped: u.jobsUnsealDropped == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.jobsUnsealDropped)) || 0)),
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
   } catch {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, eventsDrained: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, lastLog: null };
   }
 }
 
@@ -565,7 +580,7 @@ function normalizeAgentUserbotHb(u) {
 // stored snapshot whenever a write happens for other reasons.
 function userbotStableKey88(u) {
   if (!u || typeof u !== "object") return "";
-  return [u.available, u.configured, u.loggedIn, u.meId || "", u.meUsername || "", u.transport || "", u.relayEnv, u.wsLib].join("|");
+  return [u.available, u.configured, u.loggedIn, u.meId || "", u.meUsername || "", u.transport || "", u.relayEnv, u.wsLib, u.proxyFallback].join("|");
 }
 let lastTouchError88 = null;
 
@@ -1061,7 +1076,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.97.0";
+const RELEASE_VERSION = "1.101.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2578,9 +2593,33 @@ export class MtprotoRelayDO {
       const pump = (async () => {
         try {
           const reader = socket.readable.getReader();
+          // Cycle 106: DC-socket watchdog. A half-open socket (no
+          // FIN/RST, just silence) black-holed every frame while
+          // the WS looked perfectly healthy — the agent starved
+          // behind stage=connected with framesIn frozen. Reads
+          // normally land at least every ~60s (Telethon keepalive
+          // pong + manager pings); 180s of read silence means a
+          // dead socket → close the WS so the agent reconnects
+          // onto a fresh one. socket.closed covers FIN/error
+          // fast paths.
+          let lastReadAt = Date.now();
+          let pending = reader.read();
+          if (socket.closed && typeof socket.closed.then === "function") {
+            socket.closed.then(() => closer()).catch(() => {});
+          }
           for (;;) {
-            const { done, value } = await reader.read();
+            const raced = await Promise.race([
+              pending.then((r) => ({ r })),
+              new Promise((res) => setTimeout(() => res(null), 15000)),
+            ]);
+            if (!raced) {
+              if (Date.now() - lastReadAt > 180000) break;
+              continue;
+            }
+            const { done, value } = raced.r;
             if (done) break;
+            lastReadAt = Date.now();
+            pending = reader.read();
             try { server.send(value); } catch { break; }
           }
         } catch {}
@@ -2786,6 +2825,14 @@ async function ubStatusText80(env) {
   const hb = await agentHeartbeat(env).catch(() => null);
   const u = hb?.userbot || null;
   if (!u) return "🤖 <b>یوزربات</b>\nاطلاعاتی از ایجنت نرسیده است.";
+  // Cycle 109: Worker-side event counters + last-event trace.
+  let ubSeen109 = 0, ubDropped109 = 0, ubLast109 = null;
+  try { ubSeen109 = await readDiagCounter(env, "ub_events_seen"); } catch {}
+  try { ubDropped109 = await readDiagCounter(env, "ub_event_dropped"); } catch {}
+  try {
+    const kv109 = env?.SYLVIE_KV || null;
+    if (kv109) { const raw109 = await kv109.get("sylvie:diag:ub_last_event"); if (raw109) ubLast109 = JSON.parse(raw109); }
+  } catch {}
   const yn = (b) => (b ? "✅" : "❌");
   let t = "🤖 <b>وضعیت یوزربات</b>\n";
   t += `موتور یوزربات نصب است: ${yn(u.available)}\n`;
@@ -2804,6 +2851,8 @@ async function ubStatusText80(env) {
     if (u.relayEnv !== null) bits87.push(u.relayEnv ? "آدرس رله در ایجنت تنظیم شده ✅" : "آدرس رله در ایجنت تنظیم نشده ❌");
     if (u.wsLib !== null) bits87.push(u.wsLib ? "کتابخانهٔ websockets نصب است ✅" : "کتابخانهٔ websockets نصب نیست ❌");
     if (u.relayFailures) bits87.push(`تلاش‌های ناموفق رله: ${u.relayFailures}`);
+    // Cycle 106: designed fallback, not an error — say so plainly.
+    if (u.transport === "proxy" && u.relayDown) bits87.push("رله پاسخ نمی‌دهد؛ مسیر پشتیبان پروکسی فعال است");
     if (bits87.length) t += `\nرلهٔ کلودفلر: ${bits87.join(" · ")}`;
   }
   // Cycle 95: pipe vital signs — frames actually moving?
@@ -2815,6 +2864,26 @@ async function ubStatusText80(env) {
     if (u.connAlive === false) bits95.push("اتصال زنده نیست ❌");
     if (bits95.length) t += `\nتردد رله: ${bits95.join(" · ")}`;
   }
+  // Cycle 108: inbound-event vital signs — did messages even arrive?
+  if (u.eventsSeen !== null && u.eventsSeen !== undefined) {
+    const bits108 = [`دریافتی ${u.eventsSeen}`];
+    if (u.eventsQueued !== null && u.eventsQueued !== undefined) bits108.push(`در صف ${u.eventsQueued}`);
+    if (u.lastEventAgeSec !== null && u.lastEventAgeSec !== undefined) bits108.push(`آخرین رویداد ${u.lastEventAgeSec} ثانیه پیش`);
+    t += `\nرویدادهای یوزربات: ${bits108.join(" · ")}`;
+  }
+  if (u.eventsDrained !== null && u.eventsDrained !== undefined) t += `\nرویدادهای تحویل‌شده به ورکر: ${u.eventsDrained}`;
+  if (u.lastJobOkAgeSec !== null && u.lastJobOkAgeSec !== undefined) t += `\nآخرین کار موفق یوزربات: ${u.lastJobOkAgeSec} ثانیه پیش`;
+  if (u.jobsUnsealDropped) t += `\nجاب‌های دورریخته‌شده در ایجنت (سیل): ${u.jobsUnsealDropped}`;
+  if (ubSeen109 || ubDropped109) t += `\nرویدادهای ورودی ورکر: رسیده ${ubSeen109} · ردشده توسط گیت ${ubDropped109}`;
+  if (ubLast109 && ubLast109.at) {
+    const stFa109 = { "owner-mismatch": "رد شد: ناهم‌خوانی شناسهٔ مالک", "echo": "رد شد: اکو", "empty-text": "رد شد: متن خالی", "group-unaddressed": "رد شد: گروه بدون خطاب", "group-outgoing": "رد شد: پیام خروجی گروه", "channel-silent": "رد شد: کانال", "bad-chatid": "رد شد: شناسهٔ نامعتبر", "media-empty": "رد شد: رسانه بدون متن", "invalid-ev": "رد شد: رویداد نامعتبر", "accepted-pipeline": "پذیرفته و پردازش شد", "accepted-command": "پذیرفته: دستور", "accepted-login": "پذیرفته: ورود", "accepted-natid": "پذیرفته: دستور طبیعی", "accepted-groupid": "پذیرفته: /id گروه", "accepted-sensitive": "پذیرفته: اعلان دسترسی", "accepted-media": "پذیرفته: رسانه", "accepted-toolarge": "پذیرفته: اعلان حجم فایل" }[String(ubLast109.stage || "")] || String(ubLast109.stage || "?");
+    t += `\nآخرین رویداد یوزربات: ${escapeHtml(stFa109)} · ${Math.max(0, Math.round((Date.now() - Number(ubLast109.at)) / 1000))} ثانیه پیش`;
+  }
+  {
+    const ownerCfg109 = String(env?.SYLVIE_OWNER_CHAT_ID || "");
+    if (ownerCfg109 && u.meId) t += `\nشناسهٔ مالک (…${escapeHtml(ownerCfg109.slice(-4))}): ${ownerCfg109 === String(u.meId) ? "هم‌خوان با حساب یوزربات ✅" : "ناهم‌خوان با حساب یوزربات ❌"}`;
+  }
+  if (u.lastJobError) t += `\nآخرین خطای کار یوزربات: ${escapeHtml(u.lastJobError)}`;
   if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(u.lastLog[u.lastLog.length - 1]).slice(0, 160)}`;
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
   if (u.meId) t += `\nشناسهٔ عددی حساب: ${escapeHtml(u.meId)}`;
@@ -3027,61 +3096,62 @@ async function ubDispatchCommand(env, chatId, ownerId, ev, text) {
   await Promise.allSettled(tasks);
 }
 
-async function handleUserbotEvent80(env, ev) {
-  if (isStrictPrivacyMode(env)) return false;
-  if (!ev || typeof ev !== "object") return false;
+async function handleUserbotEvent80(env, ev, trace80) {
+  const __done109 = (v, s) => { try { if (trace80) trace80.stage = s; } catch {} return v; };
+  if (isStrictPrivacyMode(env)) return __done109(false, "strict-privacy");
+  if (!ev || typeof ev !== "object") return __done109(false, "invalid-ev");
   const chatId = String(ev.chatId || "");
-  if (!/^-?\d{1,20}$/.test(chatId) || chatId === "0") return false;
+  if (!/^-?\d{1,20}$/.test(chatId) || chatId === "0") return __done109(false, "bad-chatid");
   const chatType = ["private", "group", "channel"].includes(ev.chatType) ? ev.chatType : "group";
   const text = String(ev.text || "").slice(0, 4000);
   const hasMedia80 = typeof ev.mediaB64 === "string" && ev.mediaB64.length > 0;
   const ubIdentities = extractUserbotEventIdentities(ev);
   if (!text.trim() && !hasMedia80) {
     if (ubIdentities && chatType !== "private") observeChatIdentitiesMem(chatId, ubIdentities, env);
-    return false;
+    return __done109(false, "empty-text");
   }
-  if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return false;
+  if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return __done109(false, "echo");
   const ownerId = String(env.SYLVIE_OWNER_CHAT_ID || "");
   const fromId = String(ev.fromId || "");
   if (chatType === "private") {
     // Only the owner talking to himself (Saved Messages) may command
     // the account — nobody else can steer Sylvie through this surface.
     const selfChat = Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId);
-    if (!selfChat) return false;
+    if (!selfChat) return __done109(false, "owner-mismatch");
   } else if (chatType === "channel" && !(ownerId && fromId === ownerId)) {
     // Same policy as the bot surface: channels are silent for non-owners.
-    return false;
+    return __done109(false, "channel-silent");
   } else {
     // Loop prevention + addressed-only: passively keep RAM directory up
     // to date for observed non-self speakers (0 KV, 0 API, 0 AI calls).
-    if (ev.outgoing) return false;
+    if (ev.outgoing) return __done109(false, "group-outgoing");
     if (ubIdentities) observeChatIdentitiesMem(chatId, ubIdentities, env);
-    if (!ev.mentionsOwner && !ev.replyToOwner && !isSylvieAddressed(text)) return false;
+    if (!ev.mentionsOwner && !ev.replyToOwner && !isSylvieAddressed(text)) return __done109(false, "group-unaddressed");
   }
   ubMark80(chatId);
   if (ubIdentities) await persistChatIdentities(env, chatId, ubIdentities).catch(() => {});
   if (!hasMedia80 && ev.hasMedia && chatType === "private" && !text.trim()) {
     await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, "📎 این فایل برای ارسال از راه یوزربات بزرگ است (بیش از ۶ مگابایت). از راه بات بفرستید تا کامل بررسی کنم.").catch(() => {});
-    return true;
+    return __done109(true, "accepted-toolarge");
   }
   if (hasMedia80) {
     if (chatType === "private") {
       await handleUserbotMedia80(env, chatId, ev).catch(() => {});
-      return true;
+      return __done109(true, "accepted-media");
     }
-    if (!text.trim()) return false;
+    if (!text.trim()) return __done109(false, "media-empty");
   }
   // A forwarded message is someone else's text: never run it as a command.
   if (chatType === "private" && !ev.forwarded) {
-    if (await handleUbLoginText80(env, chatId, text)) return true;
+    if (await handleUbLoginText80(env, chatId, text)) return __done109(true, "accepted-login");
     if (text.trim().startsWith("/")) {
       await ubDispatchCommand(env, chatId, ownerId, ev, text.trim());
-      return true;
+      return __done109(true, "accepted-command");
     }
     const ubNaturalPv = detectNaturalCommandIntent(text);
     if (ubNaturalPv && ubNaturalPv.command === "/id") {
       await ubDispatchCommand(env, chatId, ownerId, ev, ubNaturalPv.rewritten);
-      return true;
+      return __done109(true, "accepted-natid");
     }
   }
   // In a group the speaker is the real sender, never the owner by default.
@@ -3096,29 +3166,32 @@ async function handleUserbotEvent80(env, ev) {
       if (noticeAllowed(`sensitive:${chatId}:${speakerId}`)) {
         await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, SENSITIVE_OWNER_ONLY_NOTICE, { replyToMessageId: ev.msgId || null });
       }
-      return true;
+      return __done109(true, "accepted-sensitive");
     }
   }
-  // Deterministic /id (slash or natural intent) on Userbot groups too
+  // Deterministic /id or /info (slash or natural intent) on Userbot groups too
   if (inGroup && !ev.forwarded) {
     const trimmedGrp = text.trim();
     const idParsed = parseIdCommandQuery(trimmedGrp);
     const natGrp = !idParsed.isCommand ? detectNaturalCommandIntent(trimmedGrp) : null;
-    const grpIdQuery = idParsed.isCommand ? idParsed.query : (natGrp && natGrp.command === "/id" ? natGrp.args : null);
-    if (idParsed.isCommand || (natGrp && natGrp.command === "/id")) {
+    const grpNatHit = natGrp && (natGrp.command === "/id" || natGrp.command === "/info");
+    const grpIdQuery = idParsed.isCommand ? idParsed.query : (grpNatHit ? natGrp.args : null);
+    const grpDetailed = idParsed.isCommand ? (idParsed.cmd === "info") : (natGrp?.command === "/info");
+    if (idParsed.isCommand || grpNatHit) {
       await executeIdLookupReply({
         env,
         token: env.TELEGRAM_BOT_TOKEN,
         chatId,
         identities: ubIdentities,
         query: grpIdQuery || "",
+        detailed: Boolean(grpDetailed),
         isPrivate: false,
         isGroup: true,
         callerIsOwner: Boolean(ownerId && speakerId === ownerId),
         isUserbotSurface: true,
         replyExtra: ev.msgId ? { replyToMessageId: ev.msgId, disableNotification: true } : { disableNotification: true },
       });
-      return true;
+      return __done109(true, "accepted-groupid");
     }
   }
   await handleUnifiedAiPipeline(env.TELEGRAM_BOT_TOKEN, chatId, text, env, null, {
@@ -3135,7 +3208,7 @@ async function handleUserbotEvent80(env, ev) {
       speakerName: String(ev.fromName || ev.username || "") || null,
     } : {}),
   });
-  return true;
+  return __done109(true, "accepted-pipeline");
 }
 
     if (pathname === "/telegram/mtproto-relay") {
@@ -3214,7 +3287,17 @@ async function handleUserbotEvent80(env, ev) {
         }
         if (Array.isArray(info.userbotEvents) && info.userbotEvents.length) {
           for (const ev80 of info.userbotEvents.slice(0, 20)) {
-            ctx.waitUntil(handleUserbotEvent80(env, ev80).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
+            // Cycle 108: inbound-event counters (seen vs gate-dropped).
+            bumpDiagCounter(env, "ub_events_seen").catch(() => {});
+            const trace109 = {};
+            ctx.waitUntil(handleUserbotEvent80(env, ev80, trace109).then(async (ok80) => {
+              if (!ok80) bumpDiagCounter(env, "ub_event_dropped").catch(() => {});
+              // Cycle 109: last-event trace — WHICH gate stage ate it.
+              try {
+                const kv109 = env?.SYLVIE_KV || null;
+                if (kv109) await kv109.put("sylvie:diag:ub_last_event", JSON.stringify({ at: Date.now(), chatId: String(ev80.chatId || ""), accepted: Boolean(ok80), stage: String(trace109.stage || "?") }));
+              } catch {}
+            }).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
           }
         }
         const queue = await loadAgentQueue(env);
@@ -3780,6 +3863,27 @@ async function handleUserbotEvent80(env, ev) {
           return okResponse();
         }
 
+        // Deep-link /start id or /start id_<numericId> (e.g. https://t.me/<bot>?start=id_12345)
+        {
+          const startIdMatch = text.match(/^\/start(?:@[A-Za-z0-9_]+)?\s+id(?:_(-?\d{1,20}))?$/i);
+          if (startIdMatch) {
+            ctx.waitUntil(executeIdLookupReply({
+              env,
+              token,
+              chatId,
+              identities: identities67,
+              query: startIdMatch[1] || "",
+              detailed: false,
+              isPrivate: !isGroup81,
+              isGroup: isGroup81,
+              callerIsOwner: isOwnerUserId(env, fromId),
+              isUserbotSurface: ubSyntheticRequests.has(request),
+              replyExtra: isGroup81 ? { replyToMessageId: message.message_id ?? null, disableNotification: true } : null,
+            }));
+            return okResponse();
+          }
+        }
+
         if (text === "/status") {
           ctx.waitUntil(sendStatusReport(token, chatId, env, acctKey));
           return okResponse();
@@ -3795,6 +3899,7 @@ async function handleUserbotEvent80(env, ev) {
               chatId,
               identities: identities67,
               query: idCmd.query,
+              detailed: idCmd.cmd === "info",
               isPrivate: !isGroup81,
               isGroup: isGroup81,
               callerIsOwner: isOwnerUserId(env, fromId),
@@ -5658,18 +5763,20 @@ async function handleUserbotEvent80(env, ev) {
         return okResponse();
       }
 
-      // 3b. Captioned forwarded media asking for numeric ID (/id or "آیدی...")
+      // 3b. Captioned forwarded media asking for numeric ID (/id, /info, or "آیدی...")
       if (!message.text && message.caption) {
         const capRaw = String(message.caption).trim().replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*(?=\/(?:id|myid|info)\b)/i, "");
         const capCmd = parseIdCommandQuery(capRaw);
         const capNat = !capCmd.isCommand ? detectNaturalCommandIntent(capRaw) : null;
-        if (capCmd.isCommand || (capNat && capNat.command === "/id")) {
+        const capNatHit = capNat && (capNat.command === "/id" || capNat.command === "/info");
+        if (capCmd.isCommand || capNatHit) {
           ctx.waitUntil(executeIdLookupReply({
             env,
             token,
             chatId,
             identities: identities67,
             query: capCmd.isCommand ? capCmd.query : (capNat.args || ""),
+            detailed: capCmd.isCommand ? (capCmd.cmd === "info") : (capNat?.command === "/info"),
             isPrivate: !isGroup81,
             isGroup: isGroup81,
             callerIsOwner: isOwnerUserId(env, fromId),
@@ -6100,11 +6207,19 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const regActIdx51 = data.startsWith("regact_") ? Number.parseInt(data.slice(7), 10) : null;
   const regDisableIdx53 = data.startsWith("regdisable_") ? Number.parseInt(data.slice(11), 10) : null;
   const regDelIdx53 = data.startsWith("regdel_") ? Number.parseInt(data.slice(7), 10) : null;
+  const rawToggleTarget = data.startsWith("id_detail_")
+    ? data.slice(10)
+    : data.startsWith("id_compact_")
+      ? data.slice(11)
+      : "";
+  const idViewToggle = (rawToggleTarget === "self" || /^id:-?\d{1,20}$/.test(rawToggleTarget))
+    ? { detailed: data.startsWith("id_detail_"), target: rawToggleTarget }
+    : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
   const handledCallbacks = new Set([
     "cmd_status", "cmd_clear", "cmd_export", "cmd_help", "cmd_tools_menu", "cmd_main_menu", "cmd_skills_menu",
     "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_uncensored", "set_mode_strict",
-    "tool_uuid", "tool_password", "tool_time", "tool_quote", "know_view",
+    "tool_uuid", "tool_password", "tool_time", "tool_quote", "tool_id_card", "know_view",
     "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no", "regsearchback",
     "voice_menu", "voice_refresh", "voice_mode_auto", "voice_mode_on", "voice_mode_off",
     "voice_pick_mana", "voice_pick_magnoliasis", "voice_pick_gyro", "voice_pick_gyrofem", "voice_pick_amir", "voice_pick_en",
@@ -6125,7 +6240,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         : regDelIdx53 !== null ? "در حال حذف از VPS…"
         : null)
     : skillAllNavPage54 !== null ? null
-    : (regPage51 !== null || regInfoIdx51 !== null || regInfoSearchIdx54 !== null) ? null
+    : (regPage51 !== null || regInfoIdx51 !== null || regInfoSearchIdx54 !== null || idViewToggle !== null) ? null
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
   await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
@@ -6366,6 +6481,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
           { text: "🗣 راهنمای صدا", callback_data: "cmd_tts_help" }
         ],
         [
+          { text: "🆔 آیدی تلگرام", callback_data: "tool_id_card" },
           { text: "🛡 امنیت و حسابرسی", callback_data: "tool_security_help" }
         ],
         [
@@ -6498,11 +6614,54 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await saveVoicePref(env, acctKeyCb, { ...cur, speed: 1.15 });
     const viewV = await buildVoicePanelView(env, acctKeyCb);
     await editMessageWithKeyboard(token, chatId, messageId, viewV.text, viewV.keyboard);
+  } else if (data === "tool_id_card") {
+    const cbChatObj = callbackQuery.message?.chat || { id: chatId, type: "private" };
+    const cbIdent = extractMessageIdentities({
+      chat: cbChatObj,
+      from: callbackQuery.from,
+    });
+    const isCbPrivate = isPrivateChatType(cbChatObj.type);
+    await executeIdLookupReply({
+      env,
+      token,
+      chatId,
+      identities: cbIdent,
+      query: "",
+      detailed: false,
+      isPrivate: isCbPrivate,
+      isGroup: !isCbPrivate,
+      callerIsOwner: isOwnerUserId(env, cbUserId),
+      isUserbotSurface: false,
+    });
+  } else if (idViewToggle !== null) {
+    const cbChatObj = callbackQuery.message?.chat || { id: chatId, type: "private" };
+    const cbIdent = extractMessageIdentities({
+      chat: cbChatObj,
+      from: callbackQuery.from,
+    });
+    const isCbPrivate = isPrivateChatType(cbChatObj.type);
+    const targetQ = idViewToggle.target === "self"
+      ? ""
+      : idViewToggle.target.slice(3);
+    const resolved = await resolveTargetIdentity({
+      env,
+      token,
+      identities: cbIdent,
+      query: targetQ,
+      chatId,
+      isPrivate: isCbPrivate,
+      isGroup: !isCbPrivate,
+      callerIsOwner: isOwnerUserId(env, cbUserId),
+      isUserbotSurface: false,
+      lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+      detailed: idViewToggle.detailed,
+    });
+    await editHtmlSafe(token, chatId, messageId, resolved.html, resolved.inlineKeyboard || null);
   } else if (data === "id_open_picker") {
     if (!isPrivateChatType(callbackQuery.message?.chat?.type)) {
       await sendHtmlSafe(token, chatId, "ℹ️ دکمهٔ انتخاب مستقیم کاربر فقط در گفتگوی خصوصی در دسترس است. در گروه روی پیام فرد موردنظر ریپلای بزنید و <code>/id</code> بفرستید.", { replyToMessageId: messageId });
     } else {
-      await sendHtmlSafe(token, chatId, "👇 یکی از دکمه‌های زیر را بزنید تا لیست مخاطبین، گروه‌ها یا کانال‌های تلگرام باز شود و آیدی عددیش را بفرستم:", { replyMarkup: buildNativePickerReplyKeyboard() });
+      await sendHtmlSafe(token, chatId, "👇 یکی از دکمه‌های زیر را بزنید تا لیست مخاطبین، ربات‌ها، گروه‌ها یا کانال‌های تلگرام باز شود و آیدی عددیش را بفرستم:", { replyMarkup: buildNativePickerReplyKeyboard() });
     }
   } else if (!handledCallbacks.has(data) && !knownSkill) {
     logEvent("warn", "unknown_callback", { dataLength: data.length });
@@ -6575,23 +6734,102 @@ async function handleInlineQuery(token, inlineQuery, env) {
   }).catch((err) => logEvent("warn", "inline_answer_failed", { error: String(err?.message || err).slice(0, 200) }));
 
   if (!query) {
+    const inlineUser = inlineQuery.from || null;
+    const results = [];
+    if (inlineUser?.id != null) {
+      const selfIdent = extractMessageIdentities({ from: inlineUser, chat: { id: inlineUser.id, type: "private" } });
+      const selfRes = await resolveTargetIdentity({
+        env,
+        token,
+        identities: selfIdent,
+        query: "",
+        chatId: inlineUser.id,
+        isPrivate: true,
+        isGroup: false,
+        callerIsOwner: isOwnerUserId(env, inlineUser.id),
+        isUserbotSurface: false,
+        detailed: false,
+      });
+      results.push({
+        type: "article",
+        id: "my_tg_id",
+        title: `🆔 آیدی عددی من: ${inlineUser.id}`,
+        description: "ارسال کارت آیدی عددی شما با دکمهٔ کپی تک‌لمسی",
+        input_message_content: {
+          message_text: selfRes.html,
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+        },
+        ...(selfRes.inlineKeyboard ? { reply_markup: { inline_keyboard: selfRes.inlineKeyboard.inline_keyboard.filter((row) => row.some((b) => b.copy_text)) } } : {}),
+      });
+    }
+    results.push({
+      type: "article",
+      id: "guide",
+      title: "پرسش از Sylvie AI",
+      description: "سوال خود را پس از نام ربات تایپ کنید (یا بنویسید: id @username)",
+      input_message_content: {
+        message_text: "💡 متن یا سوال خود را بعد از تگ ربات بنویسید (برای آیدی: <code>id @username</code>).",
+        parse_mode: "HTML"
+      }
+    });
     await answerInline({
       inline_query_id: inlineId,
-      results: [
-        {
-          type: "article",
-          id: "guide",
-          title: "پرسش از Sylvie AI",
-          description: "سوال خود را پس از نام ربات تایپ کنید...",
-          input_message_content: {
-            message_text: "💡 متن یا سوال خود را بعد از تگ ربات بنویسید.",
-            parse_mode: "HTML"
-          }
-        }
-      ],
+      results,
+      is_personal: true,
       cache_time: 10
     });
     return;
+  }
+
+  // Inline /id or /info lookup ("id", "آیدی", "id @username", "info @channel")
+  {
+    const inlIdM = query.match(/^(?:\/?(id|myid|info)|آیدی|ایدی|شناسه)(?:\s+([\s\S]+))?$/i);
+    if (inlIdM) {
+      const inlineUser = inlineQuery.from || null;
+      const targetArg = String(inlIdM[2] || "").trim();
+      const detailedInl = String(inlIdM[1] || "").toLowerCase() === "info";
+      const inlIdent = extractMessageIdentities({
+        from: inlineUser,
+        chat: inlineUser?.id ? { id: inlineUser.id, type: "private" } : undefined,
+      });
+      const idRes = await resolveTargetIdentity({
+        env,
+        token,
+        identities: inlIdent,
+        query: targetArg,
+        chatId: inlineUser?.id || 0,
+        isPrivate: true,
+        isGroup: false,
+        callerIsOwner: isOwnerUserId(env, inlineUser?.id),
+        isUserbotSurface: false,
+        lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+        detailed: detailedInl,
+      });
+      const copyOnlyRows = (idRes.inlineKeyboard?.inline_keyboard || []).filter((row) => row.some((b) => b.copy_text));
+      await answerInline({
+        inline_query_id: inlineId,
+        results: [
+          {
+            type: "article",
+            id: "id_lookup",
+            title: idRes.matches?.[0]?.id
+              ? `🆔 ${sanitizeDisplayLabel(idRes.matches[0].name || "", 32) || idRes.matches[0].id}: ${idRes.matches[0].id}`
+              : "🆔 نتیجهٔ جستجوی آیدی تلگرام",
+            description: targetArg ? `کارت اطلاعات «${targetArg.slice(0, 40)}»` : "کارت آیدی عددی تلگرام شما",
+            input_message_content: {
+              message_text: idRes.html,
+              parse_mode: "HTML",
+              link_preview_options: { is_disabled: true },
+            },
+            ...(copyOnlyRows.length ? { reply_markup: { inline_keyboard: copyOnlyRows } } : {}),
+          },
+        ],
+        is_personal: true,
+        cache_time: 5,
+      });
+      return;
+    }
   }
 
   const calc = trySolveCalculation(query);
@@ -8985,6 +9223,14 @@ async function editMessageViaUserbot80(env, chatId, messageId, text) {
   return ubPseudoRes80(true, Number(messageId) || 0); // still queued: assume ok
 }
 
+function stripCopyTextMarkup(markup) {
+  if (!markup || !Array.isArray(markup.inline_keyboard)) return null;
+  const rows = markup.inline_keyboard
+    .map((row) => Array.isArray(row) ? row.filter((btn) => btn && !btn.copy_text) : [])
+    .filter((row) => row.length > 0);
+  return rows.length ? { inline_keyboard: rows } : null;
+}
+
 async function sendHtmlSafe(token, chatId, html, extra = null) {
   if (CURRENT_ENV80 && ubShould80(chatId)) {
     try {
@@ -8992,6 +9238,8 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
       if (!chunks.length) return ubPseudoRes80(false);
       let lastId = 0;
       let anyQueued = false;
+      let anyOk109 = false;
+      let failedErr109 = "";
       for (let i = 0; i < chunks.length; i++) {
         const jobId = await enqueueAgentJob(CURRENT_ENV80, {
           kind: "userbot_send",
@@ -9005,11 +9253,21 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
         ubRememberEcho80(chatId, chunks[i]);
         const rec = await ubWaitResult80(CURRENT_ENV80, jobId, i === chunks.length - 1 ? 6000 : 3500);
         if (rec && rec.ok) {
+          anyOk109 = true;
           const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
           if (Number.isFinite(mid) && mid > 0) lastId = mid;
+        } else if (rec && !rec.ok) {
+          failedErr109 = String(rec.error || "userbot_send failed").slice(0, 200);
         }
       }
-      return ubPseudoRes80(anyQueued, lastId);
+      // Cycle 109: "queued" is not "sent" — if the agent ran the
+      // job and it FAILED, or nothing could be queued at all,
+      // do not fake success: report it and fall through to the
+      // Bot API below so the owner still gets the reply instead
+      // of silence. A job still queued after the wait (rec null)
+      // keeps the optimistic path — the agent delivers it.
+      if (anyOk109 || (anyQueued && !failedErr109)) return ubPseudoRes80(anyQueued, lastId);
+      if (failedErr109) await bugReportToUserbot80(CURRENT_ENV80, "userbot_send", failedErr109).catch(() => {});
     } catch {}
   }
   const payload = {
@@ -9021,15 +9279,58 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
   if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
   if (extra?.disableNotification) payload.disable_notification = true;
   if (extra?.replyMarkup) payload.reply_markup = extra.replyMarkup;
-  const res = await telegramPost(token, "sendMessage", payload);
-  if (!res.ok) {
-    const plain = { chat_id: chatId, text: stripTelegramHtml(String(html || "")) };
-    if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
-    if (extra?.disableNotification) plain.disable_notification = true;
-    if (extra?.replyMarkup) plain.reply_markup = extra.replyMarkup;
-    return telegramPost(token, "sendMessage", plain);
+  let res = await telegramPost(token, "sendMessage", payload);
+  if (res.ok) return res;
+  if (extra?.replyMarkup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
+    const noCopyMarkup = stripCopyTextMarkup(extra.replyMarkup);
+    const retryPayload = { ...payload };
+    if (noCopyMarkup) retryPayload.reply_markup = noCopyMarkup;
+    else delete retryPayload.reply_markup;
+    res = await telegramPost(token, "sendMessage", retryPayload);
+    if (res.ok) return res;
   }
-  return res;
+  const plain = { chat_id: chatId, text: stripTelegramHtml(String(html || "")) };
+  if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+  if (extra?.disableNotification) plain.disable_notification = true;
+  const fallbackMarkup = stripCopyTextMarkup(extra?.replyMarkup) || (!extra?.replyMarkup?.inline_keyboard ? extra?.replyMarkup : null);
+  if (fallbackMarkup) plain.reply_markup = fallbackMarkup;
+  return telegramPost(token, "sendMessage", plain);
+}
+
+async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
+  if (!messageId) {
+    return sendHtmlSafe(token, chatId, html, keyboard ? { replyMarkup: keyboard } : null);
+  }
+  const payload = {
+    chat_id: chatId,
+    message_id: messageId,
+    text: String(html || ""),
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    ...(keyboard ? { reply_markup: keyboard } : {}),
+  };
+  let res = await telegramPost(token, "editMessageText", payload);
+  if (res.ok) return res;
+  const desc = async (r) => {
+    try { return String((await r.clone().json())?.description || ""); } catch { return ""; }
+  };
+  if ((await desc(res)).toLowerCase().includes("message is not modified")) return res;
+  if (keyboard?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
+    const noCopy = stripCopyTextMarkup(keyboard);
+    const retryPayload = { ...payload };
+    if (noCopy) retryPayload.reply_markup = noCopy;
+    else delete retryPayload.reply_markup;
+    res = await telegramPost(token, "editMessageText", retryPayload);
+    if (res.ok) return res;
+  }
+  res = await telegramPost(token, "editMessageText", {
+    chat_id: chatId,
+    message_id: messageId,
+    text: stripTelegramHtml(String(html || "")),
+  });
+  if (res.ok) return res;
+  if ((await desc(res)).toLowerCase().includes("message is not modified")) return res;
+  return sendHtmlSafe(token, chatId, html, keyboard ? { replyMarkup: keyboard } : null);
 }
 
 async function lookupTargetViaUserbot(env, { chatId, query, groupOnly = true }) {
@@ -9056,6 +9357,7 @@ async function executeIdLookupReply({
   chatId,
   identities,
   query = "",
+  detailed = false,
   isPrivate = false,
   isGroup = false,
   callerIsOwner = false,
@@ -9073,13 +9375,14 @@ async function executeIdLookupReply({
     callerIsOwner,
     isUserbotSurface,
     lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+    detailed,
   });
   const extra = { ...(replyExtra || {}) };
   if (res.removeKeyboard && isPrivate && !isUserbotSurface) {
     extra.replyMarkup = { remove_keyboard: true };
   } else if (res.replyKeyboard && isPrivate && !isUserbotSurface) {
     extra.replyMarkup = res.replyKeyboard;
-  } else if (res.inlineKeyboard && isPrivate && !isUserbotSurface) {
+  } else if (res.inlineKeyboard && !isUserbotSurface) {
     extra.replyMarkup = res.inlineKeyboard;
   }
   await sendHtmlSafe(token, chatId, res.html, extra);
