@@ -9,8 +9,14 @@
 //   - an in-isolate Map otherwise — zero-config, lost on cold starts.
 // Each scope (Telegram chat id) keeps the most recent MAX_PER_SCOPE
 // entries.
+//
+// Cycle 108: the stored payload is gzip-packed (userdata.js) — the
+// Cloudflare store holds `gz1:<base64>` instead of readable JSON, and
+// legacy plaintext payloads still load. userdata.js owns the format
+// and the purge/epoch reset; this module only reads and writes.
 
 import { terms, termCounts, cosineCounts, normalize } from "./fastpath.js";
+import { packUserData, unpackUserData } from "./userdata.js";
 
 const MAX_PER_SCOPE = 200;
 const MAX_TEXT_CHARS = 2000;
@@ -46,8 +52,8 @@ export function createMemoryStore(env = {}) {
       try {
         const raw = await kv.get(keyOf(scope));
         if (raw) {
-          let parsed = null;
-          try { parsed = JSON.parse(raw); } catch { parsed = null; }
+          // Cycle 108: compressed (`gz1:`) or legacy plaintext JSON.
+          const parsed = await unpackUserData(raw);
           if (Array.isArray(parsed)) {
             // Refresh recency + evict the oldest cached scope beyond
             // the cap so a long-lived isolate cannot accumulate.
@@ -88,7 +94,9 @@ export function createMemoryStore(env = {}) {
     }
     if (kv) {
       try {
-        await kv.put(keyOf(scope), JSON.stringify(stored));
+        // Cycle 108: user data is stored compressed (Cloudflare-only).
+        const packed = await packUserData(stored);
+        await kv.put(keyOf(scope), packed ?? JSON.stringify(stored));
       } catch {
         // KV write failures must never break the conversation flow.
       }
@@ -191,6 +199,17 @@ export function createMemoryStore(env = {}) {
       }
     },
   };
+}
+
+// Cycle 108: drop every in-isolate copy of user data. Called after a
+// purge / epoch reset so a warm isolate cannot keep serving memory the
+// store no longer holds (the 30s parse cache would otherwise leak it
+// into a handful of turns).
+export function resetLocalMemory() {
+  local.clear();
+  memoryCache.clear();
+  localSkills.clear();
+  quarantinedKeys.clear();
 }
 
 // ---------------------------------------------------------------------------

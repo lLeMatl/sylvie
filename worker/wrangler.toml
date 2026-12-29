@@ -44,6 +44,14 @@ SYLVIE_GODMODE = "1"
 # see docs/cycle84-draft-preview.md. This is a non-secret flag.
 SYLVIE_DRAFT_PREVIEW = "0"
 
+# Cycle 108 data policy: ALL user information (long-term memory, learned
+# knowledge, participant directories) lives in this store and is written
+# gzip-packed (`gz1:`), never as readable JSON; the VPS agent keeps
+# training material only. Bumping USER_DATA_EPOCH in sylvie/userdata.js
+# wipes every user-data key once on the next request (the marker lives at
+# `sylvie:meta:userdata-epoch`). Owner command for on-demand wipes:
+# /memoryreset (two-step, irreversible).
+#
 # Persistent memory + VPS-bridge state across isolates/deploys.
 # CI (.github/workflows/deploy.yml) auto-provisions the "sylvie-kv"
 # namespace and injects its id below at deploy time. For local dev,

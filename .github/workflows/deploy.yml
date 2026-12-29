@@ -36,6 +36,7 @@ jobs:
           node test/test_handler_smoke.mjs
           node test/test_security_hardening.mjs
           node test/test_access_policy.mjs
+          node test/test_userdata_policy.mjs
           for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: Deploy Worker and Register Webhook
         env:

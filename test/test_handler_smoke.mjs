@@ -497,6 +497,53 @@ await sendOwner("سلام");
 assert.ok(providerBodies.some((b) => b.includes("همیشه پاسخ‌ها کوتاه باشند")), "owner rule must reach the system prompt");
 console.log("✓ owner self-modification (/term, /selfrule) works end-to-end!");
 
+// 4h-bis. Cycle 108: full user-data reset (/memoryreset) is owner-only,
+// two-step, and erases long-term memory + learned knowledge together —
+// the literal «کل حافظهٔ کاربر‌ها ریست شود» request.
+const sendOwnerCallback = async (data) => {
+  seq += 1;
+  const req = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      update_id: seq,
+      callback_query: { id: `cb-${seq}`, from: { id: 555 }, data, message: { message_id: seq, chat: { id: 555, type: "private" } } },
+    }),
+  });
+  const before = pending.length;
+  const res = await worker.fetch(req, ownerEnv, ctx);
+  assert.strictEqual(res.status, 200, `owner callback must answer 200 for ${data}`);
+  await Promise.allSettled(pending.splice(before));
+};
+await sendOwner("/remember کد مخفی من 4271 است");
+await sendOwner("/learn دانش ریست سراسری: رمز پروژه 8800 است");
+calls.length = 0;
+await send("/memoryreset");
+assert.ok(telegramTexts().join("\n").includes("مالک بات"), "/memoryreset must be owner-only");
+calls.length = 0;
+await sendOwner("/memoryreset");
+const resetPrompt = calls.find((c) => c.url.includes("/sendMessage"));
+assert.ok(String(resetPrompt?.init.body || "").includes("userdata_reset_yes"), "/memoryreset must ask for confirmation");
+const resetButtons = JSON.parse(String(resetPrompt?.init.body || "{}")).reply_markup?.inline_keyboard?.flat() || [];
+assert.strictEqual(resetButtons[0]?.callback_data, "userdata_reset_no", "the safe choice must come first");
+assert.strictEqual(resetButtons[1]?.callback_data, "userdata_reset_yes", "the destructive choice comes second");
+await sendOwnerCallback("userdata_reset_no");
+providerBodies.length = 0;
+await sendOwner("کد مخفی من چیست؟");
+assert.ok(providerBodies.join("\n").includes("4271"), "a cancelled reset must keep memory");
+providerBodies.length = 0;
+await sendOwner("رمز پروژه چیست؟");
+assert.ok(providerBodies.join("\n").includes("8800"), "a cancelled reset must keep learned knowledge");
+await sendOwnerCallback("userdata_reset_yes");
+assert.ok(/ریست|پاک شد/.test(telegramTexts().join("\n")), "a confirmed reset must report the wipe");
+providerBodies.length = 0;
+await sendOwner("کد مخفی من چیست؟");
+assert.ok(!providerBodies.join("\n").includes("4271"), "reset must erase long-term memory");
+providerBodies.length = 0;
+await sendOwner("رمز پروژه چیست؟");
+assert.ok(!providerBodies.join("\n").includes("8800"), "reset must erase learned knowledge");
+console.log("✓ /memoryreset is owner-only, two-step, and wipes all user data!");
+
 // 4i. VPS agent bridge: disabled by default, token-authenticated,
 //     owner-queued jobs relay results back to the originating chat.
 async function agentPost(envToUse, path, token, body) {

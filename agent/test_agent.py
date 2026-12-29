@@ -311,11 +311,65 @@ check("disabled skills excluded from count", agent._skills_count() >= 10, str(ag
 del _os36.environ["SYLVIE_DISABLED_SKILLS"]
 import shutil as _sh36
 _sh36.rmtree(_fake36)
-check("memory skeleton seeded",
-      (_pl34.Path(agent.WORKSPACE) / "memory" / "MEMORY.md").is_file()
-      and (_pl34.Path(agent.WORKSPACE) / "SOUL.md").is_file()
-      and (_pl34.Path(agent.WORKSPACE) / "memory" / "history.jsonl").is_file(),
-      "nanobot memory layout on disk")
+# Cycle 108: the VPS keeps TRAINING material only — the user-profile
+# files (USER.md, memory/: MEMORY.md, wiki/, history.jsonl) are neither
+# seeded nor recreated; SOUL.md (agent behavior) stays.
+check("training skeleton seeded, no user-profile files",
+      (_pl34.Path(agent.WORKSPACE) / "SOUL.md").is_file()
+      and not (_pl34.Path(agent.WORKSPACE) / "USER.md").exists()
+      and not (_pl34.Path(agent.WORKSPACE) / "memory").exists(),
+      "VPS holds training material only")
+check("user-data policy marker written on startup",
+      (_pl34.Path(agent.WORKSPACE) / agent.USER_DATA_POLICY_MARKER).is_file(),
+      str(agent.USER_DATA_POLICY_MARKER))
+
+# Cycle 108: user-profile paths are refused, leftovers are purged, and
+# the policy runs one-shot per version.
+_wp108 = _pl34.Path(agent.WORKSPACE)
+check("user data paths recognised",
+      agent.is_user_data_path("USER.md")
+      and agent.is_user_data_path("memory/MEMORY.md")
+      and agent.is_user_data_path("memory/wiki/index.md")
+      and not agent.is_user_data_path("skills/weather/SKILL.md")
+      and not agent.is_user_data_path("reports/out.md"),
+      "USER.md + memory/** are user data; skills/recipes are training")
+_res108 = agent.run_write("USER.md", "# User\n\nنام: علی\n")
+check("run_write refuses user-profile files",
+      (not _res108.get("ok")) and "Cloudflare store" in str(_res108.get("error", "")),
+      str(_res108)[:160])
+check("USER.md was not created by the refused write",
+      not (_wp108 / "USER.md").exists(), "no user data on the VPS")
+_res108b = agent.run_write("memory/wiki/notes.md", "پروفایل کاربر")
+check("run_write refuses the memory/ directory",
+      (not _res108b.get("ok")) and not (_wp108 / "memory").exists(),
+      str(_res108b)[:160])
+_ok108 = agent.run_write("notes/cycle108.md", "# Cycle 108\n\ntraining note\n")
+check("ordinary work files still writable",
+      _ok108.get("ok") and (_wp108 / "notes" / "cycle108.md").is_file(),
+      str(_ok108)[:160])
+_sh108 = __import__("shutil")
+_sh108.rmtree(_wp108 / "notes")
+# leftovers from an older install are erased (delete, never migrate)
+(_wp108 / "memory" / "wiki").mkdir(parents=True, exist_ok=True)
+(_wp108 / "memory" / "MEMORY.md").write_text("fact about the user", encoding="utf-8")
+(_wp108 / "memory" / "history.jsonl").write_text("{}\n", encoding="utf-8")
+(_wp108 / "USER.md").write_text("# User\n\nنام: علی\n", encoding="utf-8")
+(_wp108 / agent.USER_DATA_POLICY_MARKER).unlink(missing_ok=True)
+_purge108 = agent.purge_user_data_workspace()
+check("purge erases leftover user-profile files",
+      _purge108["applied"]
+      and not (_wp108 / "USER.md").exists()
+      and not (_wp108 / "memory").exists()
+      and (_wp108 / "USER.md").name in " ".join(_purge108["removed"]),
+      str(_purge108))
+(_wp108 / "USER.md").write_text("# User\n\nagain\n", encoding="utf-8")
+_again108 = agent.purge_user_data_workspace()
+check("purge is one-shot per policy version",
+      _again108["applied"] is False and (_wp108 / "USER.md").exists(),
+      str(_again108))
+(_wp108 / "USER.md").unlink()
+_forced108 = agent.purge_user_data_workspace(force=True)
+check("purge can be forced", _forced108["applied"] is True, str(_forced108))
 check("nanobot-document references seeded",
       (_pl34.Path(agent.WORKSPACE) / "skills" / "nanobot-document" / "references" / "quick-start.md").is_file(),
       "doc index files exist")

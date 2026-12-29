@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.100.0] - 2026-12-29
+
+### User memory wiped, Cloudflare-only & compressed, VPS training-only (Cycle 108)
+Owner directive, executed in full: «تمام حافظهٔ سیلوی از کاربر‌ها را حذف/ریست کن؛ از این به بعد اطلاعات کاربر فقط در دیتابیس کلادفلر و فشرده ذخیره شود و روی VPS فقط آموزش‌ها بماند.»
+- **One-shot database reset, no manual step**: `worker/sylvie/userdata.js` carries `USER_DATA_EPOCH` + the `sylvie:meta:userdata-epoch` marker. On the first request after deploy the guard sees the old epoch, finds real user data (a legacy install), erases every user-data namespace (memory, learned knowledge, chat preferences, voice/mode/presence, participant directories, agent job results) and stamps the new epoch. Empty/fresh stores are only stamped — no pointless purge, no cache churn. Runs at most once per isolate, inside `ctx.waitUntil`, so no turn is slowed or blocked.
+- **`/memoryreset` (owner-only, two-step)**: safe choice first (`userdata_reset_no` → `userdata_reset_yes`), then a full user-data wipe plus isolate-cache drop (`resetLocalMemory`/`resetLocalKnowledge`/`resetLocalDirectory`/`chatMemory`) and an epoch re-stamp; the reply reports how many keys were deleted and never their content. Natural phrasings «ریست حافظه» / «حافظه همه رو پاک کن» route to it.
+- **Compressed, Cloudflare-only user data**: long-term memory, learned corpora and participant directories are stored as `gz1:<base64(gzip(json))>` (native `CompressionStream`, no dependency). Reads accept legacy plaintext JSON transparently (next write re-packs), corrupt payloads read as `null` without throwing, and the existing quarantine path still covers poison values. Tiny settings flags stay plain on purpose — they are not personal data.
+- **Purge sees BOTH backends**: the fused DO+KV store gained `list()` (DO `storage.list` + raw KV cursor pages, de-duplicated) and the DO class gained `kvList()`, so a legacy KV copy can never resurrect a purged memory; deletes already hit both.
+- **VPS keeps training only**: the agent no longer seeds `USER.md` or `memory/` (MEMORY.md/wiki/history.jsonl retired), `purge_user_data_workspace()` deletes leftovers from older installs one-shot per `USER_DATA_POLICY_VERSION` (marker `.userdata-policy.json`, `force=True` for manual runs), and `run_write` refuses `USER.md`/`memory/**` with a clear pointer to the Cloudflare store. `SOUL.md`, identity/tool notes, skills and recipes stay — that is the training surface. The `memory` skill body (agent seed + worker mirror) now states the rule.
+- **Coverage**: new `test/test_userdata_policy.mjs` (envelope + shrink + legacy compat, compressed-at-rest proof for all three stores, multi-namespace purge with non-user keys untouched, epoch one-shot/fresh-store/no-store paths, footprint leak check, VPS policy assertions) wired into CI and the deploy gate; end-to-end `/memoryreset` smoke (owner-only, two-step, cancel preserves, confirm wipes memory *and* knowledge); `agent/test_agent.py` locks the Python side (no user-profile seeds, refused writes, one-shot purge).
+- **`docs/cycle108-userdata-reset.md`**: full policy, key table, epoch semantics and honest risk notes. Worker 1.100.0, agent 1.41.0.
+
 ## [1.99.0] - 2026-12-29
 
 ### Pro Telegram ID Cards, `/info` Inspector, Copy Buttons & Multi-Surface UX (Cycle 107)

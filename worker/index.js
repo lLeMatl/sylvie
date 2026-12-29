@@ -1,7 +1,8 @@
 import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, extractLeakedFetchCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, analyzeDnsRecords, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, providerTimeoutProfile, getCircuitStatus, buildProviders, createThinkStripper, stripThinkingTokens, isFreeTierProvider, FREE_KEYLESS_PROVIDER_IDS } from "./sylvie/router.js";
-import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors } from "./sylvie/memory.js";
-import { createKnowledgeStore, hasInjectionMarkers } from "./sylvie/knowledge.js";
+import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors, resetLocalMemory } from "./sylvie/memory.js";
+import { createKnowledgeStore, hasInjectionMarkers, resetLocalKnowledge } from "./sylvie/knowledge.js";
+import { ensureUserDataPolicy, purgeUserData, userDataFootprint, USER_DATA_EPOCH, EPOCH_KEY } from "./sylvie/userdata.js";
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { SKILL_BODIES } from "./skill-bodies.js";
@@ -46,6 +47,7 @@ import {
   sanitizeDisplayLabel,
   normalizeUsername,
   validTelegramId,
+  resetLocalDirectory,
 } from "./sylvie/identity.js";
 
 // Constant-time secret comparison and log scrubbing live in
@@ -1053,7 +1055,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.99.0";
+const RELEASE_VERSION = "1.100.0";
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1726,6 +1728,15 @@ export class SylvieStore extends DurableObjectBase94 {
   async kvDelete(key) {
     await this.storage.delete(key);
   }
+  // Cycle 108: prefix enumeration so the user-data purge/reset can find
+  // every memory/knowledge/preference key. DO storage.list returns a
+  // Map and has no cursor — one bounded page per prefix is enough for
+  // the per-chat namespaces (hundreds of keys at most).
+  async kvList(prefix, limit) {
+    const max = Math.min(5000, Math.max(1, Number(limit) || 1000));
+    const page = await this.storage.list({ prefix: String(prefix || ""), limit: max });
+    return [...page.keys()];
+  }
 }
 
 let lastDoAdapterError90 = null;
@@ -1758,6 +1769,19 @@ function doKvAdapter(env) {
     delete: (k) => {
       if (Date.now() < doQuotaCooldownUntil90) return Promise.resolve();
       return stub.kvDelete(k).catch((e) => { noteErr90("kvDelete", e); });
+    },
+    // Cycle 108: enumeration for the user-data purge. Newest-first
+    // ordering is irrelevant here — every matching key is erased.
+    list: async (opts) => {
+      if (Date.now() < doQuotaCooldownUntil90) return { keys: [], list_complete: true };
+      const prefix = (opts && opts.prefix) || "";
+      try {
+        const names = await stub.kvList(prefix, (opts && opts.limit) || 1000);
+        return { keys: (names || []).map((name) => ({ name })), list_complete: true };
+      } catch (e) {
+        noteErr90("kvList", e);
+        return { keys: [], list_complete: true };
+      }
     },
   };
   return adapter;
@@ -1856,6 +1880,40 @@ function doFusedKv(env, rawKv) {
         try { await rawKv.delete(k); } catch {}
       }
     },
+    // Cycle 108: union of both backends. A purge that only saw the DO
+    // would leave legacy KV copies behind, and the fused get() would
+    // happily resurrect them — exactly the "memory came back" bug this
+    // policy exists to prevent.
+    list: async (opts) => {
+      const prefix = (opts && opts.prefix) || "";
+      const seen = new Set();
+      const keys = [];
+      const add = (name) => {
+        if (name && !seen.has(name)) { seen.add(name); keys.push({ name }); }
+      };
+      if (Date.now() >= doQuotaCooldownUntil90) {
+        try {
+          const page = await dout.list({ prefix, limit: (opts && opts.limit) || 1000 });
+          for (const entry of (page && page.keys) || []) add(typeof entry === "string" ? entry : entry.name);
+        } catch (e) {
+          lastDoAdapterError90 = "fusedList: " + String(e?.message || e).slice(0, 200);
+        }
+      }
+      if (rawKv && typeof rawKv.list === "function") {
+        try {
+          let cursor;
+          for (let page = 0; page < 20; page++) {
+            const res = await rawKv.list(cursor ? { prefix, cursor, limit: 1000 } : { prefix, limit: 1000 });
+            if (!res || !Array.isArray(res.keys)) break;
+            for (const entry of res.keys) add(typeof entry === "string" ? entry : entry.name);
+            if (res.list_complete !== false) break;
+            cursor = res.cursor;
+            if (!cursor) break;
+          }
+        } catch {}
+      }
+      return { keys, list_complete: true };
+    },
   };
 }
 
@@ -1902,6 +1960,42 @@ function storeKindOf(env) {
   const kv = env?.SYLVIE_KV || null;
   if (!kv) return "none";
   return kv.__sylvieDoStore ? "do" : "kv";
+}
+
+// ── Cycle 108: user-data policy (Cloudflare-only, compressed) ──────
+// sylvie/userdata.js owns the format (gz1: gzip envelope) and the
+// purge/epoch guard. This wrapper adds the isolate side: after a reset
+// the in-heap caches (memory entries, learned corpora, per-chat
+// histories) must be dropped too, or the isolate that performed the
+// erase would keep answering from the data it just deleted.
+function clearIsolateUserCaches108() {
+  resetLocalMemory();
+  resetLocalKnowledge();
+  try { resetLocalDirectory(); } catch {}
+  try {
+    for (const key of Object.keys(chatMemory)) delete chatMemory[key];
+  } catch {}
+  try {
+    for (const key of Object.keys(userModes || {})) delete userModes[key];
+  } catch {}
+}
+
+function enforceUserDataPolicy108(env) {
+  return ensureUserDataPolicy(env).then((res) => {
+    if (res && res.applied) {
+      clearIsolateUserCaches108();
+      logEvent("info", "userdata_epoch_reset", {
+        from: res.from,
+        to: res.to,
+        deleted: (res.purged && res.purged.deleted) || 0,
+        scanned: (res.purged && res.purged.scanned) || 0,
+      });
+    }
+    return res;
+  }).catch((e) => {
+    logEvent("warn", "userdata_epoch_reset_failed", { error: String(e?.message || e).slice(0, 160) });
+    return { applied: false, reason: "error" };
+  });
 }
 
 // ── Telegram MTProto proxies (Cycles 66+67) ─────────────────────
@@ -2607,6 +2701,13 @@ const sylvieWorker = {
     env = withStore(env);
     CURRENT_ENV80 = env;
     bindSelfHeal78(env, { onEscalate: handleSelfHealEscalation78 });
+    // Cycle 108: one-shot reset per policy epoch. The epoch guard wipes
+    // every user-data key (memory, learned knowledge, preferences) and
+    // re-stamps the marker; it runs at most once per isolate boot and
+    // never blocks the response, so the first turn after deploy is as
+    // fast as any other.
+    const userDataPolicy108 = enforceUserDataPolicy108(env);
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(userDataPolicy108);
     const pathname = new URL(request.url).pathname;
     if (pathname === "/health/live" || pathname === "/health") {
       if (request.method !== "GET" && request.method !== "HEAD") {
@@ -5365,6 +5466,35 @@ async function handleUserbotEvent80(env, ev) {
           })());
           return okResponse();
         }
+        // Cycle 108: full user-data reset (/memoryreset). Owner-only:
+        // it wipes EVERY chat's long-term memory, learned knowledge and
+        // per-chat preferences from the Cloudflare store — the literal
+        // meaning of «کل حافظهٔ کاربر‌ها را ریست کن».
+        if (text === "/memoryreset" || text === "/resetmemory" || text === "ریست حافظه" || text === "حافظه همه رو پاک کن") {
+          if (!isOwnerUserId(env, fromId)) {
+            ctx.waitUntil(sendMessage(token, chatId,
+              "🔒 <b>ریست کامل حافظه فقط با مالک بات است.</b>\nبرای پاک‌کردن حافظهٔ خودتان: <code>/forget</code>"));
+            return okResponse();
+          }
+          ctx.waitUntil((async () => {
+            const fp = await userDataFootprint(env).catch(() => null);
+            const count = fp && fp.supported ? `${fp.total} کلید ذخیره‌شده` : "حافظهٔ موقت این نمونه";
+            await sendMessageWithKeyboard(token, chatId,
+              `🧨 <b>ریست کامل دیتابیس کاربران</b>\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━\n` +
+              `الان ${escapeHtml(count)} در مخزن ابری کلادفلر — حافظهٔ بلندمدت، دانش یادگرفته‌شده و تنظیم‌های هر چت — پاک می‌شود و همه از صفر شروع می‌کنند.\n` +
+              `فایل‌های آموزشی روی VPS (اسکیل‌ها/رسپی‌ها) دست‌نخورده می‌مانند.\n\n` +
+              `این کار <b>برگشت‌ناپذیر</b> است.`,
+              {
+                inline_keyboard: [[
+                  { text: "لغو", callback_data: "userdata_reset_no" },
+                  { text: "✅ بله، همه را پاک کن", callback_data: "userdata_reset_yes" },
+                ]],
+              });
+          })());
+          return okResponse();
+        }
+
         if (text === "/forget" || text === "فراموش کن") {
           ctx.waitUntil(sendMessageWithKeyboard(token, chatId,
             "🧹 همهٔ حافظهٔ بلندمدت شما پاک شود؟\nاین کار <b>برگشت‌ناپذیر</b> است.",
@@ -6133,7 +6263,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_free", "set_mode_uncensored", "set_mode_strict",
     "free_refresh", "vps_refresh", "vps_update_run",
     "tool_uuid", "tool_password", "tool_time", "tool_quote", "tool_id_card", "know_view",
-    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no", "regsearchback",
+    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "userdata_reset_yes", "userdata_reset_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no", "regsearchback",
     "voice_menu", "voice_refresh", "voice_mode_auto", "voice_mode_on", "voice_mode_off",
     "voice_pick_mana", "voice_pick_magnoliasis", "voice_pick_gyro", "voice_pick_gyrofem", "voice_pick_amir", "voice_pick_en",
     "voice_spd_09", "voice_spd_10", "voice_spd_115", "id_open_picker",
@@ -6382,6 +6512,37 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       : "لغو شد؛ حافظه دست نخورده باقی ماند.";
     await editMessageWithKeyboard(token, chatId, messageId, text, {
       inline_keyboard: [[{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]]
+    });
+  } else if (data === "userdata_reset_yes" || data === "userdata_reset_no") {
+    // Cycle 108: irreversible full user-data reset (owner only).
+    let report = null;
+    let stamped = false;
+    if (data === "userdata_reset_yes") {
+      if (ownerGateUser(env, cbUserId) !== "ok") {
+        await editMessageWithKeyboard(token, chatId, messageId,
+          "🔒 فقط مالک بات می‌تواند حافظهٔ همهٔ کاربران را ریست کند.",
+          { inline_keyboard: [[{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]] });
+        return okResponse();
+      }
+      report = await purgeUserData(env).catch(() => null);
+      clearIsolateUserCaches108();
+      try {
+        if (env?.SYLVIE_KV) { await env.SYLVIE_KV.put(EPOCH_KEY, String(USER_DATA_EPOCH)); stamped = true; }
+      } catch {}
+      logEvent("info", "userdata_reset_manual", {
+        deleted: (report && report.deleted) || 0,
+        scanned: (report && report.scanned) || 0,
+        failed: (report && report.failed) || 0,
+        stamped,
+      });
+    }
+    const text = data === "userdata_reset_yes"
+      ? (report && report.supported
+        ? `🧹 <b>حافظهٔ کاربران ریست شد.</b>\n${report.deleted} کلید از مخزن ابری پاک شد؛ از این به بعد اطلاعات کاربر فقط همان‌جا و فشرده ذخیره می‌شود و روی VPS صرفاً آموزش‌ها می‌مانند.`
+        : "🧹 حافظهٔ موقت این نمونه پاک شد؛ مخزن ابری در دسترس نبود، پس کلیدهای ذخیره‌شده‌ای برای پاک‌کردن پیدا نشد.")
+      : "لغو شد؛ حافظه دست‌نخورده ماند.";
+    await editMessageWithKeyboard(token, chatId, messageId, text, {
+      inline_keyboard: [[{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]],
     });
   } else if (data === "selfrules_clear_yes" || data === "selfrules_clear_no") {
     let cleared = false;
