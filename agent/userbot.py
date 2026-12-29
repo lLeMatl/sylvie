@@ -902,6 +902,10 @@ class UserbotManager:
             if ev is None:
                 return
             try:
+                await self._enrich_event_identities(event, ev)
+            except Exception:
+                pass
+            try:
                 media = await self._fetch_media(event)
                 if media:
                     ev.update(media)
@@ -962,6 +966,112 @@ class UserbotManager:
         return {"mediaB64": base64.b64encode(raw).decode(), "mediaKind": kind,
                 "mediaMime": mime, "mediaName": name}
 
+    def _peer_bot_id(self, peer):
+        if peer is None:
+            return None
+        if isinstance(peer, int):
+            return peer
+        try:
+            from telethon.utils import get_peer_id
+            return get_peer_id(peer)
+        except Exception:
+            pass
+        if getattr(peer, "user_id", None) is not None:
+            return int(peer.user_id)
+        if getattr(peer, "channel_id", None) is not None:
+            return int("-100%s" % peer.channel_id)
+        if getattr(peer, "chat_id", None) is not None:
+            return -abs(int(peer.chat_id))
+        return getattr(peer, "id", None)
+
+    def _entity_summary(self, ent):
+        if ent is None:
+            return None
+        eid = self._peer_bot_id(ent)
+        if eid is None:
+            return None
+        title = getattr(ent, "title", None)
+        fname = getattr(ent, "first_name", None) or ""
+        lname = getattr(ent, "last_name", None) or ""
+        name = (title or ("%s %s" % (fname, lname)).strip() or "")[:72]
+        uname = getattr(ent, "username", None)
+        is_bot = bool(getattr(ent, "bot", False))
+        kind = "channel" if getattr(ent, "broadcast", False) else ("group" if (title or str(eid).startswith("-")) else "user")
+        return {
+            "id": eid,
+            "name": name or (("@%s" % uname) if uname else ("Peer %s" % eid)),
+            "username": uname,
+            "isBot": is_bot,
+            "kind": kind,
+        }
+
+    def _extract_mentions_from_msg(self, msg, text):
+        out = []
+        ents = getattr(msg, "entities", None) or []
+        for ent in ents:
+            uid = getattr(ent, "user_id", None)
+            offset = int(getattr(ent, "offset", 0) or 0)
+            length = int(getattr(ent, "length", 0) or 0)
+            slice_txt = str(text or "")[offset:offset + length] if length > 0 else ""
+            if uid is not None:
+                out.append({"id": int(uid), "name": slice_txt[:64] or ("User %s" % uid), "username": None})
+            elif type(ent).__name__ == "MessageEntityMention" and slice_txt.startswith("@") and len(slice_txt) > 3:
+                out.append({"id": None, "name": slice_txt[:64], "username": slice_txt[1:].strip()[:64]})
+        return out[:12]
+
+    async def _enrich_event_identities(self, event, ev):
+        msg = getattr(event, "message", None)
+        if msg is None:
+            return
+        # Enrich reply sender + reply forward metadata when replying
+        if ev.get("replyTo") and callable(getattr(event, "get_reply_message", None)):
+            try:
+                rmsg = await asyncio.wait_for(event.get_reply_message(), timeout=1.5)
+            except Exception:
+                rmsg = None
+            if rmsg is not None:
+                rs = getattr(rmsg, "sender", None)
+                if rs is None and callable(getattr(rmsg, "get_sender", None)):
+                    try:
+                        rs = await asyncio.wait_for(rmsg.get_sender(), timeout=1.5)
+                    except Exception:
+                        rs = None
+                rs_sum = self._entity_summary(rs)
+                if rs_sum:
+                    ev["replyToFromId"] = rs_sum["id"]
+                    ev["replyToFromName"] = rs_sum["name"]
+                    ev["replyToUsername"] = rs_sum["username"]
+                    ev["replyToIsBot"] = rs_sum["isBot"]
+                elif getattr(rmsg, "sender_id", None) is not None:
+                    ev["replyToFromId"] = getattr(rmsg, "sender_id", None)
+                rfwd = getattr(rmsg, "fwd_from", None)
+                if rfwd is not None:
+                    rfid = self._peer_bot_id(getattr(rfwd, "from_id", None))
+                    if rfid is not None:
+                        ev["replyToFwdId"] = rfid
+                    if getattr(rfwd, "from_name", None):
+                        ev["replyToFwdHiddenName"] = str(rfwd.from_name)[:72]
+                    if rfid is not None and self.client is not None:
+                        try:
+                            rent = await asyncio.wait_for(self.client.get_entity(rfid), timeout=1.5)
+                            rsum = self._entity_summary(rent)
+                            if rsum:
+                                ev["replyToFwdName"] = rsum["name"]
+                                ev["replyToFwdUsername"] = rsum["username"]
+                        except Exception:
+                            pass
+        # Enrich direct forward origin display name/username when missing
+        fwd = getattr(msg, "fwd_from", None)
+        if fwd is not None and ev.get("forwardFromId") and not ev.get("forwardFromName") and self.client is not None:
+            try:
+                fent = await asyncio.wait_for(self.client.get_entity(ev["forwardFromId"]), timeout=1.5)
+                fsum = self._entity_summary(fent)
+                if fsum:
+                    ev["forwardFromName"] = fsum["name"]
+                    ev["forwardUsername"] = fsum["username"]
+            except Exception:
+                pass
+
     def serialize_event(self, event):
         chat = getattr(event, "chat", None)
         sender = getattr(event, "sender", None)
@@ -991,17 +1101,25 @@ class UserbotManager:
         mentions = bool(me_name and re.search(
             r"(?<![A-Za-z0-9_])@%s(?![A-Za-z0-9_])" % re.escape(me_name), str(text), re.IGNORECASE))
         reply_to = getattr(msg, "reply_to_msg_id", None)
-        return {
+        first_n = str(getattr(sender, "first_name", "") or "")
+        last_n = str(getattr(sender, "last_name", "") or "")
+        full_n = ("%s %s" % (first_n, last_n)).strip()[:60]
+        fwd = getattr(msg, "fwd_from", None)
+        fwd_id = self._peer_bot_id(getattr(fwd, "from_id", None)) if fwd else None
+        fwd_hidden = str(getattr(fwd, "from_name", "") or "")[:72] if (fwd and not fwd_id) else None
+        ev_mentions = self._extract_mentions_from_msg(msg, text)
+        out = {
             "chatId": bot_chat_id,
             "chatType": chat_type,
             "chatTitle": str(getattr(chat, "title", "") or "")[:80],
             "chatUsername": getattr(chat, "username", None),
             "fromId": getattr(sender, "id", None) or getattr(event, "sender_id", None),
-            "fromName": str(getattr(sender, "first_name", "") or "")[:60],
+            "fromName": full_n,
+            "fromBot": bool(getattr(sender, "bot", False)),
             "username": getattr(sender, "username", None),
             "text": str(text)[:4000],
             "outgoing": bool(getattr(event, "out", False)),
-            "forwarded": bool(getattr(msg, "fwd_from", None)),
+            "forwarded": bool(fwd),
             "msgId": getattr(msg, "id", None),
             "replyTo": reply_to,
             "mentionsOwner": mentions,
@@ -1009,6 +1127,13 @@ class UserbotManager:
             "ts": int(time.time()),
             "hasMedia": bool(getattr(msg, "file", None) or getattr(msg, "photo", None)),
         }
+        if fwd_id is not None:
+            out["forwardFromId"] = fwd_id
+        if fwd_hidden:
+            out["forwardHiddenName"] = fwd_hidden
+        if ev_mentions:
+            out["mentions"] = ev_mentions
+        return out
 
     def drain_events(self, limit=20):
         out = []
@@ -1050,6 +1175,8 @@ class UserbotManager:
             return {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
 
     async def _resolve(self, bot_id, username=None):
+        if isinstance(bot_id, str) and re.fullmatch(r"-?\d{1,20}", bot_id.strip()):
+            bot_id = int(bot_id.strip())
         if bot_id in self._entity_cache:
             return self._entity_cache[bot_id]
         candidates = []
@@ -1166,6 +1293,46 @@ class UserbotManager:
             await self.client.delete_messages(ent, [int(msg_id)])
             return {"ok": True}
         return self._call(go)
+
+    def lookup_target(self, bot_id, query, group_only=False):
+        q = str(query or "").strip()
+        if not q:
+            return {"ok": False, "error": "query required"}
+        if not self.state.get("loggedIn"):
+            return {"ok": False, "error": "userbot not logged in"}
+
+        async def go():
+            matches = []
+            # 1) Explicit @username -> resolve public entity via MTProto
+            if q.startswith("@") and len(q) >= 4:
+                uname = q.lstrip("@").strip()
+                if not re.match(r"^[A-Za-z][A-Za-z0-9_]{2,63}$", uname):
+                    return {"ok": False, "error": "invalid username"}
+                try:
+                    ent = await self.client.get_entity("@" + uname)
+                    rec = self._entity_summary(ent)
+                    if rec:
+                        matches.append(rec)
+                except Exception as exc:
+                    if type(exc).__name__ == "FloodWaitError":
+                        return self._flood(exc)
+            # 2) Scoped group participant search by display name (never searches owner's private contacts/DMs)
+            elif bot_id is not None and str(bot_id).startswith("-"):
+                ent = await self._resolve(bot_id)
+                if ent is not None and callable(getattr(self.client, "get_participants", None)):
+                    try:
+                        parts = await self.client.get_participants(ent, search=q[:64], limit=8)
+                        for p in (parts or []):
+                            rec = self._entity_summary(p)
+                            if rec:
+                                matches.append(rec)
+                    except Exception as exc:
+                        if type(exc).__name__ == "FloodWaitError":
+                            return self._flood(exc)
+            elif group_only:
+                return {"ok": False, "error": "group_only_restriction"}
+            return {"ok": True, "matches": matches[:8]}
+        return self._call(go, timeout=15)
 
     async def _wait_connected(self, timeout=20):
         # Cycle 85: login jobs arriving while the client is still

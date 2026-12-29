@@ -1,14 +1,14 @@
 {
   "name": "sylvie-worker",
   "private": true,
-  "version": "1.94.0",
+  "version": "1.95.0",
   "engines": {
     "node": ">=22"
   },
   "type": "module",
   "description": "Sylvie \u2014 unified Telegram bot and AI core on a single Cloudflare Worker",
   "scripts": {
-    "test": "node ../test/test_pipeline.mjs && node ../test/test_sylvie_core.mjs && node ../test/test_handler_smoke.mjs && node ../test/test_security_hardening.mjs && node ../test/test_access_policy.mjs",
+    "test": "node ../test/test_pipeline.mjs && node ../test/test_sylvie_core.mjs && node ../test/test_identity.mjs && node ../test/test_handler_smoke.mjs && node ../test/test_security_hardening.mjs && node ../test/test_access_policy.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },

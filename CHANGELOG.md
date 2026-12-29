@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.95.0] - 2026-12-29
+
+### Real Telegram Numeric ID Awareness & `/id` Lookup (Cycle 103)
+- **Full identity grounding across every turn**: `worker/sylvie/identity.js` extracts numeric Telegram IDs from `from`, `sender_chat`, `chat`, `message_thread_id`, Bot API 7.0+ `forward_origin` (`user`/`channel`/`chat`/`hidden_user`), legacy forwards, `reply_to_message` / `external_reply`, `text_mention`, `tg://user?id=`, `@mention`, `contact`, `via_bot`, `users_shared`/`chat_shared`, and Telethon userbot events, and feeds real observed IDs into `buildNowGroundingBlock102` on text, search, document, voice, and userbot pipelines (never hallucinating IDs).
+- **Multi-tier `/id`, `/myid`, `/info`, & natural-language lookup**: resolves self, replied/forwarded sender, original forward author/channel, `@username` (Bot API `getChat`), chat-scoped participant directory (`sylvie:dir:v1:${chatId}`, RAM LRU + 45s debounced encrypted KV/DO persistence), `getChatAdministrators` in groups, and live MTProto `userbot_lookup` (`agent/userbot.py` + `agent/sylvie_agent.py`) when connected.
+- **PV native Telegram picker & media/contact parity**: private chats expose `KeyboardButtonRequestUsers` / `KeyboardButtonRequestChat` (`users_shared` / `chat_shared`) for instant guaranteed ID extraction even when forward privacy is on, plus `contact` card, forwarded sticker, and captioned forwarded media handling; `hidden_user` forwards report Telegram's privacy lock honestly without inventing digits.
+- **Strict privacy & access isolation**: directories are strictly scoped per `chatId`; unaddressed group turns stay 100% silent with zero AI/KV writes; `userbot_lookup` enforces `groupOnly: true` in groups (never scanning owner's private dialogs for group queries); father-absent groups and stranger PVs leak zero identities.
+- **Security, UI/UX & verification**: display names sanitized against prompt injection and escaped cleanly for HTML (`sendHtmlSafe`); comprehensive `test/test_identity.mjs` + Python tests in `agent/test_agent.py`; attribution added in `THIRD_PARTY_NOTICES.md`; `docs/cycle103-telegram-id-lookup.md`.
+
 ## [1.94.0] - 2026-12-29
 
 ### Group answers: فوق‌العاده like PV, grounded in reality (Cycle 102)
