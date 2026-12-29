@@ -233,7 +233,6 @@ jobs:
               "SYLVIE_DATA_KEY", "SYLVIE_PRIVACY_MODE", "SYLVIE_STRICT_PRIVACY", "SYLVIE_E2E_KEY",
               "LEAKOSINT_API_KEY", "BREACH_API_URL", "BREACH_API_KEY", "BREACH_API_KEY_HEADER",
           }
-          }
           parsed = {}
           for raw_line in os.environ.get("SYLVIE_MASTER_ENV", "").splitlines():
               line = raw_line.strip()
@@ -353,7 +352,17 @@ jobs:
           # Extract worker domain
           WORKER_URL=$(echo "$DEPLOY_OUTPUT" | grep -oE 'https://[a-zA-Z0-9.-]+\.[a-zA-Z0-9-]+\.workers\.dev|https://[a-zA-Z0-9.-]+\.workers\.dev' | head -n 1 || true)
           if [ -z "$WORKER_URL" ]; then
-            WORKER_URL="https://telegram-bot.${CLOUDFLARE_ACCOUNT_ID}.workers.dev"
+            # Never substitute the account id for the workers.dev subdomain:
+            # that produces an unreachable URL and can misdirect webhook setup.
+            if [ -z "${SUB:-}" ]; then
+              SUB="$(curl -s --max-time 15 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("result", {}).get("subdomain", ""))' 2>/dev/null || true)"
+            fi
+            if [ -n "$SUB" ]; then
+              WORKER_URL="https://telegram-bot.${SUB}.workers.dev"
+            else
+              echo "::error::could not resolve the Worker URL after deploy; refusing webhook setup"
+              exit 1
+            fi
           fi
           echo "Worker URL: $WORKER_URL"
 
