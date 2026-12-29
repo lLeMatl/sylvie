@@ -55,7 +55,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.24.0"
+VERSION = "1.26.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -3850,20 +3850,36 @@ def run_tools():
 # --- Cycle 80: userbot (MTProto) manager ---------------------------------
 _USERBOT = None
 _USERBOT_TRIED = False
+_USERBOT_LAST_TRY = 0.0
+_USERBOT_ERROR = None
 
 
 def _userbot_manager():
-    global _USERBOT, _USERBOT_TRIED
-    if _USERBOT is not None or _USERBOT_TRIED:
+    global _USERBOT, _USERBOT_TRIED, _USERBOT_LAST_TRY, _USERBOT_ERROR
+    if _USERBOT is not None:
         return _USERBOT
+    # Cycle 83: a failed import used to be cached forever (dead until
+    # restart) — that hid the real cause. Retry at most every 60s so
+    # a module healed by a later deploy recovers on its own, and keep
+    # the last error for diagnostics in job results.
+    now = time.time()
+    if _USERBOT_TRIED and now - _USERBOT_LAST_TRY < 60:
+        return None
     _USERBOT_TRIED = True
+    _USERBOT_LAST_TRY = now
     try:
         import userbot as _ubmod
         _USERBOT = _ubmod.UserbotManager(WORKSPACE)
+        _USERBOT_ERROR = None
     except Exception as exc:
-        log("userbot module unavailable:", type(exc).__name__, str(exc)[:120])
+        _USERBOT_ERROR = "%s: %s" % (type(exc).__name__, str(exc)[:120])
+        log("userbot module unavailable:", _USERBOT_ERROR)
         _USERBOT = None
     return _USERBOT
+
+
+def _userbot_err():
+    return _err("userbot unavailable: %s" % (_USERBOT_ERROR or "module missing"))
 
 
 def _userbot_status():
@@ -3886,7 +3902,7 @@ def _userbot_drain(limit=20):
 def run_userbot_send(job):
     mgr = _userbot_manager()
     if mgr is None:
-        return _err("userbot unavailable")
+        return _userbot_err()
     r = mgr.send_message(job.get("chatId"), str(job.get("text") or "")[:4000],
                          reply_to=job.get("replyTo"), username=job.get("username"))
     if r.get("ok"):
@@ -3900,7 +3916,7 @@ def run_userbot_send(job):
 def run_userbot_edit(job):
     mgr = _userbot_manager()
     if mgr is None:
-        return _err("userbot unavailable")
+        return _userbot_err()
     r = mgr.edit_message(job.get("chatId"), job.get("messageId"), str(job.get("text") or "")[:4000],
                          username=job.get("username"))
     return _ok("userbot edited") if r.get("ok") else _err(r.get("error") or "userbot edit failed")
@@ -3909,7 +3925,7 @@ def run_userbot_edit(job):
 def run_userbot_delete(job):
     mgr = _userbot_manager()
     if mgr is None:
-        return _err("userbot unavailable")
+        return _userbot_err()
     r = mgr.delete_message(job.get("chatId"), job.get("messageId"), username=job.get("username"))
     return _ok("userbot deleted") if r.get("ok") else _err(r.get("error") or "userbot delete failed")
 
@@ -3917,7 +3933,7 @@ def run_userbot_delete(job):
 def run_userbot_file(job):
     mgr = _userbot_manager()
     if mgr is None:
-        return _err("userbot unavailable")
+        return _userbot_err()
     r = mgr.send_file(job.get("chatId"), str(job.get("contentB64") or ""),
                       str(job.get("fileName") or "file"), caption=str(job.get("caption") or "")[:1000],
                       reply_to=job.get("replyTo"), username=job.get("username"))
@@ -3932,7 +3948,7 @@ def run_userbot_file(job):
 def run_userbot_action(job):
     mgr = _userbot_manager()
     if mgr is None:
-        return _err("userbot unavailable")
+        return _userbot_err()
     r = mgr.action(job.get("chatId"), str(job.get("action") or "typing"), username=job.get("username"))
     return _ok("userbot action") if r.get("ok") else _err(r.get("error") or "userbot action failed")
 
@@ -3940,7 +3956,7 @@ def run_userbot_action(job):
 def run_userbot_login(job):
     mgr = _userbot_manager()
     if mgr is None:
-        return _err("userbot unavailable")
+        return _userbot_err()
     r = mgr.login_step(str(job.get("step") or ""), str(job.get("value") or ""))
     stage = r.get("stage") or "error"
     if r.get("ok"):

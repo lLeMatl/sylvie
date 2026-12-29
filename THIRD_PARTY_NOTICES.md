@@ -46,7 +46,7 @@ Compression uses the runtime-native CompressionStream (gzip).
   edit, `reply_to_message_id` threading) was reimplemented; these
   are documentation references, not code.
 - Bot API 9.3/10.x `sendMessageDraft` native streaming: wired
-  (Cycle 84, 2026-12-29) behind the non-secret flag
+  (Cycle 85, 2026-12-29) behind the non-secret flag
   `SYLVIE_DRAFT_PREVIEW` (default off, private chats only, hard
   fallback to the edit path on any error). Reviewed against the
   Bot API timeline (9.3 drafts introduced, 9.5 opened to all bots,

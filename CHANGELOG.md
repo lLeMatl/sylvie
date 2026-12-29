@@ -7,15 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.74.0] - 2026-12-29
+## [1.76.0] - 2026-12-29
 
-### Draft previews behind a flag + memory parse-cache + changelog hygiene (Cycle 84)
-- **Opt-in native streaming previews (Bot API 9.3/10.x `sendMessageDraft`).** New non-secret flag `SYLVIE_DRAFT_PREVIEW` in `wrangler.toml [vars]` — default `"0"` (off). When set to `"1"`, the live text preview during AI streaming travels as an ephemeral draft message instead of the throttled −1-second `editMessageText` commits: it renders incrementally on the client, consumes **none** of the per-chat sendMessage budget, and is replaced atomically by the final persistent message at commit time (unchanged path). Private chats only — groups keep the Cycle-80 no-token-drip rule. Behavior details: cumulative text (tail window, last 3900 chars), draft handle captured from the first response (`draft_id`/`id`), `~20s` keepalive re-push while the stream is alive (drafts expire ~30s), and a hard fallback to the pre-84 throttled-edit flow on any draft error — silently, never user-visible. When the flag is off (default) zero `sendMessageDraft` calls are made; the committed message path is byte-identical to 1.73.0.
-- **Honest scope of verification.** The Worker is wired and unit/smoke-tested against mocked Bot API responses (draft handle parse, PV-only gate, no-✍️-placeholder assertion, group no-draft assertion), but a live round trip against a real draft-capable bot could not be performed from this workspace. The flag therefore stays `"0"` until the owner sets it to `"1"` after a real test. See `docs/cycle84-draft-preview.md`.
+### Draft previews behind a flag + memory parse-cache + changelog hygiene (Cycle 85)
+- **Opt-in native streaming previews (Bot API 9.3/10.x `sendMessageDraft`).** New non-secret flag `SYLVIE_DRAFT_PREVIEW` in `wrangler.toml [vars]` — default `"0"` (off). When set to `"1"`, the live text preview during AI streaming travels as an ephemeral draft message instead of the throttled ~1-second `editMessageText` commits: it renders incrementally on the client, consumes **none** of the per-chat sendMessage budget, and is replaced atomically by the final persistent message at commit time (unchanged path). Private chats only — groups keep the Cycle-80 no-token-drip rule. Behavior details: cumulative text (tail window, last 3900 chars), draft handle captured from the first response (`draft_id`/`id`), `~20s` keepalive re-push while the stream is alive (drafts expire ~30s), and a hard fallback to the pre-85 throttled-edit flow on any draft error — silently, never user-visible. When the flag is off (default) zero `sendMessageDraft` calls are made; the committed message path is byte-identical to 1.75.0.
+- **Honest scope of verification.** The Worker is wired and unit/smoke-tested against mocked Bot API responses (draft handle parse, PV-only gate, no-✍️-placeholder assertion, group no-draft assertion), but a live round trip against a real draft-capable bot could not be performed from this workspace. The flag therefore stays `"0"` until the owner sets it to `"1"` after a real test. See `docs/cycle85-draft-preview.md`.
 - **Memory recall latency fix.** `createMemoryStore(...).recall/list` previously ran a full KV `get` + `JSON.parse` of up to 200 entries (~400 KB) per turn. The KV-backed read path now keeps a bounded per-isolate parse cache (30s TTL, max 200 scopes, evicted oldest-first, invalidated on `save`/`clear`) — the same pattern the knowledge store already used. Cold invocations behave as before; correctness unchanged.
 - **CHANGELOG parallel-release duplicates disambiguated.** The `[1.52.0]`, `[1.61.0]` and `[1.62.0]` sections were two genuinely parallel releases that shipped under the same tag; both entries are kept (nothing was deleted) but headings now carry a `«… (parallel release A/B of 2)»` qualifier and the in-body notes point at the suffixes.
-- `worker/package-lock.json` root version was stale at `1.43.0`; synced to `1.74.0` so the lock no longer drifts from `worker/package.json`.
-- Worker 1.74.0; agent unchanged at 1.24.0.
+- `worker/package-lock.json` root version was stale at `1.43.0`; synced forward through `1.76.0` so the lock no longer drifts from `worker/package.json`.
+- Worker 1.76.0; agent 1.26.0 (userbot resilience work merged from main). Note: this cycle shares release-cadence numbering with the parallel Cycle-84 pair on main (MTProto resilience, deploy sync) — hence Cycle 85 here.
+
+## [1.75.0] - 2026-12-29
+
+### MTProto network resilience: proxy + bounded waits (Cycle 84)
+- Live-fire bug #4: `/ublogin` timed out with a bare `TimeoutError:` — the module loaded, but the direct VPS→Telegram-DC connection hung past the 45s job budget with no visible state. Fixes: the Telethon client now rides the agent's existing bypass proxy (`SYLVIE_AGENT_PROXY`, host/port only — credentials never kept or reported; `telethon[socks]` installs python-socks in both the venv and system python), `connect()` runs under a 30s `asyncio.wait_for` with exponential-backoff retries on a fresh client, login calls are time-bounded (25s), and `_call` timeouts return a stage-tagged diagnostic instead of an empty futures error.
+- `/ubstatus` now shows the live connection stage (connecting/connected/connect_failed with auto-retry) and whether MTProto egress uses the VPS proxy; the Worker maps timeout failures to actionable Persian guidance pointing at those lines.
+- Agent 1.26.0.
+
+## [1.74.0] - 2026-12-29
+
+### Deploy sync completeness: userbot.py reaches the VPS (Cycle 83)
+- Live-fire bug #3 («userbot unavailable» on `/ublogin`): `agent/userbot.py` was never in the deploy workflow's scp file list, so it never reached the VPS — every deploy since Cycle 80 ran an agent whose `import userbot` failed. The sync list now includes it (pinned by a pipeline needle), and the suites gained a deploy-completeness check.
+- The agent's userbot manager no longer caches an import failure forever: it retries at most every 60s (a module healed by a later deploy recovers without a restart) and job errors carry the actual diagnostic (`No module named 'userbot'` etc.), which the Worker maps to Persian guidance.
+- Agent 1.25.0. Lesson #3 recorded in `docs/cycle81-userbot-qa.md`: a new agent module must be added to the deploy sync list in the same commit, or the feature silently does not exist in production.
 
 ## [1.73.0] - 2026-12-29
 

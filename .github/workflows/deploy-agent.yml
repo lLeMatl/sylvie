@@ -203,7 +203,7 @@ jobs:
           done
           [ -n "$ok" ] || { echo "::error::cannot SSH to the VPS (check VPS_HOST/VPS_USER/VPS_SSH_KEY/VPS_KNOWN_HOSTS)"; exit 1; }
           scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 \
-            agent/sylvie_agent.py agent/voice_engine.py agent/sylvie-agent.service agent/README.md \
+            agent/sylvie_agent.py agent/voice_engine.py agent/userbot.py agent/sylvie-agent.service agent/README.md \
             "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/"
 
       - name: Install optional crypto accelerator on VPS (best-effort, Cycle 61)
@@ -222,7 +222,7 @@ jobs:
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
             "python3 -c 'import cryptography' 2>/dev/null && echo 'cryptography already present' || { command -v pip3 >/dev/null 2>&1 && timeout 180 pip3 install -q --break-system-packages cryptography && echo 'cryptography installed (native ChaCha20 on)' || echo '::warning::cryptography unavailable - pure-Python ChaCha20 fallback will be used'; }" || echo "::warning::crypto accelerator step skipped (agent fallback unaffected)"
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
-            "python3 -c 'import telethon' 2>/dev/null && echo 'telethon already present (system python)' || { command -v pip3 >/dev/null 2>&1 && timeout 240 pip3 install -q --break-system-packages telethon && echo 'telethon installed (system python)' || echo '::warning::telethon unavailable system-wide - venv re-exec fallback will be used'; }" || echo "::warning::telethon step skipped"
+            "python3 -c 'import telethon' 2>/dev/null && echo 'telethon already present (system python)' || { command -v pip3 >/dev/null 2>&1 && timeout 240 pip3 install -q --break-system-packages telethon[socks] && echo 'telethon installed (system python)' || echo '::warning::telethon unavailable system-wide - venv re-exec fallback will be used'; }" || echo "::warning::telethon step skipped"
 
       - name: Sync own-code snapshot into the agent workspace (best-effort)
         env:
@@ -363,8 +363,8 @@ jobs:
           fi
           if [ -x /opt/sylvie-agent/venv/bin/pip ]; then
             $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 180 /opt/sylvie-agent/venv/bin/pip install -q --upgrade pip >/dev/null 2>&1 || true
-            $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime pywhispercpp telethon >/dev/null 2>&1 || \
-              $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime telethon >/dev/null 2>&1 || true
+            $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime pywhispercpp telethon[socks] >/dev/null 2>&1 || \
+              $SUDO env http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY" timeout 300 /opt/sylvie-agent/venv/bin/pip install -q piper-tts pathvalidate onnxruntime telethon[socks] >/dev/null 2>&1 || true
             if [ -x /opt/sylvie-agent/venv/bin/piper ]; then
               $SUDO ln -sf /opt/sylvie-agent/venv/bin/piper /usr/local/bin/piper || true
             fi
