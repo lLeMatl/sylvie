@@ -1672,6 +1672,9 @@ export class SylvieStore extends DurableObjectBase94 {
 }
 
 let lastDoAdapterError90 = null;
+// Safe, non-sensitive fallback state for /agent/status. Do not put raw
+// storage exception text here: it can contain account or request details.
+let lastKvFallbackError90 = null;
 function doKvAdapter(env) {
   if (isStrictPrivacyMode(env)) return strictFailClosedStore();
   // Cycle 92: NEVER cache the adapter/stub across requests — a stub
@@ -1763,6 +1766,7 @@ function doFusedKv(env, rawKv) {
   const dout = doKvAdapter(env);
   return {
     __sylvieDoStore: true,
+    __sylvieRawKvBound: Boolean(rawKv),
     get: async (k, opts) => {
       try {
         const v = await dout.get(k);
@@ -1780,20 +1784,36 @@ function doFusedKv(env, rawKv) {
       return null;
     },
     put: async (k, v, opts) => {
-      const doOk = await dout.put(k, v, opts);
-      if (doOk !== false) return doOk;
+      let doOk = false;
+      try { doOk = await dout.put(k, v, opts); } catch {}
+      if (doOk !== false) {
+        lastKvFallbackError90 = null;
+        return doOk;
+      }
       // A DO free-tier duration/row quota is account-wide, not a
       // storage-format error. If a real KV binding is present, retain
       // the already-sealed value there instead of silently dropping the
       // write. Strict mode never reaches this adapter: withStore()
       // substitutes strictFailClosedStore() before fusion.
-      if (rawKv && typeof rawKv.put === "function") {
-        try {
-          const kvOk = await rawKv.put(k, v, opts);
-          return kvOk === false ? false : true;
-        } catch {}
+      if (!rawKv || typeof rawKv.put !== "function") {
+        lastKvFallbackError90 = "unbound";
+        return false;
       }
-      return false;
+      try {
+        const kvOk = await rawKv.put(k, v, opts);
+        if (kvOk === false) {
+          lastKvFallbackError90 = "false";
+          return false;
+        }
+        lastKvFallbackError90 = "ok";
+        return true;
+      } catch (e) {
+        const message = String(e?.message || e || "");
+        lastKvFallbackError90 = /limit|quota/i.test(message)
+          ? "quota"
+          : /permission|unauthorized|forbidden/i.test(message) ? "permission" : "error";
+        return false;
+      }
     },
     delete: async (k) => {
       let failure = null;
@@ -1850,7 +1870,7 @@ export function withStore(env) {
   if (!kv || kv.__sylvieEncStore || !dataEncryptionEnabled(base)) return base;
 
   const wrapped = {
-    ...(kv.__sylvieDoStore ? { __sylvieDoStore: true } : {}),
+    ...(kv.__sylvieDoStore ? { __sylvieDoStore: true, __sylvieRawKvBound: kv.__sylvieRawKvBound === true } : {}),
     __sylvieEncStore: true,
     __sylvieStrict: strict,
     // Internal only: lets a later withStore call unwrap and apply a new
@@ -2830,9 +2850,12 @@ const sylvieWorker = {
         }
       }
       const hb = await agentHeartbeat(env).catch(() => null);
+      const storeKind = storeKindOf(env);
       return jsonResponse({
         ok: true,
-        storeKind: storeKindOf(env),
+        storeKind,
+        rawKvBound: storeKind === "kv" || kv?.__sylvieRawKvBound === true,
+        storeFallback: storeKind === "do" ? lastKvFallbackError90 : null,
         storeWriteOk,
         heartbeatAgeSec: hb && hb.ts ? Math.max(0, Math.floor((Date.now() - hb.ts) / 1000)) : null,
         agentVersion: hb?.version || null,

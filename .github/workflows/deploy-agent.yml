@@ -188,9 +188,9 @@ jobs:
               try:
                   status_json = json.loads(status_body.decode("utf-8", "replace"))
                   if isinstance(status_json, dict):
-                      print("::warning::relay diagnostic: agent status storeKind=%s storeWriteOk=%s workerVersion=%s heartbeatAgeSec=%s" % (
-                          status_json.get("storeKind"), status_json.get("storeWriteOk"),
-                          status_json.get("workerVersion"), status_json.get("heartbeatAgeSec")))
+                      print("::warning::relay diagnostic: agent status storeKind=%s rawKvBound=%s storeFallback=%s storeWriteOk=%s workerVersion=%s heartbeatAgeSec=%s" % (
+                          status_json.get("storeKind"), status_json.get("rawKvBound"), status_json.get("storeFallback"),
+                          status_json.get("storeWriteOk"), status_json.get("workerVersion"), status_json.get("heartbeatAgeSec")))
                       for key in ("kvPutError", "touchError", "storeAdapterError"):
                           value = status_json.get(key)
                           if value:
