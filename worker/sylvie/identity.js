@@ -9,6 +9,12 @@
 
 import { isPrivacyMode } from "./security.js";
 import { packUserData, unpackUserData } from "./userdata.js";
+import {
+  applyResponsiveKeyboardLayout,
+  fitButtonLabel,
+  measureVisualWidth,
+  resolveSurfaceLimits,
+} from "./keyboard.js";
 
 export const MAX_DIRECTORY_ENTRIES = 150;
 export const MAX_LOCAL_DIRECTORY_CHATS = 300;
@@ -983,11 +989,11 @@ export async function probePublicTmeUsername(username, env = null) {
 
 // ── Native Telegram Picker Keyboard & One-Tap Copy Inline Keyboards ─
 export function buildNativePickerReplyKeyboard() {
-  return {
+  return applyResponsiveKeyboardLayout({
     keyboard: [
       [
         {
-          text: "👤 انتخاب کاربر (تا ۵ نفر)",
+          text: "👤 انتخاب کاربر",
           request_users: {
             request_id: 101,
             max_quantity: 5,
@@ -1027,19 +1033,19 @@ export function buildNativePickerReplyKeyboard() {
           },
         },
       ],
-      [{ text: "❌ بستن کیبورد انتخاب" }],
+      [{ text: "✖️ بستن کیبورد" }],
     ],
     resize_keyboard: true,
     one_time_keyboard: true,
-  };
+  }, { surface: "reply" });
 }
 
 export function buildPickerInlineTrigger() {
-  return {
+  return applyResponsiveKeyboardLayout({
     inline_keyboard: [
-      [{ text: "👤 انتخاب کاربر / ربات / گروه / کانال از تلگرام", callback_data: "id_open_picker" }],
+      [{ text: "👤 انتخاب کاربر یا چت از تلگرام", callback_data: "id_open_picker" }],
     ],
-  };
+  });
 }
 
 function shortCopyLabel(rec, maxLen = 14) {
@@ -1063,7 +1069,11 @@ export function buildIdActionKeyboard(items = [], {
   includePicker = false,
   fileIdToCopy = null,
   exposureTarget = null,
+  surface = "private",
 } = {}) {
+  const limits = resolveSurfaceLimits(surface);
+  const pairCap = limits.maxCols[2];
+  const singleCap = limits.maxCols[1];
   const rows = [];
   const seenCopy = new Set();
   const uniqueItems = [];
@@ -1076,14 +1086,24 @@ export function buildIdActionKeyboard(items = [], {
   }
   for (let i = 0; i < uniqueItems.length; i += 2) {
     const pair = uniqueItems.slice(i, i + 2);
-    const isPaired = pair.length === 2;
-    rows.push(pair.map(({ val, item }) => {
-      const label = shortCopyLabel(item, isPaired ? 10 : 18);
-      const text = isPaired
-        ? `📋 ${val} (${label})`
-        : `📋 کپی ${label}: ${val}`;
-      return { text, copy_text: { text: val } };
-    }));
+    if (pair.length === 2) {
+      const candBtns = pair.map(({ val, item }) => {
+        const label = shortCopyLabel(item, 6);
+        return { text: `📋 ${label}: ${val}`, copy_text: { text: val } };
+      });
+      if (candBtns.every((b) => measureVisualWidth(b.text) <= pairCap) && pair.every(({ val }) => val.length <= 10)) {
+        rows.push(candBtns);
+      } else {
+        for (const { val, item } of pair) {
+          const label = shortCopyLabel(item, 14);
+          rows.push([{ text: fitButtonLabel(`📋 کپی ${label}: ${val}`, singleCap), copy_text: { text: val } }]);
+        }
+      }
+    } else {
+      const { val, item } = pair[0];
+      const label = shortCopyLabel(item, 16);
+      rows.push([{ text: fitButtonLabel(`📋 کپی ${label}: ${val}`, singleCap), copy_text: { text: val } }]);
+    }
   }
   if (fileIdToCopy && String(fileIdToCopy).length <= 256) {
     rows.push([{ text: "📎 کپی file_id رسانه", copy_text: { text: String(fileIdToCopy) } }]);
@@ -1093,13 +1113,13 @@ export function buildIdActionKeyboard(items = [], {
     const cb = detailed ? `id_compact_${detailTarget}` : `id_detail_${detailTarget}`;
     if (UTF8_ENCODER.encode(cb).length <= 64) {
       navRow.push({
-        text: detailed ? "📋 نمای خلاصه (/id)" : "🔍 جزئیات کامل (/info)",
+        text: detailed ? "📋 نمای خلاصه" : "🔍 جزئیات کامل",
         callback_data: cb,
       });
     }
   }
   if (includePicker) {
-    navRow.push({ text: "👤 انتخاب از تلگرام", callback_data: "id_open_picker" });
+    navRow.push({ text: "👤 انتخاب کاربر", callback_data: "id_open_picker" });
   }
   if (navRow.length) rows.push(navRow);
   if (exposureTarget) {
@@ -1108,7 +1128,9 @@ export function buildIdActionKeyboard(items = [], {
       rows.push([{ text: "🛡 بررسی افشا و امنیت", callback_data: expCb }]);
     }
   }
-  return rows.length ? { inline_keyboard: rows } : null;
+  return rows.length
+    ? applyResponsiveKeyboardLayout({ inline_keyboard: rows }, { surface })
+    : null;
 }
 
 // ── /id Query Parser & Multi-Target Splitter ────────────────────────
@@ -1484,7 +1506,7 @@ async function resolveSingleTarget({
       html: `⚠️ الان نمی‌توانم آیدی عددی «<b>${escapeIdentityHtml(q)}</b>» را مستقیماً ببینم.\n` +
         `<blockquote>تلگرام به ربات‌ها اجازهٔ جستجوی عمومی کاربران با نام یا یوزرنیم شخصی را نمی‌دهد.\n\n` +
         `💡 <b>روش‌های تضمینی:</b>\n` +
-        `• دکمهٔ <b>«👤 انتخاب از تلگرام»</b> زیر را بزنید و کاربر/ربات/گروه/کانال را انتخاب کنید.\n` +
+        `• دکمهٔ <b>«👤 انتخاب کاربر یا چت از تلگرام»</b> زیر را بزنید و کاربر/ربات/گروه/کانال را انتخاب کنید.\n` +
         `• یا یک پیام از او را به همین چت فوروارد کنید (یا کارت مخاطبش را بفرستید).</blockquote>`,
       inlineKeyboard: buildPickerInlineTrigger(),
     };
@@ -1540,7 +1562,11 @@ export async function resolveTargetIdentity({
       matches: identities.sharedUsers,
       html: truncateTelegramHtmlSafe(blocks.join("\n\n")),
       removeKeyboard: true,
-      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard(identities.sharedUsers, { includePicker: isPrivate, exposureTarget: deriveExposureTarget(identities.sharedUsers) }) : null,
+      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard(identities.sharedUsers, {
+        includePicker: isPrivate,
+        exposureTarget: deriveExposureTarget(identities.sharedUsers),
+        surface: isPrivate ? "private" : "group",
+      }) : null,
     };
   }
   if (identities?.sharedChat) {
@@ -1550,7 +1576,11 @@ export async function resolveTargetIdentity({
       matches: [identities.sharedChat],
       html: formatRecordHtml(label, identities.sharedChat, true),
       removeKeyboard: true,
-      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard([identities.sharedChat], { includePicker: isPrivate, exposureTarget: deriveExposureTarget([identities.sharedChat]) }) : null,
+      inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard([identities.sharedChat], {
+        includePicker: isPrivate,
+        exposureTarget: deriveExposureTarget([identities.sharedChat]),
+        surface: isPrivate ? "private" : "group",
+      }) : null,
     };
   }
 
@@ -1701,6 +1731,7 @@ export async function resolveTargetIdentity({
             includePicker: isPrivate && !identities?.reply && !identities?.forward,
             fileIdToCopy,
             exposureTarget: deriveExposureTarget(copyTargets),
+            surface: isPrivate ? "private" : "group",
           })
         : null,
     };
@@ -1752,7 +1783,11 @@ export async function resolveTargetIdentity({
       matches: allMatches,
       html: truncateTelegramHtmlSafe(resolvedBlocks.join("\n\n")),
       inlineKeyboard: !isUserbotSurface
-        ? buildIdActionKeyboard(allMatches, { includePicker: isPrivate && missedTargets.length > 0, exposureTarget: deriveExposureTarget(allMatches) })
+        ? buildIdActionKeyboard(allMatches, {
+            includePicker: isPrivate && missedTargets.length > 0,
+            exposureTarget: deriveExposureTarget(allMatches),
+            surface: isPrivate ? "private" : "group",
+          })
         : null,
     };
   }
@@ -1779,6 +1814,7 @@ export async function resolveTargetIdentity({
           detailTarget: single.detailTarget || null,
           includePicker: isPrivate && single.action !== "resolved",
           exposureTarget: deriveExposureTarget(single.matches || []),
+          surface: isPrivate ? "private" : "group",
         }))
       : null,
   };

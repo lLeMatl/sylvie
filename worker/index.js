@@ -54,6 +54,14 @@ import {
   runIdExposureInvestigation,
   buildTelegramHardeningGuideHtml,
 } from "./sylvie/id_exposure.js";
+import {
+  applyResponsiveKeyboardLayout,
+  packResponsiveRows,
+  buildResponsivePager,
+  fitButtonLabel,
+  fitLabelToColumn,
+  surfaceFromChatId,
+} from "./sylvie/keyboard.js";
 
 // Constant-time secret comparison and log scrubbing live in
 // sylvie/security.js (Cycle 59): timingSafeEqualStr is imported
@@ -1317,7 +1325,7 @@ export function pickBundledSkill56(text) {
   return bestScore56 >= 4 ? BUNDLED_NAMES56[best56] : null;
 }
 
-function buildSkillsMenuKeyboard(activeSlug, page = 0) {
+function buildSkillsMenuKeyboard(activeSlug, page = 0, surface = "private") {
   // Cycle 54: actions moved to the TOP (search/add used to sit
   // under 15 rows of bundled skills) and the 30-skill grid
   // paginates 12/page (3 pages) instead of one long keyboard.
@@ -1328,29 +1336,27 @@ function buildSkillsMenuKeyboard(activeSlug, page = 0) {
   const p = Math.min(Math.max(0, page | 0), pages - 1);
   const rows = [
     [{ text: `📚 همهٔ اسکیل‌ها (${REGISTRY_TOTAL - disabledSkills51.size})`, callback_data: "reg_page_0" }],
-    [{ text: "🔍 جستجوی اسکیل", callback_data: "reg_search" }],
-    [{ text: "➕ افزودن اسکیل از لینک", callback_data: "reg_add" }],
+    [
+      { text: "🔍 جستجوی اسکیل", callback_data: "reg_search", style: "primary" },
+      { text: "➕ افزودن از لینک", callback_data: "reg_add" },
+    ],
   ];
   const slice = names.slice(p * SKILLALL_PAGE_SIZE, p * SKILLALL_PAGE_SIZE + SKILLALL_PAGE_SIZE);
-  for (let i = 0; i < slice.length; i += 2) {
-    rows.push(slice.slice(i, i + 2).map((slug) => {
-      const meta = getSkillDescription(slug);
-      return {
-        text: `${activeSlug === slug ? "🔘 " : ""}${meta.emoji || "🧩"} ${truncLabel54(slug)}`,
-        callback_data: `skillall_${slug}@${p}`,
-      };
-    }));
-  }
-  if (pages > 1) {
-    const nav = [];
-    if (p > 0) nav.push({ text: "⏮ اول", callback_data: "skillall_page_0" });
-    if (p > 0) nav.push({ text: "◀ قبلی", callback_data: `skillall_page_${p - 1}` });
-    if (p < pages - 1) nav.push({ text: "بعدی ▶", callback_data: `skillall_page_${p + 1}` });
-    if (p < pages - 1) nav.push({ text: "⏭ آخر", callback_data: `skillall_page_${pages - 1}` });
-    rows.push(nav);
-  }
+  const skillBtns = slice.map((slug) => {
+    const meta = getSkillDescription(slug);
+    const prefix = activeSlug === slug ? "🔘 " : `${meta.emoji || "🧩"} `;
+    return {
+      text: fitLabelToColumn(prefix, slug, { surface, maxCols: 2 }),
+      callback_data: `skillall_${slug}@${p}`,
+    };
+  });
+  rows.push(...packResponsiveRows(skillBtns, { surface, maxCols: 2 }));
+  rows.push(...buildResponsivePager(p, pages, (np) => `skillall_page_${np}`, {
+    firstLabel: "⏮ اول",
+    lastLabel: "⏭ آخر",
+  }));
   rows.push([{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]);
-  return { inline_keyboard: rows };
+  return applyResponsiveKeyboardLayout({ inline_keyboard: rows }, { surface });
 }
 
 // Cycle 50: browsable 200-entry registry with pagination
@@ -1444,33 +1450,31 @@ export function pickRegistrySkill52(text) {
 function buildRegistryKeyboard(page, chatId) {
   // Cycle 53: owner-disabled indexes drop out of the list
   // (callbacks still carry stable merged indexes).
+  const surface = surfaceFromChatId(chatId);
   const visible52 = [];
   for (let i = 0; i < REGISTRY_TOTAL; i++) if (!disabledSkills51.has(i)) visible52.push(i);
   const total = visible52.length;
   const pages = Math.max(1, Math.ceil(total / REG_PAGE_SIZE));
   const p = Math.min(Math.max(0, page | 0), pages - 1);
   const slice = visible52.slice(p * REG_PAGE_SIZE, p * REG_PAGE_SIZE + REG_PAGE_SIZE);
-  const rows = [];
-  for (let i = 0; i < slice.length; i += 2) {
-    rows.push(slice.slice(i, i + 2).map((gi) => {
-      const nm52 = registryNameAt(gi);
-      const on52 = stickyRegistrySkills[chatId]?.has(gi) || Boolean(GUARD_SKILLS[nm52] && stickyGuardSkills[chatId]?.has(nm52));
-      return {
-        text: `${on52 ? "🔘 " : ALL_SKILLS[nm52] || GUARD_SKILLS[nm52] ? "✅ " : ""}${truncLabel54(nm52)}`,
-        callback_data: `reginfo_${gi}`,
-      };
-    }));
-  }
+  const btns = slice.map((gi) => {
+    const nm52 = registryNameAt(gi);
+    const on52 = stickyRegistrySkills[chatId]?.has(gi) || Boolean(GUARD_SKILLS[nm52] && stickyGuardSkills[chatId]?.has(nm52));
+    const prefix52 = on52 ? "🔘 " : (ALL_SKILLS[nm52] || GUARD_SKILLS[nm52]) ? "🔹 " : "";
+    return {
+      text: fitLabelToColumn(prefix52, nm52, { surface, maxCols: 2 }),
+      callback_data: `reginfo_${gi}`,
+    };
+  });
+  const rows = packResponsiveRows(btns, { surface, maxCols: 2 });
   // Cycle 54: first/last jumps replace the self-page indicator
   // button (the header already shows «صفحهٔ X از N»).
-  const nav = [];
-  if (p > 0) nav.push({ text: "⏮ اول", callback_data: "reg_page_0" });
-  if (p > 0) nav.push({ text: "◀ قبلی", callback_data: `reg_page_${p - 1}` });
-  if (p < pages - 1) nav.push({ text: "بعدی ▶", callback_data: `reg_page_${p + 1}` });
-  if (p < pages - 1) nav.push({ text: "⏭ آخر", callback_data: `reg_page_${pages - 1}` });
-  if (nav.length) rows.push(nav);
+  rows.push(...buildResponsivePager(p, pages, (np) => `reg_page_${np}`, {
+    firstLabel: "⏮ اول",
+    lastLabel: "⏭ آخر",
+  }));
   rows.push([{ text: "🔙 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" }]);
-  return { inline_keyboard: rows };
+  return applyResponsiveKeyboardLayout({ inline_keyboard: rows }, { surface });
 }
 
 function resolveFamilyGreeting67(senderId, env) {
@@ -1524,19 +1528,19 @@ function buildWelcomeText(chatId, compact = false, greeting = null) {
     `<i>👇 از دکمه‌های زیر برای انتخاب تخصص یا باز کردن جعبه‌ابزار استفاده کنید:</i>`;
 }
 
-function buildMainKeyboard(currentSkillKey, currentModeKey, guest = false) {
+function buildMainKeyboard(currentSkillKey, currentModeKey, guest = false, surface = "private") {
   if (guest) {
     // Group guests get a minimal, read-only keyboard: no skill pinning,
     // no mode switches, no owner surfaces (command handlers stay
     // owner-gated regardless).
-    return {
+    return applyResponsiveKeyboardLayout({
       inline_keyboard: [
         [
           { text: "📖 راهنمای کامل", callback_data: "cmd_help" },
           { text: "🧩 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" }
         ],
       ],
-    };
+    }, { surface });
   }
   // Cycle 74 (Hick's law): foreground only the primary skills on
   // the main keyboard so first-screen choices stay scannable; the
@@ -1550,32 +1554,30 @@ function buildMainKeyboard(currentSkillKey, currentModeKey, guest = false) {
     skillButtons.push(activeSkillBtn74);
   }
   const rows = [[
-    { text: "🧰 جعبه‌ابزار کاربردی", callback_data: "cmd_tools_menu" },
-    { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
+    { text: "🧰 جعبه‌ابزار", callback_data: "cmd_tools_menu", style: "primary" },
+    { text: "📖 راهنما", callback_data: "cmd_help" }
   ]];
-  for (let i = 0; i < skillButtons.length; i += 2) {
-    rows.push(skillButtons.slice(i, i + 2));
-  }
+  rows.push(...packResponsiveRows(skillButtons, { surface, maxCols: 2 }));
   rows.push(
     [
       { text: "🧩 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" }
     ],
     [
-      { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
-      { text: "📦 خروجی چت", callback_data: "cmd_export" },
-      { text: "🧹 گفتگوی جدید", callback_data: "cmd_clear" }
+      { text: "📊 وضعیت", callback_data: "cmd_status" },
+      { text: "📦 خروجی", callback_data: "cmd_export" },
+      { text: "🧹 چت نو", callback_data: "cmd_clear" }
     ],
     [
-      { text: (currentModeKey === "auto" ? "🔘 " : "") + "🤖 خودکار", callback_data: "set_mode_auto" },
-      { text: (currentModeKey === "fast" ? "🔘 " : "") + "⚡️ پرسرعت", callback_data: "set_mode_fast" },
-      { text: (currentModeKey === "free" ? "🔘 " : "") + "🆓 رایگان", callback_data: "set_mode_free" }
+      { text: currentModeKey === "auto" ? "🔘 خودکار" : "🤖 خودکار", callback_data: "set_mode_auto" },
+      { text: currentModeKey === "fast" ? "🔘 سریع" : "⚡️ سریع", callback_data: "set_mode_fast" },
+      { text: currentModeKey === "free" ? "🔘 رایگان" : "🆓 رایگان", callback_data: "set_mode_free" }
     ],
     [
-      { text: (currentModeKey === "uncensored" ? "🔘 " : "") + "🔓 بدون محدودیت", callback_data: "set_mode_uncensored" },
-      { text: (currentModeKey === "strict" ? "🔘 " : "") + "🛡 محدودیت شدید", callback_data: "set_mode_strict" }
+      { text: currentModeKey === "uncensored" ? "🔘 بدون محدودیت" : "🔓 بدون محدودیت", callback_data: "set_mode_uncensored" },
+      { text: currentModeKey === "strict" ? "🔘 محدودیت شدید" : "🛡 محدودیت شدید", callback_data: "set_mode_strict" }
     ]
   );
-  return { inline_keyboard: rows };
+  return applyResponsiveKeyboardLayout({ inline_keyboard: rows }, { surface });
 }
 
 async function buildFreePanelView(env, acctKey) {
@@ -1610,10 +1612,10 @@ async function buildFreePanelView(env, acctKey) {
     `🔹 <b>مدل‌های رایگان در صف چرخش:</b>\n${laneLines}\n\n` +
     `<i>💡 در حالت 🆓 رایگان، سرویس‌های پولی (OpenAI/سفارشی) کنار گذاشته می‌شوند و پاسخ‌ها فقط از مدل‌های رایگان + ابزارهای محلی می‌آیند.</i>`;
 
-  const keyboard = {
+  const keyboard = applyResponsiveKeyboardLayout({
     inline_keyboard: [
       [
-        { text: isFree ? "🤖 بازگشت به حالت خودکار" : "🆓 فعال‌سازی حالت رایگان", callback_data: isFree ? "set_mode_auto" : "set_mode_free" },
+        { text: isFree ? "🤖 بازگشت به خودکار" : "🆓 فعال‌سازی رایگان", callback_data: isFree ? "set_mode_auto" : "set_mode_free" },
       ],
       [
         { text: "📊 وضعیت مدل‌ها", callback_data: "cmd_status" },
@@ -1624,7 +1626,7 @@ async function buildFreePanelView(env, acctKey) {
         { text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" },
       ],
     ],
-  };
+  }, { surface: surfaceFromChatId(acctKey) });
   return { text, keyboard };
 }
 
@@ -1661,15 +1663,15 @@ async function buildVpsStatusView(env, callerIsOwner = false) {
     `<i>دستورها (فقط مالک): ‏<code>/vps &lt;دستور&gt;</code> · ‏<code>/vpsls [مسیر]</code> · ‏<code>/vpsfile &lt;مسیر&gt;</code> · ‏<code>/vpswrite &lt;مسیر&gt;</code> · ‏<code>/vpsupdate</code> · ‏<code>/vpsresult &lt;jobId&gt;</code></i>`;
   const rows = [
     [
-      { text: "🔄 بروزرسانی وضعیت", callback_data: "vps_refresh" },
+      { text: "🔄 بروزرسانی", callback_data: "vps_refresh" },
       { text: "🆓 حالت رایگان", callback_data: "free_refresh" },
     ],
   ];
   if (callerIsOwner && agentTokenConfigured(env)) {
-    rows.push([{ text: "⬇️ آپدیت و ری‌استارت ایجنت از گیت‌هاب", callback_data: "vps_update_run" }]);
+    rows.push([{ text: "⬇️ آپدیت و ری‌استارت ایجنت", callback_data: "vps_update_run" }]);
   }
   rows.push([{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]);
-  return { text, keyboard: { inline_keyboard: rows } };
+  return { text, keyboard: applyResponsiveKeyboardLayout({ inline_keyboard: rows }) };
 }
 
 // ---------------------------------------------------------------------------
@@ -2595,7 +2597,7 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
   return {
     text: head,
     fallbackText: `${head}\n\n${rows.map((r) => r.textLine).join("\n")}`,
-    replyMarkup: { inline_keyboard: rows.map((r) => [{ text: r.buttonText, url: r.link }]) },
+    replyMarkup: applyResponsiveKeyboardLayout({ inline_keyboard: rows.map((r) => [{ text: r.buttonText, url: r.link }]) }),
   };
 }
 
@@ -3789,7 +3791,7 @@ async function handleUserbotEvent80(env, ev) {
       // 3. Text & Commands
       if (message.text) {
         let text = message.text.trim();
-        if (text === "❌ بستن کیبورد انتخاب") {
+        if (text === "✖️ بستن کیبورد" || text === "❌ بستن کیبورد انتخاب") {
           ctx.waitUntil(sendHtmlSafe(token, chatId, "✅ کیبورد انتخاب بسته شد.", { replyMarkup: { remove_keyboard: true } }));
           return okResponse();
         }
@@ -3860,7 +3862,7 @@ async function handleUserbotEvent80(env, ev) {
           const currentSkillKey = userSkills[acctKey] || "general";
           const currentModeKey = userModes[acctKey] || "auto";
 
-          const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey, greeting67 === "guest");
+          const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey, greeting67 === "guest", surfaceFromChatId(chatId));
 
           ctx.waitUntil(sendMessageWithKeyboard(token, chatId, welcome, keyboard).catch((err) => {
             logEvent("error", "start_send_failed", { error: String(err?.message || err).slice(0, 200) });
@@ -4029,12 +4031,12 @@ async function handleUserbotEvent80(env, ev) {
             ctx.waitUntil(sendMessage(token, chatId, "🧠 قانونی برای پاک‌کردن وجود ندارد."));
             return okResponse();
           }
-          await sendMessage(token, chatId,
+          await sendMessageWithKeyboard(token, chatId,
             `🧠 <b>همهٔ ${rules.length} قانون دائمی پاک شود؟</b> این رفتار را به حالت پیش‌فرض برمی‌گرداند.`,
-            { inline_keyboard: [[
-              { text: "لغو", callback_data: "selfrules_clear_no" },
-              { text: "✅ بله، پاک کن", callback_data: "selfrules_clear_yes" },
-            ]] });
+            { inline_keyboard: [
+              [{ text: "↩️ انصراف", callback_data: "selfrules_clear_no" }],
+              [{ text: "🗑 بله، پاک کن", callback_data: "selfrules_clear_yes", style: "danger" }],
+            ] });
           return okResponse();
         }
         if (text === "/selfrule" || text === "قانون مالک") {
@@ -5135,23 +5137,24 @@ async function handleUserbotEvent80(env, ev) {
                 return;
               }
               const rendered = renderMtProxyReply(items, ts, showCount, stats);
+              const proxyMarkup = applyResponsiveKeyboardLayout(rendered.replyMarkup, { surface: surfaceFromChatId(chatId) });
               let delivered = false;
               if (phId) {
                 const html = markdownToTelegramHtml(rendered.text);
                 const e1 = await telegramPost(token, "editMessageText", {
-                  chat_id: chatId, message_id: phId, text: html, parse_mode: "HTML", reply_markup: rendered.replyMarkup,
+                  chat_id: chatId, message_id: phId, text: html, parse_mode: "HTML", reply_markup: proxyMarkup,
                 }).catch(() => null);
                 if (e1 && e1.ok) delivered = true;
                 else {
                   const e2 = await telegramPost(token, "editMessageText", {
-                    chat_id: chatId, message_id: phId, text: stripTelegramHtml(rendered.text), reply_markup: rendered.replyMarkup,
+                    chat_id: chatId, message_id: phId, text: stripTelegramHtml(rendered.text), reply_markup: proxyMarkup,
                   }).catch(() => null);
                   if (e2 && e2.ok) delivered = true;
                 }
                 if (!delivered) await deleteTelegramMessage(token, chatId, phId).catch(() => {});
               }
               if (!delivered) {
-                const sent = await sendMessageWithKeyboard(token, chatId, rendered.text, rendered.replyMarkup).catch(() => null);
+                const sent = await sendMessageWithKeyboard(token, chatId, rendered.text, proxyMarkup).catch(() => null);
                 delivered = Boolean(sent && sent.ok !== false);
                 if (!delivered) await sendMessage(token, chatId, rendered.fallbackText).catch(() => {});
               }
@@ -5483,10 +5486,10 @@ async function handleUserbotEvent80(env, ev) {
           ctx.waitUntil(sendMessageWithKeyboard(token, chatId,
             "🧹 همهٔ دانش یادگرفته‌شده پاک شود؟\nاین کار <b>برگشت‌ناپذیر</b> است. حافظهٔ /remember دست نخورده می‌ماند.",
             {
-              inline_keyboard: [[
-                { text: "لغو", callback_data: "know_forget_no" },
-                { text: "✅ بله، پاک کن", callback_data: "know_forget_yes" },
-              ]],
+              inline_keyboard: [
+                [{ text: "↩️ انصراف", callback_data: "know_forget_no" }],
+                [{ text: "🗑 بله، پاک کن", callback_data: "know_forget_yes", style: "danger" }],
+              ],
             }));
           return okResponse();
         }
@@ -5530,10 +5533,10 @@ async function handleUserbotEvent80(env, ev) {
               `فایل‌های آموزشی روی VPS (اسکیل‌ها/رسپی‌ها) دست‌نخورده می‌مانند.\n\n` +
               `این کار <b>برگشت‌ناپذیر</b> است.`,
               {
-                inline_keyboard: [[
-                  { text: "لغو", callback_data: "userdata_reset_no" },
-                  { text: "✅ بله، همه را پاک کن", callback_data: "userdata_reset_yes" },
-                ]],
+                inline_keyboard: [
+                  [{ text: "↩️ انصراف", callback_data: "userdata_reset_no" }],
+                  [{ text: "🗑 پاک‌کردن همه", callback_data: "userdata_reset_yes", style: "danger" }],
+                ],
               });
           })());
           return okResponse();
@@ -5543,10 +5546,10 @@ async function handleUserbotEvent80(env, ev) {
           ctx.waitUntil(sendMessageWithKeyboard(token, chatId,
             "🧹 همهٔ حافظهٔ بلندمدت شما پاک شود؟\nاین کار <b>برگشت‌ناپذیر</b> است.",
             {
-              inline_keyboard: [[
-                { text: "لغو", callback_data: "mem_forget_no" },
-                { text: "✅ بله، پاک کن", callback_data: "mem_forget_yes" },
-              ]],
+              inline_keyboard: [
+                [{ text: "↩️ انصراف", callback_data: "mem_forget_no" }],
+                [{ text: "🗑 بله، پاک کن", callback_data: "mem_forget_yes", style: "danger" }],
+              ],
             }));
           return okResponse();
         }
@@ -6089,13 +6092,15 @@ function pruneTrackedChats(currentChatId) {
 function mgmtRows53(idx53, env53, chatId53) {
   if (!env53 || ownerGate(env53, chatId53) !== "ok") return [];
   const nm53 = registryNameAt(idx53);
+  const shortNm = fitButtonLabel(nm53, 14);
   return [
-    [{ text: disabledSkills51.has(idx53) ? "✅ بازفعال‌سازی (برگرداندن به لیست)" : "🚫 حذف از لیست (غیرفعال)", callback_data: `regdisable_${idx53}` }],
-    [{ text: `🗑 حذف نسخهٔ نصب‌شدهٔ «${nm53}» از VPS`, callback_data: `regdel_${idx53}` }],
+    [{ text: disabledSkills51.has(idx53) ? "✅ بازفعال‌سازی" : "🚫 حذف از لیست", callback_data: `regdisable_${idx53}` }],
+    [{ text: `🗑 حذف «${shortNm}» از VPS`, callback_data: `regdel_${idx53}`, style: "danger" }],
   ];
 }
 
 function registryInfoView(idx51, chatId, env, backOverride54 = null) {
+  const surface = surfaceFromChatId(chatId);
   const backRow54 = backOverride54 || null;
   const entry51 = SKILL_REGISTRY[idx51];
   if (!entry51) {
@@ -6113,11 +6118,11 @@ function registryInfoView(idx51, chatId, env, backOverride54 = null) {
       const backPageG53 = Math.floor(idx51 / REG_PAGE_SIZE);
       return {
         text: textG53,
-        keyboard: { inline_keyboard: [
-          [{ text: onG53 ? "🔘 فعال است (کلیک = خاموش)" : "▶️ فعال‌سازی محافظ", callback_data: `guardtoggle_${slugG53}` }],
+        keyboard: applyResponsiveKeyboardLayout({ inline_keyboard: [
+          [{ text: onG53 ? "🔘 فعال است (خاموش‌کردن)" : "▶️ فعال‌سازی محافظ", callback_data: `guardtoggle_${slugG53}` }],
           ...mgmtRows53(idx51, env, chatId),
           [backRow54 || { text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPageG53}` }],
-        ] },
+        ] }, { surface }),
       };
     }
     // Cycle 52: bundled-only skills (appended after the registry).
@@ -6125,18 +6130,18 @@ function registryInfoView(idx51, chatId, env, backOverride54 = null) {
     if (!nameB52 || !ALL_SKILLS[nameB52]) return null;
     const metaB52 = getSkillDescription(nameB52);
     const onB52 = stickyBundledSkills[chatId] === nameB52;
-    const textB52 = `🧩 <b>${escapeHtml(nameB52)}</b>\\n` +
-      `<i>داخلی · باندل‌شده در بات</i>\\n\\n` +
-      `${escapeHtml((metaB52.description || "").slice(0, 300))}\\n\\n` +
+    const textB52 = `🧩 <b>${escapeHtml(nameB52)}</b>\n` +
+      `<i>داخلی · باندل‌شده در بات</i>\n\n` +
+      `${escapeHtml((metaB52.description || "").slice(0, 300))}\n\n` +
       `✅ این اسکیل به‌صورت داخلی در بات فعال است؛ از پنل چسبانش کنید یا در چت بنویسید: <code>$${escapeHtml(nameB52)}</code>`;
     const backPageB52 = Math.floor(idx51 / REG_PAGE_SIZE);
     return {
       text: textB52,
-      keyboard: { inline_keyboard: [
-        [{ text: onB52 ? "🔘 فعال است (کلیک = خاموش)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${nameB52}` }],
+      keyboard: applyResponsiveKeyboardLayout({ inline_keyboard: [
+        [{ text: onB52 ? "🔘 فعال است (خاموش‌کردن)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${nameB52}` }],
         ...mgmtRows53(idx51, env, chatId),
         [backRow54 || { text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPageB52}` }],
-      ] },
+      ] }, { surface }),
     };
   }
   const bundled51 = Boolean(ALL_SKILLS[entry51.name]);
@@ -6153,11 +6158,11 @@ function registryInfoView(idx51, chatId, env, backOverride54 = null) {
         : `با دکمهٔ زیر بدنهٔ کامل اسکیل همین حالا در بات فعال می‌شود (بدون نصب). برای فایل‌های جانبی روی VPS هم می‌توانید نصبش کنید:\n<code>/vpsskills install ${escapeHtml(url51)}</code>`);
   const backPage51 = Math.floor(idx51 / REG_PAGE_SIZE);
   const kb51 = [];
-  if (bundled51) kb51.push([{ text: stickyBundledSkills[chatId] === entry51.name ? "🔘 فعال است (کلیک = خاموش)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${entry51.name}` }]);
-  else kb51.push([{ text: regOn51 ? "🔘 فعال است (کلیک = خاموش)" : "▶️ فعال‌سازی بدنهٔ کامل", callback_data: `regact_${idx51}` }]);
-  kb51.push([backRow54 || { text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPage51}` }]);
+  if (bundled51) kb51.push([{ text: stickyBundledSkills[chatId] === entry51.name ? "🔘 فعال است (خاموش‌کردن)" : "✅ فعال‌سازی در پنل", callback_data: `skillall_${entry51.name}` }]);
+  else kb51.push([{ text: regOn51 ? "🔘 فعال است (خاموش‌کردن)" : "▶️ فعال‌سازی بدنهٔ کامل", callback_data: `regact_${idx51}` }]);
   kb51.push(...mgmtRows53(idx51, env, chatId));
-  return { text: info51, keyboard: { inline_keyboard: kb51 } };
+  kb51.push([backRow54 || { text: "🔙 بازگشت به فهرست", callback_data: `reg_page_${backPage51}` }]);
+  return { text: info51, keyboard: applyResponsiveKeyboardLayout({ inline_keyboard: kb51 }, { surface }) };
 }
 
 // Cycle 53: panel skill search — name substring wins, then
@@ -6166,6 +6171,7 @@ function registryInfoView(idx51, chatId, env, backOverride54 = null) {
 function buildSearchResultsView53(chatId, query) {
   // Cycle 54: pure view builder shared by the first send and
   // the search-origin back navigation (regsearchback).
+  const surface = surfaceFromChatId(chatId);
   const q53 = String(query || "").trim().toLowerCase();
   const hits53 = [];
   for (let i = 0; i < REGISTRY_TOTAL; i++) {
@@ -6192,24 +6198,24 @@ function buildSearchResultsView53(chatId, query) {
   if (!top53.length) {
     return { keyboard: null, text: `🔍 برای «${escapeHtml(String(query || "").slice(0, 120))}» اسکیلی پیدا نشد.` };
   }
-  const rows53 = [];
-  for (let k = 0; k < top53.length; k += 2) {
-    rows53.push(top53.slice(k, k + 2).map((h) => {
-      // Cycle 54: same state markers as the registry list;
-      // reginfos_ marks search-origin detail (back -> results).
-      const nm53 = registryNameAt(h.i);
-      const on53 = stickyRegistrySkills[chatId]?.has(h.i) || Boolean(GUARD_SKILLS[nm53] && stickyGuardSkills[chatId]?.has(nm53));
-      const st53 = on53 ? "🔘 " : ALL_SKILLS[nm53] || GUARD_SKILLS[nm53] ? "✅ " : "";
-      return {
-        text: `${disabledSkills51.has(h.i) ? "🚫 " : ""}${st53}${truncLabel54(nm53)}`,
-        callback_data: `reginfos_${h.i}`,
-      };
-    }));
-  }
-  rows53.push([{ text: "🔍 جستجوی دوباره", callback_data: "reg_search" }]);
-  rows53.push([{ text: "🔙 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" }]);
+  const btns53 = top53.map((h) => {
+    // Cycle 54: same state markers as the registry list;
+    // reginfos_ marks search-origin detail (back -> results).
+    const nm53 = registryNameAt(h.i);
+    const on53 = stickyRegistrySkills[chatId]?.has(h.i) || Boolean(GUARD_SKILLS[nm53] && stickyGuardSkills[chatId]?.has(nm53));
+    const st53 = disabledSkills51.has(h.i) ? "🚫 " : on53 ? "🔘 " : ALL_SKILLS[nm53] || GUARD_SKILLS[nm53] ? "🔹 " : "";
+    return {
+      text: fitLabelToColumn(st53, nm53, { surface, maxCols: 2 }),
+      callback_data: `reginfos_${h.i}`,
+    };
+  });
+  const rows53 = packResponsiveRows(btns53, { surface, maxCols: 2 });
+  rows53.push([
+    { text: "🔍 جستجوی دوباره", callback_data: "reg_search" },
+    { text: "🔙 همهٔ مهارت‌ها", callback_data: "cmd_skills_menu" },
+  ]);
   return {
-    keyboard: { inline_keyboard: rows53 },
+    keyboard: applyResponsiveKeyboardLayout({ inline_keyboard: rows53 }, { surface }),
     text: `🔍 نتایج جستجو برای «${escapeHtml(String(query || "").slice(0, 120))}» (${hits53.length} مورد):`,
   };
 }
@@ -6386,11 +6392,11 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "set_mode_auto") {
     userModes[acctKeyCb] = "auto";
     await saveSkillState56(env, chatId);
-    await editMessageWithKeyboard(token, chatId, messageId, "🤖 <b>حالت پردازش: هوشمند و خودکار</b>\nمسیریابی بین مدل‌ها بر اساس سرعت و سلامت انجام می‌شود.", buildMainKeyboard(userSkills[acctKeyCb] || "general", "auto"));
+    await editMessageWithKeyboard(token, chatId, messageId, "🤖 <b>حالت پردازش: هوشمند و خودکار</b>\nمسیریابی بین مدل‌ها بر اساس سرعت و سلامت انجام می‌شود.", buildMainKeyboard(userSkills[acctKeyCb] || "general", "auto", false, surfaceFromChatId(chatId)));
   } else if (data === "set_mode_fast") {
     userModes[acctKeyCb] = "fast";
     await saveSkillState56(env, chatId);
-    await editMessageWithKeyboard(token, chatId, messageId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.", buildMainKeyboard(userSkills[acctKeyCb] || "general", "fast"));
+    await editMessageWithKeyboard(token, chatId, messageId, "⚡️ <b>حالت پردازش: سرعت توربو فعال شد</b>\nپاسخ‌ها توسط پردازشگر پرسرعت Groq LPU تولید خواهند شد.", buildMainKeyboard(userSkills[acctKeyCb] || "general", "fast", false, surfaceFromChatId(chatId)));
   } else if (data === "set_mode_free") {
     userModes[acctKeyCb] = "free";
     await saveSkillState56(env, chatId);
@@ -6418,21 +6424,21 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "set_mode_uncensored") {
     userModes[acctKeyCb] = "uncensored";
     await saveSkillState56(env, chatId);
-    await editMessageWithKeyboard(token, chatId, messageId, "🔓 <b>حالت پردازش: بدون محدودیت اخلاقی فعال شد</b>\nپاسخ‌ها با اولویت بهترین مدل‌های آزاد (Nemotron 550B و Qwen4) و دکترین مستقیمِ کامل تولید خواهند شد؛ قوانین پلتفرم و گاردهای امنیتی همچنان برقرارند.", buildMainKeyboard(userSkills[acctKeyCb] || "general", "uncensored"));
+    await editMessageWithKeyboard(token, chatId, messageId, "🔓 <b>حالت پردازش: بدون محدودیت اخلاقی فعال شد</b>\nپاسخ‌ها با اولویت بهترین مدل‌های آزاد (Nemotron 550B و Qwen4) و دکترین مستقیمِ کامل تولید خواهند شد؛ قوانین پلتفرم و گاردهای امنیتی همچنان برقرارند.", buildMainKeyboard(userSkills[acctKeyCb] || "general", "uncensored", false, surfaceFromChatId(chatId)));
   } else if (data === "set_mode_strict") {
     userModes[acctKeyCb] = "strict";
     await saveSkillState56(env, chatId);
-    await editMessageWithKeyboard(token, chatId, messageId, "🛡 <b>حالت پردازش: با محدودیت اخلاقی شدید فعال شد</b>\nبات محافظه‌کارانه پاسخ می‌دهد: فقط کمک روشن و بی‌خطر یا دفاعی، و در درخواست‌های خاکستری/دوکاربردی با یک جایگزین امن پاسخ می‌دهد.", buildMainKeyboard(userSkills[acctKeyCb] || "general", "strict"));
+    await editMessageWithKeyboard(token, chatId, messageId, "🛡 <b>حالت پردازش: با محدودیت اخلاقی شدید فعال شد</b>\nبات محافظه‌کارانه پاسخ می‌دهد: فقط کمک روشن و بی‌خطر یا دفاعی، و در درخواست‌های خاکستری/دوکاربردی با یک جایگزین امن پاسخ می‌دهد.", buildMainKeyboard(userSkills[acctKeyCb] || "general", "strict", false, surfaceFromChatId(chatId)));
   } else if (data === "cmd_skills_menu") {
     const active49 = stickyBundledSkills[acctKeyCb] || null;
     await editMessageWithKeyboard(token, chatId, messageId,
       skillsMenuHeaderText54(0),
-      buildSkillsMenuKeyboard(active49, 0));
+      buildSkillsMenuKeyboard(active49, 0, surfaceFromChatId(chatId)));
   } else if (skillAllNavPage54 !== null && !Number.isNaN(skillAllNavPage54)) {
     const active54 = stickyBundledSkills[acctKeyCb] || null;
     await editMessageWithKeyboard(token, chatId, messageId,
       skillsMenuHeaderText54(skillAllNavPage54),
-      buildSkillsMenuKeyboard(active54, skillAllNavPage54));
+      buildSkillsMenuKeyboard(active54, skillAllNavPage54, surfaceFromChatId(chatId)));
   } else if (skillAllSlug && ALL_SKILLS[skillAllSlug]) {
     const turningOn49 = stickyBundledSkills[acctKeyCb] !== skillAllSlug;
     if (turningOn49) stickyBundledSkills[acctKeyCb] = skillAllSlug;
@@ -6445,7 +6451,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
           ? `از پیام بعدی، بدنهٔ این مهارت در هر پاسخ تزریق می‌شود. برای یک پیام تنها هم می‌توانید بنویسید: <code>$${escapeHtml(skillAllSlug)}</code>`
           : "بدنهٔ مهارت دیگر تزریق نمی‌شود (استفادهٔ تکی با ‎$نام همچنان ممکن است)."}`
       ,
-      buildSkillsMenuKeyboard(turningOn49 ? skillAllSlug : null, skillAllPageOf54));
+      buildSkillsMenuKeyboard(turningOn49 ? skillAllSlug : null, skillAllPageOf54, surfaceFromChatId(chatId)));
   } else if (regPage51 !== null && !Number.isNaN(regPage51)) {
     const pages51 = Math.max(1, Math.ceil(Math.max(REGISTRY_TOTAL - disabledSkills51.size, 1) / REG_PAGE_SIZE));
     const p51 = Math.min(Math.max(0, regPage51), pages51 - 1);
@@ -6475,10 +6481,10 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       if (view54r.keyboard) {
         await editMessageWithKeyboard(token, chatId, messageId, view54r.text, view54r.keyboard);
       } else {
-        await editMessageWithKeyboard(token, chatId, messageId, view54r.text, buildSkillsMenuKeyboard(stickyBundledSkills[acctKeyCb] || null, 0));
+        await editMessageWithKeyboard(token, chatId, messageId, view54r.text, buildSkillsMenuKeyboard(stickyBundledSkills[acctKeyCb] || null, 0, surfaceFromChatId(chatId)));
       }
     } else {
-      await editMessageWithKeyboard(token, chatId, messageId, skillsMenuHeaderText54(0), buildSkillsMenuKeyboard(stickyBundledSkills[acctKeyCb] || null, 0));
+      await editMessageWithKeyboard(token, chatId, messageId, skillsMenuHeaderText54(0), buildSkillsMenuKeyboard(stickyBundledSkills[acctKeyCb] || null, 0, surfaceFromChatId(chatId)));
     }
   } else if (regActIdx51 !== null && !Number.isNaN(regActIdx51) && SKILL_REGISTRY[regActIdx51]) {
     const set51 = stickyRegistrySkills[acctKeyCb] || (stickyRegistrySkills[acctKeyCb] = new Set());
@@ -6536,7 +6542,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     userSkills[acctKeyCb] = skillId;
     await persistSkill(env, acctKeyCb, skillId);
     const emoji = preset.buttonLabel ? preset.buttonLabel.split(" ")[0] : "🎯";
-    await editMessageWithKeyboard(token, chatId, messageId, `${emoji} <b>مهارت فعال: ${preset.name}</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${preset.description}`, buildMainKeyboard(skillId, userModes[acctKeyCb] || "auto"));
+    await editMessageWithKeyboard(token, chatId, messageId, `${emoji} <b>مهارت فعال: ${preset.name}</b>\n━━━━━━━━━━━━━━━━━━━━━━\n${preset.description}`, buildMainKeyboard(skillId, userModes[acctKeyCb] || "auto", false, surfaceFromChatId(chatId)));
   } else if (data === "cmd_draw_help") {
     const drawHelp = `🎨 <b>راهنمای تولید تصویر هوش مصنوعی</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -6633,7 +6639,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     });
   } else if (data === "cmd_tools_menu") {
     const toolsMenuMsg = buildToolsMenuText();
-    const toolsKeyboard = {
+    const toolsKeyboard = applyResponsiveKeyboardLayout({
       inline_keyboard: [
         [
           { text: "🆔 شناسه UUID", callback_data: "tool_uuid" },
@@ -6645,15 +6651,15 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         ],
         [
           { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
-          { text: "📖 راهنمای کامل", callback_data: "cmd_help" }
+          { text: "📖 راهنما", callback_data: "cmd_help" }
         ],
         [
-          { text: "🎨 راهنمای تصویر", callback_data: "cmd_draw_help" },
-          { text: "🗣 راهنمای صدا", callback_data: "cmd_tts_help" }
+          { text: "🎨 ساخت تصویر", callback_data: "cmd_draw_help" },
+          { text: "🗣 تنظیم صدا", callback_data: "cmd_tts_help" }
         ],
         [
           { text: "🆔 آیدی تلگرام", callback_data: "tool_id_card" },
-          { text: "🛡 امنیت و حسابرسی", callback_data: "tool_security_help" }
+          { text: "🛡 اسکن امنیت", callback_data: "tool_security_help" }
         ],
         [
           { text: "📚 دانش من", callback_data: "know_view" }
@@ -6662,7 +6668,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
           { text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }
         ]
       ]
-    };
+    }, { surface: surfaceFromChatId(chatId) });
     await editMessageWithKeyboard(token, chatId, messageId, toolsMenuMsg, toolsKeyboard);
   } else if (data === "cmd_main_menu") {
     await loadPersistedSkill(env, acctKeyCb);
@@ -6671,7 +6677,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     const greeting67 = resolveFamilyGreeting67(callbackQuery.from?.id, env);
     const welcome = buildWelcomeText(acctKeyCb, true, greeting67);
 
-    const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey, greeting67 === "guest");
+    const keyboard = buildMainKeyboard(currentSkillKey, currentModeKey, greeting67 === "guest", surfaceFromChatId(chatId));
     await editMessageWithKeyboard(token, chatId, messageId, welcome, keyboard);
   } else if (data === "tool_uuid") {
     const uuid = generateSecureUuid();
@@ -6877,7 +6883,7 @@ async function buildVoicePanelView(env, chatId) {
   const v = hb?.voice || null;
   const vMeta = PIPER_VOICE_CATALOG[pref.voice] || PIPER_VOICE_CATALOG.mana;
   const modeLabel = pref.replyMode === "on" ? "🔊 همیشه با ویس" : pref.replyMode === "off" ? "🔇 خاموش (فقط متن)" : "🎙 خودکار (ویس به ویس)";
-  const mark = (cond, txt) => `${cond ? "● " : ""}${txt}`;
+  const mark = (cond, emoji, label) => `${cond ? "●" : emoji} ${label}`;
   const vpsLine = !agentTokenConfigured(env)
     ? "➖ پل VPS تنظیم نشده (استفاده از سرویس ابری)"
     : !fresh
@@ -6890,36 +6896,36 @@ async function buildVoicePanelView(env, chatId) {
     `▫️ <b>سرعت خواندن:</b> <code>${pref.speed}x</code>\n` +
     `▫️ <b>وضعیت VPS محلی:</b> ${vpsLine}\n\n` +
     `<i>💡 دستور متنی: <code>/voice on|off|auto</code> · <code>/voice speed 1.1</code> · یا مستقیم بنویسید «با ویس جواب بده: …»</i>`;
-  const keyboard = {
+  const keyboard = applyResponsiveKeyboardLayout({
     inline_keyboard: [
       [
-        { text: mark(pref.replyMode === "auto", "🎙 خودکار"), callback_data: "voice_mode_auto" },
-        { text: mark(pref.replyMode === "on", "🔊 همیشه ویس"), callback_data: "voice_mode_on" },
-        { text: mark(pref.replyMode === "off", "🔇 خاموش"), callback_data: "voice_mode_off" },
+        { text: mark(pref.replyMode === "auto", "🎙", "خودکار"), callback_data: "voice_mode_auto" },
+        { text: mark(pref.replyMode === "on", "🔊", "ویس"), callback_data: "voice_mode_on" },
+        { text: mark(pref.replyMode === "off", "🔇", "خاموش"), callback_data: "voice_mode_off" },
       ],
       [
-        { text: mark(pref.voice === "mana", "👩 Mana زن"), callback_data: "voice_pick_mana" },
-        { text: mark(pref.voice === "magnoliasis", "👩 Magnoliasis"), callback_data: "voice_pick_magnoliasis" },
+        { text: mark(pref.voice === "mana", "👩", "Mana زن"), callback_data: "voice_pick_mana" },
+        { text: mark(pref.voice === "magnoliasis", "👩", "Magnoliasis"), callback_data: "voice_pick_magnoliasis" },
       ],
       [
-        { text: mark(pref.voice === "gyro", "👨 Gyro مرد"), callback_data: "voice_pick_gyro" },
-        { text: mark(pref.voice === "gyro-female", "🎚 Gyro-Female"), callback_data: "voice_pick_gyrofem" },
+        { text: mark(pref.voice === "gyro", "👨", "Gyro مرد"), callback_data: "voice_pick_gyro" },
+        { text: mark(pref.voice === "gyro-female", "🎚", "Gyro-Female"), callback_data: "voice_pick_gyrofem" },
       ],
       [
-        { text: mark(pref.voice === "amir", "👨 Amir مرد"), callback_data: "voice_pick_amir" },
-        { text: mark(pref.voice === "en", "🇺🇸 English"), callback_data: "voice_pick_en" },
+        { text: mark(pref.voice === "amir", "👨", "Amir مرد"), callback_data: "voice_pick_amir" },
+        { text: mark(pref.voice === "en", "🇺🇸", "English"), callback_data: "voice_pick_en" },
       ],
       [
-        { text: mark(pref.speed <= 0.92, "🐢 0.9x"), callback_data: "voice_spd_09" },
-        { text: mark(pref.speed > 0.92 && pref.speed < 1.1, "⚖️ 1.0x"), callback_data: "voice_spd_10" },
-        { text: mark(pref.speed >= 1.1, "🐇 1.15x"), callback_data: "voice_spd_115" },
+        { text: mark(pref.speed <= 0.92, "🐢", "0.9x"), callback_data: "voice_spd_09" },
+        { text: mark(pref.speed > 0.92 && pref.speed < 1.1, "⚖️", "1.0x"), callback_data: "voice_spd_10" },
+        { text: mark(pref.speed >= 1.1, "🐇", "1.15x"), callback_data: "voice_spd_115" },
       ],
       [
-        { text: "🔄 بروزرسانی وضعیت", callback_data: "voice_refresh" },
+        { text: "🔄 بروزرسانی", callback_data: "voice_refresh" },
         { text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" },
       ],
     ],
-  };
+  }, { surface: surfaceFromChatId(chatId) });
   return { text, keyboard };
 }
 
@@ -6962,7 +6968,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
           parse_mode: "HTML",
           link_preview_options: { is_disabled: true },
         },
-        ...(selfRes.inlineKeyboard ? { reply_markup: { inline_keyboard: selfRes.inlineKeyboard.inline_keyboard.filter((row) => row.some((b) => b.copy_text)) } } : {}),
+        ...(selfRes.inlineKeyboard ? { reply_markup: applyResponsiveKeyboardLayout({ inline_keyboard: selfRes.inlineKeyboard.inline_keyboard.filter((row) => row.some((b) => b.copy_text)) }, { surface: "inline" }) } : {}),
       });
     }
     results.push({
@@ -7024,7 +7030,7 @@ async function handleInlineQuery(token, inlineQuery, env) {
               parse_mode: "HTML",
               link_preview_options: { is_disabled: true },
             },
-            ...(copyOnlyRows.length ? { reply_markup: { inline_keyboard: copyOnlyRows } } : {}),
+            ...(copyOnlyRows.length ? { reply_markup: applyResponsiveKeyboardLayout({ inline_keyboard: copyOnlyRows }, { surface: "inline" }) } : {}),
           },
         ],
         is_personal: true,
@@ -7657,7 +7663,10 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     if (thinkingTicker73) { clearInterval(thinkingTicker73); thinkingTicker73 = null; }
     stopTypingTicker80();
   };
-  const stopMarkup73 = { inline_keyboard: [[{ text: "⏹ توقف", callback_data: `taskstop:${aiTask73.id}` }]] };
+  const stopMarkup73 = applyResponsiveKeyboardLayout(
+    { inline_keyboard: [[{ text: "⏹ توقف", callback_data: `taskstop:${aiTask73.id}` }]] },
+    { surface: surfaceFromChatId(chatId) },
+  );
   const finalizeStopped73 = async () => {
     stopThinkingTicker73();
     stopTypingTicker80();
@@ -9436,13 +9445,16 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
     parse_mode: "HTML",
     link_preview_options: { is_disabled: true },
   };
+  const respMarkup = extra?.replyMarkup
+    ? applyResponsiveKeyboardLayout(extra.replyMarkup, { surface: surfaceFromChatId(chatId) })
+    : null;
   if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
   if (extra?.disableNotification) payload.disable_notification = true;
-  if (extra?.replyMarkup) payload.reply_markup = extra.replyMarkup;
+  if (respMarkup) payload.reply_markup = respMarkup;
   let res = await telegramPost(token, "sendMessage", payload);
   if (res.ok) return res;
-  if (extra?.replyMarkup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
-    const noCopyMarkup = stripCopyTextMarkup(extra.replyMarkup);
+  if (respMarkup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
+    const noCopyMarkup = stripCopyTextMarkup(respMarkup);
     const retryPayload = { ...payload };
     if (noCopyMarkup) retryPayload.reply_markup = noCopyMarkup;
     else delete retryPayload.reply_markup;
@@ -9452,14 +9464,17 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
   const plain = { chat_id: chatId, text: stripTelegramHtml(String(html || "")) };
   if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
   if (extra?.disableNotification) plain.disable_notification = true;
-  const fallbackMarkup = stripCopyTextMarkup(extra?.replyMarkup) || (!extra?.replyMarkup?.inline_keyboard ? extra?.replyMarkup : null);
+  const fallbackMarkup = stripCopyTextMarkup(respMarkup) || (!respMarkup?.inline_keyboard ? respMarkup : null);
   if (fallbackMarkup) plain.reply_markup = fallbackMarkup;
   return telegramPost(token, "sendMessage", plain);
 }
 
 async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
+  const respKeyboard = keyboard
+    ? applyResponsiveKeyboardLayout(keyboard, { surface: surfaceFromChatId(chatId) })
+    : null;
   if (!messageId) {
-    return sendHtmlSafe(token, chatId, html, keyboard ? { replyMarkup: keyboard } : null);
+    return sendHtmlSafe(token, chatId, html, respKeyboard ? { replyMarkup: respKeyboard } : null);
   }
   const payload = {
     chat_id: chatId,
@@ -9467,7 +9482,7 @@ async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
     text: String(html || ""),
     parse_mode: "HTML",
     link_preview_options: { is_disabled: true },
-    ...(keyboard ? { reply_markup: keyboard } : {}),
+    ...(respKeyboard ? { reply_markup: respKeyboard } : {}),
   };
   let res = await telegramPost(token, "editMessageText", payload);
   if (res.ok) return res;
@@ -9475,8 +9490,8 @@ async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
     try { return String((await r.clone().json())?.description || ""); } catch { return ""; }
   };
   if ((await desc(res)).toLowerCase().includes("message is not modified")) return res;
-  if (keyboard?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
-    const noCopy = stripCopyTextMarkup(keyboard);
+  if (respKeyboard?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
+    const noCopy = stripCopyTextMarkup(respKeyboard);
     const retryPayload = { ...payload };
     if (noCopy) retryPayload.reply_markup = noCopy;
     else delete retryPayload.reply_markup;
@@ -9490,7 +9505,7 @@ async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
   });
   if (res.ok) return res;
   if ((await desc(res)).toLowerCase().includes("message is not modified")) return res;
-  return sendHtmlSafe(token, chatId, html, keyboard ? { replyMarkup: keyboard } : null);
+  return sendHtmlSafe(token, chatId, html, respKeyboard ? { replyMarkup: respKeyboard } : null);
 }
 
 async function lookupTargetViaUserbot(env, { chatId, query, groupOnly = true }) {
@@ -9666,13 +9681,16 @@ async function sendMessageWithKeyboard(token, chatId, text, keyboard, extra = nu
   if (CURRENT_ENV80 && ubShould80(chatId)) {
     try { return await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text, { replyToMessageId: extra?.replyToMessageId || null }); } catch {}
   }
+  const respKeyboard = keyboard
+    ? applyResponsiveKeyboardLayout(keyboard, { surface: surfaceFromChatId(chatId) })
+    : null;
   const html = markdownToTelegramHtml(text);
-  const payload = { chat_id: chatId, text: html, parse_mode: "HTML", reply_markup: keyboard };
+  const payload = { chat_id: chatId, text: html, parse_mode: "HTML", ...(respKeyboard ? { reply_markup: respKeyboard } : {}) };
   if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
   if (extra?.disableNotification) payload.disable_notification = true;
   const res = await telegramPost(token, "sendMessage", payload);
   if (!res.ok) {
-    const plain = { chat_id: chatId, text: stripTelegramHtml(text), reply_markup: keyboard };
+    const plain = { chat_id: chatId, text: stripTelegramHtml(text), ...(respKeyboard ? { reply_markup: respKeyboard } : {}) };
     if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
     if (extra?.disableNotification) plain.disable_notification = true;
     return telegramPost(token, "sendMessage", plain);
@@ -9688,25 +9706,28 @@ async function editMessageWithKeyboard(token, chatId, messageId, text, keyboard)
         : await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text);
     } catch {}
   }
+  const respKeyboard = keyboard
+    ? applyResponsiveKeyboardLayout(keyboard, { surface: surfaceFromChatId(chatId) })
+    : null;
   if (!messageId) {
-    return sendMessageWithKeyboard(token, chatId, text, keyboard);
+    return sendMessageWithKeyboard(token, chatId, text, respKeyboard);
   }
   const descriptionOf = async (res) => {
     try { return String((await res.clone().json())?.description || ""); } catch { return ""; }
   };
   const html = markdownToTelegramHtml(text);
   let res = await telegramPost(token, "editMessageText", {
-    chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML", reply_markup: keyboard
+    chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML", ...(respKeyboard ? { reply_markup: respKeyboard } : {})
   });
   if (res.ok) return res;
   if ((await descriptionOf(res)).toLowerCase().includes("message is not modified")) return res;
   res = await telegramPost(token, "editMessageText", {
-    chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text), reply_markup: keyboard
+    chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text), ...(respKeyboard ? { reply_markup: respKeyboard } : {})
   });
   if (res.ok) return res;
   if ((await descriptionOf(res)).toLowerCase().includes("message is not modified")) return res;
   return telegramPost(token, "sendMessage", {
-    chat_id: chatId, text: stripTelegramHtml(text), reply_markup: keyboard
+    chat_id: chatId, text: stripTelegramHtml(text), ...(respKeyboard ? { reply_markup: respKeyboard } : {})
   });
 }
 

@@ -33,6 +33,8 @@ jobs:
           node test/test_pipeline.mjs
           node test/test_sylvie_core.mjs
           node test/test_identity.mjs
+          node test/test_id_exposure.mjs
+          node test/test_keyboard_responsive.mjs
           node test/test_handler_smoke.mjs
           node test/test_security_hardening.mjs
           node test/test_access_policy.mjs

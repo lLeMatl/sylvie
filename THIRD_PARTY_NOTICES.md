@@ -261,3 +261,11 @@ No third-party speech binaries or model weights are vendored into this repositor
 - **RanaKhan77/Exposure-Check-OSINT** (Apache-2.0 License, design & source-lane reference) — keyless breach/infostealer parsing semantics (Hudson Rock Cavalier, XposedOrNot, ProxyNova COMB exact-match filtering, LeakLens MCP `degraded` honesty rule, GitHub commit-email `422` semantics, Keybase `state=1` verified proofs, Bluesky, Hacker News) reimplemented in JS for Cloudflare Workers in `worker/sylvie/id_exposure.js`.
 - **BillyBobMcgee/footprint-osint** (MIT License, scoring/remediation design reference) — deterministic additive `0–100` risk scoring and data-class prioritized remediation rules adapted in `worker/sylvie/id_exposure.js`.
 - **haltman-io/search-leaks** (Unlicense, design reference) — statistics-only infostealer querying without retaining raw leaked payloads.
+
+## Responsive Telegram Keyboard & UI Stack (MIT, Cycle 109, 2026-12-30)
+
+- **hlibsuslov/telegram-bot-ui** (MIT License, verbatim copy in `vendor/telegram-bot-ui/LICENSE`) — Bot API 10.5 keyboard validator (`vendor/telegram-bot-ui/skills/telegram-bot-ui/scripts/validate_keyboard.py`), copy auditor (`audit_copy.py`), and RTL/mobile button layout guidelines (`references/`).
+- **EdJoPaTo/grammy-inline-menu** (MIT License, verbatim copy in `vendor/grammy-inline-menu/LICENSE.txt`) — responsive column packing & pagination architecture (`source/buttons/align.ts`) adapted for JS Workers in `worker/sylvie/keyboard.js`.
+- **sindresorhus/string-width** (MIT License, verbatim copy in `vendor/string-width/license`) — `Intl.Segmenter` grapheme and ZWJ emoji width clustering pattern (`index.js`) adapted with proportional Persian/Latin glyph weights in `worker/sylvie/keyboard.js`.
+- **adambisek/string-pixel-width** (MIT License, design reference) — proportional per-glyph width calibration logic adapted for mobile Telegram fonts.
+- **gramiojs/keyboards** (MIT License, verbatim copy in `vendor/gramio-keyboards/LICENSE`) — framework-agnostic `InlineKeyboard` button structure reference (`src/inline-keyboard.ts`).
