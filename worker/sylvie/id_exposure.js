@@ -33,6 +33,7 @@
 
 import { isPrivacyMode } from "./security.js";
 import { assertPublicUrl, readTextCapped } from "./netguard.js";
+import { applyResponsiveKeyboardLayout } from "./keyboard.js";
 import {
   escapeIdentityHtml,
   sanitizeDisplayLabel,
@@ -1850,34 +1851,43 @@ function buildPlainCopySummary({ targetDisplay, numericId, username, verdictBadg
   return (lastWs > 180 ? cut.slice(0, lastWs) : cut) + "…";
 }
 
-export function buildIdExposureKeyboard({ cbTarget = null, numericId = null, isPrivate = false, summaryForCopy = "" } = {}) {
+export function buildIdExposureKeyboard({
+  cbTarget = null,
+  numericId = null,
+  isPrivate = false,
+  summaryForCopy = "",
+  surface = null,
+} = {}) {
+  const resolvedSurface = surface || (isPrivate ? "private" : "group");
   const rows = [];
   const row1 = [];
   if (cbTarget) {
     const rescanCb = `idcheck_run_${cbTarget}`;
     if (UTF8_ENCODER.encode(rescanCb).length <= 64) {
-      row1.push({ text: "🔄 اسکن مجدد", callback_data: rescanCb });
+      row1.push({ text: "🔄 اسکن مجدد", callback_data: rescanCb, style: "primary" });
     }
   }
-  row1.push({ text: "🛡 قفل حریم خصوصی تلگرام", callback_data: "idcheck_hardening" });
+  row1.push({ text: "🛡 قفل تلگرام", callback_data: "idcheck_hardening" });
   rows.push(row1);
 
   const row2 = [];
   if (numericId) {
     const infoCb = `id_detail_id:${numericId}`;
     if (UTF8_ENCODER.encode(infoCb).length <= 64) {
-      row2.push({ text: "🔍 پروفایل کامل (/info)", callback_data: infoCb });
+      row2.push({ text: "🔍 پروفایل", callback_data: infoCb });
     }
   }
   if (summaryForCopy && summaryForCopy.length <= 256) {
-    row2.push({ text: "📋 کپی خلاصه گزارش", copy_text: { text: summaryForCopy } });
+    row2.push({ text: "📋 کپی خلاصه", copy_text: { text: summaryForCopy } });
   }
   if (row2.length) rows.push(row2);
 
   if (isPrivate) {
     rows.push([{ text: "👤 بررسی اکانت دیگر", callback_data: "id_open_picker" }]);
   }
-  return rows.length ? { inline_keyboard: rows } : null;
+  return rows.length
+    ? applyResponsiveKeyboardLayout({ inline_keyboard: rows }, { surface: resolvedSurface })
+    : null;
 }
 
 // Safe HTML truncation (preserves balanced <b>/<i>/<code>/<a>/<blockquote>/<blockquote expandable> tags <= 4096)

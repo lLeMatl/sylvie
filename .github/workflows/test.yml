@@ -31,6 +31,8 @@ jobs:
         run: node test/test_identity.mjs
       - name: Multi-source ID exposure & /idcheck audit tests
         run: node test/test_id_exposure.mjs
+      - name: Responsive Telegram keyboard & Bot API 10.5 validation tests
+        run: node test/test_keyboard_responsive.mjs
       - name: Security hardening tests (encryption, scrubbing, privacy mode)
         run: node test/test_security_hardening.mjs
       - name: Access policy tests («پدر»/«مادر», group name-call, sensitive gate)

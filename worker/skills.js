@@ -63,7 +63,7 @@ Use vivid language, compelling hooks, and seamless narrative pacing. Avoid clich
   research: {
     id: "research",
     name: "تحلیل‌گر پژوهشی و علمی",
-    buttonLabel: "🔬 پژوهش و تحلیل",
+    buttonLabel: "🔬 پژوهش",
     description: "استدلال منطقی مرحله‌به‌مرحله، ارزیابی داده‌ها و مرور نقادانه مفاهیم",
     aliases: ["research", "analyst", "analysis", "پژوهش", "تحقیق", "تحلیل", "علمی"],
     keywords: ["مقایسه کن", "مزایا و معایب", "تحقیق کن", "پژوهش کن", "شواهد بیاور", "compare", "pros and cons", "evidence", "research", "تحقیق درباره", "جستجو کن", "منابع معتبر"],
@@ -78,7 +78,7 @@ Approach every query with structured analytical rigor:
   security: {
     id: "security",
     name: "متخصص امنیت سایبری و ممیزی سیستم",
-    buttonLabel: "🛡 امنیت سایبری",
+    buttonLabel: "🛡 امنیت",
     description: "ممیزی امنیتی کد، بررسی نفوذپذیری (AppSec)، ایمن‌سازی سرور و DevSecOps",
     aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "امنیت", "سایبری", "گری‌هت", "بلک‌هت"],
     keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "کوکی", "cookie", "cookies", "dns", "دی‌ان‌اس", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده", "رمز لو رفته", "حساب دزدیده شده"],
@@ -96,7 +96,7 @@ When assessing systems, architectures, or code:
   translator: {
     id: "translator",
     name: "مترجم و ویراستار تخصصی چندزبانه",
-    buttonLabel: "🌍 ترجمه متون",
+    buttonLabel: "🌍 ترجمه",
     description: "ترجمه تخصصی و بومی‌سازی متون علمی، فنی و ادبی با حفظ اصالت معنا",
     aliases: ["translator", "translation", "translate", "مترجم", "ترجمه"],
     keywords: ["ترجمه", "ترجمه کن", "ترجمه‌اش کن", "به انگلیسی ترجمه", "به فارسی ترجمه", "برگردان", "translate", "translation"],
@@ -412,11 +412,19 @@ ${toolLines}
 // Buttons for switchable skills (presets carrying a buttonLabel), in
 // preset declaration order. A new preset with a buttonLabel appears in
 // every menu automatically — no index.js edits needed.
+function stripLeadingEmoji(label) {
+  return String(label || "")
+    .replace(/^(?:(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{1,2}|[0-9#*]\uFE0F?\u20E3)(?:\uFE0F|\uFE0E|\u200D(?:\p{Extended_Pictographic}))*)+\s*/u, "")
+    .trim();
+}
+
 export function getSkillButtons(currentSkillKey) {
   return Object.values(SKILL_PRESETS)
     .filter((sk) => sk.buttonLabel)
     .map((sk) => ({
-      text: (currentSkillKey === sk.id ? "🔘 " : "") + sk.buttonLabel,
+      text: currentSkillKey === sk.id
+        ? `🔘 ${stripLeadingEmoji(sk.buttonLabel) || sk.buttonLabel}`
+        : sk.buttonLabel,
       callback_data: `skill_${sk.id}`,
     }));
 }

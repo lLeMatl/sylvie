@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Responsive Telegram Keyboards, Mobile RTL/Bidi Polish & Bot API 10.5 Validation (Cycle 109)
+- **Visual-width responsive layout engine (`worker/sylvie/keyboard.js`)**: `Intl.Segmenter` grapheme & ZWJ emoji clustering (`measureVisualWidth`) + proportional Persian/Latin/digit glyph weights + surface-aware column budgets (`private`, narrower avatar-gutter `group`, `inline`, `reply`) cleanly pack/split rows via `packResponsiveRows`, `fitRowResponsive`, `buildResponsivePager`, and `applyResponsiveKeyboardLayout` so equal-width Telegram rows never overflow chat bubbles or clip emojis/prefixes on mobile.
+- **Bidi isolation & Bot API 9.4/10.5 semantic button styles**: wraps vulnerable LTR tokens inside Persian RTL buttons (`-100...`, `@username`, `/cmd`) in Unicode FSI/PDI isolates (`\u2068...\u2069`) without breaking truncation boundaries; adds semantic `style: "danger"` on dedicated-row destructive confirmations (`/forget`, `/forgetknowledge`, `/memoryreset`, `/clearselfrules`, `regdel_*`) and `style: "primary"` on primary navigation actions (`🧰 جعبه‌ابزار`, `🔍 جستجوی اسکیل`, `🔄 اسکن مجدد`).
+- **Centralized enforcement across all bot surfaces**: `/start`, `/skills`, `/help`, `/voice`, `/free`, `/vpsstatus`, `/id`, `/info`, `/idcheck`, `/proxy`, search/registry grids, streaming stop button, inline query cards, and centralized `sendHtmlSafe`/`editHtmlSafe`/`sendMessageWithKeyboard`/`editMessageWithKeyboard` all enforce responsive sizing (`surfaceFromChatId(chatId)`) and Bot API structural sanitization; fixed `/clearselfrules` to use `sendMessageWithKeyboard`.
+- **Automated Bot API 10.5 validation**: added `test/test_keyboard_responsive.mjs` exercising unit/width/bidi/style contracts plus 32 live Worker keyboards across PV, Group, Callbacks, and Inline queries against both `auditKeyboardResponsive()` and the vendored MIT `validate_keyboard.py` validator (`vendor/telegram-bot-ui/`), wired into `.github/workflows/{test,deploy}.yml` and `worker/package.json`.
+
 ## [1.100.0] - 2026-12-29
 
 ### User memory wiped, Cloudflare-only & compressed, VPS training-only (Cycle 108)

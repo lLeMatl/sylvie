@@ -303,6 +303,23 @@ Not taken: Python Telethon scraper runtime and bulk session collectors
 (Sylvie runs Worker-native keyless defensive checks without credentialed
 scraping).
 
+## Responsive Telegram Keyboard & UI References (MIT) — Cycle 109
+
+- **hlibsuslov/telegram-bot-ui** (MIT, v3.3.0):
+  Vendored: `LICENSE`, `skills/telegram-bot-ui/SKILL.md`,
+  `skills/telegram-bot-ui/scripts/{validate_keyboard.py,audit_copy.py}`,
+  `skills/telegram-bot-ui/references/{inline-keyboards,buttons-and-styles,localization-and-rtl,microcopy-and-labels,floor,visual-language}.md`.
+  Wired: `validate_keyboard.py` runs in automated verification (`test/test_keyboard_responsive.mjs`); its Bot API 10.5 structural constraints, RTL microcopy rules, and mobile button width caps informed `worker/sylvie/keyboard.js` and button refactors.
+- **EdJoPaTo/grammy-inline-menu** (MIT):
+  Vendored: `LICENSE.txt`, `source/buttons/align.ts`.
+  Wired (pattern): grid column wrapping & pagination splitting adapted in `worker/sylvie/keyboard.js` (`packResponsiveRows`, `buildResponsivePager`).
+- **sindresorhus/string-width** (MIT):
+  Vendored: `license`, `index.js`.
+  Wired (pattern): `Intl.Segmenter` grapheme & ZWJ emoji sequence clustering adapted in `worker/sylvie/keyboard.js` (`measureVisualWidth`).
+- **gramiojs/keyboards** (MIT):
+  Vendored: `LICENSE`, `src/inline-keyboard.ts`.
+  Reference: framework-agnostic inline keyboard builder ergonomics (`copy_text`, row chaining).
+
 ## Updating the vendor tree
 
 1. Clone upstream at the desired commit.
