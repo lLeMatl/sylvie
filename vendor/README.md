@@ -320,6 +320,27 @@ scraping).
   Vendored: `LICENSE`, `src/inline-keyboard.ts`.
   Reference: framework-agnostic inline keyboard builder ergonomics (`copy_text`, row chaining).
 
+## Cycle 110 Ultra-Pro Breach & OSINT Upgrade (MIT / Apache-2.0)
+
+- **alpkeskin/mosint** (MIT, `vendor/osint-mosint/`):
+  Vendored: `LICENSE`, `README.md`, `internal/graph/graph.go`,
+  `internal/scan/scan.go`, `internal/provider/{provider,breach,infostealer,leakcheck,gravatar,pgp,github,profiles,verify,mask,cache,disclosure,dns,rdap}.go`.
+  Wired (pattern & Worker/Agent implementation): cited evidence-graph corroboration (`Observed` vs `Possible` + `corroborate`), multi-hop username pivoting, zero-retention `passwordPattern(pw)` credential-shape analysis, Gravatar SHA-256 v3 verified-account discovery, verified OpenPGP VKS (`keys.openpgp.org`) + Proton PKS lookup, local email trait checks (`verify`), and short-TTL hashed answer caching in `worker/sylvie/id_exposure_intel.js` and `worker/sylvie/id_exposure.js`.
+  Not taken: Go CLI/REST/MCP runtime and paid keyed Hunter/Netlas scanners.
+- **kaifcodec/user-scanner** (MIT, `vendor/user-scanner/`):
+  Vendored: `LICENSE`, `README.md`, `user_scanner/core/{__init__,pivots,confidence,cross_scan,leakcheck,hudson,result,helpers,limits}.py`.
+  Wired: LeakCheck numeric/hex username pre-check guards (`>=6` digits / `24–64` hex chars) and `1 req/s` spacing, anchor-based `CONFIRMED/LIKELY/CANDIDATE/CONFLICTING` cross-scan scoring, and VPS deep-scan engine (`agent/sylvie_agent.py`).
+  Not taken: CLI interactive terminal UI, PDF generator, and heavy optional `curl_cffi` runtime dependencies.
+- **RanaKhan77/Exposure-Check-OSINT** (Apache-2.0, `vendor/exposure-check-osint/`):
+  Vendored: `LICENSE`, `README.md`, `config/site-probe-registry.php` (Apache-2.0), `storage/app/maigret/sites.json` (curated 43-site MIT Maigret subset; WhatsMyName CC BY-SA entries excluded for strict MIT/Apache-2.0 purity), and `app/Modules/Osint/Sources/{HudsonRock,XposedOrNot,ProxyNovaComb,LeakLens,PwnedPasswords,GitHubCommitEmail,CrtSh,Maigret,SiteProbe}Source.php`.
+  Wired: Worker k-anonymity HIBP Pwned Passwords range check, `GitHubCommitEmail` exact `422` semantics (`Search text is required`), dual-endpoint CT logs (`crt.sh` + `certspotter`), `sites.json` curated footprint probing on VPS deep-scan, and honest `degraded`/`unavailable` semantics.
+- **KatrielMoses/MailAccess** (MIT, `vendor/mailaccess-osint/`):
+  Vendored: `LICENSE`, `README.md`, `data/{breach_aliases.json,service_categories.yaml}`, `backend/core/{breach_normalizer,credential_risk,ca_email_extraction,email_extraction}.py`, `backend/modules/{pastebin_search,npm_email,pypi_email,pgp_keyserver,gravatar_lookup}.py`.
+  Wired: canonical breach deduplication (`BREACH_ALIASES` + suffix stripping), infostealer floor (`>=76`) + hash-weakness + recency + evidence-sufficiency risk engine (`worker/sylvie/id_exposure_intel.js`), keyless Paste (`psbdmp.ws`), npm/PyPI registry email/author lookups, and CT record email extraction.
+- **XposedOrNot/XposedOrNot-API** (MIT, `vendor/xposedornot-api/`):
+  Vendored: `LICENSE`, `README.md`, `services/{breach,breach_catalog,analytics}.py`, `models/{requests,responses}.py`, `utils/redaction.py`.
+  Wired: exact response schema handling for `ExposedBreaches`, `ExposedPastes`/`PastesSummary`, `BreachMetrics.passwords_strength`, and `/v1/breaches` 24h catalog enrichment.
+
 ## Updating the vendor tree
 
 1. Clone upstream at the desired commit.

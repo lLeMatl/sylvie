@@ -269,3 +269,12 @@ No third-party speech binaries or model weights are vendored into this repositor
 - **sindresorhus/string-width** (MIT License, verbatim copy in `vendor/string-width/license`) — `Intl.Segmenter` grapheme and ZWJ emoji width clustering pattern (`index.js`) adapted with proportional Persian/Latin glyph weights in `worker/sylvie/keyboard.js`.
 - **adambisek/string-pixel-width** (MIT License, design reference) — proportional per-glyph width calibration logic adapted for mobile Telegram fonts.
 - **gramiojs/keyboards** (MIT License, verbatim copy in `vendor/gramio-keyboards/LICENSE`) — framework-agnostic `InlineKeyboard` button structure reference (`src/inline-keyboard.ts`).
+
+## Ultra-Pro Breach & OSINT Stack (MIT / Apache-2.0, Cycle 110, 2026-12-30)
+
+- **alpkeskin/mosint** (MIT License, verbatim copy in `vendor/osint-mosint/LICENSE`) — evidence-graph corroboration, multi-hop username pivoting, `passwordPattern` shape masking without value retention, Gravatar SHA-256 v3, verified OpenPGP VKS + Proton PKS parsing, and hashed TTL caching (`worker/sylvie/id_exposure_intel.js`, `worker/sylvie/id_exposure.js`).
+- **kaifcodec/user-scanner** (MIT License, verbatim copy in `vendor/user-scanner/LICENSE`) — cross-scan pivot extraction, anchor-based confidence scoring (`Confirmed`/`Likely`/`Candidate`/`Conflicting`), LeakCheck numeric/hex guard & pacing, and VPS deep-scan engine (`agent/sylvie_agent.py`).
+- **RanaKhan77/Exposure-Check-OSINT** (Apache-2.0 License, verbatim copy in `vendor/exposure-check-osint/LICENSE`) — keyless k-anonymity HIBP Pwned Passwords range check, GitHub commit-email `422` semantics, dual `crt.sh`+`certspotter` CT discovery, Apache-2.0 `config/site-probe-registry.php`, and the 43-site MIT Maigret subset in `storage/app/maigret/sites.json` (WhatsMyName CC BY-SA entries omitted for strict MIT/Apache-2.0 license purity).
+- **KatrielMoses/MailAccess** (MIT License, verbatim copy in `vendor/mailaccess-osint/LICENSE`) — canonical breach deduplication (`breach_aliases.json`), infostealer-floor & hash-strength risk model, Paste (`psbdmp.ws`), npm/PyPI package author lookups, and CT subject email extraction.
+- **XposedOrNot/XposedOrNot-API** (MIT License, verbatim copy in `vendor/xposedornot-api/LICENSE`) — schema parity for `ExposedBreaches`, `ExposedPastes`/`PastesSummary`, `BreachMetrics`, and `/v1/breaches` catalog enrichment.
+

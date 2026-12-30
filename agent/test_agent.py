@@ -2555,6 +2555,40 @@ check("cron rejects self_update job payload", not _cron_self.get("ok"))
 # free-llm-apis skill seed
 agent.ensure_seed_skills()
 check("free-llm-apis skill seeded into workspace", (agent.WORKSPACE / "skills" / "free-llm-apis" / "SKILL.md").is_file())
+check("osint-exposure skill seeded into workspace", (agent.WORKSPACE / "skills" / "osint-exposure" / "SKILL.md").is_file())
+
+# Cycle 110: idcheck_deep registered in JOB_HANDLERS, banned from plans, and probes sites cleanly with mock opener
+check("idcheck_deep registered in JOB_HANDLERS and blocked in _PLAN_FORBIDDEN",
+      "idcheck_deep" in agent.JOB_HANDLERS and "idcheck_deep" in agent._PLAN_FORBIDDEN)
+_orig_opener = agent._OPENER
+try:
+    class _FakeResp:
+        def __init__(self, status=200, url="https://github.com/testuser", body=b"ok"):
+            self.status = status
+            self._url = url
+            self._body = body
+        def geturl(self): return self._url
+        def read(self, n=-1): return self._body[:n] if n > 0 else self._body
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    class _FakeOpener:
+        def open(self, req, timeout=4):
+            u = req.full_url if hasattr(req, "full_url") else str(req)
+            if "github.com/testuser" in u or "pypi.org/user/testuser" in u:
+                return _FakeResp(200, u, b'{"username":"testuser"}')
+            raise urllib.error.HTTPError(u, 404, "Not Found", {}, None)
+
+    agent._OPENER = _FakeOpener()
+    _deep_res = agent.run_idcheck_deep({"username": "testuser"})
+    check("idcheck_deep returns ok JSON", _deep_res.get("ok"))
+    _deep_json = json.loads(_deep_res.get("output") or "{}")
+    check("idcheck_deep scans 43 MIT sites & detects GitHub + PyPI",
+          _deep_json.get("scannedCount") == 43
+          and any(s.get("name") == "GitHub" for s in (_deep_json.get("foundSites") or []))
+          and any("PyPI" in e for e in (_deep_json.get("extraFindings") or [])))
+finally:
+    agent._OPENER = _orig_opener
 
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

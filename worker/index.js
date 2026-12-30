@@ -53,6 +53,7 @@ import {
   parseIdCheckCommandQuery,
   runIdExposureInvestigation,
   buildTelegramHardeningGuideHtml,
+  getStoredExposureEvidenceHtml,
 } from "./sylvie/id_exposure.js";
 import {
   applyResponsiveKeyboardLayout,
@@ -3494,6 +3495,26 @@ async function handleUserbotEvent80(env, ev) {
             const attempt = isPrivacyMode(env) ? (meta.url || "") : (/^https?:\/\//i.test(meta.url || "") ? (buildScreenshotUrls(meta.url, 0)[0] || meta.url) : meta.url);
             await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست اسکرین‌شات بگیرد. ثبتش کردم و خودم دارم روش کار می‌کنم 🧠${isPrivacyMode(env) ? " حالت حریم خصوصی فعال است، پس سرویس آنلاین خاموش می‌ماند؛ ایجنت و مرورگرش را با /vpsstatus چک کنید." : ` این هم تلاش آنلاین: ${escapeHtml(attempt)}`}`).catch(() => {});
           }
+        } else if (meta.kind === "idcheck_deep") {
+          let deepMsg = renderAgentResult(res.jobId, meta.kind, record);
+          if (record.ok) {
+            try {
+              const d = JSON.parse(record.output || "{}");
+              const found = Array.isArray(d.foundSites) ? d.foundSites : [];
+              const extra = Array.isArray(d.extraFindings) ? d.extraFindings : [];
+              const siteLines = found.slice(0, 20).map((s) => `• <b>${escapeHtml(s.name || "Site")}</b>${s.url ? ` — <a href="${escapeHtml(s.url)}">پروفایل</a>` : ""}`).join("\n");
+              const extraLines = extra.slice(0, 8).map((e) => `• ${escapeHtml(String(e))}`).join("\n");
+              deepMsg =
+                `🛰 <b>گزارش اسکن عمیق VPS (Maigret / Registry / PyPI)</b>\n` +
+                `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                `🎯 <b>هدف:</b> <code>${escapeHtml(d.target || meta.chatId || "")}</code> · بررسی‌شده: <b>${Number(d.scannedCount || 0)}</b> پلتفرم\n` +
+                (found.length
+                  ? `\n🔎 <b>هم‌نامی‌های پیداشده (${found.length}):</b>\n<blockquote>${siteLines}</blockquote>\n<i>⚠️ توجه: هم‌نامی به‌تنهایی مالکیت مشترک را ثابت نمی‌کند مگر از بیو/OAuth تایید شود.</i>`
+                  : `\n✅ <b>در پلتفرم‌های بررسی‌شده هم‌نامی فعالی پیدا نشد.</b>`) +
+                (extraLines ? `\n\n🧩 <b>بررسی‌های تکمیلی (PyPI / Userbot / کلیدها):</b>\n<blockquote>${extraLines}</blockquote>` : "");
+            } catch {}
+          }
+          await sendHtmlSafe(env.TELEGRAM_BOT_TOKEN, meta.chatId, deepMsg).catch(() => {});
         } else {
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
         }
@@ -6326,8 +6347,22 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const idViewToggle = (rawToggleTarget === "self" || /^id:-?\d{1,20}$/.test(rawToggleTarget))
     ? { detailed: data.startsWith("id_detail_"), target: rawToggleTarget }
     : null;
-  const rawIdCheckTarget = data.startsWith("idcheck_run_") ? data.slice(12) : "";
-  const idCheckCbTarget = (rawIdCheckTarget === "self" || /^id:-?\d{1,20}$/.test(rawIdCheckTarget) || /^u:[A-Za-z][A-Za-z0-9_]{2,63}$/.test(rawIdCheckTarget))
+  const isFreshIdCheck = data.startsWith("idcheck_fresh_");
+  const isDeepIdCheck = data.startsWith("idcheck_deep_");
+  const idCheckEvidenceToken = /^idcheck_ev_[0-9a-f]{8,24}$/.test(data) ? data.slice(11) : null;
+  const rawIdCheckTarget = data.startsWith("idcheck_run_")
+    ? data.slice(12)
+    : isFreshIdCheck
+      ? data.slice(14)
+      : isDeepIdCheck
+        ? data.slice(13)
+        : "";
+  const idCheckCbTarget = (
+    rawIdCheckTarget === "self"
+    || /^id:-?\d{1,20}$/.test(rawIdCheckTarget)
+    || /^u:[A-Za-z][A-Za-z0-9_]{2,63}$/.test(rawIdCheckTarget)
+    || /^dom:(?:[a-z0-9-]{1,63}\.)+[a-z]{2,20}$/.test(rawIdCheckTarget)
+  )
     ? rawIdCheckTarget
     : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
@@ -6352,6 +6387,9 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     : data === "vps_refresh" ? "🔄 وضعیت VPS بروز شد"
     : data === "vps_update_run" ? (isOwnerUserId(env, cbUserId) ? "⬇️ در حال ارسال دستور آپدیت VPS…" : "🔒 فقط مالک ربات")
     : data === "idcheck_hardening" ? "🛡 راهنمای قفل حریم خصوصی تلگرام"
+    : idCheckEvidenceToken !== null ? "🔬 در حال آماده‌سازی شواهد کامل…"
+    : isDeepIdCheck && idCheckCbTarget !== null ? (isOwnerUserId(env, cbUserId) && isPrivateChatType(callbackQuery.message?.chat?.type) ? "🛰 در حال ارسال اسکن عمیق به VPS…" : "🔒 فقط در پیوی مالک ربات")
+    : isFreshIdCheck && idCheckCbTarget !== null ? "🔄 در حال اسکن مجدد بدون کش…"
     : idCheckCbTarget !== null ? "🔎 در حال بررسی منابع آزاد سطح اینترنت…"
     : skillAllSlug ? (stickyBundledSkills[acctKeyCb] === skillAllSlug ? `غیرفعال شد: ${skillAllSlug}` : `فعال شد: ${skillAllSlug}`)
     : regActIdx51 !== null ? (stickyRegistrySkills[acctKeyCb]?.has(regActIdx51) ? `غیرفعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}` : `فعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}`)
@@ -6845,6 +6883,42 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       ...(messageId ? { replyToMessageId: messageId } : {}),
       ...(isPrivateChatType(callbackQuery.message?.chat?.type) ? { disableNotification: false } : { disableNotification: true }),
     });
+  } else if (idCheckEvidenceToken !== null) {
+    const evHtml = await getStoredExposureEvidenceHtml(env, idCheckEvidenceToken, String(chatId || ""));
+    if (evHtml) {
+      await sendHtmlSafe(token, chatId, evHtml, {
+        ...(messageId ? { replyToMessageId: messageId } : {}),
+        ...(isPrivateChatType(callbackQuery.message?.chat?.type) ? { disableNotification: false } : { disableNotification: true }),
+      });
+    } else {
+      await sendHtmlSafe(token, chatId, "⏱ این کارت شواهد منقضی شده است؛ روی <b>🔄 اسکن تازه</b> بزنید تا ماتریس جدید ساخته شود.", {
+        ...(messageId ? { replyToMessageId: messageId } : {}),
+      });
+    }
+  } else if (isDeepIdCheck && idCheckCbTarget !== null) {
+    const isCbPrivate = isPrivateChatType(callbackQuery.message?.chat?.type);
+    if (!isCbPrivate || !isOwnerUserId(env, cbUserId)) {
+      await sendHtmlSafe(token, chatId, "🔒 اسکن عمیق ۴۰+ پلتفرم در VPS فقط در گفتگوی خصوصی مالک ربات در دسترس است.", {
+        ...(messageId ? { replyToMessageId: messageId } : {}),
+      });
+    } else {
+      const deepJob = {
+        kind: "idcheck_deep",
+        chatId: String(chatId),
+        numericId: idCheckCbTarget.startsWith("id:") ? idCheckCbTarget.slice(3) : null,
+        username: idCheckCbTarget.startsWith("u:") ? idCheckCbTarget.slice(2) : null,
+        domain: idCheckCbTarget.startsWith("dom:") ? idCheckCbTarget.slice(4) : null,
+      };
+      const jobId = await enqueueAgentJob(env, deepJob).catch(() => null);
+      await sendHtmlSafe(
+        token,
+        chatId,
+        jobId
+          ? `🛰 <b>اسکن عمیق VPS در صف قرار گرفت</b> (<code>${escapeHtml(jobId)}</code>)\n<i>نتیجهٔ ۴۰+ پلتفرم تا چند ثانیهٔ دیگر همین‌جا ارسال می‌شود…</i>`
+          : "⚠️ صف ایجنت VPS در حال حاضر پر است یا در دسترس نیست؛ دقایقی بعد دوباره امتحان کنید.",
+        { ...(messageId ? { replyToMessageId: messageId } : {}) },
+      );
+    }
   } else if (idCheckCbTarget !== null) {
     const cbChatObj = callbackQuery.message?.chat || { id: chatId, type: "private" };
     const cbIdent = extractMessageIdentities({
@@ -6852,11 +6926,14 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       from: callbackQuery.from,
     });
     const isCbPrivate = isPrivateChatType(cbChatObj.type);
-    const targetQ = idCheckCbTarget === "self"
+    const baseQ = idCheckCbTarget === "self"
       ? ""
       : idCheckCbTarget.startsWith("u:")
         ? `@${idCheckCbTarget.slice(2)}`
-        : idCheckCbTarget.slice(3);
+        : idCheckCbTarget.startsWith("dom:")
+          ? idCheckCbTarget.slice(4)
+          : idCheckCbTarget.slice(3);
+    const targetQ = isFreshIdCheck ? `${baseQ} refresh`.trim() : baseQ;
     const onExposureCard = String(callbackQuery.message?.text || "").includes("ممیزی امنیتی");
     await executeIdExposureReply({
       env,
@@ -9595,6 +9672,9 @@ async function executeIdExposureReply({
     }
   }
 
+  const hb = await agentHeartbeat(env).catch(() => null);
+  const vpsOnline = Boolean(hb && hb.ts && Date.now() - hb.ts < 180000);
+
   const res = await runIdExposureInvestigation({
     env,
     token,
@@ -9606,7 +9686,13 @@ async function executeIdExposureReply({
     callerIsOwner,
     isUserbotSurface,
     lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+    surface: surfaceFromChatId(chatId),
+    vpsOnline,
   });
+
+  if (res.deepScanRequested && res.deepQueueSpec && vpsOnline && isPrivate && callerIsOwner && !isUserbotSurface) {
+    await enqueueAgentJob(env, res.deepQueueSpec).catch(() => null);
+  }
 
   if (res.replyKeyboard && isPrivate && !isUserbotSurface) {
     if (targetMsgId && !editMessageId) {

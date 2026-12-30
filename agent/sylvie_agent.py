@@ -2234,26 +2234,27 @@ Sylvie mapping: activate zero-cost free-tier routing anytime via `/free` (or `/f
 
 _SEED_SKILLS["osint-exposure"] = """---
 name: osint-exposure
-description: "Defensive Telegram numeric ID & surface-web exposure check workflow (adapted from smixs/osint-skill & Ho3einX/osint-telegram, MIT)."
+description: "Defensive OSINT, infostealer & surface-web exposure audit workflow (MIT / Apache-2.0 stack: osint-skill, osint-telegram, mosint, user-scanner, Exposure-Check-OSINT, MailAccess, XposedOrNot-API)."
 ---
 
-# OSINT & Surface-Web Exposure Audit
+# OSINT, Breach & Surface-Web Exposure Audit (Cycle 110)
 
-Evidence-first defensive workflow to evaluate whether a Telegram numeric ID, `@username`, or discovered email appears in public surface-web indexes, infostealer telemetry, or breach registries.
+Evidence-first defensive workflow evaluating Telegram numeric IDs, `@username`s, explicit emails, `+phone`s, domains, and k-anonymity password hashes (`sha1:`/`pass:`) across keyless OSINT and breach registries.
 
-## Evidence Discipline
-- Tag every finding with source, confidence (`confirmed`, `observed`, `probable`, `unverified`), and timestamp.
-- Never extrapolate identity across platforms without explicit corroboration (e.g., verified Keybase proof or reciprocal `t.me/` bio link).
-- Report unavailable/throttled sources honestly — never convert a timeout or rate-limit into a clean pass.
-- Drop raw passwords, secret tokens, victim hostnames, and victim IPs immediately at parse time.
+## Intelligence & Evidence Discipline
+- Tag every finding with source, confidence (`confirmed`, `observed`, `probable`, `unverified`, `unavailable`), and timestamp.
+- Multi-hop pivot safely: `getChat` / `t.me/` bio links -> OAuth-verified Dev.to / Gravatar SHA-256 v3 / Keybase (`state=1`) / OpenPGP VKS -> GitHub commit emails (distinguishing HTTP 422 `"Search text is required"` as clean vs real errors).
+- Deduplicate breach rows via canonical aliases (`BREACH_ALIASES`), apply infostealer-floor (`>= 76`) risk weighting, and guard `LeakCheck` against `>= 6` numeric or `24-64` hex inputs.
+- Report `429` rate limits, Captcha/Cloudflare challenges, and `LeakLens degraded=true` honestly as `unavailable` — never as fake `clean`.
+- Zero retention: strip raw passwords, tokens, victim hostnames, and victim IPs immediately (preserving only structural `passwordPattern` shapes).
 
 ## Remediation & Hardening Priorities
 1. **Infostealer match**: clean the endpoint BEFORE rotating passwords, terminate all Telegram Active Sessions, then rotate 2FA/cloud passwords.
-2. **Credential breach**: rotate passwords on affected and reused accounts; enable passkeys/2FA.
+2. **Credential breach**: rotate passwords on affected and reused accounts; enable passkeys/2FA; if domain lacks SPF/DMARC, publish TXT records.
 3. **Public ID/username surface links**: unlink `@username` if needed, set Forwarded Messages to Nobody, restrict Phone Number discovery (`Who can find me by my number: My Contacts`), and disable P2P calling for strangers.
 
 ---
-Sylvie mapping: run `/idcheck [id|@username|reply]` in owner PV or an authorized group (`سیلوی بررسی افشا ...`), or tap the exposure check button on `/id` and `/info` cards.
+Sylvie mapping: run `/idcheck [id|@username|email|domain|+phone|sha1:...] [refresh|deep]` in owner PV or an authorized group (`سیلوی بررسی افشا ...`), or tap the exposure / deep-scan / full-evidence buttons on `/id` and `/info` cards.
 """
 
 
@@ -3049,7 +3050,7 @@ def run_skilldelete(job):
 # instead of starting over. Plans are data, never shell: each step is
 # one existing guarded job kind.
 PLAN_MAX_STEPS = 10
-_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete", "self_update", "userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login", "userbot_action", "userbot_lookup"}
+_PLAN_FORBIDDEN = {"plan", "cron", "skilldelete", "self_update", "idcheck_deep", "userbot_send", "userbot_edit", "userbot_delete", "userbot_file", "userbot_login", "userbot_action", "userbot_lookup"}
 
 
 def _plan_path(pid):
@@ -4282,6 +4283,162 @@ def run_self_update(job):
     ))
 
 
+_FALLBACK_MIT_SITES = {
+    "GitHub": {"name": "GitHub", "url": "https://github.com/{username}", "checkType": "status_code", "regexCheck": r"^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$"},
+    "GitLab": {"name": "GitLab", "url": "https://gitlab.com/api/v4/users?username={username}", "checkType": "message", "presenseStrs": ['"username"'], "absenceStrs": ["[]"]},
+    "Codeberg": {"name": "Codeberg", "url": "https://codeberg.org/{username}", "checkType": "status_code"},
+    "DEV Community": {"name": "DEV Community", "url": "https://dev.to/{username}", "checkType": "status_code"},
+    "Keybase": {"name": "Keybase", "url": "https://keybase.io/_/api/1.0/user/lookup.json?username={username}", "checkType": "message", "presenseStrs": ['"them"'], "absenceStrs": ['"USER_NOT_FOUND"']},
+    "HackerNews": {"name": "HackerNews", "url": "https://hacker-news.firebaseio.com/v0/user/{username}.json", "checkType": "message", "presenseStrs": ['"id"'], "absenceStrs": ["null"]},
+    "Bluesky": {"name": "Bluesky", "url": "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor={username}.bsky.social", "checkType": "status_code"},
+    "HuggingFace": {"name": "HuggingFace", "url": "https://huggingface.co/api/users/{username}/overview", "checkType": "status_code"},
+    "NPM": {"name": "NPM", "url": "https://registry.npmjs.org/-/v1/search?text=maintainer:{username}&size=1", "checkType": "message", "presenseStrs": ['"package"'], "absenceStrs": ['"total":0']},
+    "PyPI": {"name": "PyPI", "url": "https://pypi.org/user/{username}/", "checkType": "status_code"},
+    "Crates.io": {"name": "Crates.io", "url": "https://crates.io/api/v1/users/{username}", "checkType": "status_code"},
+    "Packagist": {"name": "Packagist", "url": "https://packagist.org/users/{username}/packages/", "checkType": "status_code"},
+    "DockerHub": {"name": "DockerHub", "url": "https://hub.docker.com/v2/users/{username}/", "checkType": "status_code"},
+    "Lichess": {"name": "Lichess", "url": "https://lichess.org/api/user/{username}", "checkType": "status_code"},
+    "Chess.com": {"name": "Chess.com", "url": "https://api.chess.com/pub/player/{username}", "checkType": "status_code"},
+    "BitBucket": {"name": "BitBucket", "url": "https://api.bitbucket.org/2.0/workspaces/{username}", "checkType": "status_code"},
+    "WordPressOrg": {"name": "WordPressOrg", "url": "https://profiles.wordpress.org/{username}/", "checkType": "response_url"},
+    "Wikipedia": {"name": "Wikipedia", "url": "https://en.wikipedia.org/w/api.php?action=query&format=json&list=users&ususers={username}&usprop=cancreate&formatversion=2", "checkType": "message", "presenseStrs": ['"userid"'], "absenceStrs": ['"missing":true']},
+    "Medium": {"name": "Medium", "url": "https://medium.com/feed/@{username}", "checkType": "status_code"},
+    "Launchpad": {"name": "Launchpad", "url": "https://launchpad.net/~{username}", "checkType": "status_code"},
+    "Pastebin": {"name": "Pastebin", "url": "https://pastebin.com/u/{username}", "checkType": "status_code"},
+    "Duolingo": {"name": "Duolingo", "url": "https://www.duolingo.com/2017-06-30/users?username={username}", "checkType": "message", "presenseStrs": ['"username"'], "absenceStrs": ['"users":[]']},
+    "TradingView": {"name": "TradingView", "url": "https://www.tradingview.com/u/{username}", "checkType": "status_code"},
+    "Steam": {"name": "Steam", "url": "https://steamcommunity.com/id/{username}", "checkType": "message", "absenceStrs": ["The specified profile could not be found"]},
+}
+
+
+def _load_idcheck_sites():
+    repo_root = Path(__file__).resolve().parent.parent
+    candidates = [
+        repo_root / "vendor" / "exposure-check-osint" / "storage" / "app" / "maigret" / "sites.json",
+        WORKSPACE / "sylvie-src" / "vendor" / "exposure-check-osint" / "storage" / "app" / "maigret" / "sites.json",
+    ]
+    for p in candidates:
+        try:
+            if p.is_file():
+                data = json.loads(p.read_text(encoding="utf-8"))
+                sites = data.get("sites")
+                if isinstance(sites, dict) and sites:
+                    return sites
+        except Exception:
+            pass
+    return dict(_FALLBACK_MIT_SITES)
+
+
+def _probe_one_site(name, spec, username):
+    try:
+        rx = spec.get("regexCheck")
+        if rx and not re.match(rx, username):
+            return None
+        tmpl = spec.get("urlProbe") or spec.get("url") or ""
+        if "{username}" not in tmpl:
+            return None
+        url = tmpl.replace("{username}", urllib.parse.quote(username, safe="._-"))
+        profile_url = (spec.get("url") or tmpl).replace("{username}", urllib.parse.quote(username, safe="._-"))
+        hdrs = {"User-Agent": "SylvieSecurityAudit/3.0 (defensive-osint)"}
+        for hk, hv in (spec.get("headers") or {}).items():
+            hdrs[str(hk)] = str(hv)
+        req = urllib.request.Request(url, headers=hdrs, method="GET")
+        opener = _OPENER or urllib.request.build_opener()
+        try:
+            with opener.open(req, timeout=4) as resp:
+                status = getattr(resp, "status", 200)
+                final_url = resp.geturl() or url
+                body = resp.read(65536).decode("utf-8", "replace")
+        except urllib.error.HTTPError as he:
+            status = he.code
+            final_url = url
+            body = ""
+        ctype = str(spec.get("checkType") or "status_code")
+        found = False
+        if ctype == "status_code":
+            found = (200 <= status < 300)
+        elif ctype == "response_url":
+            found = (200 <= status < 300) and (username.lower() in final_url.lower())
+        elif ctype == "message":
+            if 200 <= status < 400:
+                abs_strs = spec.get("absenceStrs") or []
+                pres_strs = spec.get("presenseStrs") or []
+                if any(str(a) in body for a in abs_strs):
+                    found = False
+                elif pres_strs:
+                    found = any(str(p) in body for p in pres_strs)
+                else:
+                    found = True
+        if found:
+            return {"name": str(spec.get("name") or name), "url": profile_url}
+    except Exception:
+        return None
+    return None
+
+
+def run_idcheck_deep(job):
+    """Deep multi-site footprint & PyPI/Userbot check on VPS (Cycle 110)."""
+    import concurrent.futures
+    job = job or {}
+    username = str(job.get("username") or "").strip().lstrip("@")
+    numeric_id = str(job.get("numericId") or "").strip()
+    domain = str(job.get("domain") or "").strip().lower()
+    email = str(job.get("email") or "").strip().lower()
+    target_label = ("@" + username) if username else (numeric_id or domain or ("masked-email" if email else ""))
+    if not target_label:
+        return _err("idcheck_deep requires username, numericId, domain, or email")
+
+    found_sites = []
+    extra_findings = []
+    scanned_count = 0
+
+    if username and re.fullmatch(r"[A-Za-z0-9_.-]{2,64}", username):
+        sites = _load_idcheck_sites()
+        site_items = list(sites.items())[:43]
+        scanned_count = len(site_items)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+            futs = [pool.submit(_probe_one_site, k, v, username) for k, v in site_items]
+            for f in concurrent.futures.as_completed(futs, timeout=18):
+                try:
+                    hit = f.result()
+                    if hit:
+                        found_sites.append(hit)
+                except Exception:
+                    pass
+
+    # Optional Userbot public peer corroboration (does not store user data)
+    ub = _userbot_manager()
+    if ub is not None and getattr(ub, "state", {}).get("loggedIn") and (username or numeric_id):
+        try:
+            q = numeric_id if numeric_id else ("@" + username)
+            r = ub.lookup_target(job.get("chatId"), q, group_only=False)
+            if r.get("ok") and r.get("matches"):
+                m0 = r["matches"][0]
+                extra_findings.append("Telegram Userbot resolve: id=%s kind=%s" % (m0.get("id"), m0.get("kind")))
+        except Exception:
+            pass
+
+    # Optional PyPI package-author check if domain/username looks technical
+    if username and re.fullmatch(r"[A-Za-z0-9_.-]{2,48}", username):
+        try:
+            u = "https://pypi.org/user/%s/" % urllib.parse.quote(username, safe="")
+            req = urllib.request.Request(u, headers={"User-Agent": "SylvieSecurityAudit/3.0"})
+            with (_OPENER or urllib.request.build_opener()).open(req, timeout=4) as resp:
+                if getattr(resp, "status", 0) == 200:
+                    extra_findings.append("PyPI user profile active: %s" % u)
+        except Exception:
+            pass
+
+    found_sites.sort(key=lambda x: x["name"].lower())
+    out_obj = {
+        "target": target_label,
+        "scannedCount": scanned_count,
+        "foundSites": found_sites[:30],
+        "extraFindings": extra_findings[:10],
+    }
+    return _ok(json.dumps(out_obj, ensure_ascii=False))
+
+
 JOB_HANDLERS = {
     "term": lambda j: run_term(j.get("cmd") or ""),
     "ls": lambda j: run_ls(j.get("path") or "."),
@@ -4312,6 +4469,7 @@ JOB_HANDLERS = {
     "tts": lambda j: run_tts_job(j),
     "stt": lambda j: run_stt_job(j),
     "voice": lambda j: run_voice_job(j),
+    "idcheck_deep": lambda j: run_idcheck_deep(j),
     "self_update": lambda j: run_self_update(j),
 }
 

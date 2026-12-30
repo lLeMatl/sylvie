@@ -520,7 +520,7 @@ const RUNTIME_BOT_COMMANDS = [
   { command: "start", fa: "شروع گفتگو و نمایش منوی اصلی", en: "Start and open the main menu" },
   { command: "id", fa: "آیدی عددی خود، ریپلای، فوروارد، @کاربر یا چند هدف با کپی سریع", en: "Get numeric Telegram IDs (self, reply, forward, @user, multi-target, picker)" },
   { command: "info", fa: "جزئیات کامل پروفایل، گروه، کانال یا رسانه (file_id)", en: "Full profile, chat/member stats & media file_id inspector" },
-  { command: "idcheck", fa: "تحقیق چندمنبعی افشای آیدی در سطح وب و نشت‌ها + راهنمای امنیت", en: "Multi-source surface-web & breach ID exposure audit + hardening" },
+  { command: "idcheck", fa: "تحقیق چندمنبعی افشای آیدی، ایمیل، دامنه و راهنمای امنیت", en: "Multi-source OSINT & breach audit (ID, email, domain, phone) + hardening" },
   { command: "voice", fa: "تنظیمات صدای پایپر و پاسخ ویسی", en: "Piper TTS voice, speed & auto voice-reply settings" },
   { command: "clear", fa: "پاک‌کردن حافظهٔ گفتگوی جاری", en: "Clear the current conversation" },
   { command: "memory", fa: "مشاهدهٔ حافظهٔ بلندمدت ذخیره‌شده", en: "View saved long-term memory" },
@@ -3681,25 +3681,30 @@ export function detectNaturalCommandIntent(raw) {
       .replace(/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*/i, "")
       .replace(/[؟?!.,:؛]+$/g, "")
       .trim();
-    const hasLeakIntent = /(لو\s*رفت|افشا\s*شد|افشا\s*یافت|نشت\s*(?:داده|اطلاعات)|دیتابیس\s*(?:نشت|لو|افشا)|تطابق\s*(?:داره|داشته|یافت|ببین)|در\s*(?:سطح\s*)?(?:اینترنت|وب)\s*(?:لو|پخش|افشا|هست|موجود)|هک\s*شد|لیک\s*شد|بررسی\s*(?:افشا|لیک|نشت|امنیت\s*آیدی)|تحقیق\s*(?:کن|امنیتی)?[\s\S]{0,30}(?:آیدی|ایدی|اکانت)|exposure|leak|breach|pwned|stealer|osint)/i.test(expStripped);
-    const hasEntityHint = /(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه(?:\s*عددی)?|اکانت|پروفایل|این\s*(?:فرد|شخص|نفر|کاربر|طرف)|خودم|تلگرام|@([A-Za-z][A-Za-z0-9_]{2,63})|\b\d{5,20}\b|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|telegram\s*id|user\s*id|numeric\s*id|\bid\b)/i.test(expStripped);
+    const hasLeakIntent = /(لو\s*رفت|افشا\s*شد|افشا\s*یافت|نشت\s*(?:داده|اطلاعات)|دیتابیس\s*(?:نشت|لو|افشا)|تطابق\s*(?:داره|داشته|یافت|ببین)|در\s*(?:سطح\s*)?(?:اینترنت|وب)\s*(?:لو|پخش|افشا|هست|موجود)|هک\s*شد|لیک\s*شد|اسکن\s*عمیق|بررسی\s*(?:افشا|لیک|نشت|امنیت\s*(?:آیدی|ایمیل|دامنه|شماره))|تحقیق\s*(?:کن|امنیتی)?[\s\S]{0,30}(?:آیدی|ایدی|اکانت|ایمیل|دامنه|شماره)|exposure|leak|breach|pwned|stealer|osint)/i.test(expStripped);
+    const hasEntityHint = /(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه(?:\s*عددی)?|اکانت|پروفایل|ایمیل|شماره(?:\s*(?:تلفن|موبایل))?|دامنه|سایت|این\s*(?:فرد|شخص|نفر|کاربر|طرف)|خودم|تلگرام|@([A-Za-z][A-Za-z0-9_]{2,63})|\b\d{5,20}\b|(?:\+|00)\d[\d\s\-()]{7,16}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\b[a-z0-9-]{1,63}\.[a-z]{2,12}\b|telegram\s*id|user\s*id|numeric\s*id|\bid\b)/i.test(expStripped);
     const expConceptBlock = /(یعنی\s*چی|چیه|چیست|چرا\s*(?:آیدی|اکانت)\s*لو|چطور\s*(?:بسازم|امنیت\s*سایت)|memory\s*leak|نشت\s*حافظه|سورس\s*کد|what\s+is\s+(?:a\s+)?(?:leak|breach|osint))/i.test(expStripped);
     if (hasLeakIntent && hasEntityHint && !expConceptBlock && expStripped.length <= 220) {
+      const deepSuffix = /(?:اسکن\s*عمیق|عمیق|deep\s*scan|--deep)/i.test(expStripped) ? " deep" : "";
       const emailHit = text.match(/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}/);
-      if (emailHit) return hit("/idcheck", emailHit[0]);
+      if (emailHit) return hit("/idcheck", `${emailHit[0]}${deepSuffix}`);
+      const phoneHit = text.match(/(?:\+|00)\d[\d\s\-()]{7,16}/);
+      if (phoneHit) return hit("/idcheck", phoneHit[0].trim());
       const unameHit = text.match(/(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_]{2,63})\b/);
-      if (unameHit) return hit("/idcheck", `@${unameHit[1]}`);
+      if (unameHit) return hit("/idcheck", `@${unameHit[1]}${deepSuffix}`);
+      const domHit = text.match(/\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|org|net|io|ir|me|dev|app|ai|co|de|uk|ru|info|biz|xyz|tech|cc|gg))\b/i);
+      if (domHit && has("دامنه", "سایت", "وبسایت", "domain", "site")) return hit("/idcheck", `${domHit[1].toLowerCase()}${deepSuffix}`);
       const idHit = text.match(/(?<!\d)(-?\d{5,20})(?!\d)/);
-      if (idHit) return hit("/idcheck", idHit[1]);
+      if (idHit) return hit("/idcheck", `${idHit[1]}${deepSuffix}`);
       if (/(?:خودم|من\b|آیدیم|ایدیم|آیدی\s*من|آیدی\s*عددیم|آیدی\s*شخصی|my\s+(?:telegram\s+)?id|this\s+(?:user|account|id)|این\s*(?:شخص|کاربر|اکانت|نفر|طرف)|آیدیش|ایدیش|آیدی\s*عددیش|طرف)/i.test(expStripped)) {
-        return hit("/idcheck", "");
+        return hit("/idcheck", deepSuffix.trim());
       }
       const tailNm = expStripped.match(/(?:آیدی|ایدی|شناسه)\s*(?:عددی|تلگرام)?\s*(?:آقای|خانم|کاربر)?\s*([^\s@،,]{2,28})/);
-      const stopWords = /^(من|خودم|تو|ما|شما|این|اون|اونو|رو|را|عددیش|افشا|لیک|لو|چک|بررسی|امنیت|در|تو|با)$/i;
+      const stopWords = /^(من|خودم|تو|ما|شما|این|اون|اونو|رو|را|عددیش|افشا|لیک|لو|چک|بررسی|امنیت|در|تو|با|عمیق|اسکن)$/i;
       if (tailNm && !stopWords.test(tailNm[1])) {
-        return hit("/idcheck", tailNm[1]);
+        return hit("/idcheck", `${tailNm[1]}${deepSuffix}`);
       }
-      return hit("/idcheck", "");
+      return hit("/idcheck", deepSuffix.trim());
     }
   }
 
