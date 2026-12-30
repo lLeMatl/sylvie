@@ -2,7 +2,19 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
-## Cycle 107 Pro Telegram ID Inspector, UI Cards & Multi-Surface Parity (2026-12-29)
+## Cycle 111 Userbot Relay Resilience, Telethon Self-Heal & Skills (2026-12-30)
+
+- **bchewy/telegram-agent-plugin** (MIT License, Copyright (c) 2026 Brian Chew, `vendor/telegram-selfheal/`) —
+  patterns for translating spurious Telethon `disconnect()` `asyncio.CancelledError` into retryable connection
+  errors (`_task_is_cancelling()` distinction), zeroing skewed `MTProtoState.time_offset` (`StormMonitor`),
+  client generation tracking, and mutating-tool `delivery unknown` duplicate-send guards.
+- **valhalla803/telegram-bot-skills** (MIT License, Copyright (c) 2026 Ahmed d. Ismail, `vendor/telegram-bot-skills/`) —
+  Telethon v1.46+ / MTProto Layer 233 engineering reference & production traps (`SKILL.md` +
+  `production-patterns-and-traps.md`) seeded into VPS agent `_SEED_SKILLS["telethon-resilience"]`.
+- **Flowseal/tg-ws-proxy** & **Cloudflare `cloudflare:sockets` DO patterns** (MIT / docs reference) —
+  WebSocket-to-TCP relay close-code hygiene and unhandled socket/reader promise protection.
+
+## Cycle 110 Pro Telegram ID Inspector & Breach OSINT Upgrade (2026-12-29)
 
 - **MasterGroosha/my-id-bot** (MIT License) — patterns for
   personal inline-query ID cards (`is_personal: true`), `sender_chat`,

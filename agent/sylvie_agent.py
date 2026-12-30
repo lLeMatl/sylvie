@@ -2257,6 +2257,26 @@ Evidence-first defensive workflow evaluating Telegram numeric IDs, `@username`s,
 Sylvie mapping: run `/idcheck [id|@username|email|domain|+phone|sha1:...] [refresh|deep]` in owner PV or an authorized group (`سیلوی بررسی افشا ...`), or tap the exposure / deep-scan / full-evidence buttons on `/id` and `/info` cards.
 """
 
+_SEED_SKILLS["telethon-resilience"] = """---
+name: telethon-resilience
+description: "Production Telethon v1.46+ / MTProto relay self-healing & anti-cancellation patterns (MIT: valhalla803/telegram-bot-skills + bchewy/telegram-agent-plugin)."
+---
+
+# Telethon MTProto Resilience & Self-Healing (Cycle 111)
+
+Operational discipline for Sylvie's VPS userbot (`agent/userbot.py`) riding Cloudflare Durable Object WebSocket-to-TCP relays (`MtprotoRelayDO`).
+
+## Core Invariants
+- **Single-client auth key safety**: never allow concurrent `_force_reconnect()` calls on the same session (`_reconnect_lock` serializes teardown + rebuild).
+- **Spurious `CancelledError` translation**: in Python 3.8+, `asyncio.CancelledError` inherits from `BaseException`, not `Exception`. When `MTProtoSender.disconnect()` cancels pending RPC Futures while `task.cancelling() == 0`, translate it into a descriptive `ConnectionError` with relay diagnostics — never surface bare `CancelledError:` to callers.
+- **`MTProtoState.time_offset` storm recovery**: `MTProtoState.reset()` preserves skewed `time_offset` across reconnects. Watch for `"too many messages had to be ignored"` / ignore bursts, zero `time_offset` + `_ignore_count`, and rebuild the client when `_active_rpc == 0`.
+- **Safe retry vs delivery-unknown**: retry idempotent RPCs (`edit`, `delete`, `action`, `lookup`, `_resolve`) freely after reconnect; retry `send_message` / `send_file` only before outbound wire frames move (or after recent history check confirms absence).
+- **Silent internal transport**: internal `userbot_*` transport jobs must never emit user-facing `⚠️ خطای VPS` cards into Telegram chats.
+
+---
+Sylvie mapping: check live userbot relay & frame metrics with `/ubstatus`, re-authenticate via `/ublogin +98...`, and inspect VPS health via `/vpsstatus` or `/selfheal`.
+"""
+
 
 def _seed_one(target, body):
     global _seed_error
@@ -4067,6 +4087,9 @@ def _userbot_requeue(events):
 
 
 def run_userbot_send(job):
+    exp_ms = job.get("expiresAt")
+    if isinstance(exp_ms, (int, float)) and exp_ms > 0 and (time.time() * 1000.0) > exp_ms:
+        return _err("userbot send expired in queue (fallback already triggered)")
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -4081,6 +4104,9 @@ def run_userbot_send(job):
 
 
 def run_userbot_edit(job):
+    exp_ms = job.get("expiresAt")
+    if isinstance(exp_ms, (int, float)) and exp_ms > 0 and (time.time() * 1000.0) > exp_ms:
+        return _err("userbot edit expired in queue")
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -4098,6 +4124,9 @@ def run_userbot_delete(job):
 
 
 def run_userbot_file(job):
+    exp_ms = job.get("expiresAt")
+    if isinstance(exp_ms, (int, float)) and exp_ms > 0 and (time.time() * 1000.0) > exp_ms:
+        return _err("userbot file expired in queue (fallback already triggered)")
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -4113,6 +4142,9 @@ def run_userbot_file(job):
 
 
 def run_userbot_action(job):
+    exp_ms = job.get("expiresAt")
+    if isinstance(exp_ms, (int, float)) and exp_ms > 0 and (time.time() * 1000.0) > exp_ms:
+        return _ok("userbot action expired skipped")
     mgr = _userbot_manager()
     if mgr is None:
         return _userbot_err()
@@ -4678,10 +4710,16 @@ def execute_job(job):
         log("egress ensure failed:", type(exc).__name__, str(exc)[:160])
     try:
         result = handler(job)
+    except (KeyboardInterrupt, SystemExit):
+        raise
     except ValueError as exc:
         result = _err(str(exc))
     except Exception as exc:  # never crash the poll loop on one job
-        result = _err("%s: %s" % (type(exc).__name__, exc))
+        msg = str(exc).strip()
+        result = _err("%s: %s" % (type(exc).__name__, msg or "unexpected exception"))
+    except BaseException as exc:  # e.g. asyncio.CancelledError escaping a handler
+        msg = str(exc).strip()
+        result = _err("%s: %s" % (type(exc).__name__, msg or "operation cancelled"))
     try:
         _egress_note_result(cls, result, ehost)
     except Exception:

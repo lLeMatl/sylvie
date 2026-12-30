@@ -2590,5 +2590,156 @@ try:
 finally:
     agent._OPENER = _orig_opener
 
+# ── Cycle 111: Telethon CancelledError translation, storm monitor, pre/post-wire send safety & queue TTL ──
+import asyncio as _aio111
+import time as _time111
+from unittest import mock as _mock111
+
+# 1) _zero_time_offset clears skewed MTProtoState fields
+class _State111:
+    time_offset = 9876
+    _ignore_count = 19
+class _Sender111:
+    _state = _State111()
+class _ClientStub111:
+    _sender = _Sender111()
+_c111 = _ClientStub111()
+_ub80mod._zero_time_offset(_c111)
+check("_zero_time_offset zeroes skewed time_offset and _ignore_count",
+      _c111._sender._state.time_offset == 0 and _c111._sender._state._ignore_count == 0)
+
+# 2) _StormMonitor triggers on consecutive ignores or security storm
+_sm111 = _ub80mod._StormMonitor(window_sec=30, ignore_threshold=3, suppress_sec=30)
+check("_StormMonitor ignores first two warnings",
+      _sm111.observe("very new message") is None and _sm111.observe("very old message") is None)
+check("_StormMonitor trips on 3rd ignore",
+      bool(_sm111.observe("very new message")))
+_sm111_sec = _ub80mod._StormMonitor(window_sec=30, ignore_threshold=12, suppress_sec=30)
+check("_StormMonitor trips immediately on security error",
+      "security" in (_sm111_sec.observe("SECURITY ERROR: too many messages had to be ignored") or ""))
+
+# 3) Genuine task cancellation vs Telethon sender-teardown CancelledError
+async def _probe_genuine_cancel():
+    t = _aio111.current_task()
+    with _mock111.patch.object(t, "cancelling", return_value=1, create=True):
+        return _ub80mod._task_is_cancelling()
+check("_task_is_cancelling detects real outer task cancellation",
+      _aio111.run(_probe_genuine_cancel()))
+
+async def _run_cancelling_check():
+    return _ub80mod._task_is_cancelling()
+check("_task_is_cancelling is False when task is not cancelling",
+      _aio111.run(_run_cancelling_check()) is False)
+
+# 4) Pre-wire vs post-wire CancelledError in send_message (no blind double-send, recovers cleanly)
+class _WireCancelMgr(_ub80mod.UserbotManager):
+    def __init__(self, ws_dir, post_wire=False, landed=False, fail_history=False):
+        super().__init__(ws_dir)
+        self._post_wire = post_wire
+        self._landed = landed
+        self._fail_history = fail_history
+        self.calls = 0
+        self.reconnects = 0
+        self.state["stage"] = "connected"
+        self.state["loggedIn"] = True
+        self.loop = _aio111.new_event_loop()
+        self._thread = _th.Thread(target=self.loop.run_forever, daemon=True)
+        self._thread.start()
+        mgr = self
+        class _Cli:
+            def is_connected(self): return True
+            async def get_entity(self, target): return target
+            async def send_message(self, ent, text, **kw):
+                mgr.calls += 1
+                if mgr.calls == 1:
+                    if mgr._post_wire:
+                        _ub80mod._RELAY_STATS["out"] += 1
+                    raise _aio111.CancelledError()  # empty message like Telethon disconnect()
+                return type("Msg", (), {"id": 4242})()
+            async def get_messages(self, ent, limit=3):
+                if mgr._fail_history:
+                    raise TimeoutError("history lookup failed")
+                if mgr._landed:
+                    return [type("Msg", (), {"id": 9991, "out": True, "message": "hello <b>world</b>"})()]
+                return []
+        self.client = _Cli()
+    def _can_reconnect_client(self): return True
+    async def _force_reconnect(self, *args, **kwargs):
+        self.reconnects += 1
+        return True
+    def stop_loop(self):
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self._thread.join(timeout=2)
+        self.loop.close()
+
+with _tmp108.TemporaryDirectory() as _ws111:
+    _m_pre = _WireCancelMgr(_ws111, post_wire=False)
+    try:
+        _r_pre = _m_pre.send_message(123456, "hello pre-wire")
+        check("pre-wire CancelledError reconnects and sends without double-send",
+              _r_pre.get("ok") and _r_pre.get("messageId") == 4242 and _m_pre.calls == 2 and _m_pre.reconnects == 1,
+              str(_r_pre))
+    finally:
+        _m_pre.stop_loop()
+
+    _m_post_ok = _WireCancelMgr(_ws111, post_wire=True, landed=True)
+    try:
+        _r_post_ok = _m_post_ok.send_message(123456, "hello <b>world</b>")
+        check("post-wire CancelledError detects landed message via get_messages (no duplicate send)",
+              _r_post_ok.get("ok") and _r_post_ok.get("messageId") == 9991 and _m_post_ok.calls == 1,
+              str(_r_post_ok))
+    finally:
+        _m_post_ok.stop_loop()
+
+    _m_post_ambig = _WireCancelMgr(_ws111, post_wire=True, landed=False, fail_history=True)
+    try:
+        _r_post_ambig = _m_post_ambig.send_message(123456, "hello uncertain")
+        check("post-wire unconfirmed CancelledError refuses duplicate send and tags framesOut diagnostic",
+              (not _r_post_ambig.get("ok"))
+              and _m_post_ambig.calls == 1
+              and "framesOut=" in str(_r_post_ambig.get("error") or ""),
+              str(_r_post_ambig))
+    finally:
+        _m_post_ambig.stop_loop()
+
+    _m_post_missed = _WireCancelMgr(_ws111, post_wire=True, landed=False, fail_history=False)
+    try:
+        _r_post_missed = _m_post_missed.send_message(123456, "hello confirmed missed")
+        check("post-wire CancelledError retries safely when get_messages proves message did not land",
+              _r_post_missed.get("ok") and _r_post_missed.get("messageId") == 4242 and _m_post_missed.calls == 2,
+              str(_r_post_missed))
+    finally:
+        _m_post_missed.stop_loop()
+
+# 5) execute_job must catch BaseException (asyncio.CancelledError) and return structured _err instead of crashing
+_orig_send_h = agent.JOB_HANDLERS["userbot_send"]
+try:
+    def _boom_cancel(_job):
+        raise _aio111.CancelledError()
+    agent.JOB_HANDLERS["userbot_send"] = _boom_cancel
+    _exec_res = agent.execute_job({"id": "j-cancel-111", "kind": "userbot_send", "chatId": "1", "text": "x"})
+    check("execute_job catches asyncio.CancelledError (BaseException) into clean _err",
+          (not _exec_res.get("ok")) and "CancelledError" in str(_exec_res.get("error") or ""))
+finally:
+    agent.JOB_HANDLERS["userbot_send"] = _orig_send_h
+
+# 6) expiresAt guards on userbot_send, userbot_file, userbot_edit, userbot_action
+_past_ms = int((_time111.time() - 60) * 1000)
+check("run_userbot_send skips expired queued jobs cleanly",
+      (not agent.run_userbot_send({"chatId": "1", "text": "hi", "expiresAt": _past_ms}).get("ok"))
+      and "expired" in agent.run_userbot_send({"chatId": "1", "text": "hi", "expiresAt": _past_ms}).get("error", ""))
+check("run_userbot_action skips expired typing actions as ok",
+      agent.run_userbot_action({"chatId": "1", "action": "typing", "expiresAt": _past_ms}).get("ok"))
+check("run_userbot_file skips expired file uploads cleanly",
+      "expired" in agent.run_userbot_file({"chatId": "1", "contentB64": "QQ==", "expiresAt": _past_ms}).get("error", ""))
+check("run_userbot_edit skips expired edits cleanly",
+      "expired" in agent.run_userbot_edit({"chatId": "1", "messageId": 1, "text": "x", "expiresAt": _past_ms}).get("error", ""))
+
+# 7) telethon-resilience seed skill present
+agent.ensure_seed_skills()
+_tr_skill = agent.WORKSPACE / "skills" / "telethon-resilience" / "SKILL.md"
+check("telethon-resilience skill seeded with CancelledError guard docs",
+      _tr_skill.is_file() and "CancelledError" in _tr_skill.read_text(encoding="utf-8"))
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

@@ -3289,5 +3289,24 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   console.log("✓ Cycle 107 pro Telegram ID cards, /info, copy_text & inline UX!");
 }
 
+// ── Cycle 111: Telethon CancelledError root-cause hardening, relay DO cleanup & self-loop guards ──
+{
+  const w111 = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
+  const ub111 = await readFile(new URL("../agent/userbot.py", import.meta.url), "utf8");
+  const ag111 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
+  const sh111 = await readFile(new URL("../worker/sylvie/selfheal.js", import.meta.url), "utf8");
+  assert.ok(ub111.includes("def _task_is_cancelling") && ub111.includes("def _zero_time_offset") && ub111.includes("class _StormMonitor"),
+    "userbot carries task-cancellation check, time_offset reset & ignore-storm monitor");
+  assert.ok(ub111.includes("self._active_rpc") && ub111.includes("self._reconnect_lock") && ub111.includes("def _message_landed_recently"),
+    "userbot guards RPC against watchdog and verifies wire ambiguity via get_messages");
+  assert.ok(ag111.includes("except BaseException as exc:") && ag111.includes('"telethon-resilience"'),
+    "agent catches asyncio.CancelledError (BaseException) in execute_job & seeds telethon-resilience skill");
+  assert.ok(w111.includes("userbot_transport_job_failed") && w111.includes("reader.cancel()") && w111.includes("userbot_send_fallback_bot"),
+    "worker suppresses userbot transport chat spam, cancels relay DO reader cleanly & supports PV Bot API fallback");
+  assert.ok(sh111.includes("userbot|telethon|mtproto|cancellederror"),
+    "selfheal classifies Telethon/CancelledError failures under agent_error");
+  console.log("✓ Cycle 111 Telethon CancelledError resilience, relay cleanup & transport fallback contracts!");
+}
+
 console.log("🎉 ALL STEP 3 TESTS COMPLETED AND FULLY VERIFIED!");
 

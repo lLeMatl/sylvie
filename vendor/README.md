@@ -341,6 +341,15 @@ scraping).
   Vendored: `LICENSE`, `README.md`, `services/{breach,breach_catalog,analytics}.py`, `models/{requests,responses}.py`, `utils/redaction.py`.
   Wired: exact response schema handling for `ExposedBreaches`, `ExposedPastes`/`PastesSummary`, `BreachMetrics.passwords_strength`, and `/v1/breaches` 24h catalog enrichment.
 
+## Cycle 111 Userbot Self-Heal & Telethon Resilience (MIT)
+
+- **bchewy/telegram-agent-plugin** (MIT, `vendor/telegram-selfheal/`):
+  Vendored: `LICENSE`, `README.md`, `health.py`, `delivery.py`, `client.py`.
+  Wired (pattern adapted to Sylvie's `UserbotManager` in `agent/userbot.py`): translates spurious Telethon sender-teardown `asyncio.CancelledError` (`_task_is_cancelling() == False`) into descriptive `ConnectionError`, zeroes skewed `MTProtoState.time_offset` + installs `StormMonitor` on the `telethon` logger, prevents watchdog disconnect races during active RPC calls, and guards against duplicate sends while safely retrying idempotent/pre-send transport drops.
+- **valhalla803/telegram-bot-skills** (MIT, `vendor/telegram-bot-skills/`):
+  Vendored: `LICENSE`, `README.md`, `skills/telegram-telethon/{SKILL.md,references/production-patterns-and-traps.md}`, `skills/telegram-serverless/SKILL.md`.
+  Wired: seeded as `_SEED_SKILLS["telethon-resilience"]` in `agent/sylvie_agent.py`.
+
 ## Updating the vendor tree
 
 1. Clone upstream at the desired commit.

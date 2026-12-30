@@ -561,13 +561,14 @@ function normalizeAgentUserbotHb(u) {
       framesOut: u.framesOut == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesOut)) || 0)),
       lastFrameAgeSec: u.lastFrameAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastFrameAgeSec)) || 0)),
       connAlive: u.connAlive === undefined ? null : Boolean(u.connAlive),
+      lastClose: u.lastClose ? String(u.lastClose).slice(0, 80) : null,
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
   } catch {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastClose: null, lastLog: null };
   }
 }
 
@@ -612,7 +613,13 @@ async function touchAgentHeartbeat(env, info = {}) {
     const newVoice = normalizeAgentVoiceHb(info.voice);
     if (JSON.stringify(newVoice) !== JSON.stringify(localAgentHeartbeat.voice || null)) patch.voice = newVoice;
     const newUserbot = normalizeAgentUserbotHb(info.userbot);
-    if (userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot)) patch.userbot = newUserbot;
+    if (userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot)) {
+      patch.userbot = newUserbot;
+    } else if (newUserbot && JSON.stringify(newUserbot) !== JSON.stringify(localAgentHeartbeat.userbot || null)) {
+      // Refresh volatile userbot fields (connAlive/stage/frames/lastClose) in RAM
+      // without burning a KV write quota slot.
+      localAgentHeartbeat = { ...localAgentHeartbeat, userbot: newUserbot };
+    }
     if (Object.keys(patch).length) {
       localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
       const kv2 = env?.SYLVIE_KV || null;
@@ -1652,7 +1659,7 @@ async function buildVpsStatusView(env, callerIsOwner = false) {
     `▫️ موتور صدای VPS: ${hb && hb.voice ? `Piper ${hb.voice.piperReady ? "✅" : hb.voice.piper ? "⚠️" : "➖"} · Whisper ${hb.voice.whisperReady ? "✅" : hb.voice.whisper ? "⚠️" : "➖"} · ffmpeg ${hb.voice.ffmpeg ? "✅" : "➖"}` : "— (تنظیمات: /voice)"}\n` +
     `▫️ کرون VPS: ${hb && hb.cronJobs != null ? `${hb.cronJobs} کار فعال` : "—"}\n` +
     `▫️ اسکیل‌های VPS: ${hb && hb.skillsCount != null ? `${hb.skillsCount} اسکیل (SKILL.md)` : "—"}\n` +
-    (hb && hb.userbot ? `▫️ یوزربات (MTProto): ${hb.userbot.loggedIn ? `✅ متصل${hb.userbot.meUsername ? ` (@${escapeHtml(hb.userbot.meUsername)})` : ""}` : hb.userbot.configured ? "⚠️ تنظیم شده ولی وارد حساب نشده — در Saved Messages بفرستید: ‏<code>/ublogin</code>" : "➖ تنظیم نشده (TELEGRAM_API_ID/HASH)"}\n` : "") +
+    (hb && hb.userbot ? `▫️ یوزربات (MTProto): ${hb.userbot.loggedIn ? `${hb.userbot.connAlive === false ? "⚠️ وارد شده ولی اتصال رله قطع/در حال بازیابی است" : "✅ متصل"}${hb.userbot.meUsername ? ` (@${escapeHtml(hb.userbot.meUsername)})` : ""}` : hb.userbot.configured ? "⚠️ تنظیم شده ولی وارد حساب نشده — در Saved Messages بفرستید: ‏<code>/ublogin</code>" : "➖ تنظیم نشده (TELEGRAM_API_ID/HASH)"}\n` : "") +
     (hb && hb.egress ? `▫️ خروجی VPS: ${escapeHtml(hb.egress)}\n` : "") +
     `▫️ خروجی مستقیم Worker: IPهای اشتراکی کلودفلر — انتخاب/چرخش توسط کد ممکن نیست؛ چرخش در VPS با ‏<code>/egress</code>\n` +
     (hb && hb.seedError ? `▫️ ⚠️ خطای ساخت اسکیل‌ها در VPS: ${escapeHtml(hb.seedError)}\n` : "") +
@@ -2650,20 +2657,31 @@ export class MtprotoRelayDO {
       const server = pair[1];
       server.accept();
       const writer = socket.writable.getWriter();
+      const reader = socket.readable.getReader();
+      try { socket.closed?.catch?.(() => {}); } catch {}
+      try { reader.closed?.catch?.(() => {}); } catch {}
+      try { writer.closed?.catch?.(() => {}); } catch {}
+      let closed = false;
+      const closer = (code = 1000, reason = "relay closed") => {
+        if (closed) return;
+        closed = true;
+        try { reader.cancel().catch(() => {}); } catch {}
+        try { writer.close().catch(() => {}); } catch {}
+        try { socket.close(); } catch {}
+        try { server.close(code, reason); } catch { try { server.close(); } catch {} }
+      };
       server.addEventListener("message", (ev) => {
+        if (closed) return;
         const data = ev.data;
         const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
-        writer.write(bytes).catch(() => { try { server.close(); } catch {} });  // Cycle 97: fail fast on dead socket — never black-hole frames
+        writer.write(bytes).catch(() => { closer(1011, "tcp write failed"); try { server.close(); } catch {} });  // Cycle 97: fail fast on dead socket — never black-hole frames
       });
-      const closer = () => {
-        try { writer.close().catch(() => {}); } catch {}
-        try { server.close(); } catch {}
-      };
-      server.addEventListener("close", closer);
-      server.addEventListener("error", closer);
+      server.addEventListener("close", () => closer(1000, "ws closed"));
+      server.addEventListener("error", () => closer(1011, "ws error"));
       const pump = (async () => {
+        let closeCode = 1000;
+        let closeReason = "tcp eof";
         try {
-          const reader = socket.readable.getReader();
           // Cycle 106: DC-socket watchdog. A half-open socket (no
           // FIN/RST, just silence) black-holed every frame while
           // the WS looked perfectly healthy — the agent starved
@@ -2676,25 +2694,36 @@ export class MtprotoRelayDO {
           let lastReadAt = Date.now();
           let pending = reader.read();
           if (socket.closed && typeof socket.closed.then === "function") {
-            socket.closed.then(() => closer()).catch(() => {});
+            socket.closed.then(() => closer(1011, "tcp closed")).catch(() => closer(1011, "tcp closed"));
           }
-          for (;;) {
+          while (!closed) {
+            let timerId = null;
             const raced = await Promise.race([
               pending.then((r) => ({ r })),
-              new Promise((res) => setTimeout(() => res(null), 15000)),
+              new Promise((res) => { timerId = setTimeout(() => res(null), 15000); }),
             ]);
+            if (timerId !== null) clearTimeout(timerId);
             if (!raced) {
-              if (Date.now() - lastReadAt > 180000) break;
+              if (Date.now() - lastReadAt > 180000) {
+                closeCode = 1011;
+                closeReason = "tcp read stall";
+                break;
+              }
               continue;
             }
             const { done, value } = raced.r;
             if (done) break;
             lastReadAt = Date.now();
             pending = reader.read();
-            try { server.send(value); } catch { break; }
+            try { server.send(value); } catch { closeCode = 1011; closeReason = "ws send failed"; break; }
           }
-        } catch {}
-        closer();
+        } catch {
+          closeCode = 1011;
+          closeReason = "pump error";
+        } finally {
+          try { reader.releaseLock(); } catch {}
+        }
+        closer(closeCode, closeReason);
       })();
       this.ctx.waitUntil(pump);
       return new Response(null, { status: 101, webSocket: client });
@@ -2865,15 +2894,16 @@ async function ubStatusText80(env) {
     if (bits87.length) t += `\nرلهٔ کلودفلر: ${bits87.join(" · ")}`;
   }
   // Cycle 95: pipe vital signs — frames actually moving?
-  if (u.framesIn !== null || u.framesOut !== null || u.lastFrameAgeSec !== null || u.connAlive !== null) {
+  if (u.framesIn !== null || u.framesOut !== null || u.lastFrameAgeSec !== null || u.connAlive !== null || u.lastClose) {
     const bits95 = [];
     if (u.framesOut !== null) bits95.push(`ارسال ${u.framesOut}`);
     if (u.framesIn !== null) bits95.push(`دریافت ${u.framesIn}`);
     if (u.lastFrameAgeSec !== null) bits95.push(`آخرین فریم ${u.lastFrameAgeSec} ثانیه پیش`);
     if (u.connAlive === false) bits95.push("اتصال زنده نیست ❌");
+    if (u.lastClose) bits95.push(`آخرین بسته‌شدن رله: <code>${escapeHtml(String(u.lastClose).slice(0, 80))}</code>`);
     if (bits95.length) t += `\nتردد رله: ${bits95.join(" · ")}`;
   }
-  if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(u.lastLog[u.lastLog.length - 1]).slice(0, 160)}`;
+  if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(String(u.lastLog[u.lastLog.length - 1] || "").slice(0, 160))}`;
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
   if (u.meId) t += `\nشناسهٔ عددی حساب: ${escapeHtml(u.meId)}`;
   if (u.error) t += `\nخطای اخیر: ${escapeHtml(u.error)}`;
@@ -2919,11 +2949,11 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
   if (/flood/i.test(errTxt80)) return "❌ تلگرام فعلاً محدودیت گذاشته است؛ چند دقیقهٔ دیگر دوباره تلاش کنید.";
   if (/ApiIdInvalid|api_id|API_ID/i.test(errTxt80)) return "❌ کلیدهای API نامعتبرند. TELEGRAM_API_ID و TELEGRAM_API_HASH را در Secrets بررسی کنید و ایجنت را دوباره مستقر کنید.";
   if (/userbot unavailable|module missing|No module named/i.test(errTxt80)) return "❌ ماژول یوزربات روی ایجنت نیست یا بارگذاری نشده است. «Deploy VPS agent» را دوباره اجرا کنید." + repair86;
-  if (/framesIn=/.test(errTxt80)) return `❌ ورود یوزربات در مهلت مقرر کامل نشد. جزئیات فنی: ${escapeHtml(errTxt80).slice(0, 180)}` + repair86;
+  if (/framesIn=/.test(errTxt80)) return `❌ ورود یوزربات در مهلت مقرر کامل نشد. جزئیات فنی: ${escapeHtml(errTxt80.slice(0, 180))}` + repair86;
   if (/disconnected|not connected/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام برقرار نیست و در تلاش مجدد است؛ چند لحظه صبر کنید و دوباره /ublogin بفرستید. وضعیت لحظه‌ای را با /ubstatus ببینید." + repair86;
   if (/timeout/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام در مهلت مقرر برقرار نشد. با /ubstatus «وضعیت اتصال» و «ترانسپورت یوزربات» را ببینید." + repair86;
   if (/cannot start|telethon|credentials/i.test(errTxt80)) return "❌ موتور یوزربات روی ایجنت آماده نیست (Telethon یا کلیدها نیستند). «Deploy VPS agent» را دوباره اجرا کنید و با /ubstatus چک کنید." + repair86;
-  return `❌ خطا: ${escapeHtml(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200)}` + repair86;
+  return `❌ خطا: ${escapeHtml(String(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200))}` + repair86;
 }
 
 async function handleUserbotMedia80(env, chatId, ev) {
@@ -3342,8 +3372,11 @@ async function handleUserbotEvent80(env, ev) {
           await kv.put(AGENT_RESULT_PREFIX + res.jobId, JSON.stringify(toStore), { expirationTtl: AGENT_RESULT_TTL_SEC });
         } catch {}
       }
-      if (!record.ok) recordDiagError("agent_job_failed");
-      if (!record.ok) ctx.waitUntil(bugReportToUserbot80(env, "agent:" + ((meta && meta.kind) || "?"), record.error || record.output || "agent job failed", res.jobId, meta?.chatId || "").catch(() => {}));
+      if (!record.ok) {
+        recordDiagError("agent_job_failed");
+        noteFailure78(`agent:${(meta && meta.kind) || "?"}:${String(record.error || record.output || "failed").slice(0, 140)}`);
+        ctx.waitUntil(bugReportToUserbot80(env, "agent:" + ((meta && meta.kind) || "?"), record.error || record.output || "agent job failed", res.jobId, meta?.chatId || "").catch(() => {}));
+      }
       if (meta && meta.kind === "skillinstall" && record.ok && kv) {
         // Cache the installed SKILL.md body (agent appends it after a
         // marker) so $slug injection works in chat without a VPS
@@ -3515,6 +3548,25 @@ async function handleUserbotEvent80(env, ev) {
             } catch {}
           }
           await sendHtmlSafe(env.TELEGRAM_BOT_TOKEN, meta.chatId, deepMsg).catch(() => {});
+        } else if (
+          meta.kind === "userbot_send" ||
+          meta.kind === "userbot_edit" ||
+          meta.kind === "userbot_delete" ||
+          meta.kind === "userbot_action" ||
+          meta.kind === "userbot_file" ||
+          meta.kind === "userbot_lookup" ||
+          meta.kind === "userbot_login"
+        ) {
+          // Cycle 111: internal userbot transport & login jobs are consumed by
+          // ubWaitResult80() — NEVER emit raw `⚠️ خطای VPS · userbot_send`
+          // cards back into user/group chats (which also recursively re-queued
+          // another userbot_send when ubShould80 was still active).
+          if (!record.ok) {
+            logEvent("warn", "userbot_transport_job_failed", {
+              kind: meta.kind,
+              error: String(record.error || "").slice(0, 160),
+            });
+          }
         } else {
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
         }
@@ -9163,24 +9215,42 @@ async function telegramPost(token, method, payload, timeoutMs = 10000) {
 
 async function sendTelegramFileBytes(token, chatId, bytes, filename, caption = "", opts = {}) {
   opts = opts || {}; // tolerate explicit null from callers
-  // Cycle 80: on the userbot path, files travel through the VPS agent
-  // (Telethon send_file). Oversized payloads fall back to the Bot API.
+  // Cycle 80/111: on the userbot path, files travel through the VPS agent
+  // (Telethon send_file). Oversized payloads or confirmed private-chat userbot
+  // send failures fall back to the Bot API when a token is available.
   if (CURRENT_ENV80 && ubShould80(chatId)) {
-    try {
-      const b64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      if (b64.length <= 6000000) {
-        const jobId = await enqueueAgentJob(CURRENT_ENV80, {
-          kind: "userbot_file",
-          chatId: String(chatId),
-          contentB64: b64,
-          fileName: String(filename || "file").slice(0, 120),
-          caption: caption ? markdownToTelegramHtml(String(caption)).slice(0, 1000) : "",
-          replyTo: opts.replyToMessageId || null,
-          _meta: { via: "userbot" },
-        }).catch(() => null);
-        if (jobId) return "ok";
-      }
-    } catch {}
+    const isPrivateFallback = Number(chatId) > 0 && Boolean(token);
+    const ubHb = localAgentHeartbeat?.userbot || null;
+    const ubOffline = Boolean(
+      isPrivateFallback &&
+      ubHb &&
+      ubHb.loggedIn &&
+      (ubHb.connAlive === false || ubHb.stage === "disconnected" || ubHb.stage === "connect_failed")
+    );
+    if (!ubOffline) {
+      try {
+        const b64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        if (b64.length <= 6000000) {
+          const jobId = await enqueueAgentJob(CURRENT_ENV80, {
+            kind: "userbot_file",
+            chatId: String(chatId),
+            contentB64: b64,
+            fileName: String(filename || "file").slice(0, 120),
+            caption: caption ? markdownToTelegramHtml(String(caption)).slice(0, 1000) : "",
+            replyTo: opts.replyToMessageId || null,
+            ...(isPrivateFallback ? { expiresAt: Date.now() + 45000 } : {}),
+            _meta: { via: "userbot" },
+          }).catch(() => null);
+          if (jobId) {
+            const rec = await ubWaitResult80(CURRENT_ENV80, jobId, 9000);
+            if (!rec || rec.ok || !isPrivateFallback) return "ok";
+            logEvent("warn", "userbot_file_fallback_bot", { reason: "agent_file_failed" });
+          }
+        }
+      } catch {}
+    } else {
+      logEvent("warn", "userbot_file_fallback_bot", { reason: "userbot_offline_heartbeat" });
+    }
   }
   const { kind, ext } = classifyMediaUrl(`https://files.local/${filename}`);
   const methodByKind = { photo: ["sendPhoto", "photo"], video: ["sendVideo", "video"], audio: ["sendAudio", "audio"], voice: ["sendVoice", "voice"], animation: ["sendAnimation", "animation"], sticker: ["sendSticker", "sticker"], document: ["sendDocument", "document"] };
@@ -9289,7 +9359,13 @@ function postChatAction80(token, chatId, action) {
       const now = Date.now();
       if (now - (ubLastAction80.get(key) || 0) < 5000) return;
       ubLastAction80.set(key, now);
-      enqueueAgentJob(CURRENT_ENV80, { kind: "userbot_action", chatId: String(chatId), action: action || "typing", _meta: { via: "userbot" } }).catch(() => null);
+      enqueueAgentJob(CURRENT_ENV80, {
+        kind: "userbot_action",
+        chatId: String(chatId),
+        action: action || "typing",
+        expiresAt: now + 15000,
+        _meta: { via: "userbot" },
+      }).catch(() => null);
       return;
     }
   } catch {}
@@ -9355,16 +9431,23 @@ const ubBugSeen86 = new Map();
 async function bugReportToUserbot80(env, source, errText, jobId = "", originChatId = "") {
   try {
     if (!env?.SYLVIE_AGENT_TOKEN) return false;
+    const srcStr = String(source || "");
+    // Cycle 111: NEVER queue a userbot_send bug report for a failure of
+    // userbot transport itself — that creates a self-amplifying feedback loop
+    // whenever the MTProto relay blinks (tracked in selfheal ledger instead).
+    if (/^agent:userbot_(send|edit|delete|action|file|lookup)$/i.test(srcStr)) {
+      return false;
+    }
     const reportChat = String(env.SYLVIE_USERBOT_REPORT_CHAT_ID || "9230279480");
-    if (String(originChatId) === reportChat && String(source).includes("userbot")) return false;
+    if (String(originChatId) === reportChat && srcStr.includes("userbot")) return false;
     const err = String(errText || "").slice(0, 800);
     if (!err.trim()) return false;
-    const key = String(source) + "|" + err.slice(0, 120);
+    const key = srcStr + "|" + err.slice(0, 120);
     const now = Date.now();
     if (now - (ubBugSeen86.get(key) || 0) < 10 * 60 * 1000) return false;
     ubBugSeen86.set(key, now);
     if (ubBugSeen86.size > 200) ubBugSeen86.clear();
-    const text = `🐛 <b>گزارش باگ داخلی سیلوی</b>\nمنبع: ${escapeHtml(String(source).slice(0, 60))}${jobId ? ` · <code>${escapeHtml(String(jobId).slice(0, 40))}</code>` : ""}\nخطا: <code>${escapeHtml(err)}</code>\nسیلوی: این باگ را در خودم بررسی و ترمیم می‌کنم 🧠`;
+    const text = `🐛 <b>گزارش باگ داخلی سیلوی</b>\nمنبع: ${escapeHtml(srcStr.slice(0, 60))}${jobId ? ` · <code>${escapeHtml(String(jobId).slice(0, 40))}</code>` : ""}\nخطا: <code>${escapeHtml(err)}</code>\nسیلوی: این باگ را در خودم بررسی و ترمیم می‌کنم 🧠`;
     ubRememberEcho80(reportChat, text);
     await enqueueAgentJob(env, { kind: "userbot_send", chatId: reportChat, text, _meta: { via: "userbot-bugreport" } }).catch(() => null);
     return true;
@@ -9432,28 +9515,44 @@ async function sendMessageViaUserbot80(env, chatId, text, opts = {}) {
   const html = markdownToTelegramHtml(String(text ?? ""));
   const chunks = ubChunkText80(html);
   if (!chunks.length) return ubPseudoRes80(false);
+  const isPrivateFallback = Number(chatId) > 0 && Boolean(env?.TELEGRAM_BOT_TOKEN);
+  const ubHb = localAgentHeartbeat?.userbot || null;
+  if (
+    isPrivateFallback &&
+    ubHb &&
+    ubHb.loggedIn &&
+    (ubHb.connAlive === false || ubHb.stage === "disconnected" || ubHb.stage === "connect_failed")
+  ) {
+    return ubPseudoRes80(false);
+  }
   let lastId = 0;
   let anyQueued = false;
+  let anyFailed = false;
   for (let i = 0; i < chunks.length; i++) {
+    const waitMs = i === chunks.length - 1 ? 9000 : 4000;
     const jobId = await enqueueAgentJob(env, {
       kind: "userbot_send",
       chatId: String(chatId),
       text: chunks[i],
       replyTo: i === 0 ? (opts.replyToMessageId || null) : null,
       username: opts.username || null,
+      ...(isPrivateFallback ? { expiresAt: Date.now() + 45000 } : {}),
       _meta: { via: "userbot" },
     }).catch(() => null);
     if (!jobId) continue;
     anyQueued = true;
     ubRememberEcho80(chatId, chunks[i]);
-    const rec = await ubWaitResult80(env, jobId, i === chunks.length - 1 ? 6000 : 3500);
+    const rec = await ubWaitResult80(env, jobId, waitMs);
     if (rec && rec.ok) {
       const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
       if (Number.isFinite(mid) && mid > 0) lastId = mid;
+    } else if (rec && !rec.ok) {
+      anyFailed = true;
     }
-    if (rec && !rec.ok && i === 0 && chunks.length === 1) return ubPseudoRes80(false);
   }
-  return ubPseudoRes80(anyQueued, lastId);
+  if (!anyQueued || (anyFailed && isPrivateFallback)) return ubPseudoRes80(false);
+  if (anyFailed && !isPrivateFallback) return ubPseudoRes80(false);
+  return ubPseudoRes80(true, lastId);
 }
 
 async function editMessageViaUserbot80(env, chatId, messageId, text) {
@@ -9484,36 +9583,48 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
     try {
       const chunks = ubChunkText80(String(html || ""));
       if (!chunks.length) return ubPseudoRes80(false);
-      let lastId = 0;
-      let anyQueued = false;
-      let anyFailed = false;
-      for (let i = 0; i < chunks.length; i++) {
-        const jobId = await enqueueAgentJob(CURRENT_ENV80, {
-          kind: "userbot_send",
-          chatId: String(chatId),
-          text: chunks[i],
-          replyTo: i === 0 ? (extra?.replyToMessageId || null) : null,
-          _meta: { via: "userbot" },
-        }).catch(() => null);
-        if (!jobId) continue;
-        anyQueued = true;
-        ubRememberEcho80(chatId, chunks[i]);
-        const rec = await ubWaitResult80(CURRENT_ENV80, jobId, i === chunks.length - 1 ? 6000 : 3500);
-        if (rec && rec.ok) {
-          const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
-          if (Number.isFinite(mid) && mid > 0) lastId = mid;
-        } else if (rec && !rec.ok) {
-          anyFailed = true;
-        }
-      }
       const isPrivateFallback = Number(chatId) > 0 && Boolean(token);
-      if (anyQueued && (!anyFailed || !isPrivateFallback)) {
-        return ubPseudoRes80(true, lastId);
+      const ubHb = localAgentHeartbeat?.userbot || null;
+      if (
+        isPrivateFallback &&
+        ubHb &&
+        ubHb.loggedIn &&
+        (ubHb.connAlive === false || ubHb.stage === "disconnected" || ubHb.stage === "connect_failed")
+      ) {
+        logEvent("warn", "userbot_send_fallback_bot", { reason: "userbot_offline_heartbeat" });
+      } else {
+        let lastId = 0;
+        let anyQueued = false;
+        let anyFailed = false;
+        for (let i = 0; i < chunks.length; i++) {
+          const waitMs = i === chunks.length - 1 ? 9000 : 4000;
+          const jobId = await enqueueAgentJob(CURRENT_ENV80, {
+            kind: "userbot_send",
+            chatId: String(chatId),
+            text: chunks[i],
+            replyTo: i === 0 ? (extra?.replyToMessageId || null) : null,
+            ...(isPrivateFallback ? { expiresAt: Date.now() + 45000 } : {}),
+            _meta: { via: "userbot" },
+          }).catch(() => null);
+          if (!jobId) continue;
+          anyQueued = true;
+          ubRememberEcho80(chatId, chunks[i]);
+          const rec = await ubWaitResult80(CURRENT_ENV80, jobId, waitMs);
+          if (rec && rec.ok) {
+            const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
+            if (Number.isFinite(mid) && mid > 0) lastId = mid;
+          } else if (rec && !rec.ok) {
+            anyFailed = true;
+          }
+        }
+        if (anyQueued && (!anyFailed || !isPrivateFallback)) {
+          return ubPseudoRes80(true, lastId);
+        }
+        if (!isPrivateFallback) {
+          return ubPseudoRes80(false);
+        }
+        logEvent("warn", "userbot_send_fallback_bot", { reason: anyQueued ? "agent_send_failed" : "queue_unavailable" });
       }
-      if (!isPrivateFallback) {
-        return ubPseudoRes80(false);
-      }
-      logEvent("warn", "userbot_send_fallback_bot", { reason: anyQueued ? "agent_send_failed" : "queue_unavailable" });
     } catch {}
   }
   const payload = {
@@ -9552,6 +9663,13 @@ async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
     : null;
   if (!messageId) {
     return sendHtmlSafe(token, chatId, html, respKeyboard ? { replyMarkup: respKeyboard } : null);
+  }
+  if (CURRENT_ENV80 && ubShould80(chatId)) {
+    try {
+      const ubEdit = await editMessageViaUserbot80(CURRENT_ENV80, chatId, messageId, html);
+      if (ubEdit && ubEdit.ok) return ubEdit;
+      return sendHtmlSafe(token, chatId, html, respKeyboard ? { replyMarkup: respKeyboard } : null);
+    } catch {}
   }
   const payload = {
     chat_id: chatId,
@@ -9717,7 +9835,12 @@ async function executeIdExposureReply({
 
 async function sendMessage(token, chatId, text, extra = null) {
   if (CURRENT_ENV80 && ubShould80(chatId)) {
-    try { return await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text, { replyToMessageId: extra?.replyToMessageId || null }); } catch {}
+    try {
+      const ubRes = await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text, { replyToMessageId: extra?.replyToMessageId || null });
+      if (ubRes && ubRes.ok) return ubRes;
+      if (!(Number(chatId) > 0 && Boolean(token))) return ubRes;
+      logEvent("warn", "userbot_send_fallback_bot", { reason: "agent_send_failed" });
+    } catch {}
   }
   const html = markdownToTelegramHtml(text);
   const payload = { chat_id: chatId, text: html, parse_mode: "HTML" };
@@ -9765,7 +9888,12 @@ async function sendMessageWithKeyboard(token, chatId, text, keyboard, extra = nu
   // Cycle 80: Bot API reply_markup cannot ride MTProto; on the userbot
   // path the text still goes out through the account (keyboard dropped).
   if (CURRENT_ENV80 && ubShould80(chatId)) {
-    try { return await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text, { replyToMessageId: extra?.replyToMessageId || null }); } catch {}
+    try {
+      const ubRes = await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text, { replyToMessageId: extra?.replyToMessageId || null });
+      if (ubRes && ubRes.ok) return ubRes;
+      if (!(Number(chatId) > 0 && Boolean(token))) return ubRes;
+      logEvent("warn", "userbot_send_fallback_bot", { reason: "agent_send_failed" });
+    } catch {}
   }
   const respKeyboard = keyboard
     ? applyResponsiveKeyboardLayout(keyboard, { surface: surfaceFromChatId(chatId) })

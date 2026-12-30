@@ -81,7 +81,7 @@ export function classifyFamily78(text) {
   if (/429|rate.?limit|too many/.test(t)) return "provider_ratelimit";
   if (/\b5\d\d\b|bad gateway|service unavailable|internal server/.test(t)) return "provider_5xx";
   if (/parse|unexpected token|syntaxerror|invalid json/.test(t)) return "parse_error";
-  if (/agent|websocket|ws_send/.test(t)) return "agent_error";
+  if (/agent|websocket|ws_send|userbot|telethon|mtproto|cancellederror/.test(t)) return "agent_error";
   if (/tts|piper|speech synth/.test(t)) return "tts_error";
   if (/whisper|stt|transcri/.test(t)) return "stt_error";
   if (/vision|image/.test(t)) return "vision_error";
