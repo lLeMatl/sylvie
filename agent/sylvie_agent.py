@@ -2278,6 +2278,23 @@ Sylvie mapping: check live userbot relay & frame metrics with `/ubstatus`, re-au
 """
 
 
+_SEED_SKILLS["agent-security"] = """---
+name: agent-security
+description: "AI Agent & Cloudflare Worker security hardening baseline (MIT: olanokhin/agent-security-skill, OWASP LLM Top 10 2025 & Agentic Top 10 2026)."
+---
+
+# AI Agent Security & Pipeline Hygiene (Cycle 112)
+
+Defensive checklist for tool-using AI agents, webhook handlers, and outbound fetch paths.
+
+## Mandatory Guardrails
+- **SSRF & Redirect Hygiene**: Block private, loopback, link-local, CG-NAT, and IPv4-mapped/compatible/NAT64/6to4/Teredo IPv6 addresses across every redirect hop, and strip `Authorization`/`Cookie`/`X-Api-Key` headers on cross-origin redirects.
+- **Timing-Safe Auth Everywhere**: Never compare shared secrets with `===`/`!==`; always use constant-time digest comparison (`agentAuthorized` / `hmac.compare_digest`) supporting dual-secret rotation.
+- **Output Data & Exfiltration Sanitization**: Never echo runtime environment secrets or tokens in model outputs, block external Markdown exfiltration image beacons, and validate balanced Telegram HTML before sending.
+- **Fail-Closed Sandbox Execution**: Reject unverified URLs, enforce stream byte limits (`max_bytes`), and clean up bounded thread/executor pools on timeout.
+"""
+
+
 def _seed_one(target, body):
     global _seed_error
     try:
@@ -4364,13 +4381,15 @@ def _load_idcheck_sites():
 def _probe_one_site(name, spec, username):
     try:
         rx = spec.get("regexCheck")
-        if rx and not re.match(rx, username):
+        if rx and (len(str(rx)) > 160 or not re.match(rx, username)):
             return None
         tmpl = spec.get("urlProbe") or spec.get("url") or ""
         if "{username}" not in tmpl:
             return None
         url = tmpl.replace("{username}", urllib.parse.quote(username, safe="._-"))
         profile_url = (spec.get("url") or tmpl).replace("{username}", urllib.parse.quote(username, safe="._-"))
+        if not url.lower().startswith("https://"):
+            return None
         hdrs = {"User-Agent": "SylvieSecurityAudit/3.0 (defensive-osint)"}
         for hk, hv in (spec.get("headers") or {}).items():
             hdrs[str(hk)] = str(hv)
@@ -4428,8 +4447,9 @@ def run_idcheck_deep(job):
         sites = _load_idcheck_sites()
         site_items = list(sites.items())[:43]
         scanned_count = len(site_items)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
-            futs = [pool.submit(_probe_one_site, k, v, username) for k, v in site_items]
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=10)
+        futs = [pool.submit(_probe_one_site, k, v, username) for k, v in site_items]
+        try:
             for f in concurrent.futures.as_completed(futs, timeout=18):
                 try:
                     hit = f.result()
@@ -4437,6 +4457,10 @@ def run_idcheck_deep(job):
                         found_sites.append(hit)
                 except Exception:
                     pass
+        except concurrent.futures.TimeoutError:
+            pass
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     # Optional Userbot public peer corroboration (does not store user data)
     ub = _userbot_manager()

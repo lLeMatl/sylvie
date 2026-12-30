@@ -39,7 +39,12 @@ const corpusCache = new Map();
 const SECRET_PATTERNS = [
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
   /github_pat_[A-Za-z0-9_]{20,}/g,
+  /\bglpat-[A-Za-z0-9_-]{20,}\b/g,
   /\bsk-[A-Za-z0-9_-]{16,}\b/g,
+  /\bgsk_[A-Za-z0-9]{20,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{30,}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\b\d{8,12}:AA[A-Za-z0-9_-]{30,}\b/g,
   /\bAKIA[0-9A-Z]{16}\b/g,
   /\bBearer\s+\S{8,}/gi,
   /\b(api[_-]?key|secret|password|passwd|token)\s*[:=]\s*\S+/gi,
@@ -59,10 +64,10 @@ export function redactSecrets(text) {
   return out;
 }
 
-// Invisible Unicode can smuggle hidden instructions into a chunk
-// (OWASP RAG guidance). Strip characters with no legitimate use in
+// Invisible & bidi-override Unicode can smuggle hidden instructions into a chunk
+// (OWASP RAG guidance + Trojan Source). Strip characters with no legitimate use in
 // learned text; Persian ZWNJ (U+200C) and ZWJ (U+200D) are kept.
-const INVISIBLE_CHARS = /[\u200B\uFEFF\u2060\u00AD]/g;
+const INVISIBLE_CHARS = /[\u200B\uFEFF\u2060\u00AD\u202A-\u202E\u2066-\u2069]/g;
 function stripInvisibleChars(text) {
   return String(text || "").replace(INVISIBLE_CHARS, "");
 }
@@ -161,6 +166,16 @@ function emptyCorpus() {
   return { version: 1, updatedAt: 0, chunks: [] };
 }
 
+function setCorpusCache(key, corpus) {
+  corpusCache.delete(key);
+  corpusCache.set(key, { corpus, loadedAt: Date.now() });
+  while (corpusCache.size > MAX_LOCAL_SCOPES) {
+    const oldest = corpusCache.keys().next().value;
+    if (oldest === key) break;
+    corpusCache.delete(oldest);
+  }
+}
+
 export function createKnowledgeStore(env = {}) {
   const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
   const keyOf = (scope) => `sylvie:knowledge:${scope}`;
@@ -180,7 +195,7 @@ export function createKnowledgeStore(env = {}) {
           // Cycle 108: compressed (`gz1:`) or legacy plaintext JSON.
           const parsed = await unpackUserData(raw);
           if (parsed && Array.isArray(parsed.chunks)) {
-            corpusCache.set(key, { corpus: parsed, loadedAt: Date.now() });
+            setCorpusCache(key, parsed);
             return parsed;
           }
           // Corrupt/wrong-shape corpus: quarantine + clean slate.
@@ -192,12 +207,12 @@ export function createKnowledgeStore(env = {}) {
     }
     const localHit = localCorpora.get(key);
     if (localHit) {
-      corpusCache.set(key, { corpus: localHit, loadedAt: Date.now() });
+      setCorpusCache(key, localHit);
       return localHit;
     }
     const created = emptyCorpus();
     localCorpora.set(key, created);
-    corpusCache.set(key, { corpus: created, loadedAt: Date.now() });
+    setCorpusCache(key, created);
     return created;
   }
 
@@ -212,7 +227,7 @@ export function createKnowledgeStore(env = {}) {
       localCorpora.delete(oldest);
       corpusCache.delete(oldest);
     }
-    corpusCache.set(key, { corpus, loadedAt: Date.now() });
+    setCorpusCache(key, corpus);
     if (kv) {
       try {
         // Cycle 108: user data is stored compressed (Cloudflare-only).

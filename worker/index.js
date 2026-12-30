@@ -6,8 +6,10 @@ import { ensureUserDataPolicy, purgeUserData, userDataFootprint, USER_DATA_EPOCH
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { SKILL_BODIES } from "./skill-bodies.js";
+const SKILL_REGISTRY_INDEX_BY_NAME = new Map(SKILL_REGISTRY.map((e, i) => [e.name, i]));
 import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
-import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
+import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped, isGlobalIpLiteral } from "./sylvie/netguard.js";
+import { escapeHtml, stripTelegramHtml, convertMarkdownTables, markdownToTelegramHtml, splitTelegramHtml } from "./sylvie/telegram_html.js";
 import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { styleFaReply } from "./sylvie/persian.js";
@@ -344,13 +346,13 @@ async function storeAgentBlob(env, blobId, bytes, meta = {}) {
     sha256,
     ts: Date.now(),
   };
-  localAgentBlobs.set(safeId, { audioB64: b64, chunks, totalChunks: chunks.length, fileName: manifest.fileName, mime: manifest.mime, sha256, ts: manifest.ts });
+  boundedMapSet(localAgentBlobs, safeId, { audioB64: b64, chunks, totalChunks: chunks.length, fileName: manifest.fileName, mime: manifest.mime, sha256, ts: manifest.ts }, 12);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
-    for (let i = 0; i < chunks.length; i++) {
-      await kv.put(`${AGENT_BLOB_PREFIX}${safeId}:${i}`, chunks[i], { expirationTtl: AGENT_BLOB_TTL_SEC });
-    }
-    await kv.put(`${AGENT_BLOB_PREFIX}${safeId}:meta`, JSON.stringify(manifest), { expirationTtl: AGENT_BLOB_TTL_SEC });
+    await Promise.all([
+      ...chunks.map((chunk, i) => kv.put(`${AGENT_BLOB_PREFIX}${safeId}:${i}`, chunk, { expirationTtl: AGENT_BLOB_TTL_SEC })),
+      kv.put(`${AGENT_BLOB_PREFIX}${safeId}:meta`, JSON.stringify(manifest), { expirationTtl: AGENT_BLOB_TTL_SEC }),
+    ]);
   }
   return safeId;
 }
@@ -379,12 +381,10 @@ async function loadAgentBlob(env, blobId, chunkIdx = null) {
             sha256: meta.sha256 || "",
           };
         }
-        const parts = [];
-        for (let i = 0; i < totalChunks; i++) {
-          const part = await kv.get(`${AGENT_BLOB_PREFIX}${safeId}:${i}`);
-          if (part == null) return null;
-          parts.push(part);
-        }
+        const parts = await Promise.all(
+          Array.from({ length: totalChunks }, (_, i) => kv.get(`${AGENT_BLOB_PREFIX}${safeId}:${i}`))
+        );
+        if (parts.some((p) => p == null)) return null;
         return {
           audioB64: parts.join(""),
           totalChunks,
@@ -420,8 +420,10 @@ async function deleteAgentBlob(env, blobId) {
     try {
       const rawMeta = await kv.get(`${AGENT_BLOB_PREFIX}${safeId}:meta`);
       const count = rawMeta ? (JSON.parse(rawMeta)?.chunks || 0) : 0;
-      for (let i = 0; i < count; i++) await kv.delete(`${AGENT_BLOB_PREFIX}${safeId}:${i}`).catch(() => {});
-      await kv.delete(`${AGENT_BLOB_PREFIX}${safeId}:meta`).catch(() => {});
+      const deletes = [];
+      for (let i = 0; i < count; i++) deletes.push(kv.delete(`${AGENT_BLOB_PREFIX}${safeId}:${i}`).catch(() => {}));
+      deletes.push(kv.delete(`${AGENT_BLOB_PREFIX}${safeId}:meta`).catch(() => {}));
+      await Promise.allSettled(deletes);
     } catch {}
   }
 }
@@ -462,7 +464,7 @@ async function loadVoicePref(env, chatId) {
       const raw = await kv.get(VOICE_PREF_PREFIX + key);
       if (raw) {
         const pref = normalizeVoicePref(JSON.parse(raw));
-        userVoicePrefs.set(key, pref);
+        boundedMapSet(userVoicePrefs, key, pref, 300);
         return pref;
       }
     } catch {}
@@ -473,7 +475,7 @@ async function loadVoicePref(env, chatId) {
 async function saveVoicePref(env, chatId, pref) {
   const norm = normalizeVoicePref(pref);
   const key = String(chatId);
-  userVoicePrefs.set(key, norm);
+  boundedMapSet(userVoicePrefs, key, norm, 300);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
     try { await kv.put(VOICE_PREF_PREFIX + key, JSON.stringify(norm)); } catch {}
@@ -482,7 +484,7 @@ async function saveVoicePref(env, chatId, pref) {
 }
 
 async function setPendingTts(env, chatId, payload) {
-  pendingTtsByChat.set(chatId, payload);
+  boundedMapSet(pendingTtsByChat, chatId, payload, 300);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
     try { await kv.put(PENDING_TTS_PREFIX + String(chatId), JSON.stringify(payload), { expirationTtl: 600 }); } catch {}
@@ -499,7 +501,7 @@ async function loadPendingTts(env, chatId) {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
-          pendingTtsByChat.set(chatId, parsed);
+          boundedMapSet(pendingTtsByChat, chatId, parsed, 300);
           return parsed;
         }
       }
@@ -1983,16 +1985,38 @@ function storeKindOf(env) {
 // the in-heap caches (memory entries, learned corpora, per-chat
 // histories) must be dropped too, or the isolate that performed the
 // erase would keep answering from the data it just deleted.
+function boundedMapSet(map, key, val, maxEntries = 300) {
+  map.delete(key);
+  map.set(key, val);
+  while (map.size > maxEntries) {
+    map.delete(map.keys().next().value);
+  }
+}
+
 function clearIsolateUserCaches108() {
   resetLocalMemory();
   resetLocalKnowledge();
   try { resetLocalDirectory(); } catch {}
-  try {
-    for (const key of Object.keys(chatMemory)) delete chatMemory[key];
-  } catch {}
-  try {
-    for (const key of Object.keys(userModes || {})) delete userModes[key];
-  } catch {}
+  for (const obj of [chatMemory, userModes, userSkills, stickyBundledSkills, stickyRegistrySkills, stickyGuardSkills]) {
+    try {
+      for (const key of Object.keys(obj || {})) delete obj[key];
+    } catch {}
+  }
+  for (const m of [
+    userVoicePrefs,
+    pendingTtsByChat,
+    pendingSearchByChat,
+    lastSearchByChat54,
+    pendingAddByChat,
+    lastShotTargetByChat,
+    lastShotBytesByChat,
+    drawFileIdByPrompt,
+    ubActiveChats80,
+    ubEcho80,
+    ubLastAction80,
+  ]) {
+    try { m.clear(); } catch {}
+  }
 }
 
 function enforceUserDataPolicy108(env) {
@@ -2623,9 +2647,8 @@ export class MtprotoRelayDO {
 
   async fetch(request) {
     try {
-      const expected = this.env?.SYLVIE_AGENT_TOKEN || "";
-      const auth = request.headers.get("Authorization") || "";
-      if (!expected || auth !== "Bearer " + expected) {
+      const authStatus = await agentAuthorized(this.env, request);
+      if (authStatus !== true) {
         return new Response("unauthorized", { status: 401 });
       }
       if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
@@ -2634,7 +2657,7 @@ export class MtprotoRelayDO {
       const url = new URL(request.url);
       const host = url.searchParams.get("host") || "";
       const port = Number(url.searchParams.get("port") || "443");
-      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || ![443, 80, 5222].includes(port)) {
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || !isGlobalIpLiteral(host) || ![443, 80, 5222].includes(port)) {
         return new Response("bad target", { status: 400 });
       }
       let connectFn = null;
@@ -2737,7 +2760,10 @@ const sylvieWorker = {
   async fetch(request, env, ctx) {
     env = withStore(env);
     CURRENT_ENV80 = env;
-    bindSelfHeal78(env, { onEscalate: handleSelfHealEscalation78 });
+    bindSelfHeal78(env, {
+      onEscalate: handleSelfHealEscalation78,
+      waitUntil: (p) => { try { if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p); } catch {} },
+    });
     // Cycle 108: one-shot reset per policy epoch. The epoch guard wipes
     // every user-data key (memory, learned knowledge, preferences) and
     // re-stamps the marker; it runs at most once per isolate boot and
@@ -7947,12 +7973,14 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   }
   // Explicit $skill invocation (nanobot mechanic, adapted): $name
   // refs in the user text inject bundled SKILL.md bodies for this turn.
+  const turnDollarRefs = [...new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]))];
+  const turnDollarRefSet = new Set(turnDollarRefs);
   const nanoSkillCtx = buildExplicitSkillContext(turnText);
   if (nanoSkillCtx) systemPrompt += "\n\n" + nanoSkillCtx;
   // Cycle 49: sticky bundled skill from the skills panel.
   {
     const stickySlug49 = stickyBundledSkills[acct75];
-    if (stickySlug49 && ALL_SKILLS[stickySlug49] && !findExplicitSkillRefs(turnText).includes(stickySlug49) && !disabledSkills51.has(mergedIdxOfName53(stickySlug49))) {
+    if (stickySlug49 && ALL_SKILLS[stickySlug49] && !turnDollarRefSet.has(stickySlug49) && !disabledSkills51.has(mergedIdxOfName53(stickySlug49))) {
       const blk49 = buildSkillBodyBlock(stickySlug49);
       if (blk49) systemPrompt += "\n\n" + blk49;
     }
@@ -7963,13 +7991,12 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   {
     const regSet51 = stickyRegistrySkills[acct75];
     if (regSet51 && regSet51.size) {
-      const refs51 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
       let budget51 = 24000;
       for (const idx51 of regSet51) {
         const e51 = SKILL_REGISTRY[idx51];
         if (!e51 || !SKILL_BODIES[idx51] || disabledSkills51.has(idx51)) continue;
         if (stickyBundledSkills[acct75] === e51.name) continue; // bundled body already injected above
-        if (refs51.has(e51.name)) continue; // $ref path below injects it this turn
+        if (turnDollarRefSet.has(e51.name)) continue; // $ref path below injects it this turn
         const room51 = Math.min(12000, Math.max(budget51, 0));
         if (!room51) break;
         const body51 = stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, room51);
@@ -7983,14 +8010,17 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // vendored registry bodies (first source match).
   {
     const injectedNames51 = new Set();
-    const dollarRefs51 = [...new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]))]
+    const dollarRefs51 = turnDollarRefs
       .filter((n) => !Object.prototype.hasOwnProperty.call(ALL_SKILLS, n)).slice(0, 3);
-    if (env?.SYLVIE_KV) {
-      for (const dynName of dollarRefs51) {
-        const dynBody = await env.SYLVIE_KV.get("dynskill:" + dynName).catch(() => null);
+    if (env?.SYLVIE_KV && dollarRefs51.length) {
+      const dynBodies = await Promise.all(
+        dollarRefs51.map((dynName) => env.SYLVIE_KV.get("dynskill:" + dynName).catch(() => null))
+      );
+      for (let i = 0; i < dollarRefs51.length; i++) {
+        const dynBody = dynBodies[i];
         if (dynBody) {
-          systemPrompt += `\n\n### Skill: ${dynName} (installed via /vpsskills install)\n\n` + stripSkillFrontmatter(String(dynBody)).slice(0, 12000);
-          injectedNames51.add(dynName);
+          systemPrompt += `\n\n### Skill: ${dollarRefs51[i]} (installed via /vpsskills install)\n\n` + stripSkillFrontmatter(String(dynBody)).slice(0, 12000);
+          injectedNames51.add(dollarRefs51[i]);
         }
       }
     }
@@ -8004,7 +8034,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
         }
         continue;
       }
-      const idx51 = SKILL_REGISTRY.findIndex((e) => e.name === ref51);
+      const idx51 = SKILL_REGISTRY_INDEX_BY_NAME.get(ref51) ?? -1;
       if (idx51 < 0 || !SKILL_BODIES[idx51] || disabledSkills51.has(idx51)) continue;
       systemPrompt += `\n\n### Skill: ${ref51}\n\n` + stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, 12000);
     }
@@ -8017,8 +8047,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     const autoIdx52 = pickRegistrySkill52(turnText);
     if (autoIdx52 >= 0 && SKILL_BODIES[autoIdx52] && !disabledSkills51.has(autoIdx52)) {
       const e52 = SKILL_REGISTRY[autoIdx52];
-      const refs52 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
-      const already52 = refs52.has(e52.name)
+      const already52 = turnDollarRefSet.has(e52.name)
         || Boolean(stickyRegistrySkills[acct75]?.has(autoIdx52))
         || stickyBundledSkills[acct75] === e52.name;
       if (!already52) {
@@ -8036,8 +8065,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   {
     const autoBundled56 = pickBundledSkill56(turnText);
     if (autoBundled56 && ALL_SKILLS[autoBundled56] && !disabledSkills51.has(mergedIdxOfName53(autoBundled56))) {
-      const refs56 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
-      const already56 = refs56.has(autoBundled56) || stickyBundledSkills[acct75] === autoBundled56;
+      const already56 = turnDollarRefSet.has(autoBundled56) || stickyBundledSkills[acct75] === autoBundled56;
       if (!already56) {
         const blk56 = buildSkillBodyBlock(autoBundled56);
         if (blk56) {
@@ -8457,32 +8485,16 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
 }
 
 async function deliverFinalResponse(token, chatId, fullText, extra = null) {
-  if (fullText.length <= 4000) {
-    await sendMessage(token, chatId, fullText, extra);
-    return;
-  }
-
-  const chunks = [];
-  let remaining = fullText;
-  while (remaining.length > 0) {
-    if (remaining.length <= 3900) {
-      chunks.push(remaining);
-      break;
-    }
-    let splitIdx = remaining.lastIndexOf("\n", 3900);
-    if (splitIdx < 2000) splitIdx = 3900;
-    // Never split a surrogate pair (emoji) across chunks: if the
-    // boundary lands right after a high surrogate, move it back one
-    // code unit so the pair stays together in the next chunk.
-    const beforeBoundary = remaining.charCodeAt(splitIdx - 1);
-    if (beforeBoundary >= 0xd800 && beforeBoundary <= 0xdbff) splitIdx -= 1;
-    chunks.push(remaining.slice(0, splitIdx));
-    remaining = remaining.slice(splitIdx);
-  }
-
+  const renderedHtml = markdownToTelegramHtml(String(fullText || ""));
+  const chunks = splitTelegramHtml(renderedHtml, 3980);
+  if (!chunks.length) return;
   let firstChunk = true;
-  for (const chunk of chunks) {
-    await sendMessage(token, chatId, chunk.trim(), firstChunk && extra ? { replyToMessageId: extra.replyToMessageId } : null);
+  for (const chunkHtml of chunks) {
+    const chunkExtra = {
+      ...(firstChunk && extra?.replyToMessageId ? { replyToMessageId: extra.replyToMessageId } : {}),
+      ...(extra?.disableNotification ? { disableNotification: true } : {}),
+    };
+    await sendHtmlSafe(token, chatId, chunkHtml, Object.keys(chunkExtra).length ? chunkExtra : null);
     firstChunk = false;
   }
 }
@@ -9048,132 +9060,8 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-function escapeHtml(str) {
-  if (typeof str !== "string") return "";
-  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-// Fallback used when Telegram rejects the HTML variant: strip the
-// formatting tags we generate ourselves so the plain-text resend
-// stays readable instead of showing raw markup.
-function stripTelegramHtml(text) {
-  return String(text).replace(/<\/?(b|strong|i|em|u|s|strike|code|pre|a|blockquote|span|sub|sup|tg-spoiler)\b[^>]*>/gi, "");
-}
-
-// Telegram has no table rendering: pipe tables arrive as raw
-// "| --- |" noise (especially garbled in RTL). Convert each markdown
-// table into titled lines: <b>first cell</b> — remaining cells joined
-// with " · ". Placeholder-only cells (empty or a lone dash, e.g. a
-// missing link column) are dropped. Pure-Latin/number cells are
-// wrapped in <code> so they keep stable LTR ordering inside RTL text.
-// Runs after HTML escaping, so cell contents are already safe to embed.
-function convertMarkdownTables(text) {
-  const isSeparator = (l) => /^\s*\|?[\s:|-]+\|?\s*$/.test(l) && l.includes("---");
-  const isPipeRow = (l) => l.includes("|") && l.trim() !== "";
-  const cellsOf = (l) => {
-    let t = l.trim();
-    if (t.startsWith("|")) t = t.slice(1);
-    if (t.endsWith("|")) t = t.slice(0, -1);
-    return t.split("|").map((c) => c.trim());
-  };
-  const fmtCell = (c) =>
-    /[A-Za-z0-9]/.test(c) && !/[\u0600-\u06FF]/.test(c) ? `<code>${c}</code>` : c;
-  const lines = text.split("\n");
-  const out = [];
-  let i = 0;
-  while (i < lines.length) {
-    if (isPipeRow(lines[i]) && i + 1 < lines.length && isSeparator(lines[i + 1])) {
-      i += 2; // header row + separator row consumed
-      const rows = [];
-      while (i < lines.length && isPipeRow(lines[i]) && !isSeparator(lines[i])) {
-        const cells = cellsOf(lines[i]).filter((c) => c !== "" && !/^[-—–]+$/.test(c));
-        if (cells.length >= 2) {
-          rows.push(`<b>${cells[0]}</b> — ${cells.slice(1).map(fmtCell).join(" · ")}`);
-        } else if (cells.length === 1) {
-          rows.push(fmtCell(cells[0]));
-        }
-        i++;
-      }
-      if (rows.length) {
-        if (out.length && out[out.length - 1].trim() !== "") out.push("");
-        out.push(...rows);
-        if (i < lines.length) out.push("");
-      }
-      continue;
-    }
-    out.push(lines[i]);
-    i++;
-  }
-  return out.join("\n");
-}
-
-function markdownToTelegramHtml(md) {
-  if (typeof md !== "string") return "";
-
-  // Step 1: Protect code blocks and inline codes first
-  const codeBlocks = [];
-  let text = md.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (m, l, code) => {
-    const placeholder = `@@@CODEBLOCK${codeBlocks.length}@@@`;
-    codeBlocks.push(`<pre><code>${code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code></pre>`);
-    return placeholder;
-  });
-
-  const inlineCodes = [];
-  text = text.replace(/`([^`]+)`/g, (m, code) => {
-    const placeholder = `@@@INLINECODE${inlineCodes.length}@@@`;
-    inlineCodes.push(`<code>${code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code>`);
-    return placeholder;
-  });
-
-  // Step 2: Protect pre-existing valid Telegram HTML tags
-  const validHtmlTags = [];
-  text = text.replace(/<\/?(?:b|strong|i|em|code|pre|a|blockquote|s|strike|u)\b[^>]*>/gi, (tag) => {
-    const placeholder = `@@@HTMLTAG${validHtmlTags.length}@@@`;
-    validHtmlTags.push(tag);
-    return placeholder;
-  });
-
-  // Step 3: Escape raw HTML entities (&, <, >) that are not protected
-  // tags. Valid entities already present (&lt; etc. written by handler
-  // strings) are preserved — escaping their & again double-escapes
-  // them into literal "&lt;" text in chat (user-reported rendering bug).
-  text = text.replace(/&(?!(?:lt|gt|amp|quot);)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-  // Step 3b: Markdown tables -> Telegram-friendly titled lines
-  text = convertMarkdownTables(text);
-
-  // Step 4: Markdown link formatting
-  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, '<a href="$2">$1</a>');
-
-  // Step 5: Headers, blockquotes, bullet points
-  text = text.replace(/^#{1,4}\s+(.+)$/gm, "<b>$1</b>");
-  text = text.replace(/^>\s+(.+)$/gm, "<blockquote>$1</blockquote>");
-  text = text.replace(/^[*-]\s+(.+)$/gm, "▫️ $1");
-
-  // Step 6: Markdown bold, italic, strikethrough
-  text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
-  text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
-  // Underscore emphasis only at word boundaries: SYLVIE_OWNER_CHAT_ID
-  // (snake_case identifiers the bot itself prints inside <code>) must
-  // never turn into italic runs between paired underscores.
-  text = text.replace(/(?<![A-Za-z0-9_])_([^_\n]+)_(?![A-Za-z0-9_])/g, "<i>$1</i>");
-  text = text.replace(/~~([^~]+)~~/g, "<s>$1</s>");
-
-  // Step 7: Restore protected valid HTML tags
-  validHtmlTags.forEach((t, idx) => {
-    text = text.replaceAll(`@@@HTMLTAG${idx}@@@`, t);
-  });
-
-  // Step 8: Restore codes
-  inlineCodes.forEach((c, idx) => {
-    text = text.replaceAll(`@@@INLINECODE${idx}@@@`, c);
-  });
-  codeBlocks.forEach((c, idx) => {
-    text = text.replaceAll(`@@@CODEBLOCK${idx}@@@`, c);
-  });
-
-  return text;
-}
+// Telegram HTML formatting & tag-balanced 4096-splitting helpers live
+// in ./sylvie/telegram_html.js (imported at top of file).
 
 // POST to the Telegram Bot API with one bounded retry on HTTP 429:
 // Telegram reports the flood-control wait in parameters.retry_after.
@@ -9358,7 +9246,7 @@ function postChatAction80(token, chatId, action) {
       const key = String(chatId) + "|" + (action || "typing");
       const now = Date.now();
       if (now - (ubLastAction80.get(key) || 0) < 5000) return;
-      ubLastAction80.set(key, now);
+      boundedMapSet(ubLastAction80, key, now, 400);
       enqueueAgentJob(CURRENT_ENV80, {
         kind: "userbot_action",
         chatId: String(chatId),
@@ -9408,7 +9296,7 @@ function ubRememberEcho80(chatId, text) {
     const arr = ubEcho80.get(key) || [];
     arr.push({ norm, ts: Date.now() });
     while (arr.length > 20) arr.shift();
-    ubEcho80.set(key, arr);
+    boundedMapSet(ubEcho80, key, arr, 400);
   } catch {}
 }
 
@@ -9457,7 +9345,7 @@ async function bugReportToUserbot80(env, source, errText, jobId = "", originChat
 }
 
 function ubMark80(chatId) {
-  try { ubActiveChats80.set(String(chatId), Date.now() + 15 * 60 * 1000); } catch {}
+  try { boundedMapSet(ubActiveChats80, String(chatId), Date.now() + 15 * 60 * 1000, 400); } catch {}
 }
 
 function ubShould80(chatId) {
@@ -9627,34 +9515,47 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
       }
     } catch {}
   }
-  const payload = {
-    chat_id: chatId,
-    text: String(html || ""),
-    parse_mode: "HTML",
-    link_preview_options: { is_disabled: true },
-  };
   const respMarkup = extra?.replyMarkup
     ? applyResponsiveKeyboardLayout(extra.replyMarkup, { surface: surfaceFromChatId(chatId) })
     : null;
-  if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
-  if (extra?.disableNotification) payload.disable_notification = true;
-  if (respMarkup) payload.reply_markup = respMarkup;
-  let res = await telegramPost(token, "sendMessage", payload);
-  if (res.ok) return res;
-  if (respMarkup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
-    const noCopyMarkup = stripCopyTextMarkup(respMarkup);
-    const retryPayload = { ...payload };
-    if (noCopyMarkup) retryPayload.reply_markup = noCopyMarkup;
-    else delete retryPayload.reply_markup;
-    res = await telegramPost(token, "sendMessage", retryPayload);
+  const htmlStr = String(html || "");
+  const htmlChunks = htmlStr.length > 4096 ? splitTelegramHtml(htmlStr, 4050) : [htmlStr];
+
+  const dispatchOneHtmlChunk = async (chunkText, chunkMarkup, isFirst) => {
+    const payload = {
+      chat_id: chatId,
+      text: chunkText,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    };
+    if (isFirst && extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) payload.disable_notification = true;
+    if (chunkMarkup) payload.reply_markup = chunkMarkup;
+    let res = await telegramPost(token, "sendMessage", payload);
     if (res.ok) return res;
+    if (chunkMarkup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
+      const noCopyMarkup = stripCopyTextMarkup(chunkMarkup);
+      const retryPayload = { ...payload };
+      if (noCopyMarkup) retryPayload.reply_markup = noCopyMarkup;
+      else delete retryPayload.reply_markup;
+      res = await telegramPost(token, "sendMessage", retryPayload);
+      if (res.ok) return res;
+    }
+    const plain = { chat_id: chatId, text: stripTelegramHtml(chunkText).slice(0, 4096) };
+    if (isFirst && extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) plain.disable_notification = true;
+    const fallbackMarkup = stripCopyTextMarkup(chunkMarkup) || (!chunkMarkup?.inline_keyboard ? chunkMarkup : null);
+    if (fallbackMarkup) plain.reply_markup = fallbackMarkup;
+    return telegramPost(token, "sendMessage", plain);
+  };
+
+  let lastRes = null;
+  for (let i = 0; i < htmlChunks.length; i++) {
+    const isFirst = i === 0;
+    const isLast = i === htmlChunks.length - 1;
+    lastRes = await dispatchOneHtmlChunk(htmlChunks[i], isLast ? respMarkup : null, isFirst);
   }
-  const plain = { chat_id: chatId, text: stripTelegramHtml(String(html || "")) };
-  if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
-  if (extra?.disableNotification) plain.disable_notification = true;
-  const fallbackMarkup = stripCopyTextMarkup(respMarkup) || (!respMarkup?.inline_keyboard ? respMarkup : null);
-  if (fallbackMarkup) plain.reply_markup = fallbackMarkup;
-  return telegramPost(token, "sendMessage", plain);
+  return lastRes || telegramPost(token, "sendMessage", { chat_id: chatId, text: stripTelegramHtml(htmlStr).slice(0, 4096) });
 }
 
 async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
@@ -9843,17 +9744,22 @@ async function sendMessage(token, chatId, text, extra = null) {
     } catch {}
   }
   const html = markdownToTelegramHtml(text);
-  const payload = { chat_id: chatId, text: html, parse_mode: "HTML" };
-  if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
-  if (extra?.disableNotification) payload.disable_notification = true;
-  const res = await telegramPost(token, "sendMessage", payload);
-  if (!res.ok) {
-    const plain = { chat_id: chatId, text: stripTelegramHtml(text) };
-    if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
-    if (extra?.disableNotification) plain.disable_notification = true;
-    return telegramPost(token, "sendMessage", plain);
+  const chunks = html.length > 4096 ? splitTelegramHtml(html, 4050) : [html];
+  let lastRes = null;
+  for (let i = 0; i < chunks.length; i++) {
+    const payload = { chat_id: chatId, text: chunks[i], parse_mode: "HTML" };
+    if (i === 0 && extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) payload.disable_notification = true;
+    let res = await telegramPost(token, "sendMessage", payload);
+    if (!res.ok) {
+      const plain = { chat_id: chatId, text: stripTelegramHtml(chunks[i]).slice(0, 4096) };
+      if (i === 0 && extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+      if (extra?.disableNotification) plain.disable_notification = true;
+      res = await telegramPost(token, "sendMessage", plain);
+    }
+    lastRes = res;
   }
-  return res;
+  return lastRes;
 }
 
 async function sendProgressMessage(token, chatId, text, extra = null) {
@@ -9899,17 +9805,32 @@ async function sendMessageWithKeyboard(token, chatId, text, keyboard, extra = nu
     ? applyResponsiveKeyboardLayout(keyboard, { surface: surfaceFromChatId(chatId) })
     : null;
   const html = markdownToTelegramHtml(text);
-  const payload = { chat_id: chatId, text: html, parse_mode: "HTML", ...(respKeyboard ? { reply_markup: respKeyboard } : {}) };
-  if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
-  if (extra?.disableNotification) payload.disable_notification = true;
-  const res = await telegramPost(token, "sendMessage", payload);
-  if (!res.ok) {
-    const plain = { chat_id: chatId, text: stripTelegramHtml(text), ...(respKeyboard ? { reply_markup: respKeyboard } : {}) };
-    if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
-    if (extra?.disableNotification) plain.disable_notification = true;
-    return telegramPost(token, "sendMessage", plain);
+  const chunks = html.length > 4096 ? splitTelegramHtml(html, 4050) : [html];
+  let lastRes = null;
+  for (let i = 0; i < chunks.length; i++) {
+    const isLast = i === chunks.length - 1;
+    const payload = {
+      chat_id: chatId,
+      text: chunks[i],
+      parse_mode: "HTML",
+      ...(isLast && respKeyboard ? { reply_markup: respKeyboard } : {}),
+    };
+    if (i === 0 && extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) payload.disable_notification = true;
+    let res = await telegramPost(token, "sendMessage", payload);
+    if (!res.ok) {
+      const plain = {
+        chat_id: chatId,
+        text: stripTelegramHtml(chunks[i]).slice(0, 4096),
+        ...(isLast && respKeyboard ? { reply_markup: respKeyboard } : {}),
+      };
+      if (i === 0 && extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+      if (extra?.disableNotification) plain.disable_notification = true;
+      res = await telegramPost(token, "sendMessage", plain);
+    }
+    lastRes = res;
   }
-  return res;
+  return lastRes;
 }
 
 async function editMessageWithKeyboard(token, chatId, messageId, text, keyboard) {
@@ -9950,9 +9871,19 @@ async function editMessage(token, chatId, messageId, text) {
     try { return await editMessageViaUserbot80(CURRENT_ENV80, chatId, messageId, text); } catch {}
   }
   const html = markdownToTelegramHtml(text);
-  const res = await telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML" });
+  let res = await telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML" });
+  if (res.ok) return res;
+  try {
+    const d1 = String((await res.clone().json())?.description || "");
+    if (d1.toLowerCase().includes("message is not modified")) return { ok: true, status: 200, unchanged: true };
+  } catch {}
+  res = await telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text) });
   if (!res.ok) {
-    return telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text) });
+    try {
+      const d2 = String((await res.clone().json())?.description || "");
+      if (d2.toLowerCase().includes("message is not modified")) return { ok: true, status: 200, unchanged: true };
+    } catch {}
   }
   return res;
 }
+

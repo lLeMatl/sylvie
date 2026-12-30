@@ -350,6 +350,21 @@ scraping).
   Vendored: `LICENSE`, `README.md`, `skills/telegram-telethon/{SKILL.md,references/production-patterns-and-traps.md}`, `skills/telegram-serverless/SKILL.md`.
   Wired: seeded as `_SEED_SKILLS["telethon-resilience"]` in `agent/sylvie_agent.py`.
 
+## Cycle 112 Full-Project Hardening, Telegram HTML/Splitting & SSRF/Agent Security (MIT / Apache-2.0)
+
+- **qaweem321/no-ssrf** (MIT, `vendor/no-ssrf/`):
+  Vendored: `LICENSE`, `README.md`, `src/{ip,address,url,index}.ts`.
+  Wired: adapted zero-dependency IPv4/IPv6 transition & NAT64/Teredo/6to4/discard/doc SSRF validation and cross-origin redirect auth stripping in `worker/sylvie/netguard.js`.
+- **ameforge/md2telehtml** (MIT, `vendor/md2telehtml/`):
+  Vendored: `LICENSE`, `README.md`, `package.json`, `index.d.ts`, `src/index.js`.
+  Wired: adapted balanced inline-emphasis guard (`isBalanced`) and HTML/code-fence-aware 4096-safe chunking in `worker/sylvie/telegram_html.js` + `worker/index.js`.
+- **WyattAu/cf-worker-utils** (MIT OR Apache-2.0, `vendor/cf-worker-utils/`):
+  Vendored: `LICENSE-MIT`, `README.md`, `src/{circuit-breaker,cache,security-headers,rate-limiter}.ts`.
+  Reference/pattern: lightweight Worker security headers, SWR cache, and breaker hygiene.
+- **olanokhin/agent-security-skill** (MIT, `vendor/agent-security-skill/`):
+  Vendored: `LICENSE`, `README.md`, `AI_SECURITY.md`, `skills/agent-security/**`.
+  Wired: security audit standard (OWASP LLM 2025 + Agentic 2026 + PIPE01–PIPE13) & seeded into VPS agent `_SEED_SKILLS["agent-security"]`.
+
 ## Updating the vendor tree
 
 1. Clone upstream at the desired commit.

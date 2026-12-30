@@ -2,6 +2,22 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
+## Cycle 112 Full-Project Hardening, Telegram HTML/Splitting & SSRF/Agent Security (2026-12-30)
+
+- **qaweem321/no-ssrf** (MIT License, Copyright (c) 2026 Qaweem Ahmad, `vendor/no-ssrf/`) —
+  edge-runtime zero-dependency SSRF IP/URL validator adapted into `worker/sylvie/netguard.js`
+  (IPv4-mapped `::ffff:0:0/96`, IPv4-translated `::ffff:0:0:0/96`, deprecated IPv4-compatible `::/96`,
+  NAT64 `64:ff9b::/96` & `64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`, discard `100::/64`,
+  documentation `2001:db8::/32` & `3fff::/20`, internal suffixes, and cross-origin redirect header stripping).
+- **ameforge/md2telehtml** (MIT License, Copyright (c) 2026 ameforge, `vendor/md2telehtml/`) —
+  balanced Telegram HTML conversion and entity/tag-safe chunking patterns adapted into `worker/sylvie/telegram_html.js`
+  and wired into `worker/index.js` (`markdownToTelegramHtml`, `deliverFinalResponse`, `sendHtmlSafe`).
+- **WyattAu/cf-worker-utils** (MIT OR Apache-2.0, Copyright (c) 2026 WyattAu, `vendor/cf-worker-utils/`) —
+  lightweight Cloudflare Workers circuit breaker, SWR cache, and security header patterns.
+- **olanokhin/agent-security-skill** (MIT License, Copyright (c) 2026 Oleg Anokhin, `vendor/agent-security-skill/`) —
+  OWASP LLM Top 10 (2025), OWASP Agentic Top 10 (2026), and applied RAG/MCP/tool pipeline audit checklist
+  (`AI_SECURITY.md`, `skills/agent-security/`) used as the project security-audit baseline and agent seed.
+
 ## Cycle 111 Userbot Relay Resilience, Telethon Self-Heal & Skills (2026-12-30)
 
 - **bchewy/telegram-agent-plugin** (MIT License, Copyright (c) 2026 Brian Chew, `vendor/telegram-selfheal/`) —

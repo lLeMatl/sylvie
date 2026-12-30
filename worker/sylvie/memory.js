@@ -227,6 +227,7 @@ export function resetLocalMemory() {
 // — never user content, never chat ids (namespace tag only).
 const QUARANTINE_COUNTER_KEY = "sylvie:meta:quarantined-count";
 const quarantinedKeys = new Set();
+const MAX_QUARANTINE_TRACK = 500;
 const diagErrors = [];
 const MAX_DIAG_ERRORS = 20;
 let isolateQuarantineCount = 0;
@@ -263,6 +264,9 @@ export async function quarantineValue(env, key, rawValue) {
   const kv = env && env.SYLVIE_KV ? env.SYLVIE_KV : null;
   if (!kv || quarantinedKeys.has(key)) return false;
   quarantinedKeys.add(key);
+  while (quarantinedKeys.size > MAX_QUARANTINE_TRACK) {
+    quarantinedKeys.delete(quarantinedKeys.values().next().value);
+  }
   isolateQuarantineCount += 1;
   recordDiagError(`kv_corrupt:${diagKeyTag(key)}`);
   try {

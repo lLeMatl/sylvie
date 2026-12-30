@@ -2741,5 +2741,49 @@ _tr_skill = agent.WORKSPACE / "skills" / "telethon-resilience" / "SKILL.md"
 check("telethon-resilience skill seeded with CancelledError guard docs",
       _tr_skill.is_file() and "CancelledError" in _tr_skill.read_text(encoding="utf-8"))
 
+# 8) Cycle 112: agent-security seed skill, run_idcheck_deep timeout resilience, VoiceEngine probe cache & download bounds
+_as_skill = agent.WORKSPACE / "skills" / "agent-security" / "SKILL.md"
+check("agent-security skill seeded with OWASP LLM/Agentic guardrails",
+      _as_skill.is_file() and "SSRF" in _as_skill.read_text(encoding="utf-8"))
+
+check("_probe_one_site rejects non-https URL templates",
+      agent._probe_one_site("InsecureSite", {"url": "http://example.com/{username}"}, "alice") is None)
+
+import concurrent.futures as _cf112
+_orig_as_completed112 = _cf112.as_completed
+try:
+    def _timeout_as_completed(_futs, timeout=None):
+        raise _cf112.TimeoutError("simulated site probe timeout")
+    _cf112.as_completed = _timeout_as_completed
+    _deep_res112 = agent.run_idcheck_deep({"username": "testuser112"})
+    check("run_idcheck_deep handles TimeoutError gracefully without raising",
+          bool(_deep_res112.get("ok")), str(_deep_res112))
+finally:
+    _cf112.as_completed = _orig_as_completed112
+
+import voice_engine as _ve112
+with _tmp108.TemporaryDirectory() as _vws112:
+    _ve = _ve112.VoiceEngine(_Path108(_vws112) if "_Path108" in globals() else __import__("pathlib").Path(_vws112))
+    _probe_calls = {"n": 0}
+    def _fake_probe_piper(_eb, _ep):
+        _probe_calls["n"] += 1
+        return None
+    _ve._probe_piper = _fake_probe_piper
+    _ve.find_piper()
+    _ve.find_piper()
+    check("VoiceEngine.find_piper caches probe results within TTL", _probe_calls["n"] == 1)
+    check("VoiceEngine._download_file rejects non-https URLs",
+          _ve._download_file("http://insecure.example/model.onnx", _ve.piper_dir / "x.onnx") is False)
+    class _InfiniteResp112:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return b"A" * 65536
+    class _FakeOpener112:
+        def open(self, req, timeout=None): return _InfiniteResp112()
+    _ve.opener = _FakeOpener112()
+    _capped_ok = _ve._download_file("https://example.invalid/huge.onnx", _ve.piper_dir / "huge.onnx", min_bytes=1, max_bytes=130000)
+    check("VoiceEngine._download_file aborts streams exceeding max_bytes and cleans .part",
+          _capped_ok is False and not (_ve.piper_dir / "huge.onnx.part").exists())
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

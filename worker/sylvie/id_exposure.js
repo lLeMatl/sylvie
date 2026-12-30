@@ -117,9 +117,16 @@ export function isExplicitPhoneQuery(q) {
 }
 
 export function isExplicitDomainQuery(q) {
-  const s = String(q || "").trim().toLowerCase().replace(/^https?:\/\//, "").split(/[/?#]/)[0];
+  const s = String(q || "").trim().toLowerCase().replace(/^https?:\/\//, "").split(/[/?#]/)[0].replace(/\.+$/, "");
   if (!s || s.includes("@") || s.startsWith("t.me") || s === "telegram.me") return false;
   if (/^\d+\.\d+\.\d+\.\d+$/.test(s)) return false;
+  if (
+    s === "localhost" ||
+    s === "metadata.google.internal" ||
+    /\.(?:localhost|local|internal|lan|home\.arpa|arpa)$/i.test(s)
+  ) {
+    return false;
+  }
   return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(s);
 }
 
@@ -232,44 +239,52 @@ function isAntiBotChallengeBody(status, text) {
   return /(cf-browser-verification|\/cdn-cgi\/challenge|Attention Required!\s*\|?\s*Cloudflare|challenge-platform|Please complete the captcha|anomaly\.js|Verify you are human)/i.test(sample);
 }
 
-async function doSingleFetch(url, { method, headers, body, timeoutMs, maxChars }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let res;
+function stripCrossOriginAuthHeaders(headers, prevUrl, nextUrl) {
+  if (!headers || typeof headers !== "object") return {};
   try {
-    res = await fetch(url, {
-      method,
-      headers: {
-        "User-Agent": USER_AGENT,
-        "Accept-Language": "en-US,en;q=0.9",
-        ...headers,
-      },
-      body,
-      redirect: "manual",
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
+    if (new URL(prevUrl).origin === new URL(nextUrl).origin) return headers;
+  } catch {}
+  const cleaned = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const low = k.toLowerCase();
+    if (low === "authorization" || low === "cookie" || low === "x-api-key" || low === "hibp-api-key") continue;
+    cleaned[k] = v;
   }
-  if (res.status >= 300 && res.status < 400) {
-    const loc = res.headers?.get?.("location");
-    if (loc) {
-      const nextUrl = new URL(loc, url).toString();
-      await assertPublicUrl(nextUrl);
-      const c2 = new AbortController();
-      const t2 = setTimeout(() => c2.abort(), timeoutMs);
-      try {
-        res = await fetch(nextUrl, {
-          method,
-          headers: { "User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9", ...headers },
-          body,
-          redirect: "manual",
-          signal: c2.signal,
-        });
-      } finally {
-        clearTimeout(t2);
-      }
+  return cleaned;
+}
+
+async function doSingleFetch(url, { method, headers, body, timeoutMs, maxChars, maxRedirects = 3 }) {
+  let currentUrl = url;
+  let activeHeaders = {
+    "User-Agent": USER_AGENT,
+    "Accept-Language": "en-US,en;q=0.9",
+    ...headers,
+  };
+  let res;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      res = await fetch(currentUrl, {
+        method,
+        headers: activeHeaders,
+        body,
+        redirect: "manual",
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
     }
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers?.get?.("location");
+      if (!loc || hop === maxRedirects) break;
+      const nextUrl = new URL(loc, currentUrl).toString();
+      await assertPublicUrl(nextUrl);
+      activeHeaders = stripCrossOriginAuthHeaders(activeHeaders, currentUrl, nextUrl);
+      currentUrl = nextUrl;
+      continue;
+    }
+    break;
   }
   const text = await readTextCapped(res, maxChars).catch(() => "");
   const retryAfterHdr = res.headers?.get?.("retry-after");
@@ -281,7 +296,7 @@ async function doSingleFetch(url, { method, headers, body, timeoutMs, maxChars }
     ok: res.ok,
     status: res.status,
     text,
-    url: res.url || url,
+    url: res.url || currentUrl,
     retryAfterMs,
     challenged: isAntiBotChallengeBody(res.status, text),
   };
@@ -2854,7 +2869,12 @@ export function buildIdExposureKeyboard({
 function clampTelegramHtml(html, maxLen = 3980) {
   const text = String(html || "");
   if (text.length <= maxLen) return text;
-  let sliced = text.slice(0, maxLen - 64);
+  let cutAt = maxLen - 64;
+  if (cutAt > 0 && cutAt < text.length) {
+    const prev = text.charCodeAt(cutAt - 1);
+    if (prev >= 0xd800 && prev <= 0xdbff) cutAt -= 1;
+  }
+  let sliced = text.slice(0, cutAt);
   const lastLt = sliced.lastIndexOf("<");
   const lastGt = sliced.lastIndexOf(">");
   if (lastLt > lastGt) sliced = sliced.slice(0, lastLt);
@@ -2862,7 +2882,7 @@ function clampTelegramHtml(html, maxLen = 3980) {
   const lastNl = sliced.lastIndexOf("\n");
   if (lastNl > maxLen * 0.6) sliced = sliced.slice(0, lastNl);
   const stack = [];
-  const tagRe = /<\/?(b|strong|i|em|u|s|code|pre|a|blockquote)(?:\s[^>]*)?>/gi;
+  const tagRe = /<\/?(b|strong|i|em|u|ins|s|strike|del|code|pre|a|blockquote|tg-spoiler|span)(?:\s[^>]*)?>/gi;
   for (const m of sliced.matchAll(tagRe)) {
     const full = m[0];
     const name = m[1].toLowerCase();

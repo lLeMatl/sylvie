@@ -1,67 +1,168 @@
-// SSRF guard for the Worker web-fetch tool.
+// SSRF guard for the Worker web-fetch & OSINT tools.
 //
-// Port of Sylvie's Python guard (sylvie/learning/netguard.py: check_url)
-// adapted to the Workers runtime, which has no socket/DNS API: we block
-// non-http(s) schemes, credential-bearing URLs, local hostnames and any
-// literal IP that is not global (loopback, private, link-local, CGNAT,
-// documentation, benchmarking, multicast, reserved, IPv4-mapped forms
-// classified by the embedded IPv4). Hostnames that resolve via DNS are
-// fetched through Cloudflare's resolver; every redirect hop is
-// re-validated with the same rules before following it.
+// Adapts zero-dependency edge IPv4/IPv6 transition validation from
+// qaweem321/no-ssrf (MIT, vendor/no-ssrf) alongside Sylvie's streaming
+// capped readers and redirect-revalidated fetchers.
+//
+// Blocks:
+// - Non-http(s) schemes and credential-bearing URLs (user:pass@host)
+// - Single-label hostnames, localhost, *.localhost, *.local, *.internal,
+//   *.lan, *.home.arpa, and cloud metadata hostnames
+// - Non-global IPv4 (0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12,
+//   192.0.0/24, 192.0.2/24, 192.88.99/24, 192.168/16, 198.18/15,
+//   198.51.100/24, 203.0.113/24, 224/4, 240/4)
+// - Non-global IPv6 & IPv4-embedding transition forms: ::/128, ::1/128,
+//   ::ffff:0:0/96 (IPv4-mapped), ::ffff:0:0:0/96 (IPv4-translated),
+//   ::/96 (deprecated IPv4-compatible), 64:ff9b::/96 (NAT64 embedded IPv4),
+//   64:ff9b:1::/48 (local NAT64), 100::/64 (discard), 2001::/32 (Teredo),
+//   2001:10::/28 & 2001:20::/28 (ORCHID), 2001:db8::/32 & 3fff::/20 (docs),
+//   2002::/16 (6to4 embedded IPv4), fc00::/7 (ULA), fe80::/10 (link-local),
+//   fec0::/10 (site-local), ff00::/8 (multicast).
+
+function parseIpv4Bytes(host) {
+  const parts = String(host || "").split(".");
+  if (parts.length !== 4) return null;
+  const bytes = [];
+  for (const part of parts) {
+    if (!/^(0|[1-9]\d{0,2})$/.test(part)) return null;
+    const n = Number(part);
+    if (n > 255) return null;
+    bytes.push(n);
+  }
+  return bytes;
+}
+
+function parseIpv6Bytes(text) {
+  const raw = String(text || "");
+  if (!/^[0-9a-fA-F:.]+$/.test(raw) || raw.length > 45) return null;
+  let head = raw;
+  let tailV4 = null;
+  if (raw.includes(".")) {
+    const at = raw.lastIndexOf(":");
+    if (at < 0) return null;
+    tailV4 = parseIpv4Bytes(raw.slice(at + 1));
+    if (!tailV4) return null;
+    head = `${raw.slice(0, at)}:0:0`;
+  }
+  const halves = head.split("::");
+  if (halves.length > 2) return null;
+  const splitHalf = (half) => (half === "" ? [] : half.split(":"));
+  const left = splitHalf(halves[0]);
+  const right = halves.length === 2 ? splitHalf(halves[1]) : [];
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
+  const all = [...left, ...Array(halves.length === 2 ? missing : 0).fill("0"), ...right];
+  const bytes = [];
+  for (const group of all) {
+    if (!/^[0-9a-fA-F]{1,4}$/.test(group)) return null;
+    const n = Number.parseInt(group, 16);
+    bytes.push(n >> 8, n & 0xff);
+  }
+  if (tailV4) bytes.splice(12, 4, ...tailV4);
+  return bytes.length === 16 ? bytes : null;
+}
+
+function inSubnet(bytes, network, prefix) {
+  for (let bit = 0; bit < prefix; bit += 8) {
+    const remaining = Math.min(8, prefix - bit);
+    const mask = (0xff << (8 - remaining)) & 0xff;
+    const i = bit >> 3;
+    if ((bytes[i] & mask) !== (network[i] & mask)) return false;
+  }
+  return true;
+}
+
+const IPV4_BLOCKED = [
+  [[0, 0, 0, 0], 8],         // "this network"
+  [[10, 0, 0, 0], 8],        // RFC 1918
+  [[100, 64, 0, 0], 10],     // CGNAT
+  [[127, 0, 0, 0], 8],       // loopback
+  [[169, 254, 0, 0], 16],    // link-local / cloud metadata
+  [[172, 16, 0, 0], 12],     // RFC 1918
+  [[192, 0, 0, 0], 24],      // IETF protocol assignments
+  [[192, 0, 2, 0], 24],      // TEST-NET-1
+  [[192, 88, 99, 0], 24],    // deprecated 6to4 relay anycast
+  [[192, 168, 0, 0], 16],    // RFC 1918
+  [[198, 18, 0, 0], 15],     // benchmarking
+  [[198, 51, 100, 0], 24],   // TEST-NET-2
+  [[203, 0, 113, 0], 24],    // TEST-NET-3
+  [[224, 0, 0, 0], 4],       // multicast
+  [[240, 0, 0, 0], 4],       // reserved / broadcast
+];
+
+const IPV6_BLOCKED = [
+  [parseIpv6Bytes("::"), 128],           // unspecified
+  [parseIpv6Bytes("::1"), 128],          // loopback
+  [parseIpv6Bytes("64:ff9b:1::"), 48],   // local-use NAT64
+  [parseIpv6Bytes("100::"), 64],         // discard-only
+  [parseIpv6Bytes("2001::"), 32],        // Teredo
+  [parseIpv6Bytes("2001:10::"), 28],     // deprecated ORCHID
+  [parseIpv6Bytes("2001:20::"), 28],     // ORCHIDv2
+  [parseIpv6Bytes("2001:db8::"), 32],    // documentation
+  [parseIpv6Bytes("3fff::"), 20],        // documentation
+  [parseIpv6Bytes("fc00::"), 7],         // ULA private
+  [parseIpv6Bytes("fe80::"), 10],        // link-local
+  [parseIpv6Bytes("fec0::"), 10],        // deprecated site-local
+  [parseIpv6Bytes("ff00::"), 8],         // multicast
+];
+
+const EMBEDDED_IPV4_PREFIXES = [
+  { net: parseIpv6Bytes("::ffff:0:0"), prefix: 96, at: 12, kind: "mapped" },
+  { net: parseIpv6Bytes("::ffff:0:0:0"), prefix: 96, at: 12, kind: "translated" },
+  { net: parseIpv6Bytes("::"), prefix: 96, at: 12, kind: "compatible" },
+  { net: parseIpv6Bytes("64:ff9b::"), prefix: 96, at: 12, kind: "nat64" },
+  { net: parseIpv6Bytes("2002::"), prefix: 16, at: 2, kind: "6to4" },
+];
+
+function isGlobalIpv4Bytes(bytes) {
+  return !IPV4_BLOCKED.some(([net, prefix]) => inSubnet(bytes, net, prefix));
+}
 
 function isGlobalIpv4(host) {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (!m) return null; // not an IPv4 literal
-  const [a, b, c, d] = m.slice(1).map(Number);
-  if ([a, b, c, d].some((v) => v > 255)) return false;
-  if (a === 0 || a === 10 || a === 127) return false;
-  if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT 100.64.0.0/10
-  if (a === 169 && b === 254) return false; // link-local (incl. cloud metadata)
-  if (a === 172 && b >= 16 && b <= 31) return false;
-  if (a === 192 && b === 0 && c === 0) return false; // 192.0.0.0/24 special
-  if (a === 192 && b === 0 && c === 2) return false; // TEST-NET-1
-  if (a === 192 && b === 88 && c === 99) return false; // 6to4 relay (deprecated)
-  if (a === 192 && b === 168) return false;
-  if (a === 198 && (b === 18 || b === 19)) return false; // benchmarking 198.18.0.0/15
-  if (a === 198 && b === 51 && c === 100) return false; // TEST-NET-2
-  if (a === 203 && b === 0 && c === 113) return false; // TEST-NET-3
-  if (a >= 224) return false; // multicast, reserved, broadcast
-  return true;
+  const bytes = parseIpv4Bytes(host);
+  if (!bytes) return null;
+  return isGlobalIpv4Bytes(bytes);
 }
 
 function isGlobalIpv6(host) {
-  // IPv4-mapped ::ffff:a.b.c.d — classify by the embedded IPv4.
-  // URL parsers canonicalize the dotted form to hex groups
-  // (::ffff:8c52:7906), so accept both representations.
-  if (host.startsWith("::ffff:")) {
-    const rest = host.slice(7);
-    const dotted = isGlobalIpv4(rest);
-    if (dotted !== null) return dotted;
-    const m = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(rest);
-    if (m) {
-      const hi = parseInt(m[1], 16);
-      const lo = parseInt(m[2], 16);
-      return isGlobalIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`) ?? false;
+  const bytes = parseIpv6Bytes(host);
+  if (!bytes) return false;
+  for (const emb of EMBEDDED_IPV4_PREFIXES) {
+    if (!inSubnet(bytes, emb.net, emb.prefix)) continue;
+    const inner = bytes.slice(emb.at, emb.at + 4);
+    if (emb.kind === "compatible" && inner[0] === 0 && inner[1] === 0 && inner[2] === 0 && inner[3] <= 1) {
+      break;
     }
-    return false;
+    if (!isGlobalIpv4Bytes(inner)) return false;
+    if (emb.kind === "compatible") return false; // deprecated IPv4-compatible IPv6
+    return true;
   }
-  if (host === "::1" || host === "::") return false;
-  const groups = host.split(":");
-  const first = groups[0] || "";
-  if (/^f[cd]/.test(first)) return false; // fc00::/7 unique-local
-  if (/^fe[89ab]/.test(first)) return false; // fe80::/10 link-local
-  if (/^ff/.test(first)) return false; // multicast
-  if (first === "2001" && groups[1] === "db8") return false; // documentation
-  if (first === "2001" && groups[1] === "0") return false; // Teredo embeds an IPv4
-  if (first === "2002" && groups.length >= 3) {
-    // 6to4 embeds the IPv4 in the next two 16-bit groups (hex).
-    const hi = parseInt(groups[1], 16);
-    const lo = parseInt(groups[2], 16);
-    const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
-    return isGlobalIpv4(v4) ?? false;
-  }
-  return true;
+  return !IPV6_BLOCKED.some(([net, prefix]) => inSubnet(bytes, net, prefix));
 }
+
+export function isGlobalIpLiteral(address) {
+  const bare = String(address || "").trim().replace(/^\[|\]$/g, "");
+  if (!bare) return false;
+  const v4 = isGlobalIpv4(bare);
+  if (v4 !== null) return v4;
+  return bare.includes(":") ? isGlobalIpv6(bare) : false;
+}
+
+const BLOCKED_HOST_EXACT = new Set([
+  "localhost",
+  "metadata",
+  "metadata.google.internal",
+  "instance-data",
+]);
+
+const BLOCKED_HOST_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".internal",
+  ".lan",
+  ".home.arpa",
+  ".arpa",
+];
 
 export function assertPublicUrl(raw) {
   let u;
@@ -78,28 +179,28 @@ export function assertPublicUrl(raw) {
   }
   let host = u.hostname.toLowerCase();
   if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
-  if (host.endsWith(".")) host = host.slice(0, -1);
-  if (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host.endsWith(".lan")
-  ) {
+  host = host.replace(/\.+$/, "");
+  if (!host) {
+    throw new Error("URL نامعتبر است");
+  }
+  if (BLOCKED_HOST_EXACT.has(host) || BLOCKED_HOST_SUFFIXES.some((suf) => host.endsWith(suf))) {
     throw new Error("آدرس‌های محلی و خصوصی مسدود هستند");
   }
   const v4 = isGlobalIpv4(host);
-  if (v4 !== null && !v4) {
-    throw new Error("آدرس‌های خصوصی، لوپ‌بک و لینک‌لوکال مسدود هستند");
+  if (v4 !== null) {
+    if (!v4) throw new Error("آدرس‌های خصوصی، لوپ‌بک و لینک‌لوکال مسدود هستند");
+    return u.href;
   }
-  if (host.includes(":") && !isGlobalIpv6(host)) {
-    throw new Error("آدرس‌های خصوصی، لوپ‌بک و لینک‌لوکال مسدود هستند");
+  if (host.includes(":")) {
+    if (!isGlobalIpv6(host)) throw new Error("آدرس‌های خصوصی، لوپ‌بک و لینک‌لوکال مسدود هستند");
+    return u.href;
+  }
+  if (!host.includes(".")) {
+    throw new Error("آدرس‌های محلی و خصوصی مسدود هستند");
   }
   return u.href;
 }
 
-// Fetch a public URL's text with the SSRF guard re-applied on every
-// redirect hop. Returns at most maxChars characters.
 // Read a response body as text with a hard cap: the stream is
 // canceled once enough bytes arrived instead of buffering an
 // unbounded download just to slice it afterwards.
@@ -189,6 +290,20 @@ export function htmlToText(html, maxChars = 3500) {
   return text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, Math.max(0, maxChars));
 }
 
+function stripCrossOriginSensitiveHeaders(headers, prevUrl, nextUrl) {
+  if (!headers || typeof headers !== "object") return {};
+  try {
+    if (new URL(prevUrl).origin === new URL(nextUrl).origin) return headers;
+  } catch {}
+  const cleaned = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const low = k.toLowerCase();
+    if (low === "authorization" || low === "cookie" || low === "x-api-key" || low === "hibp-api-key") continue;
+    cleaned[k] = v;
+  }
+  return cleaned;
+}
+
 // Header-only reconnaissance fetch: same SSRF rules and per-hop
 // redirect revalidation as fetchPublicText, but the body is canceled
 // immediately — only status, final URL and response headers return.
@@ -253,8 +368,9 @@ export async function fetchPublicBytes(raw, { maxBytes = 10 * 1024 * 1024, timeo
   }
 }
 
-export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000, maxRedirects = 3 } = {}) {
+export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000, maxRedirects = 3, headers = {} } = {}) {
   let url = assertPublicUrl(raw);
+  let activeHeaders = { "User-Agent": "Sylvie-Worker/1.0", ...headers };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -262,12 +378,14 @@ export async function fetchPublicText(raw, { maxChars = 3500, timeoutMs = 10000,
       const resp = await fetch(url, {
         signal: controller.signal,
         redirect: "manual",
-        headers: { "User-Agent": "Sylvie-Worker/1.0" },
+        headers: activeHeaders,
       });
       if ([301, 302, 303, 307, 308].includes(resp.status)) {
         const location = resp.headers.get("location");
         if (!location || hop === maxRedirects) throw new Error(`HTTP ${resp.status}`);
-        url = assertPublicUrl(new URL(location, url).href);
+        const nextUrl = assertPublicUrl(new URL(location, url).href);
+        activeHeaders = stripCrossOriginSensitiveHeaders(activeHeaders, url, nextUrl);
+        url = nextUrl;
         continue;
       }
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
