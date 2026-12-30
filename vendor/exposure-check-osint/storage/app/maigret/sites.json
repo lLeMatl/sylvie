@@ -1,0 +1,529 @@
+{
+ "_meta": {
+  "source": "maigret (https://github.com/soxoj/maigret) MIT License",
+  "license": "MIT",
+  "license_note": "Exact 43 MIT-licensed Maigret sites retained from Exposure-Check-OSINT; all CC BY-SA 4.0 WhatsMyName entries removed for strict MIT/Apache-2.0 compatibility.",
+  "curated_at": "2026-10-16",
+  "site_count": 43
+ },
+ "sites": {
+  "YouTube": {
+   "name": "YouTube",
+   "url": "https://www.youtube.com/@{username}/about",
+   "urlProbe": "https://www.youtube.com/@{username}/about",
+   "checkType": "message",
+   "rank": 3,
+   "presenseStrs": [
+    "visitorData",
+    "userAgent"
+   ],
+   "absenceStrs": [
+    "404 Not Found"
+   ],
+   "headers": {
+    "User-Agent": "curl/8.6.0",
+    "Accept": "*/*"
+   },
+   "regexCheck": "^[^\\/]+$",
+   "usernameUnclaimed": "noonewouldeverusethis777",
+   "usernameClaimed": "test"
+  },
+  "LinkedIn": {
+   "name": "LinkedIn",
+   "url": "https://linkedin.com/in/{username}",
+   "urlProbe": "https://linkedin.com/in/{username}",
+   "checkType": "status_code",
+   "rank": 6,
+   "headers": {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+   },
+   "regexCheck": "^[a-zA-Z0-9_-]{3,100}$",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "paulpfeister"
+  },
+  "GitHub": {
+   "name": "GitHub",
+   "url": "https://github.com/{username}",
+   "urlProbe": "https://github.com/{username}",
+   "checkType": "status_code",
+   "rank": 10,
+   "regexCheck": "^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "WordPressOrg": {
+   "name": "WordPressOrg",
+   "url": "https://profiles.wordpress.org/{username}/",
+   "urlProbe": "https://profiles.wordpress.org/{username}/",
+   "checkType": "response_url",
+   "rank": 12,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "Wikipedia": {
+   "name": "Wikipedia",
+   "url": "https://en.wikipedia.org/wiki/User:{username}",
+   "urlProbe": "https://en.wikipedia.org/w/api.php?action=query&format=json&list=users&ususers={username}&usprop=cancreate&formatversion=2",
+   "checkType": "message",
+   "rank": 15,
+   "presenseStrs": [
+    "\"userid\""
+   ],
+   "absenceStrs": [
+    "\"missing\""
+   ],
+   "usernameUnclaimed": "Neverreg2847xyzq",
+   "usernameClaimed": "Jimbo_Wales"
+  },
+  "Telegram": {
+   "name": "Telegram",
+   "url": "https://t.me/{username}",
+   "urlProbe": "https://t.me/{username}",
+   "checkType": "message",
+   "rank": 42,
+   "absenceStrs": [
+    "<meta name=\"robots\" content=\"noindex, nofollow\">",
+    "<meta property=\"twitter:title\" content=\"Telegram: Contact"
+   ],
+   "regexCheck": "^[a-zA-Z][a-zA-Z0-9_]{4,}$",
+   "usernameUnclaimed": "noonewouldevereverusethis9",
+   "usernameClaimed": "BotFather"
+  },
+  "Tumblr": {
+   "name": "Tumblr",
+   "url": "https://www.tumblr.com/{username}",
+   "urlProbe": "https://www.tumblr.com/{username}",
+   "checkType": "message",
+   "rank": 56,
+   "presenseStrs": [
+    "profile",
+    " title="
+   ],
+   "absenceStrs": [
+    "Not found.",
+    ":404,",
+    "userAgent"
+   ],
+   "regexCheck": "^[^\\.]+$",
+   "usernameUnclaimed": "zdbimdoqyt",
+   "usernameClaimed": "soxoj"
+  },
+  "Spotify": {
+   "name": "Spotify",
+   "url": "https://open.spotify.com/user/{username}",
+   "urlProbe": "https://api.stats.fm/api/v1/users/{username}",
+   "checkType": "status_code",
+   "rank": 60,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "alex"
+  },
+  "Medium": {
+   "name": "Medium",
+   "url": "https://medium.com/@{username}",
+   "urlProbe": "https://medium.com/feed/@{username}",
+   "checkType": "status_code",
+   "rank": 66,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "VK": {
+   "name": "VK",
+   "url": "https://vk.com/{username}",
+   "urlProbe": "https://vk.com/{username}",
+   "checkType": "status_code",
+   "rank": 91,
+   "regexCheck": "^(?!id\\d)[a-zA-Z0-9_]*$",
+   "usernameUnclaimed": "blah62831",
+   "usernameClaimed": "smith"
+  },
+  "Launchpad": {
+   "name": "Launchpad",
+   "url": "https://launchpad.net/~{username}",
+   "urlProbe": "https://launchpad.net/~{username}",
+   "checkType": "status_code",
+   "rank": 93,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "Issuu": {
+   "name": "Issuu",
+   "url": "https://issuu.com/{username}",
+   "urlProbe": "https://issuu.com/{username}",
+   "checkType": "message",
+   "rank": 110,
+   "presenseStrs": [
+    "\"displayName\":\""
+   ],
+   "absenceStrs": [
+    "NEXT_HTTP_ERROR_FALLBACK;404"
+   ],
+   "headers": {
+    "RSC": "1"
+   },
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "jenny"
+  },
+  "linktr.ee": {
+   "name": "linktr.ee",
+   "url": "https://linktr.ee/{username}",
+   "urlProbe": "https://linktr.ee/{username}",
+   "checkType": "status_code",
+   "rank": 120,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "Blisscartoos"
+  },
+  "GitLab": {
+   "name": "GitLab",
+   "url": "https://gitlab.com/{username}",
+   "urlProbe": "https://gitlab.com/api/v4/users?username={username}",
+   "checkType": "message",
+   "rank": 155,
+   "absenceStrs": [
+    "[]"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "Twitch": {
+   "name": "Twitch",
+   "url": "https://twitchtracker.com/{username}",
+   "urlProbe": "https://twitchtracker.com/{username}",
+   "checkType": "status_code",
+   "rank": 163,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "adam"
+  },
+  "StackOverflow": {
+   "name": "StackOverflow",
+   "url": "https://stackoverflow.com/users/filter?search={username}",
+   "urlProbe": "https://api.stackexchange.com/2.3/users?order=desc&sort=name&inname={username}&site=stackoverflow",
+   "checkType": "message",
+   "rank": 178,
+   "presenseStrs": [
+    "\"items\":[{"
+   ],
+   "absenceStrs": [
+    "\"items\":[]"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "maigret"
+  },
+  "Bluesky": {
+   "name": "Bluesky",
+   "url": "https://bsky.app/profile/{username}.bsky.social",
+   "urlProbe": "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor={username}.bsky.social",
+   "checkType": "message",
+   "rank": 184,
+   "presenseStrs": [
+    "\"did\""
+   ],
+   "absenceStrs": [
+    "Profile not found"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "shamerli",
+   "treat400Free": true
+  },
+  "Substack": {
+   "name": "Substack",
+   "url": "https://substack.com/@{username}",
+   "urlProbe": "https://substack.com/api/v1/user/{username}/public_profile",
+   "checkType": "status_code",
+   "rank": 190,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "user23"
+  },
+  "Blogger": {
+   "name": "Blogger",
+   "url": "https://{username}.blogspot.com",
+   "urlProbe": "https://{username}.blogspot.com",
+   "checkType": "status_code",
+   "rank": 197,
+   "regexCheck": "^[a-zA-Z][a-zA-Z0-9_-]*$",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "Wix": {
+   "name": "Wix",
+   "url": "https://{username}.wix.com",
+   "urlProbe": "https://{username}.wix.com",
+   "checkType": "status_code",
+   "rank": 222,
+   "regexCheck": "^[^\\.]+$",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "support"
+  },
+  "DailyMotion": {
+   "name": "DailyMotion",
+   "url": "https://www.dailymotion.com/{username}",
+   "urlProbe": "https://api.dailymotion.com/user/{username}?fields=id,username,screenname,description,avatar_720_url,cover_250_url,followers_total,following_total,videos_total,country,created_time,verified,url",
+   "checkType": "status_code",
+   "rank": 229,
+   "usernameUnclaimed": "rstnodkwzr",
+   "usernameClaimed": "blue"
+  },
+  "Imgur": {
+   "name": "Imgur",
+   "url": "https://imgur.com/user/{username}",
+   "urlProbe": "https://api.imgur.com/account/v1/accounts/{username}?client_id=546c25a59c58ad7&include=trophies%2Cmedallions",
+   "checkType": "response_url",
+   "rank": 243,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "adam"
+  },
+  "Myspace": {
+   "name": "Myspace",
+   "url": "https://myspace.com/{username}",
+   "urlProbe": "https://myspace.com/{username}",
+   "checkType": "status_code",
+   "rank": 247,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "GoodReads": {
+   "name": "GoodReads",
+   "url": "https://www.goodreads.com/{username}",
+   "urlProbe": "https://www.goodreads.com/{username}",
+   "checkType": "message",
+   "rank": 259,
+   "presenseStrs": [
+    "og:type\" content=\"profile\""
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "OpenStreetMap": {
+   "name": "OpenStreetMap",
+   "url": "https://www.openstreetmap.org/user/{username}",
+   "urlProbe": "https://www.openstreetmap.org/user/{username}",
+   "checkType": "status_code",
+   "rank": 296,
+   "regexCheck": "^[^\\.]+$",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "Giphy": {
+   "name": "Giphy",
+   "url": "https://giphy.com/channel/{username}",
+   "urlProbe": "https://giphy.com/channel/{username}",
+   "checkType": "message",
+   "rank": 412,
+   "presenseStrs": [
+    "Giphy",
+    "al:ios:app_name"
+   ],
+   "absenceStrs": [
+    "404 Not Found"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "theabbie"
+  },
+  "Disqus": {
+   "name": "Disqus",
+   "url": "https://disqus.com/{username}",
+   "urlProbe": "https://disqus.com/api/3.0/users/details?user=username%3A{username}&attach=userFlaggedUser&api_key=E8Uh5l5fHZ6gD8U3KycjAIAk46f68Zw7C6eW8WSjZvCLXebZ7p0r1yrYDrLilk2F",
+   "checkType": "status_code",
+   "rank": 485,
+   "presenseStrs": [
+    "https://disqus.com/api/users/"
+   ],
+   "absenceStrs": [
+    "User matching query does not exist"
+   ],
+   "errors": {
+    "Invalid API key": "New API key needed"
+   },
+   "regexCheck": "^[^/]+$",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "Snapchat": {
+   "name": "Snapchat",
+   "url": "https://www.snapchat.com/add/{username}",
+   "urlProbe": "https://www.snapchat.com/add/{username}",
+   "checkType": "status_code",
+   "rank": 525,
+   "regexCheck": "^[a-z][a-z-_.]{3,15}",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "teamsnapchat"
+  },
+  "Trello": {
+   "name": "Trello",
+   "url": "https://trello.com/{username}",
+   "urlProbe": "https://trello.com/1/Members/{username}",
+   "checkType": "message",
+   "rank": 535,
+   "absenceStrs": [
+    "model not found"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "NPM": {
+   "name": "NPM",
+   "url": "https://www.npmjs.com/~{username}",
+   "urlProbe": "https://registry.npmjs.org/-/v1/search?text=maintainer:{username}&size=1",
+   "checkType": "message",
+   "rank": 590,
+   "presenseStrs": [
+    "\"objects\":[{"
+   ],
+   "absenceStrs": [
+    "\"total\":0"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "sindresorhus"
+  },
+  "Steam": {
+   "name": "Steam",
+   "url": "https://steamcommunity.com/id/{username}",
+   "urlProbe": "https://steamcommunity.com/id/{username}",
+   "checkType": "message",
+   "rank": 650,
+   "absenceStrs": [
+    "The specified profile could not be found"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "DigitalOcean": {
+   "name": "DigitalOcean",
+   "url": "https://www.digitalocean.com/community/users/{username}",
+   "urlProbe": "https://www.digitalocean.com/community/users/{username}",
+   "checkType": "status_code",
+   "rank": 659,
+   "regexCheck": "^[^\\.]+$",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "red"
+  },
+  "About.me": {
+   "name": "About.me",
+   "url": "https://about.me/{username}",
+   "urlProbe": "https://about.me/{username}",
+   "checkType": "status_code",
+   "rank": 685,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "jeff"
+  },
+  "Instructables": {
+   "name": "Instructables",
+   "url": "https://www.instructables.com/member/{username}",
+   "urlProbe": "https://www.instructables.com/member/{username}",
+   "checkType": "message",
+   "rank": 700,
+   "absenceStrs": [
+    "404: We're sorry, things break sometimes"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "HuggingFace": {
+   "name": "HuggingFace",
+   "url": "https://huggingface.co/{username}",
+   "urlProbe": "https://huggingface.co/api/users/{username}/overview",
+   "checkType": "status_code",
+   "rank": 706,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "Paypal": {
+   "name": "Paypal",
+   "url": "https://www.paypal.com/paypalme/{username}",
+   "urlProbe": "https://www.paypal.com/paypalme/{username}",
+   "checkType": "message",
+   "rank": 775,
+   "presenseStrs": [
+    "displayName",
+    "displayEmail"
+   ],
+   "absenceStrs": [
+    "<title>PayPal.Me</title><meta name=\"twitt",
+    "<div class=\"row error404\""
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "adam"
+  },
+  "BitBucket": {
+   "name": "BitBucket",
+   "url": "https://bitbucket.org/{username}/",
+   "urlProbe": "https://api.bitbucket.org/2.0/workspaces/{username}",
+   "checkType": "status_code",
+   "rank": 801,
+   "regexCheck": "^[a-zA-Z0-9-_]{1,30}$",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "atlassian"
+  },
+  "Pastebin": {
+   "name": "Pastebin",
+   "url": "https://pastebin.com/u/{username}",
+   "urlProbe": "https://pastebin.com/u/{username}",
+   "checkType": "response_url",
+   "rank": 932,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "500px": {
+   "name": "500px",
+   "url": "https://500px.com/p/{username}",
+   "urlProbe": "https://api.500px.com/graphql?query=query%28%24username%3AString%21%29%7BuserByUsername%28username%3A%24username%29%7Bid%20legacyId%20username%20displayName%20firstName%20lastName%20registeredAt%20userProfile%7Bfirstname%20lastname%20about%20country%20city%20state%7DsocialMedia%7Bwebsite%20twitter%20facebook%20instagram%7D%7D%7D&variables=%7B%22username%22%3A%22{username}%22%7D",
+   "checkType": "message",
+   "rank": 938,
+   "presenseStrs": [
+    "\"legacyId\":\""
+   ],
+   "absenceStrs": [
+    "\"userByUsername\":null"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "iansobolev"
+  },
+  "TradingView": {
+   "name": "TradingView",
+   "url": "https://www.tradingview.com/u/{username}",
+   "urlProbe": "https://www.tradingview.com/u/{username}",
+   "checkType": "status_code",
+   "rank": 999,
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "DEV Community": {
+   "name": "DEV Community",
+   "url": "https://dev.to/{username}",
+   "urlProbe": "https://dev.to/{username}",
+   "checkType": "status_code",
+   "rank": 1119,
+   "regexCheck": "^[a-zA-Z][a-zA-Z0-9_-]*$",
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "blue"
+  },
+  "Duolingo": {
+   "name": "Duolingo",
+   "url": "https://www.duolingo.com/profile/{username}",
+   "urlProbe": "https://www.duolingo.com/2017-06-30/users?username={username}",
+   "checkType": "message",
+   "rank": 1126,
+   "absenceStrs": [
+    "{\"users\":[]}"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "duolingo"
+  },
+  "Gravatar": {
+   "name": "Gravatar",
+   "url": "http://en.gravatar.com/{username}",
+   "urlProbe": "http://en.gravatar.com/{username}.json",
+   "checkType": "message",
+   "rank": 999999,
+   "presenseStrs": [
+    "requestHash"
+   ],
+   "absenceStrs": [
+    "User not found"
+   ],
+   "usernameUnclaimed": "noonewouldeverusethis7",
+   "usernameClaimed": "automattic"
+  }
+ }
+}

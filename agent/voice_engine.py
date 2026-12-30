@@ -517,6 +517,7 @@ class VoiceEngine:
         self.piper_dir = Path(os.environ.get("SYLVIE_PIPER_MODELS_DIR", str(self.voice_root / "piper"))).resolve()
         self.whisper_dir = Path(os.environ.get("SYLVIE_WHISPER_MODELS_DIR", str(self.voice_root / "whisper"))).resolve()
         self.bin_dir = (self.voice_root / "bin").resolve()
+        self._bin_cache: dict[str, tuple[float, dict[str, str] | None, str]] = {}
 
     def ensure_dirs(self) -> None:
         self.piper_dir.mkdir(parents=True, exist_ok=True)
@@ -533,7 +534,20 @@ class VoiceEngine:
 
     def find_piper(self) -> dict[str, str] | None:
         """Return {'mode': 'bin'|'python', 'cmd': path, 'module': 'piper_tts'|'piper'}."""
+        import time as _t
         env_bin = os.environ.get("SYLVIE_PIPER_BIN", "").strip()
+        env_py = os.environ.get("SYLVIE_VOICE_PYTHON", "").strip()
+        sig = f"{env_bin}|{env_py}"
+        cached = self._bin_cache.get("piper")
+        if cached and (_t.monotonic() - cached[0]) < 60.0 and cached[2] == sig:
+            res = cached[1]
+            if res is None or Path(res["cmd"]).is_file():
+                return res
+        found = self._probe_piper(env_bin, env_py)
+        self._bin_cache["piper"] = (_t.monotonic(), found, sig)
+        return found
+
+    def _probe_piper(self, env_bin: str, env_py: str) -> dict[str, str] | None:
         if env_bin and Path(env_bin).is_file():
             return {"mode": "bin", "cmd": env_bin}
         for cand in (
@@ -550,7 +564,6 @@ class VoiceEngine:
                         return {"mode": "bin", "cmd": cand}
                 except Exception:
                     pass
-        env_py = os.environ.get("SYLVIE_VOICE_PYTHON", "").strip()
         py_candidates = [c for c in (env_py, "/opt/sylvie-agent/venv/bin/python3", sys.executable) if c]
         for py in py_candidates:
             if not Path(py).exists():
@@ -569,7 +582,20 @@ class VoiceEngine:
 
     def find_whisper(self) -> dict[str, str] | None:
         """Return {'mode': 'cli'|'pywhispercpp', 'cmd': path}."""
+        import time as _t
         env_bin = os.environ.get("SYLVIE_WHISPER_BIN", "").strip()
+        env_py = os.environ.get("SYLVIE_VOICE_PYTHON", "").strip()
+        sig = f"{env_bin}|{env_py}"
+        cached = self._bin_cache.get("whisper")
+        if cached and (_t.monotonic() - cached[0]) < 60.0 and cached[2] == sig:
+            res = cached[1]
+            if res is None or Path(res["cmd"]).is_file():
+                return res
+        found = self._probe_whisper(env_bin, env_py)
+        self._bin_cache["whisper"] = (_t.monotonic(), found, sig)
+        return found
+
+    def _probe_whisper(self, env_bin: str, env_py: str) -> dict[str, str] | None:
         for cand in (
             env_bin,
             "/usr/local/bin/whisper-cli",
@@ -580,7 +606,6 @@ class VoiceEngine:
         ):
             if cand and Path(cand).is_file():
                 return {"mode": "cli", "cmd": cand}
-        env_py = os.environ.get("SYLVIE_VOICE_PYTHON", "").strip()
         for py in [c for c in (env_py, "/opt/sylvie-agent/venv/bin/python3", sys.executable) if c]:
             if not Path(py).exists():
                 continue
@@ -597,7 +622,10 @@ class VoiceEngine:
 
     # --- Model lookup & downloading ---
 
-    def _download_file(self, url: str, dest: Path, min_bytes: int = 1024, timeout: int = 240) -> bool:
+    def _download_file(self, url: str, dest: Path, min_bytes: int = 1024, timeout: int = 240, max_bytes: int = 1_500_000_000) -> bool:
+        if not str(url or "").lower().startswith("https://"):
+            self.log("voice download rejected non-https url:", str(url)[:120])
+            return False
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(dest.name + ".part")
         req = urllib.request.Request(url, headers={"User-Agent": "SylvieAgent-Voice/1.0"})
@@ -610,11 +638,15 @@ class VoiceEngine:
                     resp_ctx = urllib.request.build_opener(handler).open(req, timeout=timeout)
                 else:
                     resp_ctx = urllib.request.urlopen(req, timeout=timeout)
+            total = 0
             with resp_ctx as resp, open(tmp, "wb") as out:
                 while True:
                     buf = resp.read(65536)
                     if not buf:
                         break
+                    total += len(buf)
+                    if total > max_bytes:
+                        raise ValueError("download exceeded max_bytes safety cap")
                     out.write(buf)
             if tmp.stat().st_size < min_bytes:
                 tmp.unlink(missing_ok=True)

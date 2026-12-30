@@ -6,8 +6,10 @@ import { ensureUserDataPolicy, purgeUserData, userDataFootprint, USER_DATA_EPOCH
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
 import { SKILL_BODIES } from "./skill-bodies.js";
+const SKILL_REGISTRY_INDEX_BY_NAME = new Map(SKILL_REGISTRY.map((e, i) => [e.name, i]));
 import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
-import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped } from "./sylvie/netguard.js";
+import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped, isGlobalIpLiteral } from "./sylvie/netguard.js";
+import { escapeHtml, stripTelegramHtml, convertMarkdownTables, markdownToTelegramHtml, splitTelegramHtml } from "./sylvie/telegram_html.js";
 import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { styleFaReply } from "./sylvie/persian.js";
@@ -53,6 +55,7 @@ import {
   parseIdCheckCommandQuery,
   runIdExposureInvestigation,
   buildTelegramHardeningGuideHtml,
+  getStoredExposureEvidenceHtml,
 } from "./sylvie/id_exposure.js";
 import {
   applyResponsiveKeyboardLayout,
@@ -343,13 +346,13 @@ async function storeAgentBlob(env, blobId, bytes, meta = {}) {
     sha256,
     ts: Date.now(),
   };
-  localAgentBlobs.set(safeId, { audioB64: b64, chunks, totalChunks: chunks.length, fileName: manifest.fileName, mime: manifest.mime, sha256, ts: manifest.ts });
+  boundedMapSet(localAgentBlobs, safeId, { audioB64: b64, chunks, totalChunks: chunks.length, fileName: manifest.fileName, mime: manifest.mime, sha256, ts: manifest.ts }, 12);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
-    for (let i = 0; i < chunks.length; i++) {
-      await kv.put(`${AGENT_BLOB_PREFIX}${safeId}:${i}`, chunks[i], { expirationTtl: AGENT_BLOB_TTL_SEC });
-    }
-    await kv.put(`${AGENT_BLOB_PREFIX}${safeId}:meta`, JSON.stringify(manifest), { expirationTtl: AGENT_BLOB_TTL_SEC });
+    await Promise.all([
+      ...chunks.map((chunk, i) => kv.put(`${AGENT_BLOB_PREFIX}${safeId}:${i}`, chunk, { expirationTtl: AGENT_BLOB_TTL_SEC })),
+      kv.put(`${AGENT_BLOB_PREFIX}${safeId}:meta`, JSON.stringify(manifest), { expirationTtl: AGENT_BLOB_TTL_SEC }),
+    ]);
   }
   return safeId;
 }
@@ -378,12 +381,10 @@ async function loadAgentBlob(env, blobId, chunkIdx = null) {
             sha256: meta.sha256 || "",
           };
         }
-        const parts = [];
-        for (let i = 0; i < totalChunks; i++) {
-          const part = await kv.get(`${AGENT_BLOB_PREFIX}${safeId}:${i}`);
-          if (part == null) return null;
-          parts.push(part);
-        }
+        const parts = await Promise.all(
+          Array.from({ length: totalChunks }, (_, i) => kv.get(`${AGENT_BLOB_PREFIX}${safeId}:${i}`))
+        );
+        if (parts.some((p) => p == null)) return null;
         return {
           audioB64: parts.join(""),
           totalChunks,
@@ -419,8 +420,10 @@ async function deleteAgentBlob(env, blobId) {
     try {
       const rawMeta = await kv.get(`${AGENT_BLOB_PREFIX}${safeId}:meta`);
       const count = rawMeta ? (JSON.parse(rawMeta)?.chunks || 0) : 0;
-      for (let i = 0; i < count; i++) await kv.delete(`${AGENT_BLOB_PREFIX}${safeId}:${i}`).catch(() => {});
-      await kv.delete(`${AGENT_BLOB_PREFIX}${safeId}:meta`).catch(() => {});
+      const deletes = [];
+      for (let i = 0; i < count; i++) deletes.push(kv.delete(`${AGENT_BLOB_PREFIX}${safeId}:${i}`).catch(() => {}));
+      deletes.push(kv.delete(`${AGENT_BLOB_PREFIX}${safeId}:meta`).catch(() => {}));
+      await Promise.allSettled(deletes);
     } catch {}
   }
 }
@@ -461,7 +464,7 @@ async function loadVoicePref(env, chatId) {
       const raw = await kv.get(VOICE_PREF_PREFIX + key);
       if (raw) {
         const pref = normalizeVoicePref(JSON.parse(raw));
-        userVoicePrefs.set(key, pref);
+        boundedMapSet(userVoicePrefs, key, pref, 300);
         return pref;
       }
     } catch {}
@@ -472,7 +475,7 @@ async function loadVoicePref(env, chatId) {
 async function saveVoicePref(env, chatId, pref) {
   const norm = normalizeVoicePref(pref);
   const key = String(chatId);
-  userVoicePrefs.set(key, norm);
+  boundedMapSet(userVoicePrefs, key, norm, 300);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
     try { await kv.put(VOICE_PREF_PREFIX + key, JSON.stringify(norm)); } catch {}
@@ -481,7 +484,7 @@ async function saveVoicePref(env, chatId, pref) {
 }
 
 async function setPendingTts(env, chatId, payload) {
-  pendingTtsByChat.set(chatId, payload);
+  boundedMapSet(pendingTtsByChat, chatId, payload, 300);
   const kv = env?.SYLVIE_KV || null;
   if (kv) {
     try { await kv.put(PENDING_TTS_PREFIX + String(chatId), JSON.stringify(payload), { expirationTtl: 600 }); } catch {}
@@ -498,7 +501,7 @@ async function loadPendingTts(env, chatId) {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
-          pendingTtsByChat.set(chatId, parsed);
+          boundedMapSet(pendingTtsByChat, chatId, parsed, 300);
           return parsed;
         }
       }
@@ -560,13 +563,14 @@ function normalizeAgentUserbotHb(u) {
       framesOut: u.framesOut == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesOut)) || 0)),
       lastFrameAgeSec: u.lastFrameAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastFrameAgeSec)) || 0)),
       connAlive: u.connAlive === undefined ? null : Boolean(u.connAlive),
+      lastClose: u.lastClose ? String(u.lastClose).slice(0, 80) : null,
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
   } catch {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastClose: null, lastLog: null };
   }
 }
 
@@ -611,7 +615,13 @@ async function touchAgentHeartbeat(env, info = {}) {
     const newVoice = normalizeAgentVoiceHb(info.voice);
     if (JSON.stringify(newVoice) !== JSON.stringify(localAgentHeartbeat.voice || null)) patch.voice = newVoice;
     const newUserbot = normalizeAgentUserbotHb(info.userbot);
-    if (userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot)) patch.userbot = newUserbot;
+    if (userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot)) {
+      patch.userbot = newUserbot;
+    } else if (newUserbot && JSON.stringify(newUserbot) !== JSON.stringify(localAgentHeartbeat.userbot || null)) {
+      // Refresh volatile userbot fields (connAlive/stage/frames/lastClose) in RAM
+      // without burning a KV write quota slot.
+      localAgentHeartbeat = { ...localAgentHeartbeat, userbot: newUserbot };
+    }
     if (Object.keys(patch).length) {
       localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
       const kv2 = env?.SYLVIE_KV || null;
@@ -1651,7 +1661,7 @@ async function buildVpsStatusView(env, callerIsOwner = false) {
     `▫️ موتور صدای VPS: ${hb && hb.voice ? `Piper ${hb.voice.piperReady ? "✅" : hb.voice.piper ? "⚠️" : "➖"} · Whisper ${hb.voice.whisperReady ? "✅" : hb.voice.whisper ? "⚠️" : "➖"} · ffmpeg ${hb.voice.ffmpeg ? "✅" : "➖"}` : "— (تنظیمات: /voice)"}\n` +
     `▫️ کرون VPS: ${hb && hb.cronJobs != null ? `${hb.cronJobs} کار فعال` : "—"}\n` +
     `▫️ اسکیل‌های VPS: ${hb && hb.skillsCount != null ? `${hb.skillsCount} اسکیل (SKILL.md)` : "—"}\n` +
-    (hb && hb.userbot ? `▫️ یوزربات (MTProto): ${hb.userbot.loggedIn ? `✅ متصل${hb.userbot.meUsername ? ` (@${escapeHtml(hb.userbot.meUsername)})` : ""}` : hb.userbot.configured ? "⚠️ تنظیم شده ولی وارد حساب نشده — در Saved Messages بفرستید: ‏<code>/ublogin</code>" : "➖ تنظیم نشده (TELEGRAM_API_ID/HASH)"}\n` : "") +
+    (hb && hb.userbot ? `▫️ یوزربات (MTProto): ${hb.userbot.loggedIn ? `${hb.userbot.connAlive === false ? "⚠️ وارد شده ولی اتصال رله قطع/در حال بازیابی است" : "✅ متصل"}${hb.userbot.meUsername ? ` (@${escapeHtml(hb.userbot.meUsername)})` : ""}` : hb.userbot.configured ? "⚠️ تنظیم شده ولی وارد حساب نشده — در Saved Messages بفرستید: ‏<code>/ublogin</code>" : "➖ تنظیم نشده (TELEGRAM_API_ID/HASH)"}\n` : "") +
     (hb && hb.egress ? `▫️ خروجی VPS: ${escapeHtml(hb.egress)}\n` : "") +
     `▫️ خروجی مستقیم Worker: IPهای اشتراکی کلودفلر — انتخاب/چرخش توسط کد ممکن نیست؛ چرخش در VPS با ‏<code>/egress</code>\n` +
     (hb && hb.seedError ? `▫️ ⚠️ خطای ساخت اسکیل‌ها در VPS: ${escapeHtml(hb.seedError)}\n` : "") +
@@ -1975,16 +1985,38 @@ function storeKindOf(env) {
 // the in-heap caches (memory entries, learned corpora, per-chat
 // histories) must be dropped too, or the isolate that performed the
 // erase would keep answering from the data it just deleted.
+function boundedMapSet(map, key, val, maxEntries = 300) {
+  map.delete(key);
+  map.set(key, val);
+  while (map.size > maxEntries) {
+    map.delete(map.keys().next().value);
+  }
+}
+
 function clearIsolateUserCaches108() {
   resetLocalMemory();
   resetLocalKnowledge();
   try { resetLocalDirectory(); } catch {}
-  try {
-    for (const key of Object.keys(chatMemory)) delete chatMemory[key];
-  } catch {}
-  try {
-    for (const key of Object.keys(userModes || {})) delete userModes[key];
-  } catch {}
+  for (const obj of [chatMemory, userModes, userSkills, stickyBundledSkills, stickyRegistrySkills, stickyGuardSkills]) {
+    try {
+      for (const key of Object.keys(obj || {})) delete obj[key];
+    } catch {}
+  }
+  for (const m of [
+    userVoicePrefs,
+    pendingTtsByChat,
+    pendingSearchByChat,
+    lastSearchByChat54,
+    pendingAddByChat,
+    lastShotTargetByChat,
+    lastShotBytesByChat,
+    drawFileIdByPrompt,
+    ubActiveChats80,
+    ubEcho80,
+    ubLastAction80,
+  ]) {
+    try { m.clear(); } catch {}
+  }
 }
 
 function enforceUserDataPolicy108(env) {
@@ -2615,9 +2647,8 @@ export class MtprotoRelayDO {
 
   async fetch(request) {
     try {
-      const expected = this.env?.SYLVIE_AGENT_TOKEN || "";
-      const auth = request.headers.get("Authorization") || "";
-      if (!expected || auth !== "Bearer " + expected) {
+      const authStatus = await agentAuthorized(this.env, request);
+      if (authStatus !== true) {
         return new Response("unauthorized", { status: 401 });
       }
       if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
@@ -2626,7 +2657,7 @@ export class MtprotoRelayDO {
       const url = new URL(request.url);
       const host = url.searchParams.get("host") || "";
       const port = Number(url.searchParams.get("port") || "443");
-      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || ![443, 80, 5222].includes(port)) {
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || !isGlobalIpLiteral(host) || ![443, 80, 5222].includes(port)) {
         return new Response("bad target", { status: 400 });
       }
       let connectFn = null;
@@ -2649,20 +2680,31 @@ export class MtprotoRelayDO {
       const server = pair[1];
       server.accept();
       const writer = socket.writable.getWriter();
+      const reader = socket.readable.getReader();
+      try { socket.closed?.catch?.(() => {}); } catch {}
+      try { reader.closed?.catch?.(() => {}); } catch {}
+      try { writer.closed?.catch?.(() => {}); } catch {}
+      let closed = false;
+      const closer = (code = 1000, reason = "relay closed") => {
+        if (closed) return;
+        closed = true;
+        try { reader.cancel().catch(() => {}); } catch {}
+        try { writer.close().catch(() => {}); } catch {}
+        try { socket.close(); } catch {}
+        try { server.close(code, reason); } catch { try { server.close(); } catch {} }
+      };
       server.addEventListener("message", (ev) => {
+        if (closed) return;
         const data = ev.data;
         const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
-        writer.write(bytes).catch(() => { try { server.close(); } catch {} });  // Cycle 97: fail fast on dead socket — never black-hole frames
+        writer.write(bytes).catch(() => { closer(1011, "tcp write failed"); try { server.close(); } catch {} });  // Cycle 97: fail fast on dead socket — never black-hole frames
       });
-      const closer = () => {
-        try { writer.close().catch(() => {}); } catch {}
-        try { server.close(); } catch {}
-      };
-      server.addEventListener("close", closer);
-      server.addEventListener("error", closer);
+      server.addEventListener("close", () => closer(1000, "ws closed"));
+      server.addEventListener("error", () => closer(1011, "ws error"));
       const pump = (async () => {
+        let closeCode = 1000;
+        let closeReason = "tcp eof";
         try {
-          const reader = socket.readable.getReader();
           // Cycle 106: DC-socket watchdog. A half-open socket (no
           // FIN/RST, just silence) black-holed every frame while
           // the WS looked perfectly healthy — the agent starved
@@ -2675,25 +2717,36 @@ export class MtprotoRelayDO {
           let lastReadAt = Date.now();
           let pending = reader.read();
           if (socket.closed && typeof socket.closed.then === "function") {
-            socket.closed.then(() => closer()).catch(() => {});
+            socket.closed.then(() => closer(1011, "tcp closed")).catch(() => closer(1011, "tcp closed"));
           }
-          for (;;) {
+          while (!closed) {
+            let timerId = null;
             const raced = await Promise.race([
               pending.then((r) => ({ r })),
-              new Promise((res) => setTimeout(() => res(null), 15000)),
+              new Promise((res) => { timerId = setTimeout(() => res(null), 15000); }),
             ]);
+            if (timerId !== null) clearTimeout(timerId);
             if (!raced) {
-              if (Date.now() - lastReadAt > 180000) break;
+              if (Date.now() - lastReadAt > 180000) {
+                closeCode = 1011;
+                closeReason = "tcp read stall";
+                break;
+              }
               continue;
             }
             const { done, value } = raced.r;
             if (done) break;
             lastReadAt = Date.now();
             pending = reader.read();
-            try { server.send(value); } catch { break; }
+            try { server.send(value); } catch { closeCode = 1011; closeReason = "ws send failed"; break; }
           }
-        } catch {}
-        closer();
+        } catch {
+          closeCode = 1011;
+          closeReason = "pump error";
+        } finally {
+          try { reader.releaseLock(); } catch {}
+        }
+        closer(closeCode, closeReason);
       })();
       this.ctx.waitUntil(pump);
       return new Response(null, { status: 101, webSocket: client });
@@ -2707,7 +2760,10 @@ const sylvieWorker = {
   async fetch(request, env, ctx) {
     env = withStore(env);
     CURRENT_ENV80 = env;
-    bindSelfHeal78(env, { onEscalate: handleSelfHealEscalation78 });
+    bindSelfHeal78(env, {
+      onEscalate: handleSelfHealEscalation78,
+      waitUntil: (p) => { try { if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p); } catch {} },
+    });
     // Cycle 108: one-shot reset per policy epoch. The epoch guard wipes
     // every user-data key (memory, learned knowledge, preferences) and
     // re-stamps the marker; it runs at most once per isolate boot and
@@ -2864,15 +2920,16 @@ async function ubStatusText80(env) {
     if (bits87.length) t += `\nرلهٔ کلودفلر: ${bits87.join(" · ")}`;
   }
   // Cycle 95: pipe vital signs — frames actually moving?
-  if (u.framesIn !== null || u.framesOut !== null || u.lastFrameAgeSec !== null || u.connAlive !== null) {
+  if (u.framesIn !== null || u.framesOut !== null || u.lastFrameAgeSec !== null || u.connAlive !== null || u.lastClose) {
     const bits95 = [];
     if (u.framesOut !== null) bits95.push(`ارسال ${u.framesOut}`);
     if (u.framesIn !== null) bits95.push(`دریافت ${u.framesIn}`);
     if (u.lastFrameAgeSec !== null) bits95.push(`آخرین فریم ${u.lastFrameAgeSec} ثانیه پیش`);
     if (u.connAlive === false) bits95.push("اتصال زنده نیست ❌");
+    if (u.lastClose) bits95.push(`آخرین بسته‌شدن رله: <code>${escapeHtml(String(u.lastClose).slice(0, 80))}</code>`);
     if (bits95.length) t += `\nتردد رله: ${bits95.join(" · ")}`;
   }
-  if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(u.lastLog[u.lastLog.length - 1]).slice(0, 160)}`;
+  if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(String(u.lastLog[u.lastLog.length - 1] || "").slice(0, 160))}`;
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
   if (u.meId) t += `\nشناسهٔ عددی حساب: ${escapeHtml(u.meId)}`;
   if (u.error) t += `\nخطای اخیر: ${escapeHtml(u.error)}`;
@@ -2918,11 +2975,11 @@ async function handleUserbotLoginCmd80(env, chatId, step, value) {
   if (/flood/i.test(errTxt80)) return "❌ تلگرام فعلاً محدودیت گذاشته است؛ چند دقیقهٔ دیگر دوباره تلاش کنید.";
   if (/ApiIdInvalid|api_id|API_ID/i.test(errTxt80)) return "❌ کلیدهای API نامعتبرند. TELEGRAM_API_ID و TELEGRAM_API_HASH را در Secrets بررسی کنید و ایجنت را دوباره مستقر کنید.";
   if (/userbot unavailable|module missing|No module named/i.test(errTxt80)) return "❌ ماژول یوزربات روی ایجنت نیست یا بارگذاری نشده است. «Deploy VPS agent» را دوباره اجرا کنید." + repair86;
-  if (/framesIn=/.test(errTxt80)) return `❌ ورود یوزربات در مهلت مقرر کامل نشد. جزئیات فنی: ${escapeHtml(errTxt80).slice(0, 180)}` + repair86;
+  if (/framesIn=/.test(errTxt80)) return `❌ ورود یوزربات در مهلت مقرر کامل نشد. جزئیات فنی: ${escapeHtml(errTxt80.slice(0, 180))}` + repair86;
   if (/disconnected|not connected/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام برقرار نیست و در تلاش مجدد است؛ چند لحظه صبر کنید و دوباره /ublogin بفرستید. وضعیت لحظه‌ای را با /ubstatus ببینید." + repair86;
   if (/timeout/i.test(errTxt80)) return "❌ اتصال یوزربات به تلگرام در مهلت مقرر برقرار نشد. با /ubstatus «وضعیت اتصال» و «ترانسپورت یوزربات» را ببینید." + repair86;
   if (/cannot start|telethon|credentials/i.test(errTxt80)) return "❌ موتور یوزربات روی ایجنت آماده نیست (Telethon یا کلیدها نیستند). «Deploy VPS agent» را دوباره اجرا کنید و با /ubstatus چک کنید." + repair86;
-  return `❌ خطا: ${escapeHtml(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200)}` + repair86;
+  return `❌ خطا: ${escapeHtml(String(errTxt80 || "ایجنت پاسخ نداد؛ چند لحظهٔ دیگر دوباره تلاش کنید.").slice(0, 200))}` + repair86;
 }
 
 async function handleUserbotMedia80(env, chatId, ev) {
@@ -3341,8 +3398,11 @@ async function handleUserbotEvent80(env, ev) {
           await kv.put(AGENT_RESULT_PREFIX + res.jobId, JSON.stringify(toStore), { expirationTtl: AGENT_RESULT_TTL_SEC });
         } catch {}
       }
-      if (!record.ok) recordDiagError("agent_job_failed");
-      if (!record.ok) ctx.waitUntil(bugReportToUserbot80(env, "agent:" + ((meta && meta.kind) || "?"), record.error || record.output || "agent job failed", res.jobId, meta?.chatId || "").catch(() => {}));
+      if (!record.ok) {
+        recordDiagError("agent_job_failed");
+        noteFailure78(`agent:${(meta && meta.kind) || "?"}:${String(record.error || record.output || "failed").slice(0, 140)}`);
+        ctx.waitUntil(bugReportToUserbot80(env, "agent:" + ((meta && meta.kind) || "?"), record.error || record.output || "agent job failed", res.jobId, meta?.chatId || "").catch(() => {}));
+      }
       if (meta && meta.kind === "skillinstall" && record.ok && kv) {
         // Cache the installed SKILL.md body (agent appends it after a
         // marker) so $slug injection works in chat without a VPS
@@ -3493,6 +3553,45 @@ async function handleUserbotEvent80(env, ev) {
           if (!delivered79) {
             const attempt = isPrivacyMode(env) ? (meta.url || "") : (/^https?:\/\//i.test(meta.url || "") ? (buildScreenshotUrls(meta.url, 0)[0] || meta.url) : meta.url);
             await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, `⚠️ مرورگر VPS نتوانست اسکرین‌شات بگیرد. ثبتش کردم و خودم دارم روش کار می‌کنم 🧠${isPrivacyMode(env) ? " حالت حریم خصوصی فعال است، پس سرویس آنلاین خاموش می‌ماند؛ ایجنت و مرورگرش را با /vpsstatus چک کنید." : ` این هم تلاش آنلاین: ${escapeHtml(attempt)}`}`).catch(() => {});
+          }
+        } else if (meta.kind === "idcheck_deep") {
+          let deepMsg = renderAgentResult(res.jobId, meta.kind, record);
+          if (record.ok) {
+            try {
+              const d = JSON.parse(record.output || "{}");
+              const found = Array.isArray(d.foundSites) ? d.foundSites : [];
+              const extra = Array.isArray(d.extraFindings) ? d.extraFindings : [];
+              const siteLines = found.slice(0, 20).map((s) => `• <b>${escapeHtml(s.name || "Site")}</b>${s.url ? ` — <a href="${escapeHtml(s.url)}">پروفایل</a>` : ""}`).join("\n");
+              const extraLines = extra.slice(0, 8).map((e) => `• ${escapeHtml(String(e))}`).join("\n");
+              deepMsg =
+                `🛰 <b>گزارش اسکن عمیق VPS (Maigret / Registry / PyPI)</b>\n` +
+                `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                `🎯 <b>هدف:</b> <code>${escapeHtml(d.target || meta.chatId || "")}</code> · بررسی‌شده: <b>${Number(d.scannedCount || 0)}</b> پلتفرم\n` +
+                (found.length
+                  ? `\n🔎 <b>هم‌نامی‌های پیداشده (${found.length}):</b>\n<blockquote>${siteLines}</blockquote>\n<i>⚠️ توجه: هم‌نامی به‌تنهایی مالکیت مشترک را ثابت نمی‌کند مگر از بیو/OAuth تایید شود.</i>`
+                  : `\n✅ <b>در پلتفرم‌های بررسی‌شده هم‌نامی فعالی پیدا نشد.</b>`) +
+                (extraLines ? `\n\n🧩 <b>بررسی‌های تکمیلی (PyPI / Userbot / کلیدها):</b>\n<blockquote>${extraLines}</blockquote>` : "");
+            } catch {}
+          }
+          await sendHtmlSafe(env.TELEGRAM_BOT_TOKEN, meta.chatId, deepMsg).catch(() => {});
+        } else if (
+          meta.kind === "userbot_send" ||
+          meta.kind === "userbot_edit" ||
+          meta.kind === "userbot_delete" ||
+          meta.kind === "userbot_action" ||
+          meta.kind === "userbot_file" ||
+          meta.kind === "userbot_lookup" ||
+          meta.kind === "userbot_login"
+        ) {
+          // Cycle 111: internal userbot transport & login jobs are consumed by
+          // ubWaitResult80() — NEVER emit raw `⚠️ خطای VPS · userbot_send`
+          // cards back into user/group chats (which also recursively re-queued
+          // another userbot_send when ubShould80 was still active).
+          if (!record.ok) {
+            logEvent("warn", "userbot_transport_job_failed", {
+              kind: meta.kind,
+              error: String(record.error || "").slice(0, 160),
+            });
           }
         } else {
           await sendMessage(env.TELEGRAM_BOT_TOKEN, meta.chatId, renderAgentResult(res.jobId, meta.kind, record)).catch(() => {});
@@ -6326,8 +6425,22 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const idViewToggle = (rawToggleTarget === "self" || /^id:-?\d{1,20}$/.test(rawToggleTarget))
     ? { detailed: data.startsWith("id_detail_"), target: rawToggleTarget }
     : null;
-  const rawIdCheckTarget = data.startsWith("idcheck_run_") ? data.slice(12) : "";
-  const idCheckCbTarget = (rawIdCheckTarget === "self" || /^id:-?\d{1,20}$/.test(rawIdCheckTarget) || /^u:[A-Za-z][A-Za-z0-9_]{2,63}$/.test(rawIdCheckTarget))
+  const isFreshIdCheck = data.startsWith("idcheck_fresh_");
+  const isDeepIdCheck = data.startsWith("idcheck_deep_");
+  const idCheckEvidenceToken = /^idcheck_ev_[0-9a-f]{8,24}$/.test(data) ? data.slice(11) : null;
+  const rawIdCheckTarget = data.startsWith("idcheck_run_")
+    ? data.slice(12)
+    : isFreshIdCheck
+      ? data.slice(14)
+      : isDeepIdCheck
+        ? data.slice(13)
+        : "";
+  const idCheckCbTarget = (
+    rawIdCheckTarget === "self"
+    || /^id:-?\d{1,20}$/.test(rawIdCheckTarget)
+    || /^u:[A-Za-z][A-Za-z0-9_]{2,63}$/.test(rawIdCheckTarget)
+    || /^dom:(?:[a-z0-9-]{1,63}\.)+[a-z]{2,20}$/.test(rawIdCheckTarget)
+  )
     ? rawIdCheckTarget
     : null;
   const knownSkill = knownSkillId && SKILL_PRESETS[knownSkillId] ? SKILL_PRESETS[knownSkillId] : null;
@@ -6352,6 +6465,9 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     : data === "vps_refresh" ? "🔄 وضعیت VPS بروز شد"
     : data === "vps_update_run" ? (isOwnerUserId(env, cbUserId) ? "⬇️ در حال ارسال دستور آپدیت VPS…" : "🔒 فقط مالک ربات")
     : data === "idcheck_hardening" ? "🛡 راهنمای قفل حریم خصوصی تلگرام"
+    : idCheckEvidenceToken !== null ? "🔬 در حال آماده‌سازی شواهد کامل…"
+    : isDeepIdCheck && idCheckCbTarget !== null ? (isOwnerUserId(env, cbUserId) && isPrivateChatType(callbackQuery.message?.chat?.type) ? "🛰 در حال ارسال اسکن عمیق به VPS…" : "🔒 فقط در پیوی مالک ربات")
+    : isFreshIdCheck && idCheckCbTarget !== null ? "🔄 در حال اسکن مجدد بدون کش…"
     : idCheckCbTarget !== null ? "🔎 در حال بررسی منابع آزاد سطح اینترنت…"
     : skillAllSlug ? (stickyBundledSkills[acctKeyCb] === skillAllSlug ? `غیرفعال شد: ${skillAllSlug}` : `فعال شد: ${skillAllSlug}`)
     : regActIdx51 !== null ? (stickyRegistrySkills[acctKeyCb]?.has(regActIdx51) ? `غیرفعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}` : `فعال شد: ${SKILL_REGISTRY[regActIdx51]?.name || ""}`)
@@ -6845,6 +6961,42 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       ...(messageId ? { replyToMessageId: messageId } : {}),
       ...(isPrivateChatType(callbackQuery.message?.chat?.type) ? { disableNotification: false } : { disableNotification: true }),
     });
+  } else if (idCheckEvidenceToken !== null) {
+    const evHtml = await getStoredExposureEvidenceHtml(env, idCheckEvidenceToken, String(chatId || ""));
+    if (evHtml) {
+      await sendHtmlSafe(token, chatId, evHtml, {
+        ...(messageId ? { replyToMessageId: messageId } : {}),
+        ...(isPrivateChatType(callbackQuery.message?.chat?.type) ? { disableNotification: false } : { disableNotification: true }),
+      });
+    } else {
+      await sendHtmlSafe(token, chatId, "⏱ این کارت شواهد منقضی شده است؛ روی <b>🔄 اسکن تازه</b> بزنید تا ماتریس جدید ساخته شود.", {
+        ...(messageId ? { replyToMessageId: messageId } : {}),
+      });
+    }
+  } else if (isDeepIdCheck && idCheckCbTarget !== null) {
+    const isCbPrivate = isPrivateChatType(callbackQuery.message?.chat?.type);
+    if (!isCbPrivate || !isOwnerUserId(env, cbUserId)) {
+      await sendHtmlSafe(token, chatId, "🔒 اسکن عمیق ۴۰+ پلتفرم در VPS فقط در گفتگوی خصوصی مالک ربات در دسترس است.", {
+        ...(messageId ? { replyToMessageId: messageId } : {}),
+      });
+    } else {
+      const deepJob = {
+        kind: "idcheck_deep",
+        chatId: String(chatId),
+        numericId: idCheckCbTarget.startsWith("id:") ? idCheckCbTarget.slice(3) : null,
+        username: idCheckCbTarget.startsWith("u:") ? idCheckCbTarget.slice(2) : null,
+        domain: idCheckCbTarget.startsWith("dom:") ? idCheckCbTarget.slice(4) : null,
+      };
+      const jobId = await enqueueAgentJob(env, deepJob).catch(() => null);
+      await sendHtmlSafe(
+        token,
+        chatId,
+        jobId
+          ? `🛰 <b>اسکن عمیق VPS در صف قرار گرفت</b> (<code>${escapeHtml(jobId)}</code>)\n<i>نتیجهٔ ۴۰+ پلتفرم تا چند ثانیهٔ دیگر همین‌جا ارسال می‌شود…</i>`
+          : "⚠️ صف ایجنت VPS در حال حاضر پر است یا در دسترس نیست؛ دقایقی بعد دوباره امتحان کنید.",
+        { ...(messageId ? { replyToMessageId: messageId } : {}) },
+      );
+    }
   } else if (idCheckCbTarget !== null) {
     const cbChatObj = callbackQuery.message?.chat || { id: chatId, type: "private" };
     const cbIdent = extractMessageIdentities({
@@ -6852,11 +7004,14 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       from: callbackQuery.from,
     });
     const isCbPrivate = isPrivateChatType(cbChatObj.type);
-    const targetQ = idCheckCbTarget === "self"
+    const baseQ = idCheckCbTarget === "self"
       ? ""
       : idCheckCbTarget.startsWith("u:")
         ? `@${idCheckCbTarget.slice(2)}`
-        : idCheckCbTarget.slice(3);
+        : idCheckCbTarget.startsWith("dom:")
+          ? idCheckCbTarget.slice(4)
+          : idCheckCbTarget.slice(3);
+    const targetQ = isFreshIdCheck ? `${baseQ} refresh`.trim() : baseQ;
     const onExposureCard = String(callbackQuery.message?.text || "").includes("ممیزی امنیتی");
     await executeIdExposureReply({
       env,
@@ -7818,12 +7973,14 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   }
   // Explicit $skill invocation (nanobot mechanic, adapted): $name
   // refs in the user text inject bundled SKILL.md bodies for this turn.
+  const turnDollarRefs = [...new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]))];
+  const turnDollarRefSet = new Set(turnDollarRefs);
   const nanoSkillCtx = buildExplicitSkillContext(turnText);
   if (nanoSkillCtx) systemPrompt += "\n\n" + nanoSkillCtx;
   // Cycle 49: sticky bundled skill from the skills panel.
   {
     const stickySlug49 = stickyBundledSkills[acct75];
-    if (stickySlug49 && ALL_SKILLS[stickySlug49] && !findExplicitSkillRefs(turnText).includes(stickySlug49) && !disabledSkills51.has(mergedIdxOfName53(stickySlug49))) {
+    if (stickySlug49 && ALL_SKILLS[stickySlug49] && !turnDollarRefSet.has(stickySlug49) && !disabledSkills51.has(mergedIdxOfName53(stickySlug49))) {
       const blk49 = buildSkillBodyBlock(stickySlug49);
       if (blk49) systemPrompt += "\n\n" + blk49;
     }
@@ -7834,13 +7991,12 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   {
     const regSet51 = stickyRegistrySkills[acct75];
     if (regSet51 && regSet51.size) {
-      const refs51 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
       let budget51 = 24000;
       for (const idx51 of regSet51) {
         const e51 = SKILL_REGISTRY[idx51];
         if (!e51 || !SKILL_BODIES[idx51] || disabledSkills51.has(idx51)) continue;
         if (stickyBundledSkills[acct75] === e51.name) continue; // bundled body already injected above
-        if (refs51.has(e51.name)) continue; // $ref path below injects it this turn
+        if (turnDollarRefSet.has(e51.name)) continue; // $ref path below injects it this turn
         const room51 = Math.min(12000, Math.max(budget51, 0));
         if (!room51) break;
         const body51 = stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, room51);
@@ -7854,14 +8010,17 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // vendored registry bodies (first source match).
   {
     const injectedNames51 = new Set();
-    const dollarRefs51 = [...new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]))]
+    const dollarRefs51 = turnDollarRefs
       .filter((n) => !Object.prototype.hasOwnProperty.call(ALL_SKILLS, n)).slice(0, 3);
-    if (env?.SYLVIE_KV) {
-      for (const dynName of dollarRefs51) {
-        const dynBody = await env.SYLVIE_KV.get("dynskill:" + dynName).catch(() => null);
+    if (env?.SYLVIE_KV && dollarRefs51.length) {
+      const dynBodies = await Promise.all(
+        dollarRefs51.map((dynName) => env.SYLVIE_KV.get("dynskill:" + dynName).catch(() => null))
+      );
+      for (let i = 0; i < dollarRefs51.length; i++) {
+        const dynBody = dynBodies[i];
         if (dynBody) {
-          systemPrompt += `\n\n### Skill: ${dynName} (installed via /vpsskills install)\n\n` + stripSkillFrontmatter(String(dynBody)).slice(0, 12000);
-          injectedNames51.add(dynName);
+          systemPrompt += `\n\n### Skill: ${dollarRefs51[i]} (installed via /vpsskills install)\n\n` + stripSkillFrontmatter(String(dynBody)).slice(0, 12000);
+          injectedNames51.add(dollarRefs51[i]);
         }
       }
     }
@@ -7875,7 +8034,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
         }
         continue;
       }
-      const idx51 = SKILL_REGISTRY.findIndex((e) => e.name === ref51);
+      const idx51 = SKILL_REGISTRY_INDEX_BY_NAME.get(ref51) ?? -1;
       if (idx51 < 0 || !SKILL_BODIES[idx51] || disabledSkills51.has(idx51)) continue;
       systemPrompt += `\n\n### Skill: ${ref51}\n\n` + stripSkillFrontmatter(SKILL_BODIES[idx51]).slice(0, 12000);
     }
@@ -7888,8 +8047,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     const autoIdx52 = pickRegistrySkill52(turnText);
     if (autoIdx52 >= 0 && SKILL_BODIES[autoIdx52] && !disabledSkills51.has(autoIdx52)) {
       const e52 = SKILL_REGISTRY[autoIdx52];
-      const refs52 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
-      const already52 = refs52.has(e52.name)
+      const already52 = turnDollarRefSet.has(e52.name)
         || Boolean(stickyRegistrySkills[acct75]?.has(autoIdx52))
         || stickyBundledSkills[acct75] === e52.name;
       if (!already52) {
@@ -7907,8 +8065,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   {
     const autoBundled56 = pickBundledSkill56(turnText);
     if (autoBundled56 && ALL_SKILLS[autoBundled56] && !disabledSkills51.has(mergedIdxOfName53(autoBundled56))) {
-      const refs56 = new Set([...turnText.matchAll(/\$([a-z0-9][a-z0-9-]*)/g)].map((mm) => mm[1]));
-      const already56 = refs56.has(autoBundled56) || stickyBundledSkills[acct75] === autoBundled56;
+      const already56 = turnDollarRefSet.has(autoBundled56) || stickyBundledSkills[acct75] === autoBundled56;
       if (!already56) {
         const blk56 = buildSkillBodyBlock(autoBundled56);
         if (blk56) {
@@ -8328,32 +8485,16 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
 }
 
 async function deliverFinalResponse(token, chatId, fullText, extra = null) {
-  if (fullText.length <= 4000) {
-    await sendMessage(token, chatId, fullText, extra);
-    return;
-  }
-
-  const chunks = [];
-  let remaining = fullText;
-  while (remaining.length > 0) {
-    if (remaining.length <= 3900) {
-      chunks.push(remaining);
-      break;
-    }
-    let splitIdx = remaining.lastIndexOf("\n", 3900);
-    if (splitIdx < 2000) splitIdx = 3900;
-    // Never split a surrogate pair (emoji) across chunks: if the
-    // boundary lands right after a high surrogate, move it back one
-    // code unit so the pair stays together in the next chunk.
-    const beforeBoundary = remaining.charCodeAt(splitIdx - 1);
-    if (beforeBoundary >= 0xd800 && beforeBoundary <= 0xdbff) splitIdx -= 1;
-    chunks.push(remaining.slice(0, splitIdx));
-    remaining = remaining.slice(splitIdx);
-  }
-
+  const renderedHtml = markdownToTelegramHtml(String(fullText || ""));
+  const chunks = splitTelegramHtml(renderedHtml, 3980);
+  if (!chunks.length) return;
   let firstChunk = true;
-  for (const chunk of chunks) {
-    await sendMessage(token, chatId, chunk.trim(), firstChunk && extra ? { replyToMessageId: extra.replyToMessageId } : null);
+  for (const chunkHtml of chunks) {
+    const chunkExtra = {
+      ...(firstChunk && extra?.replyToMessageId ? { replyToMessageId: extra.replyToMessageId } : {}),
+      ...(extra?.disableNotification ? { disableNotification: true } : {}),
+    };
+    await sendHtmlSafe(token, chatId, chunkHtml, Object.keys(chunkExtra).length ? chunkExtra : null);
     firstChunk = false;
   }
 }
@@ -8919,132 +9060,8 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-function escapeHtml(str) {
-  if (typeof str !== "string") return "";
-  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-// Fallback used when Telegram rejects the HTML variant: strip the
-// formatting tags we generate ourselves so the plain-text resend
-// stays readable instead of showing raw markup.
-function stripTelegramHtml(text) {
-  return String(text).replace(/<\/?(b|strong|i|em|u|s|strike|code|pre|a|blockquote|span|sub|sup|tg-spoiler)\b[^>]*>/gi, "");
-}
-
-// Telegram has no table rendering: pipe tables arrive as raw
-// "| --- |" noise (especially garbled in RTL). Convert each markdown
-// table into titled lines: <b>first cell</b> — remaining cells joined
-// with " · ". Placeholder-only cells (empty or a lone dash, e.g. a
-// missing link column) are dropped. Pure-Latin/number cells are
-// wrapped in <code> so they keep stable LTR ordering inside RTL text.
-// Runs after HTML escaping, so cell contents are already safe to embed.
-function convertMarkdownTables(text) {
-  const isSeparator = (l) => /^\s*\|?[\s:|-]+\|?\s*$/.test(l) && l.includes("---");
-  const isPipeRow = (l) => l.includes("|") && l.trim() !== "";
-  const cellsOf = (l) => {
-    let t = l.trim();
-    if (t.startsWith("|")) t = t.slice(1);
-    if (t.endsWith("|")) t = t.slice(0, -1);
-    return t.split("|").map((c) => c.trim());
-  };
-  const fmtCell = (c) =>
-    /[A-Za-z0-9]/.test(c) && !/[\u0600-\u06FF]/.test(c) ? `<code>${c}</code>` : c;
-  const lines = text.split("\n");
-  const out = [];
-  let i = 0;
-  while (i < lines.length) {
-    if (isPipeRow(lines[i]) && i + 1 < lines.length && isSeparator(lines[i + 1])) {
-      i += 2; // header row + separator row consumed
-      const rows = [];
-      while (i < lines.length && isPipeRow(lines[i]) && !isSeparator(lines[i])) {
-        const cells = cellsOf(lines[i]).filter((c) => c !== "" && !/^[-—–]+$/.test(c));
-        if (cells.length >= 2) {
-          rows.push(`<b>${cells[0]}</b> — ${cells.slice(1).map(fmtCell).join(" · ")}`);
-        } else if (cells.length === 1) {
-          rows.push(fmtCell(cells[0]));
-        }
-        i++;
-      }
-      if (rows.length) {
-        if (out.length && out[out.length - 1].trim() !== "") out.push("");
-        out.push(...rows);
-        if (i < lines.length) out.push("");
-      }
-      continue;
-    }
-    out.push(lines[i]);
-    i++;
-  }
-  return out.join("\n");
-}
-
-function markdownToTelegramHtml(md) {
-  if (typeof md !== "string") return "";
-
-  // Step 1: Protect code blocks and inline codes first
-  const codeBlocks = [];
-  let text = md.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (m, l, code) => {
-    const placeholder = `@@@CODEBLOCK${codeBlocks.length}@@@`;
-    codeBlocks.push(`<pre><code>${code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code></pre>`);
-    return placeholder;
-  });
-
-  const inlineCodes = [];
-  text = text.replace(/`([^`]+)`/g, (m, code) => {
-    const placeholder = `@@@INLINECODE${inlineCodes.length}@@@`;
-    inlineCodes.push(`<code>${code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code>`);
-    return placeholder;
-  });
-
-  // Step 2: Protect pre-existing valid Telegram HTML tags
-  const validHtmlTags = [];
-  text = text.replace(/<\/?(?:b|strong|i|em|code|pre|a|blockquote|s|strike|u)\b[^>]*>/gi, (tag) => {
-    const placeholder = `@@@HTMLTAG${validHtmlTags.length}@@@`;
-    validHtmlTags.push(tag);
-    return placeholder;
-  });
-
-  // Step 3: Escape raw HTML entities (&, <, >) that are not protected
-  // tags. Valid entities already present (&lt; etc. written by handler
-  // strings) are preserved — escaping their & again double-escapes
-  // them into literal "&lt;" text in chat (user-reported rendering bug).
-  text = text.replace(/&(?!(?:lt|gt|amp|quot);)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-  // Step 3b: Markdown tables -> Telegram-friendly titled lines
-  text = convertMarkdownTables(text);
-
-  // Step 4: Markdown link formatting
-  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g, '<a href="$2">$1</a>');
-
-  // Step 5: Headers, blockquotes, bullet points
-  text = text.replace(/^#{1,4}\s+(.+)$/gm, "<b>$1</b>");
-  text = text.replace(/^>\s+(.+)$/gm, "<blockquote>$1</blockquote>");
-  text = text.replace(/^[*-]\s+(.+)$/gm, "▫️ $1");
-
-  // Step 6: Markdown bold, italic, strikethrough
-  text = text.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
-  text = text.replace(/(^|[^\*])\*([^\*]+)\*([^\*]|$)/g, "$1<i>$2</i>$3");
-  // Underscore emphasis only at word boundaries: SYLVIE_OWNER_CHAT_ID
-  // (snake_case identifiers the bot itself prints inside <code>) must
-  // never turn into italic runs between paired underscores.
-  text = text.replace(/(?<![A-Za-z0-9_])_([^_\n]+)_(?![A-Za-z0-9_])/g, "<i>$1</i>");
-  text = text.replace(/~~([^~]+)~~/g, "<s>$1</s>");
-
-  // Step 7: Restore protected valid HTML tags
-  validHtmlTags.forEach((t, idx) => {
-    text = text.replaceAll(`@@@HTMLTAG${idx}@@@`, t);
-  });
-
-  // Step 8: Restore codes
-  inlineCodes.forEach((c, idx) => {
-    text = text.replaceAll(`@@@INLINECODE${idx}@@@`, c);
-  });
-  codeBlocks.forEach((c, idx) => {
-    text = text.replaceAll(`@@@CODEBLOCK${idx}@@@`, c);
-  });
-
-  return text;
-}
+// Telegram HTML formatting & tag-balanced 4096-splitting helpers live
+// in ./sylvie/telegram_html.js (imported at top of file).
 
 // POST to the Telegram Bot API with one bounded retry on HTTP 429:
 // Telegram reports the flood-control wait in parameters.retry_after.
@@ -9086,24 +9103,42 @@ async function telegramPost(token, method, payload, timeoutMs = 10000) {
 
 async function sendTelegramFileBytes(token, chatId, bytes, filename, caption = "", opts = {}) {
   opts = opts || {}; // tolerate explicit null from callers
-  // Cycle 80: on the userbot path, files travel through the VPS agent
-  // (Telethon send_file). Oversized payloads fall back to the Bot API.
+  // Cycle 80/111: on the userbot path, files travel through the VPS agent
+  // (Telethon send_file). Oversized payloads or confirmed private-chat userbot
+  // send failures fall back to the Bot API when a token is available.
   if (CURRENT_ENV80 && ubShould80(chatId)) {
-    try {
-      const b64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      if (b64.length <= 6000000) {
-        const jobId = await enqueueAgentJob(CURRENT_ENV80, {
-          kind: "userbot_file",
-          chatId: String(chatId),
-          contentB64: b64,
-          fileName: String(filename || "file").slice(0, 120),
-          caption: caption ? markdownToTelegramHtml(String(caption)).slice(0, 1000) : "",
-          replyTo: opts.replyToMessageId || null,
-          _meta: { via: "userbot" },
-        }).catch(() => null);
-        if (jobId) return "ok";
-      }
-    } catch {}
+    const isPrivateFallback = Number(chatId) > 0 && Boolean(token);
+    const ubHb = localAgentHeartbeat?.userbot || null;
+    const ubOffline = Boolean(
+      isPrivateFallback &&
+      ubHb &&
+      ubHb.loggedIn &&
+      (ubHb.connAlive === false || ubHb.stage === "disconnected" || ubHb.stage === "connect_failed")
+    );
+    if (!ubOffline) {
+      try {
+        const b64 = arrayBufferToBase64(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        if (b64.length <= 6000000) {
+          const jobId = await enqueueAgentJob(CURRENT_ENV80, {
+            kind: "userbot_file",
+            chatId: String(chatId),
+            contentB64: b64,
+            fileName: String(filename || "file").slice(0, 120),
+            caption: caption ? markdownToTelegramHtml(String(caption)).slice(0, 1000) : "",
+            replyTo: opts.replyToMessageId || null,
+            ...(isPrivateFallback ? { expiresAt: Date.now() + 45000 } : {}),
+            _meta: { via: "userbot" },
+          }).catch(() => null);
+          if (jobId) {
+            const rec = await ubWaitResult80(CURRENT_ENV80, jobId, 9000);
+            if (!rec || rec.ok || !isPrivateFallback) return "ok";
+            logEvent("warn", "userbot_file_fallback_bot", { reason: "agent_file_failed" });
+          }
+        }
+      } catch {}
+    } else {
+      logEvent("warn", "userbot_file_fallback_bot", { reason: "userbot_offline_heartbeat" });
+    }
   }
   const { kind, ext } = classifyMediaUrl(`https://files.local/${filename}`);
   const methodByKind = { photo: ["sendPhoto", "photo"], video: ["sendVideo", "video"], audio: ["sendAudio", "audio"], voice: ["sendVoice", "voice"], animation: ["sendAnimation", "animation"], sticker: ["sendSticker", "sticker"], document: ["sendDocument", "document"] };
@@ -9211,8 +9246,14 @@ function postChatAction80(token, chatId, action) {
       const key = String(chatId) + "|" + (action || "typing");
       const now = Date.now();
       if (now - (ubLastAction80.get(key) || 0) < 5000) return;
-      ubLastAction80.set(key, now);
-      enqueueAgentJob(CURRENT_ENV80, { kind: "userbot_action", chatId: String(chatId), action: action || "typing", _meta: { via: "userbot" } }).catch(() => null);
+      boundedMapSet(ubLastAction80, key, now, 400);
+      enqueueAgentJob(CURRENT_ENV80, {
+        kind: "userbot_action",
+        chatId: String(chatId),
+        action: action || "typing",
+        expiresAt: now + 15000,
+        _meta: { via: "userbot" },
+      }).catch(() => null);
       return;
     }
   } catch {}
@@ -9255,7 +9296,7 @@ function ubRememberEcho80(chatId, text) {
     const arr = ubEcho80.get(key) || [];
     arr.push({ norm, ts: Date.now() });
     while (arr.length > 20) arr.shift();
-    ubEcho80.set(key, arr);
+    boundedMapSet(ubEcho80, key, arr, 400);
   } catch {}
 }
 
@@ -9278,16 +9319,23 @@ const ubBugSeen86 = new Map();
 async function bugReportToUserbot80(env, source, errText, jobId = "", originChatId = "") {
   try {
     if (!env?.SYLVIE_AGENT_TOKEN) return false;
+    const srcStr = String(source || "");
+    // Cycle 111: NEVER queue a userbot_send bug report for a failure of
+    // userbot transport itself — that creates a self-amplifying feedback loop
+    // whenever the MTProto relay blinks (tracked in selfheal ledger instead).
+    if (/^agent:userbot_(send|edit|delete|action|file|lookup)$/i.test(srcStr)) {
+      return false;
+    }
     const reportChat = String(env.SYLVIE_USERBOT_REPORT_CHAT_ID || "9230279480");
-    if (String(originChatId) === reportChat && String(source).includes("userbot")) return false;
+    if (String(originChatId) === reportChat && srcStr.includes("userbot")) return false;
     const err = String(errText || "").slice(0, 800);
     if (!err.trim()) return false;
-    const key = String(source) + "|" + err.slice(0, 120);
+    const key = srcStr + "|" + err.slice(0, 120);
     const now = Date.now();
     if (now - (ubBugSeen86.get(key) || 0) < 10 * 60 * 1000) return false;
     ubBugSeen86.set(key, now);
     if (ubBugSeen86.size > 200) ubBugSeen86.clear();
-    const text = `🐛 <b>گزارش باگ داخلی سیلوی</b>\nمنبع: ${escapeHtml(String(source).slice(0, 60))}${jobId ? ` · <code>${escapeHtml(String(jobId).slice(0, 40))}</code>` : ""}\nخطا: <code>${escapeHtml(err)}</code>\nسیلوی: این باگ را در خودم بررسی و ترمیم می‌کنم 🧠`;
+    const text = `🐛 <b>گزارش باگ داخلی سیلوی</b>\nمنبع: ${escapeHtml(srcStr.slice(0, 60))}${jobId ? ` · <code>${escapeHtml(String(jobId).slice(0, 40))}</code>` : ""}\nخطا: <code>${escapeHtml(err)}</code>\nسیلوی: این باگ را در خودم بررسی و ترمیم می‌کنم 🧠`;
     ubRememberEcho80(reportChat, text);
     await enqueueAgentJob(env, { kind: "userbot_send", chatId: reportChat, text, _meta: { via: "userbot-bugreport" } }).catch(() => null);
     return true;
@@ -9297,7 +9345,7 @@ async function bugReportToUserbot80(env, source, errText, jobId = "", originChat
 }
 
 function ubMark80(chatId) {
-  try { ubActiveChats80.set(String(chatId), Date.now() + 15 * 60 * 1000); } catch {}
+  try { boundedMapSet(ubActiveChats80, String(chatId), Date.now() + 15 * 60 * 1000, 400); } catch {}
 }
 
 function ubShould80(chatId) {
@@ -9355,28 +9403,44 @@ async function sendMessageViaUserbot80(env, chatId, text, opts = {}) {
   const html = markdownToTelegramHtml(String(text ?? ""));
   const chunks = ubChunkText80(html);
   if (!chunks.length) return ubPseudoRes80(false);
+  const isPrivateFallback = Number(chatId) > 0 && Boolean(env?.TELEGRAM_BOT_TOKEN);
+  const ubHb = localAgentHeartbeat?.userbot || null;
+  if (
+    isPrivateFallback &&
+    ubHb &&
+    ubHb.loggedIn &&
+    (ubHb.connAlive === false || ubHb.stage === "disconnected" || ubHb.stage === "connect_failed")
+  ) {
+    return ubPseudoRes80(false);
+  }
   let lastId = 0;
   let anyQueued = false;
+  let anyFailed = false;
   for (let i = 0; i < chunks.length; i++) {
+    const waitMs = i === chunks.length - 1 ? 9000 : 4000;
     const jobId = await enqueueAgentJob(env, {
       kind: "userbot_send",
       chatId: String(chatId),
       text: chunks[i],
       replyTo: i === 0 ? (opts.replyToMessageId || null) : null,
       username: opts.username || null,
+      ...(isPrivateFallback ? { expiresAt: Date.now() + 45000 } : {}),
       _meta: { via: "userbot" },
     }).catch(() => null);
     if (!jobId) continue;
     anyQueued = true;
     ubRememberEcho80(chatId, chunks[i]);
-    const rec = await ubWaitResult80(env, jobId, i === chunks.length - 1 ? 6000 : 3500);
+    const rec = await ubWaitResult80(env, jobId, waitMs);
     if (rec && rec.ok) {
       const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
       if (Number.isFinite(mid) && mid > 0) lastId = mid;
+    } else if (rec && !rec.ok) {
+      anyFailed = true;
     }
-    if (rec && !rec.ok && i === 0 && chunks.length === 1) return ubPseudoRes80(false);
   }
-  return ubPseudoRes80(anyQueued, lastId);
+  if (!anyQueued || (anyFailed && isPrivateFallback)) return ubPseudoRes80(false);
+  if (anyFailed && !isPrivateFallback) return ubPseudoRes80(false);
+  return ubPseudoRes80(true, lastId);
 }
 
 async function editMessageViaUserbot80(env, chatId, messageId, text) {
@@ -9407,66 +9471,91 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
     try {
       const chunks = ubChunkText80(String(html || ""));
       if (!chunks.length) return ubPseudoRes80(false);
-      let lastId = 0;
-      let anyQueued = false;
-      let anyFailed = false;
-      for (let i = 0; i < chunks.length; i++) {
-        const jobId = await enqueueAgentJob(CURRENT_ENV80, {
-          kind: "userbot_send",
-          chatId: String(chatId),
-          text: chunks[i],
-          replyTo: i === 0 ? (extra?.replyToMessageId || null) : null,
-          _meta: { via: "userbot" },
-        }).catch(() => null);
-        if (!jobId) continue;
-        anyQueued = true;
-        ubRememberEcho80(chatId, chunks[i]);
-        const rec = await ubWaitResult80(CURRENT_ENV80, jobId, i === chunks.length - 1 ? 6000 : 3500);
-        if (rec && rec.ok) {
-          const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
-          if (Number.isFinite(mid) && mid > 0) lastId = mid;
-        } else if (rec && !rec.ok) {
-          anyFailed = true;
-        }
-      }
       const isPrivateFallback = Number(chatId) > 0 && Boolean(token);
-      if (anyQueued && (!anyFailed || !isPrivateFallback)) {
-        return ubPseudoRes80(true, lastId);
+      const ubHb = localAgentHeartbeat?.userbot || null;
+      if (
+        isPrivateFallback &&
+        ubHb &&
+        ubHb.loggedIn &&
+        (ubHb.connAlive === false || ubHb.stage === "disconnected" || ubHb.stage === "connect_failed")
+      ) {
+        logEvent("warn", "userbot_send_fallback_bot", { reason: "userbot_offline_heartbeat" });
+      } else {
+        let lastId = 0;
+        let anyQueued = false;
+        let anyFailed = false;
+        for (let i = 0; i < chunks.length; i++) {
+          const waitMs = i === chunks.length - 1 ? 9000 : 4000;
+          const jobId = await enqueueAgentJob(CURRENT_ENV80, {
+            kind: "userbot_send",
+            chatId: String(chatId),
+            text: chunks[i],
+            replyTo: i === 0 ? (extra?.replyToMessageId || null) : null,
+            ...(isPrivateFallback ? { expiresAt: Date.now() + 45000 } : {}),
+            _meta: { via: "userbot" },
+          }).catch(() => null);
+          if (!jobId) continue;
+          anyQueued = true;
+          ubRememberEcho80(chatId, chunks[i]);
+          const rec = await ubWaitResult80(CURRENT_ENV80, jobId, waitMs);
+          if (rec && rec.ok) {
+            const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
+            if (Number.isFinite(mid) && mid > 0) lastId = mid;
+          } else if (rec && !rec.ok) {
+            anyFailed = true;
+          }
+        }
+        if (anyQueued && (!anyFailed || !isPrivateFallback)) {
+          return ubPseudoRes80(true, lastId);
+        }
+        if (!isPrivateFallback) {
+          return ubPseudoRes80(false);
+        }
+        logEvent("warn", "userbot_send_fallback_bot", { reason: anyQueued ? "agent_send_failed" : "queue_unavailable" });
       }
-      if (!isPrivateFallback) {
-        return ubPseudoRes80(false);
-      }
-      logEvent("warn", "userbot_send_fallback_bot", { reason: anyQueued ? "agent_send_failed" : "queue_unavailable" });
     } catch {}
   }
-  const payload = {
-    chat_id: chatId,
-    text: String(html || ""),
-    parse_mode: "HTML",
-    link_preview_options: { is_disabled: true },
-  };
   const respMarkup = extra?.replyMarkup
     ? applyResponsiveKeyboardLayout(extra.replyMarkup, { surface: surfaceFromChatId(chatId) })
     : null;
-  if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
-  if (extra?.disableNotification) payload.disable_notification = true;
-  if (respMarkup) payload.reply_markup = respMarkup;
-  let res = await telegramPost(token, "sendMessage", payload);
-  if (res.ok) return res;
-  if (respMarkup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
-    const noCopyMarkup = stripCopyTextMarkup(respMarkup);
-    const retryPayload = { ...payload };
-    if (noCopyMarkup) retryPayload.reply_markup = noCopyMarkup;
-    else delete retryPayload.reply_markup;
-    res = await telegramPost(token, "sendMessage", retryPayload);
+  const htmlStr = String(html || "");
+  const htmlChunks = htmlStr.length > 4096 ? splitTelegramHtml(htmlStr, 4050) : [htmlStr];
+
+  const dispatchOneHtmlChunk = async (chunkText, chunkMarkup, isFirst) => {
+    const payload = {
+      chat_id: chatId,
+      text: chunkText,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    };
+    if (isFirst && extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) payload.disable_notification = true;
+    if (chunkMarkup) payload.reply_markup = chunkMarkup;
+    let res = await telegramPost(token, "sendMessage", payload);
     if (res.ok) return res;
+    if (chunkMarkup?.inline_keyboard?.some((row) => row.some((b) => b.copy_text))) {
+      const noCopyMarkup = stripCopyTextMarkup(chunkMarkup);
+      const retryPayload = { ...payload };
+      if (noCopyMarkup) retryPayload.reply_markup = noCopyMarkup;
+      else delete retryPayload.reply_markup;
+      res = await telegramPost(token, "sendMessage", retryPayload);
+      if (res.ok) return res;
+    }
+    const plain = { chat_id: chatId, text: stripTelegramHtml(chunkText).slice(0, 4096) };
+    if (isFirst && extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) plain.disable_notification = true;
+    const fallbackMarkup = stripCopyTextMarkup(chunkMarkup) || (!chunkMarkup?.inline_keyboard ? chunkMarkup : null);
+    if (fallbackMarkup) plain.reply_markup = fallbackMarkup;
+    return telegramPost(token, "sendMessage", plain);
+  };
+
+  let lastRes = null;
+  for (let i = 0; i < htmlChunks.length; i++) {
+    const isFirst = i === 0;
+    const isLast = i === htmlChunks.length - 1;
+    lastRes = await dispatchOneHtmlChunk(htmlChunks[i], isLast ? respMarkup : null, isFirst);
   }
-  const plain = { chat_id: chatId, text: stripTelegramHtml(String(html || "")) };
-  if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
-  if (extra?.disableNotification) plain.disable_notification = true;
-  const fallbackMarkup = stripCopyTextMarkup(respMarkup) || (!respMarkup?.inline_keyboard ? respMarkup : null);
-  if (fallbackMarkup) plain.reply_markup = fallbackMarkup;
-  return telegramPost(token, "sendMessage", plain);
+  return lastRes || telegramPost(token, "sendMessage", { chat_id: chatId, text: stripTelegramHtml(htmlStr).slice(0, 4096) });
 }
 
 async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
@@ -9475,6 +9564,13 @@ async function editHtmlSafe(token, chatId, messageId, html, keyboard = null) {
     : null;
   if (!messageId) {
     return sendHtmlSafe(token, chatId, html, respKeyboard ? { replyMarkup: respKeyboard } : null);
+  }
+  if (CURRENT_ENV80 && ubShould80(chatId)) {
+    try {
+      const ubEdit = await editMessageViaUserbot80(CURRENT_ENV80, chatId, messageId, html);
+      if (ubEdit && ubEdit.ok) return ubEdit;
+      return sendHtmlSafe(token, chatId, html, respKeyboard ? { replyMarkup: respKeyboard } : null);
+    } catch {}
   }
   const payload = {
     chat_id: chatId,
@@ -9595,6 +9691,9 @@ async function executeIdExposureReply({
     }
   }
 
+  const hb = await agentHeartbeat(env).catch(() => null);
+  const vpsOnline = Boolean(hb && hb.ts && Date.now() - hb.ts < 180000);
+
   const res = await runIdExposureInvestigation({
     env,
     token,
@@ -9606,7 +9705,13 @@ async function executeIdExposureReply({
     callerIsOwner,
     isUserbotSurface,
     lookupViaUserbot: (args) => lookupTargetViaUserbot(env, args),
+    surface: surfaceFromChatId(chatId),
+    vpsOnline,
   });
+
+  if (res.deepScanRequested && res.deepQueueSpec && vpsOnline && isPrivate && callerIsOwner && !isUserbotSurface) {
+    await enqueueAgentJob(env, res.deepQueueSpec).catch(() => null);
+  }
 
   if (res.replyKeyboard && isPrivate && !isUserbotSurface) {
     if (targetMsgId && !editMessageId) {
@@ -9631,20 +9736,30 @@ async function executeIdExposureReply({
 
 async function sendMessage(token, chatId, text, extra = null) {
   if (CURRENT_ENV80 && ubShould80(chatId)) {
-    try { return await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text, { replyToMessageId: extra?.replyToMessageId || null }); } catch {}
+    try {
+      const ubRes = await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text, { replyToMessageId: extra?.replyToMessageId || null });
+      if (ubRes && ubRes.ok) return ubRes;
+      if (!(Number(chatId) > 0 && Boolean(token))) return ubRes;
+      logEvent("warn", "userbot_send_fallback_bot", { reason: "agent_send_failed" });
+    } catch {}
   }
   const html = markdownToTelegramHtml(text);
-  const payload = { chat_id: chatId, text: html, parse_mode: "HTML" };
-  if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
-  if (extra?.disableNotification) payload.disable_notification = true;
-  const res = await telegramPost(token, "sendMessage", payload);
-  if (!res.ok) {
-    const plain = { chat_id: chatId, text: stripTelegramHtml(text) };
-    if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
-    if (extra?.disableNotification) plain.disable_notification = true;
-    return telegramPost(token, "sendMessage", plain);
+  const chunks = html.length > 4096 ? splitTelegramHtml(html, 4050) : [html];
+  let lastRes = null;
+  for (let i = 0; i < chunks.length; i++) {
+    const payload = { chat_id: chatId, text: chunks[i], parse_mode: "HTML" };
+    if (i === 0 && extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) payload.disable_notification = true;
+    let res = await telegramPost(token, "sendMessage", payload);
+    if (!res.ok) {
+      const plain = { chat_id: chatId, text: stripTelegramHtml(chunks[i]).slice(0, 4096) };
+      if (i === 0 && extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+      if (extra?.disableNotification) plain.disable_notification = true;
+      res = await telegramPost(token, "sendMessage", plain);
+    }
+    lastRes = res;
   }
-  return res;
+  return lastRes;
 }
 
 async function sendProgressMessage(token, chatId, text, extra = null) {
@@ -9679,23 +9794,43 @@ async function sendMessageWithKeyboard(token, chatId, text, keyboard, extra = nu
   // Cycle 80: Bot API reply_markup cannot ride MTProto; on the userbot
   // path the text still goes out through the account (keyboard dropped).
   if (CURRENT_ENV80 && ubShould80(chatId)) {
-    try { return await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text, { replyToMessageId: extra?.replyToMessageId || null }); } catch {}
+    try {
+      const ubRes = await sendMessageViaUserbot80(CURRENT_ENV80, chatId, text, { replyToMessageId: extra?.replyToMessageId || null });
+      if (ubRes && ubRes.ok) return ubRes;
+      if (!(Number(chatId) > 0 && Boolean(token))) return ubRes;
+      logEvent("warn", "userbot_send_fallback_bot", { reason: "agent_send_failed" });
+    } catch {}
   }
   const respKeyboard = keyboard
     ? applyResponsiveKeyboardLayout(keyboard, { surface: surfaceFromChatId(chatId) })
     : null;
   const html = markdownToTelegramHtml(text);
-  const payload = { chat_id: chatId, text: html, parse_mode: "HTML", ...(respKeyboard ? { reply_markup: respKeyboard } : {}) };
-  if (extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
-  if (extra?.disableNotification) payload.disable_notification = true;
-  const res = await telegramPost(token, "sendMessage", payload);
-  if (!res.ok) {
-    const plain = { chat_id: chatId, text: stripTelegramHtml(text), ...(respKeyboard ? { reply_markup: respKeyboard } : {}) };
-    if (extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
-    if (extra?.disableNotification) plain.disable_notification = true;
-    return telegramPost(token, "sendMessage", plain);
+  const chunks = html.length > 4096 ? splitTelegramHtml(html, 4050) : [html];
+  let lastRes = null;
+  for (let i = 0; i < chunks.length; i++) {
+    const isLast = i === chunks.length - 1;
+    const payload = {
+      chat_id: chatId,
+      text: chunks[i],
+      parse_mode: "HTML",
+      ...(isLast && respKeyboard ? { reply_markup: respKeyboard } : {}),
+    };
+    if (i === 0 && extra?.replyToMessageId) payload.reply_to_message_id = extra.replyToMessageId;
+    if (extra?.disableNotification) payload.disable_notification = true;
+    let res = await telegramPost(token, "sendMessage", payload);
+    if (!res.ok) {
+      const plain = {
+        chat_id: chatId,
+        text: stripTelegramHtml(chunks[i]).slice(0, 4096),
+        ...(isLast && respKeyboard ? { reply_markup: respKeyboard } : {}),
+      };
+      if (i === 0 && extra?.replyToMessageId) plain.reply_to_message_id = extra.replyToMessageId;
+      if (extra?.disableNotification) plain.disable_notification = true;
+      res = await telegramPost(token, "sendMessage", plain);
+    }
+    lastRes = res;
   }
-  return res;
+  return lastRes;
 }
 
 async function editMessageWithKeyboard(token, chatId, messageId, text, keyboard) {
@@ -9736,9 +9871,19 @@ async function editMessage(token, chatId, messageId, text) {
     try { return await editMessageViaUserbot80(CURRENT_ENV80, chatId, messageId, text); } catch {}
   }
   const html = markdownToTelegramHtml(text);
-  const res = await telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML" });
+  let res = await telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: html, parse_mode: "HTML" });
+  if (res.ok) return res;
+  try {
+    const d1 = String((await res.clone().json())?.description || "");
+    if (d1.toLowerCase().includes("message is not modified")) return { ok: true, status: 200, unchanged: true };
+  } catch {}
+  res = await telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text) });
   if (!res.ok) {
-    return telegramPost(token, "editMessageText", { chat_id: chatId, message_id: messageId, text: stripTelegramHtml(text) });
+    try {
+      const d2 = String((await res.clone().json())?.description || "");
+      if (d2.toLowerCase().includes("message is not modified")) return { ok: true, status: 200, unchanged: true };
+    } catch {}
   }
   return res;
 }
+

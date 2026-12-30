@@ -335,3 +335,46 @@ export async function unsealE2E(env, sealed) {
   if (text == null) return null;
   try { return JSON.parse(text); } catch { return null; }
 }
+
+// ---------------------------------------------------------------------------
+// Cycle 112: Output security sanitizer (adapted from agent-security-skill,
+// MIT, OWASP LLM05 Output Handling & Prompt-Injection Exfiltration Guard).
+// ---------------------------------------------------------------------------
+const RUNTIME_SECRET_ENV_KEYS = [
+  "TELEGRAM_BOT_TOKEN",
+  "SYLVIE_WEBHOOK_SECRET",
+  "VPS_AGENT_SECRET",
+  "VPS_AGENT_SECRET_PREV",
+  "SYLVIE_DATA_KEY",
+  "SYLVIE_E2E_KEY",
+  "GROQ_API_KEY",
+  "OPENROUTER_API_KEY",
+  "POLLINATIONS_API_KEY",
+  "GEMINI_API_KEY",
+  "MISTRAL_API_KEY",
+  "CEREBRAS_API_KEY",
+  "COHERE_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "CLOUDFLARE_API_TOKEN",
+  "GITHUB_TOKEN",
+];
+
+const EXFIL_MD_IMAGE_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+[?&](?:token|secret|password|passwd|api_?key|auth|cookie|session|jwt|bearer)=[^\s)]+)\)/gi;
+const BIDI_OVERRIDE_RE = /[\u202A-\u202E\u2066-\u2069]/g;
+
+export function sanitizeAssistantOutput(text, env = null) {
+  if (typeof text !== "string" || !text) return String(text ?? "");
+  let out = text.replace(BIDI_OVERRIDE_RE, "");
+  out = out.replace(EXFIL_MD_IMAGE_RE, (_m, alt) => `[تصویر خارجی مشکوک مسدود شد${alt ? `: ${alt.slice(0, 40)}` : ""}]`);
+  if (env && typeof env === "object") {
+    for (const k of RUNTIME_SECRET_ENV_KEYS) {
+      const val = typeof env[k] === "string" ? env[k].trim() : "";
+      if (val.length >= 10 && out.includes(val)) {
+        out = out.split(val).join("[REDACTED_SECRET]");
+      }
+    }
+  }
+  return out;
+}
+

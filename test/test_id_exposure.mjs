@@ -9,13 +9,29 @@ import {
   parseIdCheckCommandQuery,
   isExplicitEmailQuery,
   isExplicitPhoneQuery,
+  isExplicitDomainQuery,
+  parsePasswordCheckQuery,
   maskEmailAddress,
+  maskPhoneNumber,
   stripUnsafeCredentials,
   estimateTelegramIdEpoch,
   buildExposureAdvice,
   buildTelegramHardeningGuideHtml,
   runIdExposureInvestigation,
+  __resetIdExposureStoresForTests,
 } from "../worker/sylvie/id_exposure.js";
+import {
+  sha1Hex,
+  sha256Hex,
+  describePasswordShape,
+  classifyEmailTraits,
+  canonicalizeBreachName,
+  dedupeBreachEntries,
+  parseOpenPgpArmoredKey,
+  extractPivotPlatformHandle,
+  corroborateCrossPlatformProfiles,
+  assessProfessionalExposureRisk,
+} from "../worker/sylvie/id_exposure_intel.js";
 
 console.log("--- Running Multi-Source /idcheck Exposure Audit Tests ---");
 
@@ -583,4 +599,391 @@ await withMockFetch(
   },
 );
 console.log("✓ End-to-end Webhook, Access Policy, Group Natural Intent, Userbot & Callback UX verified!");
+
+// 9) Cycle 110 Pure Intelligence Helper Tests (crypto, password shape, email traits, breach dedupe, OpenPGP RFC9580, pivots, Noisy-OR, risk)
+{
+  __resetIdExposureStoresForTests();
+  assert.strictEqual(await sha1Hex("password"), "5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8");
+  assert.strictEqual(await sha256Hex("hello"), "2CF24DBA5FB0A30E26E83B2AC5B9E29E1B161E5C1FA7425E73043362938B9824".toLowerCase());
+
+  const weakShape = describePasswordShape("123456");
+  const strongShape = describePasswordShape("X#9vL!2kQ$mP4zR8");
+  assert.strictEqual(weakShape.weak, true);
+  assert.strictEqual(strongShape.weak, false);
+  assert.ok(!weakShape.label.includes("123456") && !strongShape.label.includes("X#9vL"), "describePasswordShape must NEVER retain raw passwords");
+
+  const trGmail = classifyEmailTraits("Jane.Doe+tg2026@gmail.com");
+  assert.strictEqual(trGmail.isFreeProvider, true);
+  assert.strictEqual(trGmail.hasPlusAlias, true);
+  assert.strictEqual(trGmail.baseEmail, "jane.doe@gmail.com");
+  const trCorp = classifyEmailTraits("security@mycorp.io");
+  assert.strictEqual(trCorp.isFreeProvider, false);
+  assert.strictEqual(trCorp.isRoleAccount, true);
+  const trDisp = classifyEmailTraits("tmp@mailinator.com");
+  assert.strictEqual(trDisp.isDisposable, true);
+
+  assert.strictEqual(canonicalizeBreachName("Adobe 2013").canonicalId, canonicalizeBreachName("adobe.com").canonicalId);
+  const deduped = dedupeBreachEntries([
+    { name: "Adobe 2013", date: "2013-10-04", source: "XposedOrNot", dataClasses: ["email"] },
+    { name: "adobe.com", date: "2013-10-04", source: "HIBP", dataClasses: ["password"], passwordRisk: "EasyToCrack" },
+    { name: "LinkedIn (2012)", date: "2012-06-05", source: "LeakCheck", dataClasses: ["email", "hash"] },
+  ]);
+  assert.strictEqual(deduped.length, 2);
+  const adobeRow = deduped.find((b) => b.canonicalId === "adobe");
+  assert.ok(adobeRow && adobeRow.corroborated && adobeRow.sources.includes("XposedOrNot") && adobeRow.sources.includes("HIBP"));
+
+  // Build valid binary OpenPGP RFC 9580 tag-13 User ID packet inside ASCII armor
+  const uidStr = "Alice Dev <alice.alt@example.org>";
+  const uidBytes = new TextEncoder().encode(uidStr);
+  const pkt = new Uint8Array([0xCD, uidBytes.length, ...uidBytes]); // new-format tag 13 (0xC0 | 13 = 0xCD)
+  const armored = `-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n${Buffer.from(pkt).toString("base64")}\n=AAAA\n-----END PGP PUBLIC KEY BLOCK-----`;
+  const pgpParsed = parseOpenPgpArmoredKey(armored, "alice@primary.io");
+  assert.ok(pgpParsed && pgpParsed.names.includes("Alice Dev") && pgpParsed.secondaryEmails.includes("alice.alt@example.org"));
+
+  assert.strictEqual(extractPivotPlatformHandle("https://github.com/octocat")?.handle, "octocat");
+  assert.strictEqual(extractPivotPlatformHandle("https://github.com/settings"), null);
+  assert.strictEqual(extractPivotPlatformHandle("https://dev.to/janedoe")?.platform, "devto");
+  assert.strictEqual(extractPivotPlatformHandle("https://bsky.app/profile/alice.bsky.social")?.platform, "bluesky");
+  assert.strictEqual(extractPivotPlatformHandle("https://www.npmjs.com/~pkgauthor")?.platform, "npm");
+
+  const corr = corroborateCrossPlatformProfiles(
+    [
+      { key: "github_username", status: "hit", handle: "alicedev", displayName: "Alice Dev", outboundLinks: ["https://alicedev.io"], linkedFromPrimaryBio: true },
+      { key: "keybase", status: "hit", verifiedByOAuthOrProof: false },
+    ],
+    { names: ["Alice Dev"], urls: ["https://alicedev.io"], handles: ["alicedev"] },
+  );
+  assert.ok(Array.isArray(corr) && corr.length === 2);
+  assert.strictEqual(corr[0].corroborationTier, "confirmed");
+  assert.ok(corr[0].corroborationScore >= 0.84);
+  assert.strictEqual(corr[1].corroborationTier, "candidate");
+  assert.ok(corr[1].corroborationScore < 0.5);
+
+  const stealerRisk = assessProfessionalExposureRisk({
+    hasInfostealer: true,
+    stealerCount: 1,
+    dedupedBreaches: [],
+    checks: [{ category: "stealer", status: "hit" }, { category: "breach", status: "clean" }],
+  });
+  assert.ok(stealerRisk.riskScore >= 76 && stealerRisk.verdictTier === "critical");
+}
+console.log("✓ Cycle 110 pure OSINT intelligence helpers (SHA/PGP/dedupe/pivots/Noisy-OR/risk) verified!");
+
+// 10) Cycle 110 k-Anonymity Password Check (pass: & sha1: prefix) + Group Gate
+await withMockFetch(
+  async (url, init) => {
+    if (url.startsWith("https://api.pwnedpasswords.com/range/")) {
+      const prefix = url.split("/").pop();
+      assert.strictEqual(init?.headers?.["Add-Padding"], "true", "Pwned Passwords MUST send Add-Padding: true");
+      if (prefix === "5BAA6") {
+        // SHA1("password") = 5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8
+        return new Response("00000000000000000000000000000000000:0\n1E4C9B93F3F0682250B6CF8331B7EE68FD8:3861493\n", { status: 200 });
+      }
+      return new Response("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF:0\n", { status: 200 });
+    }
+    return jsonResp({}, 404);
+  },
+  async ({ externalUrls }) => {
+    __resetIdExposureStoresForTests();
+    assert.strictEqual(parsePasswordCheckQuery("pass:password")?.mode, "raw");
+    assert.strictEqual(parsePasswordCheckQuery("sha1:5baa6")?.hex, "5BAA6");
+
+    const env = makeEnv();
+    const resPw = await runIdExposureInvestigation({
+      env,
+      token: env.TELEGRAM_BOT_TOKEN,
+      identities: { users: [], chats: [], selfUser: { id: "111222333", name: "پدر" } },
+      query: "pass:password",
+      chatId: "111222333",
+      isPrivate: true,
+      isGroup: false,
+      callerIsOwner: true,
+    });
+    assert.strictEqual(resPw.action, "completed");
+    assert.ok(resPw.hitsCount >= 1 && resPw.riskScore >= 35, "Pwned password hit must be detected");
+    assert.ok(resPw.html.includes("3,861,493") && !resPw.html.includes("5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8"));
+    assert.ok(externalUrls.every((e) => !e.url.includes("password123") && e.url.endsWith("/range/5BAA6")), "k-anonymity only transmits 5-hex prefix");
+
+    const resGrpBlock = await runIdExposureInvestigation({
+      env,
+      token: env.TELEGRAM_BOT_TOKEN,
+      identities: { users: [], chats: [], selfUser: { id: "111222333", name: "پدر" } },
+      query: "pass:secret123",
+      chatId: "-100777",
+      isPrivate: false,
+      isGroup: true,
+      callerIsOwner: true,
+    });
+    assert.strictEqual(resGrpBlock.action, "group_sensitive_blocked");
+  },
+);
+console.log("✓ Cycle 110 k-Anonymity Pwned Passwords (Add-Padding: true) & group password block verified!");
+
+// 11) Multi-Hop Bio Pivot + Gravatar v3 + OpenPGP VKS + GitHub 422 semantics + psbdmp + LeakCheck Guards + Domain & Phone modes
+await withMockFetch(
+  async (url) => {
+    // Multi-hop bio pivot target @pivotuser -> links to https://github.com/realdev
+    if (url === "https://t.me/pivotuser") {
+      return htmlResp('<meta property="og:title" content="Pivot User"><meta property="og:description" content="My code: https://github.com/realdev">');
+    }
+    if (url === "https://t.me/s/pivotuser") return htmlResp("<html></html>", 200);
+    if (url === "https://api.github.com/users/pivotuser") return jsonResp({ message: "Not Found" }, 404);
+    if (url === "https://api.github.com/search/commits?q=author%3Apivotuser&per_page=30&sort=author-date") {
+      return jsonResp({ message: "Validation Failed", errors: [{ message: "Search text is required" }] }, 422);
+    }
+    if (url === "https://api.github.com/users/realdev") {
+      return jsonResp({ login: "realdev", name: "Real Dev", html_url: "https://github.com/realdev", bio: "tg: @pivotuser" });
+    }
+    if (url === "https://api.github.com/search/commits?q=author%3Arealdev&per_page=30&sort=author-date") {
+      return jsonResp({ items: [{ commit: { author: { email: "leaked.dev@customcorp.io" } } }] });
+    }
+    if (url.startsWith("https://api.gravatar.com/v3/profiles/")) {
+      return jsonResp({ display_name: "Real Dev", profile_url: "https://gravatar.com/realdev", verified_accounts: [{ service_label: "GitHub", url: "https://github.com/realdev" }] });
+    }
+    if (url.startsWith("https://keys.openpgp.org/vks/v1/by-email/")) {
+      const uidBytes = new TextEncoder().encode("Real Dev <backup@customcorp.io>");
+      const pkt = new Uint8Array([0xCD, uidBytes.length, ...uidBytes]);
+      return new Response(`-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n${Buffer.from(pkt).toString("base64")}\n-----END PGP PUBLIC KEY BLOCK-----`, { status: 200 });
+    }
+    if (url.startsWith("https://psbdmp.ws/api/v3/search/")) {
+      return jsonResp([{ id: "xyz123", time: "2026-05-01" }]);
+    }
+    if (url === "https://api.xposedornot.com/v1/breaches") {
+      return jsonResp({ exposedBreaches: [{ breachID: "AcmeCorp", domain: "acmecorp.com", exposedData: ["Emails", "Passwords"] }] });
+    }
+    if (url.startsWith("https://api.xposedornot.com/v1/breach-analytics")) {
+      return jsonResp({ ExposedBreaches: { breaches_details: [{ breach: "AcmeCorp", xposed_date: "2025-11", xposed_data: "Emails;Passwords", password_risk: "plaintext" }] }, PastesSummary: { cnt: 2 } });
+    }
+    // Domain & Phone probes
+    if (url.includes("search-by-domain?domain=example.com")) {
+      return jsonResp({ total: 3, data: { employees_urls: ["a", "b"], clients_urls: ["c"] } });
+    }
+    if (url.includes("search-by-username?username=%2B989121234567")) {
+      return jsonResp({ total_results: 1, stealers: [{ malware_family: "Lumma", date_infected: "2026-04-02" }] });
+    }
+    if (url === "https://leaklens.org/api/mcp") {
+      return jsonResp({ result: { content: [{ text: JSON.stringify({ isExposed: true, exposedCount: 1, results: [{ database: "PhoneIndex" }] }) }] } });
+    }
+    if (url.startsWith("https://cloudflare-dns.com/dns-query")) {
+      if (url.includes("type=MX")) return jsonResp({ Answer: [{ data: "10 mx.example.com" }] });
+      return jsonResp({ Answer: [] }); // missing SPF & DMARC
+    }
+    if (url.startsWith("https://crt.sh/")) {
+      return jsonResp([{ name_value: "vpn.example.com\nadmin@example.com" }]);
+    }
+    if (url.startsWith("https://api.certspotter.com/")) {
+      return jsonResp([{ dns_names: ["api.example.com"] }]);
+    }
+    if (url.startsWith("https://leakcheck.io/api/public")) {
+      if (url.includes("check=abcdef0123456789abcdef01")) throw new Error("LeakCheck must NEVER be called for 24-64 hex hash-like username!");
+      return jsonResp({ success: false, error: "Not found" });
+    }
+    if (url.startsWith("https://api.proxynova.com/comb")) return jsonResp({ lines: [] });
+    if (url.startsWith("https://cavalier.hudsonrock.com/")) return jsonResp({ total_results: 0, stealers: [] });
+    if (url.startsWith("https://web.archive.org/cdx/")) return jsonResp([["timestamp", "original", "statuscode"]]);
+    if (url.startsWith("https://api.github.com/search/commits?q=author-email")) return jsonResp({ items: [] });
+    if (url.startsWith("https://registry.npmjs.org/")) return jsonResp({ objects: [] });
+    return jsonResp({}, 404);
+  },
+  async () => {
+    __resetIdExposureStoresForTests();
+    const env = makeEnv();
+    const pivotRes = await runIdExposureInvestigation({
+      env,
+      token: env.TELEGRAM_BOT_TOKEN,
+      identities: { users: [], chats: [], selfUser: { id: "111222333", name: "پدر" } },
+      query: "@pivotuser",
+      chatId: "111222333",
+      isPrivate: true,
+      isGroup: false,
+      callerIsOwner: true,
+    });
+    assert.strictEqual(pivotRes.action, "completed");
+    assert.ok(pivotRes.checks.some((c) => c.key === "github_bio_pivot" && c.status === "hit"), "Must pivot from t.me bio link to github.com/realdev");
+    assert.ok(pivotRes.checks.some((c) => c.key === "gravatar" && c.status === "hit"), "Must probe Gravatar SHA-256 on pivoted commit email");
+    assert.ok(pivotRes.checks.some((c) => c.key === "openpgp" && c.status === "hit"), "Must parse OpenPGP VKS secondary email");
+    assert.ok(pivotRes.checks.some((c) => c.key === "psbdmp" && c.status === "hit"), "Must probe psbdmp.ws on pivoted email");
+    assert.ok(pivotRes.dedupedBreaches.some((b) => b.canonicalId === "acmecorp"), "Must detect XON breach on pivoted email");
+
+    // GitHub 422 "Search text is required" must NOT mark github_username as unavailable when user 404 -> must be clean
+    const ghPrimary = pivotRes.checks.find((c) => c.key === "github_username");
+    assert.strictEqual(ghPrimary?.status, "clean");
+
+    // Hex 24-char username LeakCheck guard test (valid TG username starting with letter, treated as hash by LeakCheck -> guarded)
+    const hexURes = await runIdExposureInvestigation({
+      env,
+      token: env.TELEGRAM_BOT_TOKEN,
+      identities: { users: [], chats: [], selfUser: { id: "111222333", name: "پدر" } },
+      query: "@abcdef0123456789abcdef01",
+      chatId: "111222333",
+      isPrivate: true,
+      isGroup: false,
+      callerIsOwner: true,
+    });
+    const lcHexCheck = hexURes.checks.find((c) => c.key === "leakcheck_username");
+    assert.strictEqual(lcHexCheck?.status, "unavailable");
+
+    // Domain mode
+    assert.strictEqual(isExplicitDomainQuery("example.com"), true);
+    const domRes = await runIdExposureInvestigation({
+      env,
+      token: env.TELEGRAM_BOT_TOKEN,
+      identities: { users: [], chats: [], selfUser: { id: "111222333", name: "پدر" } },
+      query: "example.com",
+      chatId: "111222333",
+      isPrivate: true,
+      isGroup: false,
+      callerIsOwner: true,
+    });
+    assert.strictEqual(domRes.target.kind, "domain");
+    assert.ok(domRes.checks.some((c) => c.key === "hudsonrock_domain" && c.status === "hit"));
+    assert.ok(domRes.checks.some((c) => c.key === "domain_dns" && c.domainMissingDmarcOrSpf));
+    assert.ok(domRes.checks.some((c) => c.key === "ct_logs" && c.status === "hit"));
+    assert.ok(domRes.riskScore >= 76, "Domain with Hudson Rock infostealer must enforce floor >=76");
+
+    // International phone mode in PV vs blocked in group
+    assert.strictEqual(maskPhoneNumber("+989121234567"), "+989***567");
+    const phoneRes = await runIdExposureInvestigation({
+      env,
+      token: env.TELEGRAM_BOT_TOKEN,
+      identities: { users: [], chats: [], selfUser: { id: "111222333", name: "پدر" } },
+      query: "+989121234567",
+      chatId: "111222333",
+      isPrivate: true,
+      isGroup: false,
+      callerIsOwner: true,
+    });
+    assert.strictEqual(phoneRes.target.kind, "phone");
+    assert.ok(phoneRes.html.includes("+989***567") && !phoneRes.html.includes("9121234567"));
+    assert.ok(phoneRes.checks.some((c) => c.key === "hudsonrock_phone" && c.status === "hit"));
+    assert.ok(phoneRes.checks.some((c) => c.key === "leaklens_phone" && c.status === "hit"));
+  },
+);
+console.log("✓ Cycle 110 multi-hop bio pivot, Gravatar v3, OpenPGP VKS, 422 clean, LeakCheck guard, domain & phone modes verified!");
+
+// 12) Cache Hit, `refresh` Bypass, Cloudflare Challenge Guard & E2E Callbacks (`idcheck_ev_`, `idcheck_fresh_`, `idcheck_deep_`)
+{
+  let hrFetchCount = 0;
+  let tmeFetchCount = 0;
+  await withMockFetch(
+    async (url) => {
+      if (url === "https://t.me/cacheuser") {
+        tmeFetchCount += 1;
+        return htmlResp('<meta property="og:title" content="Cache User"><meta property="og:description" content="Just a bio">');
+      }
+      if (url.startsWith("https://lite.duckduckgo.com/")) {
+        return htmlResp("<html><title>Attention Required! | Cloudflare</title><div>cf-browser-verification</div></html>", 200);
+      }
+      if (url.startsWith("https://www.bing.com/")) {
+        return htmlResp("<html><div>Please complete the captcha</div></html>", 200);
+      }
+      if (url.startsWith("https://cavalier.hudsonrock.com/")) {
+        hrFetchCount += 1;
+        return jsonResp({ total_results: 0, stealers: [] });
+      }
+      if (url.startsWith("https://api.proxynova.com/comb")) return jsonResp({ lines: [] });
+      if (url.startsWith("https://leakcheck.io/api/public")) return jsonResp({ success: false, error: "Not found" });
+      if (url === "https://leaklens.org/api/mcp") return jsonResp({ result: { content: [{ text: JSON.stringify({ isExposed: false }) }] } });
+      if (url.startsWith("https://web.archive.org/cdx/")) return jsonResp([["timestamp", "original", "statuscode"]]);
+      if (url.startsWith("https://api.github.com/")) return jsonResp({ message: "Not Found" }, 404);
+      return jsonResp({}, 404);
+    },
+    async ({ tgCalls }) => {
+      __resetIdExposureStoresForTests();
+      const env = makeEnv();
+      const ctx = { _p: [], waitUntil(p) { this._p.push(Promise.resolve(p)); } };
+      const sendWebhook = async (update) => {
+        ctx._p = [];
+        const req = new Request("https://sylvie.example.workers.dev/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": "wh-sec-108" },
+          body: JSON.stringify(update),
+        });
+        const res = await worker.fetch(req, env, ctx);
+        await Promise.all(ctx._p);
+        return res;
+      };
+      // Seed fresh VPS agent heartbeat so Deep Scan button & queue work
+      await env.SYLVIE_KV.put("sylvie:agent:heartbeat", JSON.stringify({ ts: Date.now(), version: "1.41.0" }));
+
+      const res1 = await runIdExposureInvestigation({
+        env,
+        token: env.TELEGRAM_BOT_TOKEN,
+        identities: { users: [], chats: [], selfUser: { id: "111222333", name: "پدر" } },
+        query: "@cacheuser",
+        chatId: "111222333",
+        isPrivate: true,
+        callerIsOwner: true,
+      });
+      assert.strictEqual(hrFetchCount, 1);
+      assert.strictEqual(tmeFetchCount, 2); // 1 resolveTargetIdentity + 1 inspectPublicTmeProfile
+      // Cloudflare challenge page must be treated as unavailable, NOT fake clean
+      const webSurf = res1.checks.find((c) => c.key === "web_username_surface");
+      assert.strictEqual(webSurf?.status, "unavailable");
+
+      // Second run must hit cache (0 new HudsonRock & 0 new inspectPublicTmeProfile calls)
+      await runIdExposureInvestigation({
+        env,
+        token: env.TELEGRAM_BOT_TOKEN,
+        identities: { users: [], chats: [], selfUser: { id: "111222333", name: "پدر" } },
+        query: "@cacheuser",
+        chatId: "111222333",
+        isPrivate: true,
+        callerIsOwner: true,
+      });
+      assert.strictEqual(hrFetchCount, 1, "Second lookup within TTL must use cache for Hudson Rock");
+      assert.strictEqual(tmeFetchCount, 3, "inspectPublicTmeProfile must read t.me from cache on second run");
+
+      // Third run with `refresh` flag must bypass cache
+      await runIdExposureInvestigation({
+        env,
+        token: env.TELEGRAM_BOT_TOKEN,
+        identities: { users: [], chats: [], selfUser: { id: "111222333", name: "پدر" } },
+        query: "@cacheuser refresh",
+        chatId: "111222333",
+        isPrivate: true,
+        callerIsOwner: true,
+      });
+      assert.strictEqual(hrFetchCount, 2, "`refresh` flag must bypass cache");
+      assert.strictEqual(tmeFetchCount, 5, "`refresh` flag must bypass t.me cache too");
+
+      // Interactive E2E webhooks: /idcheck @cacheuser -> idcheck_ev_ -> idcheck_deep_
+      const s0 = tgCalls.length;
+      await sendWebhook({
+        update_id: 201,
+        message: { message_id: 301, from: { id: 111222333, first_name: "پدر" }, chat: { id: 111222333, type: "private" }, text: "/idcheck @cacheuser" },
+      });
+      const edited = tgCalls.slice(s0).find((c) => c.method === "editMessageText");
+      assert.ok(edited && edited.body.reply_markup?.inline_keyboard);
+      const flatBtns = edited.body.reply_markup.inline_keyboard.flat();
+      const evBtn = flatBtns.find((b) => String(b.callback_data || "").startsWith("idcheck_ev_"));
+      const freshBtn = flatBtns.find((b) => String(b.callback_data || "").startsWith("idcheck_fresh_"));
+      const deepBtn = flatBtns.find((b) => String(b.callback_data || "").startsWith("idcheck_deep_"));
+      assert.ok(evBtn && freshBtn && deepBtn, "PV card with live VPS must expose evidence, fresh, and deep-scan buttons");
+
+      const s1 = tgCalls.length;
+      await sendWebhook({
+        update_id: 202,
+        callback_query: { id: "cb-ev", from: { id: 111222333, first_name: "پدر" }, message: { message_id: 302, chat: { id: 111222333, type: "private" } }, data: evBtn.callback_data },
+      });
+      assert.ok(tgCalls.slice(s1).some((c) => c.method === "sendMessage" && c.body.text.includes("ماتریس کامل شواهد")));
+
+      const s2 = tgCalls.length;
+      await sendWebhook({
+        update_id: 203,
+        callback_query: { id: "cb-deep", from: { id: 111222333, first_name: "پدر" }, message: { message_id: 302, chat: { id: 111222333, type: "private" } }, data: deepBtn.callback_data },
+      });
+      assert.ok(tgCalls.slice(s2).some((c) => c.method === "sendMessage" && c.body.text.includes("اسکن عمیق VPS در صف قرار گرفت")));
+      const qAfter = JSON.parse(await env.SYLVIE_KV.get("sylvie:agent:queue") || "[]");
+      assert.ok(qAfter.some((j) => j.kind === "idcheck_deep" && j.username === "cacheuser"));
+
+      // Natural domain intent
+      const natDom = detectNaturalCommandIntent("ببین دامنه example.com لو رفته؟");
+      assert.strictEqual(natDom?.command, "/idcheck");
+      assert.strictEqual(natDom?.args, "example.com");
+      assert.strictEqual(detectNaturalCommandIntent("دامنه چیه؟"), null);
+    },
+  );
+}
+console.log("✓ Cycle 110 cache, anti-bot challenge detection, `refresh`, interactive evidence/deep callbacks & natural domain intent verified!");
 console.log("🎉 ALL MULTI-SOURCE /idcheck TESTS PASSED!");

@@ -375,4 +375,41 @@ console.log("✓ circuit breaker trips, skips, and resets on success!");
   console.log("✓ free mode filtering + <think> streaming stripper verified!");
 }
 
+{
+  // Cycle 112: Telegram HTML balancer, expandable blockquotes, 4096 splitter & selfheal waitUntil
+  const th = await import("../worker/sylvie/telegram_html.js");
+  const sh = await import("../worker/sylvie/selfheal.js");
+
+  const crossNested = th.markdownToTelegramHtml("**bold _cross** tail_ and [wiki](https://en.wikipedia.org/wiki/Foo_(bar)) and [bad](javascript:alert(1))");
+  assert.ok(th.isBalancedTelegramHtml(crossNested), "cross-nested markdown must produce balanced Telegram HTML");
+  assert.ok(crossNested.includes('href="https://en.wikipedia.org/wiki/Foo_(bar)"'), "parenthesized URL preserved");
+  assert.ok(!crossNested.includes("javascript:"), "javascript: href blocked");
+
+  const multiQuote = th.markdownToTelegramHtml("> line one\n> line two");
+  assert.strictEqual(multiQuote, "<blockquote>line one\nline two</blockquote>");
+  const longQuoteMd = Array.from({ length: 6 }, (_, i) => `> quoted line number ${i} ${"x".repeat(60)}`).join("\n");
+  const longQuoteHtml = th.markdownToTelegramHtml(longQuoteMd);
+  assert.ok(longQuoteHtml.startsWith("<blockquote expandable>") && th.isBalancedTelegramHtml(longQuoteHtml));
+
+  const hugeHtml = "<b>" + "سلام دنیا 😀 ".repeat(650) + "</b>\n\n<blockquote expandable>" + "جزئیات ".repeat(600) + "</blockquote>";
+  const parts = th.splitTelegramHtml(hugeHtml, 3980);
+  assert.ok(parts.length >= 2, "huge HTML must split into multiple Telegram messages");
+  for (const p of parts) {
+    assert.ok(p.length <= 4096, `chunk exceeds Telegram 4096 limit (${p.length})`);
+    assert.ok(th.isBalancedTelegramHtml(p), "every split chunk must have balanced HTML tags");
+    const lastCode = p.charCodeAt(p.length - 1);
+    assert.ok(!(lastCode >= 0xd800 && lastCode <= 0xdbff), "chunk must never cut inside a surrogate emoji pair");
+  }
+
+  // selfheal waitUntil tracking hook
+  const trackedPromises = [];
+  sh.bindSelfHeal78({}, { waitUntil: (p) => trackedPromises.push(p) });
+  sh.noteFailure78("diag:test_cycle112_flush");
+  sh.noteFailure78("diag:test_cycle112_flush");
+  sh.noteFailure78("diag:test_cycle112_flush");
+  assert.ok(trackedPromises.length >= 1, "selfheal must register async ledger flush via waitUntil");
+  await Promise.allSettled(trackedPromises);
+  console.log("✓ Cycle 112 core: balanced Telegram HTML/splitter + selfheal waitUntil verified!");
+}
+
 console.log("🎉 ALL SYLVIE CORE (MERGED WORKER) TESTS COMPLETED AND FULLY VERIFIED!");

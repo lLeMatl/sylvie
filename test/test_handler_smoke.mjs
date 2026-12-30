@@ -3159,4 +3159,125 @@ console.log("✓ /start displays preset skill names!");
   console.log("✓ Cycle 108 /free, <think> strip + failover, /vpsupdate, and DO quota cooldown verified!");
 }
 
+// 5c. Cycle 111: userbot_send CancelledError suppression, Bot API PV fallback,
+//     self-loop guard & HTML-safe /ubstatus lastClose rendering.
+{
+  const kv111 = new Map();
+  const env111 = {
+    TELEGRAM_BOT_TOKEN: "tok-111",
+    SYLVIE_OWNER_CHAT_ID: "777001",
+    SYLVIE_AGENT_TOKEN: "agt-111",
+    SYLVIE_KV: {
+      get: async (k) => kv111.get(k) ?? null,
+      put: async (k, v) => { kv111.set(k, v); },
+      delete: async (k) => { kv111.delete(k); },
+    },
+  };
+  const tgCalls111 = [];
+  const prevFetch111 = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith("https://api.telegram.org/")) {
+      let body = null;
+      try { body = typeof init.body === "string" ? JSON.parse(init.body) : null; } catch {}
+      tgCalls111.push({ url: u, body });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 901 } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return prevFetch111(url, init);
+  };
+  try {
+    const drain111 = async (hbBody = {}) => {
+      const r = await worker.fetch(new Request("http://worker.local/agent/poll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer agt-111" },
+        body: JSON.stringify(hbBody),
+      }), env111, ctx);
+      return (await r.json())?.job || null;
+    };
+    const postRes111 = (jobId, ok, extra = {}) => worker.fetch(new Request("http://worker.local/agent/result", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer agt-111" },
+      body: JSON.stringify({ jobId, ok, ...extra }),
+    }), env111, ctx);
+
+    // 1) A failed userbot_send result posted to /agent/result MUST NOT send
+    //    `⚠️ خطای VPS · userbot_send` into chat or queue a recursive bugReport userbot_send.
+    await kv111.set("sylvie:agent:pending", JSON.stringify({
+      "job-ub111-fail": { chatId: "777001", kind: "userbot_send", ts: Date.now() },
+    }));
+    tgCalls111.length = 0;
+    await postRes111("job-ub111-fail", false, { error: "CancelledError:" });
+    const sentTexts1 = tgCalls111.map((c) => String(c.body?.text || "")).join("\n");
+    assert.ok(!sentTexts1.includes("خطای VPS"), "userbot_send failure must NEVER leak raw VPS error box into chat");
+    const queuedAfter1 = JSON.parse(kv111.get("sylvie:agent:queue") || "[]");
+    assert.ok(!queuedAfter1.some((j) => j.kind === "userbot_send" && j._meta?.via === "userbot-bugreport"),
+      "userbot_send failure must NEVER re-queue a bugReport userbot_send self-loop");
+
+    // 2) /ubstatus renders lastClose and safely truncates HTML special chars in lastLog
+    await drain111({
+      version: "1.41.0",
+      userbot: {
+        available: true,
+        configured: true,
+        loggedIn: true,
+        stage: "disconnected",
+        transport: "relay",
+        relayEnv: true,
+        wsLib: true,
+        relayFailures: 1,
+        framesIn: 5,
+        framesOut: 7,
+        lastFrameAgeSec: 12,
+        connAlive: false,
+        lastClose: "code=1011 tcp read stall",
+        lastLog: ["WARNING telethon: <unsafe> & " + "x".repeat(170)],
+      },
+    });
+    tgCalls111.length = 0;
+    await worker.fetch(new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: 991001, message: { message_id: 10, chat: { id: 777001, type: "private" }, from: { id: 777001 }, text: "/ubstatus" } }),
+    }), env111, ctx);
+    await Promise.allSettled(pending.splice(0));
+    const stHtml = tgCalls111.map((c) => String(c.body?.text || "")).join("\n");
+    assert.ok(stHtml.includes("code=1011 tcp read stall"), "/ubstatus must show relay lastClose diagnostic");
+    assert.ok(stHtml.includes("&lt;unsafe&gt;") && !stHtml.includes("&lt;unsafe&gt;&amp"),
+      "/ubstatus must escape HTML after slicing (no broken entities)");
+
+    // 3) In a private userbot chat where heartbeat explicitly says connAlive=false,
+    //    a reply seamlessly falls back to Bot API instead of failing with CancelledError.
+    tgCalls111.length = 0;
+    await drain111({
+      version: "1.41.0",
+      userbot: {
+        available: true,
+        configured: true,
+        loggedIn: true,
+        stage: "disconnected",
+        transport: "relay",
+        connAlive: false,
+      },
+      userbotEvents: [{
+        chatId: "777001",
+        chatType: "private",
+        fromId: "777001",
+        msgId: 77,
+        ts: Math.floor(Date.now() / 1000),
+        text: "/ubstatus",
+        outgoing: false,
+      }],
+    });
+    await Promise.allSettled(pending.splice(0));
+    assert.ok(tgCalls111.some((c) => c.url.includes("/sendMessage") && String(c.body?.chat_id) === "777001"),
+      "private chat userbot command falls back to Bot API when userbot heartbeat reports offline");
+  } finally {
+    globalThis.fetch = prevFetch111;
+  }
+  console.log("✓ Cycle 111 userbot_send CancelledError suppression, PV Bot fallback, self-loop guard & /ubstatus HTML safety!");
+}
+
 console.log("🎉 ALL HANDLER SMOKE TESTS COMPLETED AND FULLY VERIFIED!");

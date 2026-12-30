@@ -22,6 +22,7 @@ the manager reports ``available/configured=False`` and the agent
 behaves exactly as before.
 """
 import asyncio
+import concurrent.futures
 import html
 import io
 import logging
@@ -81,7 +82,7 @@ _RELAY_CONN_CLS = None
 # showed stage=connected but send_code wedged for 60s, NOTHING in
 # status said whether a single frame had moved — these fields are
 # the pipe's vital signs, shipped in every heartbeat.
-_RELAY_STATS = {"in": 0, "out": 0, "lastIn": 0.0, "lastOut": 0.0, "opens": 0}
+_RELAY_STATS = {"in": 0, "out": 0, "lastIn": 0.0, "lastOut": 0.0, "opens": 0, "lastClose": ""}
 
 
 def _relay_stats_snapshot():
@@ -91,16 +92,92 @@ def _relay_stats_snapshot():
         "framesOut": int(_RELAY_STATS["out"]),
         "lastFrameAgeSec": int(time.time() - last) if last else None,
         "relayOpens": int(_RELAY_STATS["opens"]),
+        "lastClose": str(_RELAY_STATS.get("lastClose") or ""),
     }
 
 
+def _task_is_cancelling():
+    """True only when the current asyncio Task itself is being cancelled.
+
+    Telethon's MTProtoSender.disconnect() cancels pending RPC Futures, which
+    raises asyncio.CancelledError at the ``await`` without marking the outer
+    Task as cancelling. Pattern adapted from bchewy/telegram-agent-plugin (MIT).
+    """
+    try:
+        task = asyncio.current_task()
+    except Exception:
+        task = None
+    fn = getattr(task, "cancelling", None) if task is not None else None
+    return bool(callable(fn) and fn() > 0)
+
+
+def _zero_time_offset(client):
+    """Clear a skewed MTProtoState.time_offset before disconnecting Telethon.
+
+    Telethon's MTProtoState.reset() preserves time_offset across reconnects,
+    which can wedge the sender in a consecutive ignore-storm (-32001).
+    Pattern adapted from bchewy/telegram-agent-plugin (MIT).
+    """
+    try:
+        sender = getattr(client, "_sender", None)
+        state = getattr(sender, "_state", None)
+        if state is None or not hasattr(state, "time_offset"):
+            return
+        state.time_offset = 0
+        if hasattr(state, "_ignore_count"):
+            state._ignore_count = 0
+    except Exception:
+        pass
+
+
+class _StormMonitor:
+    """Detect MTProto ignore-storms from Telethon warnings (MIT, bchewy/telegram-agent-plugin)."""
+
+    def __init__(self, window_sec=30.0, ignore_threshold=12, suppress_sec=30.0):
+        self._window = float(window_sec)
+        self._threshold = int(ignore_threshold)
+        self._suppress = float(suppress_sec)
+        self._lock = threading.Lock()
+        self._ignores = []
+        self._suppressed_until = 0.0
+
+    def observe(self, message):
+        text = str(message or "").lower()
+        if "too many messages had to be ignored" in text:
+            kind = "security"
+        elif "very new message" in text or "very old message" in text:
+            kind = "ignore"
+        else:
+            return None
+        now = time.monotonic()
+        with self._lock:
+            if now < self._suppressed_until:
+                return None
+            if kind == "security":
+                self._suppressed_until = now + self._suppress
+                self._ignores.clear()
+                return "telethon security ignore-storm (time_offset skewed)"
+            self._ignores = [t for t in self._ignores if now - t <= self._window]
+            self._ignores.append(now)
+            if len(self._ignores) < self._threshold:
+                return None
+            self._ignores.clear()
+            self._suppressed_until = now + self._suppress
+            return "%d ignored MTProto messages in %.0fs" % (self._threshold, self._window)
+
+
 _RECENT_LOGS = deque(maxlen=40)
+_STORM_CALLBACK = None
 
 
 class _RecentLogHandler(logging.Handler):
     def emit(self, record):
         try:
-            msg = record.getMessage()
+            msg = str(record.getMessage() or "")
+            if callable(_STORM_CALLBACK):
+                _STORM_CALLBACK(msg)
+            msg = re.sub(r"\+\d{7,15}", "+***", msg)
+            msg = re.sub(r"\b\d{6,12}:[A-Za-z0-9_-]{20,}\b", "<redacted-token>", msg)
             if len(msg) > 180:
                 msg = msg[:180]
             _RECENT_LOGS.append("%s %s: %s" % (record.levelname, record.name, msg))
@@ -190,6 +267,7 @@ def _relay_connection_class():
             super().__init__(*args, **kwargs)
             self._ws = None
             self._pump_task = None
+            self._closing = False
 
         async def _teardown_ws(self):
             # Cycle 96: cancel remnants of a previous incarnation and
@@ -280,7 +358,9 @@ def _relay_connection_class():
                     pass
                 raise
             self._ws = ws
+            self._closing = False
             _RELAY_STATS["opens"] += 1
+            _RELAY_STATS["lastClose"] = ""
             self._reader = asyncio.StreamReader(limit=2 ** 24)
             self._codec = self.packet_codec(self)
             self._init_conn()
@@ -325,14 +405,21 @@ def _relay_connection_class():
                         _RELAY_STATS["lastIn"] = time.time()
                         _reader.feed_data(bytes(msg))
             except (asyncio.TimeoutError, TimeoutError):
+                _RELAY_STATS["lastClose"] = "stall-timeout %.0fs" % _RELAY_STALL_SEC
                 try:
                     self._log.warning("relay pump silent %.0fs — tearing down dead pipe", _RELAY_STALL_SEC)
                 except Exception:
                     pass
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                pass
+            except Exception as _pexc:
+                _code = getattr(_pexc, "code", None)
+                _reason = getattr(_pexc, "reason", None)
+                _RELAY_STATS["lastClose"] = ("%s:%s %s" % (type(_pexc).__name__, _code or "", _reason or str(_pexc)))[:100].strip()
+                try:
+                    self._log.info("relay pump closed: %s", _RELAY_STATS["lastClose"])
+                except Exception:
+                    pass
             finally:
                 try:
                     _reader.feed_eof()
@@ -341,8 +428,10 @@ def _relay_connection_class():
 
         async def _send_loop(self):
             try:
-                while self._connected:
+                while self._connected and not getattr(self, "_closing", False):
                     data = await self._send_queue.get()
+                    if getattr(self, "_closing", False):
+                        break
                     # Cycle 96: bounded send — a dead peer must fail
                     # the loop fast, never wedge the queue forever.
                     await asyncio.wait_for(self._ws.send(self._codec.encode_packet(data)), timeout=15)
@@ -351,16 +440,21 @@ def _relay_connection_class():
             except asyncio.CancelledError:
                 pass
             except Exception as exc:
+                _RELAY_STATS["lastClose"] = ("send:%s %s" % (type(exc).__name__, str(exc)))[:100].strip()
                 try:
                     self._log.info("relay send loop ended: %s", exc)
                 except Exception:
                     pass
-                await self.disconnect()
+                if not getattr(self, "_closing", False):
+                    await self.disconnect()
 
         async def disconnect(self):
             # Cycle 96: kill our side first (pump + socket), then let
             # Telethon cancel its send/recv tasks — the old order
             # raced feed-after-EOF between the two.
+            if getattr(self, "_closing", False):
+                return
+            self._closing = True
             await self._teardown_ws()
             try:
                 await super().disconnect()
@@ -402,6 +496,24 @@ class UserbotManager:
         # replace or disconnect it (e.g. during Telethon's DC switch,
         # when is_connected() is legitimately False for a while).
         self._login_busy = 0
+        # >0 while an outbound/lookup RPC is in flight in _call():
+        # prevents the background watchdog from pulling the sender out
+        # from under an active send_message (which cancels pending RPCs
+        # with asyncio.CancelledError).
+        self._active_rpc = 0
+        self._storm_reset_needed = False
+        self._storm_monitor = _StormMonitor()
+        self._reconnect_lock = None
+        global _STORM_CALLBACK
+        def _on_telethon_log(msg):
+            reason = self._storm_monitor.observe(msg)
+            if reason:
+                self._storm_reset_needed = True
+                try:
+                    _log.warning("telethon storm detected: %s", reason)
+                except Exception:
+                    pass
+        _STORM_CALLBACK = _on_telethon_log
         _ensure_log_capture()
         self._proxy = self._proxy_tuple()
         self.state = {"started": False, "loggedIn": False, "meId": None,
@@ -469,6 +581,7 @@ class UserbotManager:
             return False
 
     def status(self):
+        snap = _relay_stats_snapshot()
         return {
             "available": self.available,
             "configured": self.configured,
@@ -494,9 +607,10 @@ class UserbotManager:
             # flowing? is the stage honest? what did Telethon say?)
             "connAlive": (self.state.get("stage") == "connected"
                           and (self.client is None or self._client_alive(self.client))),
-            "framesIn": _relay_stats_snapshot()["framesIn"],
-            "framesOut": _relay_stats_snapshot()["framesOut"],
-            "lastFrameAgeSec": _relay_stats_snapshot()["lastFrameAgeSec"],
+            "framesIn": snap["framesIn"],
+            "framesOut": snap["framesOut"],
+            "lastFrameAgeSec": snap["lastFrameAgeSec"],
+            "lastClose": snap.get("lastClose") or "",
             "lastLog": _recent_logs(3),
         }
 
@@ -672,32 +786,43 @@ class UserbotManager:
         # Cycle 95: bounded disconnect+connect on the same client
         # (session auth key persists). If that object does not come
         # back, replace it with a fresh one instead of declaring it
-        # connected.
-        self._login_reconnecting = True
-        self.state["stage"] = "reconnecting"
-        try:
-            # Cycle 99: only disconnect a LIVE client. Bound-cancelling
-            # disconnect() on a down sender corrupts Telethon state.
-            if self.client is not None and self._client_alive(self.client):
-                await self._quiet_disconnect(self.client, disc_timeout)
-            if self.client is not None and not await self._connect_and_check(
-                    self.client, conn_timeout, proof_timeout, proof, phase):
-                await self._quiet_disconnect(self.client, disc_timeout)
-                self._new_client()
-                if not await self._connect_and_check(self.client, conn_timeout, proof_timeout, proof, phase):
-                    raise ConnectionError("%s: fresh client could not connect (%s)" % (phase, self._login_diag()))
-            self.state["stage"] = "connected"
-        except Exception:
-            self.state["stage"] = "disconnected"
-            raise
-        finally:
-            self._login_reconnecting = False
+        # connected. Cycle 111: serialized via _reconnect_lock so
+        # concurrent RPC/watchdog callers never open a second session
+        # on the same auth key.
+        if self._reconnect_lock is None:
+            self._reconnect_lock = asyncio.Lock()
+        async with self._reconnect_lock:
+            self._login_reconnecting = True
+            self.state["stage"] = "reconnecting"
+            try:
+                # Cycle 99: only disconnect a LIVE client (or storm-poisoned one).
+                if self.client is not None and (self._client_alive(self.client) or self._storm_reset_needed):
+                    await self._quiet_disconnect(self.client, disc_timeout)
+                if self._storm_reset_needed and self.client is not None:
+                    self._new_client()
+                self._storm_reset_needed = False
+                if self.client is not None and not await self._connect_and_check(
+                        self.client, conn_timeout, proof_timeout, proof, phase):
+                    await self._quiet_disconnect(self.client, disc_timeout)
+                    self._new_client()
+                    if not await self._connect_and_check(self.client, conn_timeout, proof_timeout, proof, phase):
+                        raise ConnectionError("%s: fresh client could not connect (%s)" % (phase, self._login_diag()))
+                self.state["stage"] = "connected"
+            except Exception:
+                self.state["stage"] = "disconnected"
+                raise
+            finally:
+                self._login_reconnecting = False
 
     async def _quiet_disconnect(self, client, timeout):
+        _zero_time_offset(client)
         disc = getattr(client, "disconnect", None)
         if callable(disc):
             try:
                 await asyncio.wait_for(disc(), timeout=timeout)
+            except asyncio.CancelledError:
+                if _task_is_cancelling():
+                    raise
             except Exception:
                 pass
 
@@ -706,9 +831,10 @@ class UserbotManager:
         # Contains "framesIn=" so the Worker's diagnostics branch
         # surfaces the detail verbatim to the owner.
         snap = _relay_stats_snapshot()
-        return ("stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss transport=%s" % (
+        return ("stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss transport=%s%s" % (
             self.state.get("stage") or "?", snap["framesIn"], snap["framesOut"],
-            snap["lastFrameAgeSec"], self.state.get("transport") or "?"))
+            snap["lastFrameAgeSec"], self.state.get("transport") or "?",
+            (" close=" + snap["lastClose"]) if snap.get("lastClose") else ""))
 
     async def _probe_authorized(self, timeout=10):
         # Cycle 98: authorized? via get_me — ALWAYS invokes, unlike
@@ -746,6 +872,9 @@ class UserbotManager:
         # slow pipe) lands in seconds.
         try:
             return await asyncio.wait_for(make_coro(), timeout=timeout)
+        except asyncio.CancelledError:
+            if _task_is_cancelling():
+                raise
         except (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError, EOFError):
             pass
         if is_done is not None:
@@ -773,6 +902,11 @@ class UserbotManager:
                 pass
         try:
             return await asyncio.wait_for(make_coro(), timeout=retry_timeout or timeout)
+        except asyncio.CancelledError:
+            if _task_is_cancelling():
+                raise
+            raise ConnectionError("%s cancelled after reconnect (%s)" % (
+                phase, self._login_diag())) from None
         except (asyncio.TimeoutError, TimeoutError):
             raise TimeoutError("%s timed out after %ss (attempts=2, %s)" % (
                 phase, retry_timeout or timeout, self._login_diag())) from None
@@ -903,11 +1037,14 @@ class UserbotManager:
                 last_keep = time.time()
                 while True:
                     await asyncio.sleep(5)
-                    if self._login_busy or self._login_reconnecting:
+                    if self._login_busy or self._login_reconnecting or self._active_rpc > 0:
                         continue
                     if self.client is not client:
                         client = self.client  # login swapped in a fresh one
-                    if not self._client_alive(client):
+                    if self._storm_reset_needed or not self._client_alive(client):
+                        if self._storm_reset_needed:
+                            self._storm_reset_needed = False
+                            self.state["error"] = "telethon storm reset (time_offset cleared)"
                         died = True
                         break
                     if time.time() - last_keep >= 45:
@@ -915,9 +1052,16 @@ class UserbotManager:
                         try:
                             await self._ping(client, 10)
                             self._relay_failures = 0  # Cycle 106: round trip proven
+                        except asyncio.CancelledError:
+                            if _task_is_cancelling():
+                                raise
+                            if self._login_busy or self._active_rpc > 0 or self.client is not client:
+                                continue
+                            died = True
+                            break
                         except _TRANSPORT_ERRORS:
-                            if self._login_busy or self.client is not client:
-                                continue  # a login took over meanwhile
+                            if self._login_busy or self._active_rpc > 0 or self.client is not client:
+                                continue  # a login/RPC took over meanwhile
                             died = True
                             break
                         except Exception:
@@ -925,6 +1069,17 @@ class UserbotManager:
                         if self.state.get("meId") is None:
                             await self._refresh_identity(client)
                     self.state["stage"] = "connected"
+            except asyncio.CancelledError:
+                if _task_is_cancelling():
+                    raise
+                self.state["error"] = "connect cancelled by sender teardown"
+                self.state["stage"] = "connect_failed"
+                if self.state.get("transport") == "relay":
+                    self._relay_failures = getattr(self, "_relay_failures", 0) + 1
+                elif self.state.get("transport") == "proxy":
+                    self._relay_failures = 0
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 60)
             except Exception as exc:
                 self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
                 self.state["stage"] = "connect_failed"
@@ -941,19 +1096,16 @@ class UserbotManager:
                 delay = min(delay * 2, 60)
             if died:
                 self.state["stage"] = "disconnected"
-                self.state["error"] = "connection lost (watchdog); reconnecting"
+                if not self.state.get("error"):
+                    self.state["error"] = "connection lost (watchdog); reconnecting"
                 if self.state.get("transport") == "relay":
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
                 elif self.state.get("transport") == "proxy":
                     self._relay_failures = 0
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
-            try:
-                _disc = getattr(client, "disconnect", None)
-                if callable(_disc):
-                    await asyncio.wait_for(_disc(), timeout=10)
-            except Exception:
-                pass
+            if client is not None:
+                await self._quiet_disconnect(client, 10)
 
 
     def _sending(self):
@@ -1280,9 +1432,24 @@ class UserbotManager:
     def _call(self, factory, timeout=35):
         if self.loop is None or self.client is None:
             return {"ok": False, "error": "userbot not running"}
-        fut = asyncio.run_coroutine_threadsafe(factory(), self.loop)
+
+        async def _guarded():
+            self._active_rpc = getattr(self, "_active_rpc", 0) + 1
+            try:
+                return await factory()
+            except asyncio.CancelledError:
+                if _task_is_cancelling():
+                    raise
+                raise ConnectionError("userbot RPC cancelled by sender teardown (%s)" % self._login_diag()) from None
+            finally:
+                self._active_rpc = max(0, getattr(self, "_active_rpc", 1) - 1)
+
+        fut = asyncio.run_coroutine_threadsafe(_guarded(), self.loop)
         try:
             return fut.result(timeout=timeout)
+        except (concurrent.futures.CancelledError, asyncio.CancelledError):
+            fut.cancel()
+            return {"ok": False, "error": "ConnectionError: userbot RPC cancelled (%s)" % self._login_diag()}
         except Exception as exc:
             fut.cancel()  # do not let an abandoned job act later
             # Cycle 98: a phase-tagged TimeoutError raised inside
@@ -1292,7 +1459,52 @@ class UserbotManager:
             if type(exc).__name__ == "TimeoutError" and not str(exc):
                 _snap = _relay_stats_snapshot()
                 return {"ok": False, "error": "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])}
-            return {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
+            msg = str(exc)[:160]
+            if not msg and type(exc).__name__ == "CancelledError":
+                return {"ok": False, "error": "ConnectionError: userbot RPC cancelled (%s)" % self._login_diag()}
+            return {"ok": False, "error": "%s: %s" % (type(exc).__name__, msg)}
+
+    def _can_reconnect_client(self):
+        return (self.state.get("stage") != "idle"
+                and self.client is not None
+                and callable(getattr(self.client, "connect", None)))
+
+    async def _ensure_live_client(self, wait_sec=5.0, phase="op"):
+        # Wait briefly if a reconnect is already in flight.
+        if getattr(self, "_login_reconnecting", False) or self.state.get("stage") in ("connecting", "reconnecting"):
+            deadline = time.time() + wait_sec
+            while time.time() < deadline:
+                if self.state.get("stage") == "connected" and self._client_alive(self.client):
+                    return True
+                await asyncio.sleep(0.25)
+        if not self._can_reconnect_client():
+            return self._client_alive(self.client)
+        if self._client_alive(self.client) and self.state.get("stage") == "connected" and not getattr(self, "_storm_reset_needed", False):
+            return True
+        await self._force_reconnect(disc_timeout=2, conn_timeout=10, proof=False, phase=phase + " preflight")
+        return True
+
+    async def _run_idempotent(self, coro_factory, phase="op", preflight=True):
+        if preflight:
+            await self._ensure_live_client(wait_sec=4.0, phase=phase)
+        try:
+            return await coro_factory()
+        except asyncio.CancelledError:
+            if _task_is_cancelling():
+                raise
+            if not self._can_reconnect_client():
+                raise ConnectionError("%s cancelled by sender (%s)" % (phase, self._login_diag())) from None
+        except _TRANSPORT_ERRORS as exc:
+            if not self._can_reconnect_client():
+                raise
+            _log.info("%s transport error (%s), reconnecting...", phase, type(exc).__name__)
+        await self._force_reconnect(disc_timeout=2, conn_timeout=10, proof=False, phase=phase + " retry")
+        try:
+            return await coro_factory()
+        except asyncio.CancelledError:
+            if _task_is_cancelling():
+                raise
+            raise ConnectionError("%s cancelled after reconnect (%s)" % (phase, self._login_diag())) from None
 
     async def _resolve(self, bot_id, username=None):
         bot_id = _peer_key(bot_id)
@@ -1309,6 +1521,12 @@ class UserbotManager:
                 ent = await self.client.get_entity(cand)
                 self._entity_cache[bot_id] = ent
                 return ent
+            except asyncio.CancelledError:
+                if _task_is_cancelling():
+                    raise
+                raise ConnectionError("resolve cancelled by sender (%s)" % self._login_diag()) from None
+            except _TRANSPORT_ERRORS:
+                raise
             except Exception:
                 continue
         return None
@@ -1317,21 +1535,97 @@ class UserbotManager:
         secs = getattr(exc, "seconds", None)
         return {"ok": False, "error": "floodwait %ss" % secs if secs else "floodwait", "floodWait": secs}
 
+    async def _message_landed_recently(self, ent, plain_text):
+        # Verify whether a timed-out/cancelled send actually reached the chat
+        # before retrying, so we never deliver a duplicate copy.
+        getter = getattr(self.client, "get_messages", None)
+        if not callable(getter):
+            return None  # unknown -> do not risk duplicate
+        target_norm = re.sub(r"\s+", " ", str(plain_text or "")).strip()[:200]
+        if not target_norm:
+            return None
+        try:
+            recent = await asyncio.wait_for(getter(ent, limit=3), timeout=5)
+        except Exception:
+            return None
+        now_ts = time.time()
+        for msg in (recent or []):
+            if not getattr(msg, "out", False):
+                continue
+            msg_dt = getattr(msg, "date", None)
+            if msg_dt is not None:
+                try:
+                    if abs(now_ts - msg_dt.timestamp()) > 20:
+                        continue
+                except Exception:
+                    pass
+            m_txt = re.sub(r"\s+", " ", _strip_tags(getattr(msg, "message", None) or getattr(msg, "text", None) or "")).strip()[:200]
+            if m_txt == target_norm:
+                return getattr(msg, "id", 0) or 0
+        return False
+
     def send_message(self, bot_id, text, reply_to=None, username=None):
         async def go():
-            ent = await self._resolve(bot_id, username)
+            await self._ensure_live_client(wait_sec=5.0, phase="send_message")
+            ent = await self._run_idempotent(
+                lambda: self._resolve(bot_id, username),
+                phase="send_message_resolve",
+                preflight=False,
+            )
             if ent is None:
                 return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
-            async with self._sending():
+
+            async def _attempt_send():
                 try:
-                    sent = await self.client.send_message(ent, text, parse_mode="html", reply_to=reply_to)
+                    return await self.client.send_message(ent, text, parse_mode="html", reply_to=reply_to)
+                except asyncio.CancelledError:
+                    if _task_is_cancelling():
+                        raise
+                    raise ConnectionError("send_message cancelled by sender (%s)" % self._login_diag()) from None
+                except _TRANSPORT_ERRORS:
+                    raise
                 except Exception as exc:
                     if type(exc).__name__ == "FloodWaitError":
-                        return self._flood(exc)
-                    if isinstance(exc, _TRANSPORT_ERRORS):
-                        raise  # it may have been delivered: never send twice
-                    sent = await self.client.send_message(ent, _strip_tags(text), parse_mode=None,
-                                                          reply_to=reply_to)
+                        return {"_flood": self._flood(exc)}
+                    try:
+                        return await self.client.send_message(ent, _strip_tags(text), parse_mode=None, reply_to=reply_to)
+                    except asyncio.CancelledError:
+                        if _task_is_cancelling():
+                            raise
+                        raise ConnectionError("send_message plain cancelled by sender (%s)" % self._login_diag()) from None
+
+            async with self._sending():
+                frames_before = _RELAY_STATS["out"]
+                try:
+                    sent = await _attempt_send()
+                except _TRANSPORT_ERRORS as exc:
+                    if not self._can_reconnect_client():
+                        raise
+                    # Safe pre-wire retry: no outbound frame hit the relay yet.
+                    if _RELAY_STATS["out"] == frames_before:
+                        await self._force_reconnect(disc_timeout=2, conn_timeout=10, proof=False, phase="send_message retry")
+                        ent_fresh = await self._resolve(bot_id, username)
+                        if ent_fresh is not None:
+                            ent = ent_fresh
+                        sent = await _attempt_send()
+                    else:
+                        # A frame went out before the pipe dropped: reconnect
+                        # and check recent history before deciding.
+                        try:
+                            await self._force_reconnect(disc_timeout=2, conn_timeout=10, proof=False, phase="send_message verify")
+                            landed_id = await self._message_landed_recently(ent, _strip_tags(text))
+                        except Exception:
+                            landed_id = None
+                        if landed_id:
+                            self._remember_sent(bot_id, landed_id)
+                            return {"ok": True, "messageId": int(landed_id)}
+                        if landed_id is False:
+                            sent = await _attempt_send()
+                        else:
+                            raise ConnectionError("send_message delivery unknown (%s: %s; %s)" % (
+                                type(exc).__name__, str(exc)[:80], self._login_diag())) from None
+                if isinstance(sent, dict) and "_flood" in sent:
+                    return sent["_flood"]
                 self._remember_sent(bot_id, getattr(sent, "id", None))
             return {"ok": True, "messageId": getattr(sent, "id", 0)}
         return self._call(go)
@@ -1347,71 +1641,114 @@ class UserbotManager:
     def send_file(self, bot_id, data_b64, file_name, caption="", reply_to=None, username=None):
         import base64
         async def go():
-            ent = await self._resolve(bot_id, username)
+            await self._ensure_live_client(wait_sec=5.0, phase="send_file")
+            ent = await self._run_idempotent(
+                lambda: self._resolve(bot_id, username),
+                phase="send_file_resolve",
+                preflight=False,
+            )
             if ent is None:
                 return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
-            raw = io.BytesIO(base64.b64decode(data_b64 or ""))
-            raw.name = os.path.basename(str(file_name or "")) or "file"
+            raw_bytes = base64.b64decode(data_b64 or "")
+            safe_name = os.path.basename(str(file_name or "")) or "file"
             async with self._sending():
+                frames_before = _RELAY_STATS["out"]
+                raw = io.BytesIO(raw_bytes)
+                raw.name = safe_name
                 try:
                     sent = await self.client.send_file(ent, raw, caption=caption or None,
                                                        parse_mode="html" if caption else None,
                                                        reply_to=reply_to)
+                except asyncio.CancelledError:
+                    if _task_is_cancelling():
+                        raise
+                    if self._can_reconnect_client() and _RELAY_STATS["out"] == frames_before:
+                        await self._force_reconnect(disc_timeout=2, conn_timeout=10, proof=False, phase="send_file retry")
+                        raw2 = io.BytesIO(raw_bytes)
+                        raw2.name = safe_name
+                        sent = await self.client.send_file(ent, raw2, caption=caption or None,
+                                                           parse_mode="html" if caption else None,
+                                                           reply_to=reply_to)
+                    else:
+                        raise ConnectionError("send_file cancelled by sender (%s)" % self._login_diag()) from None
                 except Exception as exc:
                     if type(exc).__name__ == "FloodWaitError":
                         return self._flood(exc)
-                    raise
+                    if isinstance(exc, _TRANSPORT_ERRORS) and self._can_reconnect_client() and _RELAY_STATS["out"] == frames_before:
+                        await self._force_reconnect(disc_timeout=2, conn_timeout=10, proof=False, phase="send_file retry")
+                        raw2 = io.BytesIO(raw_bytes)
+                        raw2.name = safe_name
+                        sent = await self.client.send_file(ent, raw2, caption=caption or None,
+                                                           parse_mode="html" if caption else None,
+                                                           reply_to=reply_to)
+                    else:
+                        raise
                 self._remember_sent(bot_id, getattr(sent, "id", None))
             return {"ok": True, "messageId": getattr(sent, "id", 0)}
         return self._call(go, timeout=60)
 
     def edit_message(self, bot_id, msg_id, text, username=None):
         async def go():
-            ent = await self._resolve(bot_id, username)
-            if ent is None:
-                return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
-            try:
-                await self.client.edit_message(ent, int(msg_id), text, parse_mode="html")
-            except Exception as exc:
-                if type(exc).__name__ == "FloodWaitError":
-                    return self._flood(exc)
-                if type(exc).__name__ == "MessageNotModifiedError":
-                    return {"ok": True, "messageId": int(msg_id)}
-                if isinstance(exc, _TRANSPORT_ERRORS):
-                    raise
-                await self.client.edit_message(ent, int(msg_id), _strip_tags(text), parse_mode=None)
-            return {"ok": True, "messageId": int(msg_id)}
+            async def _do():
+                ent = await self._resolve(bot_id, username)
+                if ent is None:
+                    return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
+                try:
+                    await self.client.edit_message(ent, int(msg_id), text, parse_mode="html")
+                except asyncio.CancelledError:
+                    if _task_is_cancelling():
+                        raise
+                    raise ConnectionError("edit_message cancelled by sender (%s)" % self._login_diag()) from None
+                except Exception as exc:
+                    if type(exc).__name__ == "FloodWaitError":
+                        return self._flood(exc)
+                    if type(exc).__name__ == "MessageNotModifiedError":
+                        return {"ok": True, "messageId": int(msg_id)}
+                    if isinstance(exc, _TRANSPORT_ERRORS):
+                        raise
+                    await self.client.edit_message(ent, int(msg_id), _strip_tags(text), parse_mode=None)
+                return {"ok": True, "messageId": int(msg_id)}
+            return await self._run_idempotent(_do, phase="edit_message")
         return self._call(go)
 
     def action(self, bot_id, action="typing", username=None):
         async def go():
-            ent = await self._resolve(bot_id, username)
-            if ent is None:
-                return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
-            name = {"typing": "typing", "record_voice": "record-voice",
-                    "upload_voice": "voice", "upload_document": "document",
-                    "upload_video": "video", "upload_photo": "photo"}.get(str(action or "typing"), "typing")
-            key = (str(bot_id), name)
-            old = self._action_tasks.pop(key, None)
-            if old is not None:
-                old.cancel()
-            async def _hold():
-                try:
-                    async with self.client.action(ent, name):
-                        await asyncio.sleep(6)
-                except Exception:
-                    pass
-            self._action_tasks[key] = asyncio.ensure_future(_hold())
-            return {"ok": True}
+            async def _do():
+                ent = await self._resolve(bot_id, username)
+                if ent is None:
+                    return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
+                name = {"typing": "typing", "record_voice": "record-voice",
+                        "upload_voice": "voice", "upload_document": "document",
+                        "upload_video": "video", "upload_photo": "photo"}.get(str(action or "typing"), "typing")
+                key = (str(bot_id), name)
+                old = self._action_tasks.pop(key, None)
+                if old is not None:
+                    old.cancel()
+                async def _hold():
+                    try:
+                        async with self.client.action(ent, name):
+                            await asyncio.sleep(6)
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                self._action_tasks[key] = asyncio.ensure_future(_hold())
+                return {"ok": True}
+            return await self._run_idempotent(_do, phase="action")
         return self._call(go, timeout=10)
 
     def delete_message(self, bot_id, msg_id, username=None):
         async def go():
-            ent = await self._resolve(bot_id, username)
-            if ent is None:
-                return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
-            await self.client.delete_messages(ent, [int(msg_id)])
-            return {"ok": True}
+            async def _do():
+                ent = await self._resolve(bot_id, username)
+                if ent is None:
+                    return {"ok": False, "error": "peer not resolvable: %s" % bot_id}
+                try:
+                    await self.client.delete_messages(ent, [int(msg_id)])
+                except asyncio.CancelledError:
+                    if _task_is_cancelling():
+                        raise
+                    raise ConnectionError("delete_message cancelled by sender (%s)" % self._login_diag()) from None
+                return {"ok": True}
+            return await self._run_idempotent(_do, phase="delete_message")
         return self._call(go)
 
     def lookup_target(self, bot_id, query, group_only=False):
@@ -1422,46 +1759,66 @@ class UserbotManager:
             return {"ok": False, "error": "userbot not logged in"}
 
         async def go():
-            matches = []
-            # 1) Explicit @username -> resolve public entity via MTProto
-            if q.startswith("@") and len(q) >= 4:
-                uname = q.lstrip("@").strip()
-                if not re.match(r"^[A-Za-z][A-Za-z0-9_]{2,63}$", uname):
-                    return {"ok": False, "error": "invalid username"}
-                try:
-                    ent = await self.client.get_entity("@" + uname)
-                    rec = self._entity_summary(ent)
-                    if rec:
-                        matches.append(rec)
-                except Exception as exc:
-                    if type(exc).__name__ == "FloodWaitError":
-                        return self._flood(exc)
-            # 1b) PV-only numeric ID lookup from owner's MTProto session cache
-            elif not group_only and re.match(r"^-?\d{5,20}$", q):
-                try:
-                    ent = await self.client.get_entity(int(q))
-                    rec = self._entity_summary(ent)
-                    if rec:
-                        matches.append(rec)
-                except Exception as exc:
-                    if type(exc).__name__ == "FloodWaitError":
-                        return self._flood(exc)
-            # 2) Scoped group participant search by display name (never searches owner's private contacts/DMs)
-            elif bot_id is not None and str(bot_id).startswith("-"):
-                ent = await self._resolve(bot_id)
-                if ent is not None and callable(getattr(self.client, "get_participants", None)):
+            async def _do():
+                matches = []
+                # 1) Explicit @username -> resolve public entity via MTProto
+                if q.startswith("@") and len(q) >= 4:
+                    uname = q.lstrip("@").strip()
+                    if not re.match(r"^[A-Za-z][A-Za-z0-9_]{2,63}$", uname):
+                        return {"ok": False, "error": "invalid username"}
                     try:
-                        parts = await self.client.get_participants(ent, search=q[:64], limit=8)
-                        for p in (parts or []):
-                            rec = self._entity_summary(p)
-                            if rec:
-                                matches.append(rec)
+                        ent = await self.client.get_entity("@" + uname)
+                        rec = self._entity_summary(ent)
+                        if rec:
+                            matches.append(rec)
+                    except asyncio.CancelledError:
+                        if _task_is_cancelling():
+                            raise
+                        raise ConnectionError("lookup cancelled by sender (%s)" % self._login_diag()) from None
+                    except _TRANSPORT_ERRORS:
+                        raise
                     except Exception as exc:
                         if type(exc).__name__ == "FloodWaitError":
                             return self._flood(exc)
-            elif group_only:
-                return {"ok": False, "error": "group_only_restriction"}
-            return {"ok": True, "matches": matches[:8]}
+                # 1b) PV-only numeric ID lookup from owner's MTProto session cache
+                elif not group_only and re.match(r"^-?\d{5,20}$", q):
+                    try:
+                        ent = await self.client.get_entity(int(q))
+                        rec = self._entity_summary(ent)
+                        if rec:
+                            matches.append(rec)
+                    except asyncio.CancelledError:
+                        if _task_is_cancelling():
+                            raise
+                        raise ConnectionError("lookup cancelled by sender (%s)" % self._login_diag()) from None
+                    except _TRANSPORT_ERRORS:
+                        raise
+                    except Exception as exc:
+                        if type(exc).__name__ == "FloodWaitError":
+                            return self._flood(exc)
+                # 2) Scoped group participant search by display name (never searches owner's private contacts/DMs)
+                elif bot_id is not None and str(bot_id).startswith("-"):
+                    ent = await self._resolve(bot_id)
+                    if ent is not None and callable(getattr(self.client, "get_participants", None)):
+                        try:
+                            parts = await self.client.get_participants(ent, search=q[:64], limit=8)
+                            for p in (parts or []):
+                                rec = self._entity_summary(p)
+                                if rec:
+                                    matches.append(rec)
+                        except asyncio.CancelledError:
+                            if _task_is_cancelling():
+                                raise
+                            raise ConnectionError("lookup cancelled by sender (%s)" % self._login_diag()) from None
+                        except _TRANSPORT_ERRORS:
+                            raise
+                        except Exception as exc:
+                            if type(exc).__name__ == "FloodWaitError":
+                                return self._flood(exc)
+                elif group_only:
+                    return {"ok": False, "error": "group_only_restriction"}
+                return {"ok": True, "matches": matches[:8]}
+            return await self._run_idempotent(_do, phase="lookup_target")
         return self._call(go, timeout=15)
 
     async def _wait_connected(self, timeout=20):

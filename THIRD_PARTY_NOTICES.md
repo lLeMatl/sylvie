@@ -2,7 +2,35 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
-## Cycle 107 Pro Telegram ID Inspector, UI Cards & Multi-Surface Parity (2026-12-29)
+## Cycle 112 Full-Project Hardening, Telegram HTML/Splitting & SSRF/Agent Security (2026-12-30)
+
+- **qaweem321/no-ssrf** (MIT License, Copyright (c) 2026 Qaweem Ahmad, `vendor/no-ssrf/`) —
+  edge-runtime zero-dependency SSRF IP/URL validator adapted into `worker/sylvie/netguard.js`
+  (IPv4-mapped `::ffff:0:0/96`, IPv4-translated `::ffff:0:0:0/96`, deprecated IPv4-compatible `::/96`,
+  NAT64 `64:ff9b::/96` & `64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`, discard `100::/64`,
+  documentation `2001:db8::/32` & `3fff::/20`, internal suffixes, and cross-origin redirect header stripping).
+- **ameforge/md2telehtml** (MIT License, Copyright (c) 2026 ameforge, `vendor/md2telehtml/`) —
+  balanced Telegram HTML conversion and entity/tag-safe chunking patterns adapted into `worker/sylvie/telegram_html.js`
+  and wired into `worker/index.js` (`markdownToTelegramHtml`, `deliverFinalResponse`, `sendHtmlSafe`).
+- **WyattAu/cf-worker-utils** (MIT OR Apache-2.0, Copyright (c) 2026 WyattAu, `vendor/cf-worker-utils/`) —
+  lightweight Cloudflare Workers circuit breaker, SWR cache, and security header patterns.
+- **olanokhin/agent-security-skill** (MIT License, Copyright (c) 2026 Oleg Anokhin, `vendor/agent-security-skill/`) —
+  OWASP LLM Top 10 (2025), OWASP Agentic Top 10 (2026), and applied RAG/MCP/tool pipeline audit checklist
+  (`AI_SECURITY.md`, `skills/agent-security/`) used as the project security-audit baseline and agent seed.
+
+## Cycle 111 Userbot Relay Resilience, Telethon Self-Heal & Skills (2026-12-30)
+
+- **bchewy/telegram-agent-plugin** (MIT License, Copyright (c) 2026 Brian Chew, `vendor/telegram-selfheal/`) —
+  patterns for translating spurious Telethon `disconnect()` `asyncio.CancelledError` into retryable connection
+  errors (`_task_is_cancelling()` distinction), zeroing skewed `MTProtoState.time_offset` (`StormMonitor`),
+  client generation tracking, and mutating-tool `delivery unknown` duplicate-send guards.
+- **valhalla803/telegram-bot-skills** (MIT License, Copyright (c) 2026 Ahmed d. Ismail, `vendor/telegram-bot-skills/`) —
+  Telethon v1.46+ / MTProto Layer 233 engineering reference & production traps (`SKILL.md` +
+  `production-patterns-and-traps.md`) seeded into VPS agent `_SEED_SKILLS["telethon-resilience"]`.
+- **Flowseal/tg-ws-proxy** & **Cloudflare `cloudflare:sockets` DO patterns** (MIT / docs reference) —
+  WebSocket-to-TCP relay close-code hygiene and unhandled socket/reader promise protection.
+
+## Cycle 110 Pro Telegram ID Inspector & Breach OSINT Upgrade (2026-12-29)
 
 - **MasterGroosha/my-id-bot** (MIT License) — patterns for
   personal inline-query ID cards (`is_personal: true`), `sender_chat`,
@@ -269,3 +297,12 @@ No third-party speech binaries or model weights are vendored into this repositor
 - **sindresorhus/string-width** (MIT License, verbatim copy in `vendor/string-width/license`) — `Intl.Segmenter` grapheme and ZWJ emoji width clustering pattern (`index.js`) adapted with proportional Persian/Latin glyph weights in `worker/sylvie/keyboard.js`.
 - **adambisek/string-pixel-width** (MIT License, design reference) — proportional per-glyph width calibration logic adapted for mobile Telegram fonts.
 - **gramiojs/keyboards** (MIT License, verbatim copy in `vendor/gramio-keyboards/LICENSE`) — framework-agnostic `InlineKeyboard` button structure reference (`src/inline-keyboard.ts`).
+
+## Ultra-Pro Breach & OSINT Stack (MIT / Apache-2.0, Cycle 110, 2026-12-30)
+
+- **alpkeskin/mosint** (MIT License, verbatim copy in `vendor/osint-mosint/LICENSE`) — evidence-graph corroboration, multi-hop username pivoting, `passwordPattern` shape masking without value retention, Gravatar SHA-256 v3, verified OpenPGP VKS + Proton PKS parsing, and hashed TTL caching (`worker/sylvie/id_exposure_intel.js`, `worker/sylvie/id_exposure.js`).
+- **kaifcodec/user-scanner** (MIT License, verbatim copy in `vendor/user-scanner/LICENSE`) — cross-scan pivot extraction, anchor-based confidence scoring (`Confirmed`/`Likely`/`Candidate`/`Conflicting`), LeakCheck numeric/hex guard & pacing, and VPS deep-scan engine (`agent/sylvie_agent.py`).
+- **RanaKhan77/Exposure-Check-OSINT** (Apache-2.0 License, verbatim copy in `vendor/exposure-check-osint/LICENSE`) — keyless k-anonymity HIBP Pwned Passwords range check, GitHub commit-email `422` semantics, dual `crt.sh`+`certspotter` CT discovery, Apache-2.0 `config/site-probe-registry.php`, and the 43-site MIT Maigret subset in `storage/app/maigret/sites.json` (WhatsMyName CC BY-SA entries omitted for strict MIT/Apache-2.0 license purity).
+- **KatrielMoses/MailAccess** (MIT License, verbatim copy in `vendor/mailaccess-osint/LICENSE`) — canonical breach deduplication (`breach_aliases.json`), infostealer-floor & hash-strength risk model, Paste (`psbdmp.ws`), npm/PyPI package author lookups, and CT subject email extraction.
+- **XposedOrNot/XposedOrNot-API** (MIT License, verbatim copy in `vendor/xposedornot-api/LICENSE`) — schema parity for `ExposedBreaches`, `ExposedPastes`/`PastesSummary`, `BreachMetrics`, and `/v1/breaches` catalog enrichment.
+

@@ -53,6 +53,14 @@ let lastFlushAt = 0;
 let lastPackedBytes = 0;
 let lastPlainBytes = 0;
 
+function trackAsync78(promise) {
+  const p = Promise.resolve(promise).catch(() => {});
+  try {
+    if (typeof hooks.waitUntil === "function") hooks.waitUntil(p);
+  } catch {}
+  return p;
+}
+
 export function bindSelfHeal78(env, hooksIn = {}) {
   if (env) envRef = env;
   if (hooksIn && Object.keys(hooksIn).length) hooks = { ...hooks, ...hooksIn };
@@ -81,7 +89,7 @@ export function classifyFamily78(text) {
   if (/429|rate.?limit|too many/.test(t)) return "provider_ratelimit";
   if (/\b5\d\d\b|bad gateway|service unavailable|internal server/.test(t)) return "provider_5xx";
   if (/parse|unexpected token|syntaxerror|invalid json/.test(t)) return "parse_error";
-  if (/agent|websocket|ws_send/.test(t)) return "agent_error";
+  if (/agent|websocket|ws_send|userbot|telethon|mtproto|cancellederror/.test(t)) return "agent_error";
   if (/tts|piper|speech synth/.test(t)) return "tts_error";
   if (/whisper|stt|transcri/.test(t)) return "stt_error";
   if (/vision|image/.test(t)) return "vision_error";
@@ -211,7 +219,7 @@ function maybeScheduleFlush78() {
   if (!envRef?.SYLVIE_KV) return;
   const now = Date.now();
   if (dirty && (now - lastFlushAt >= FLUSH_MIN_GAP_MS || dirtyCount >= 10)) {
-    void flushLedger78().catch(() => {});
+    trackAsync78(flushLedger78());
   }
 }
 
@@ -239,7 +247,7 @@ export function noteFailure78(raw, meta = {}) {
     if (sig.count >= DIAGNOSE_MIN_COUNT && now - (sig.lastDiagAt || 0) >= DIAGNOSE_SIG_GAP_MS && selfHealEnabled78()) {
       sig.lastDiagAt = now;
       const env = envRef;
-      if (env) void diagnoseAndHeal78(env, sig.n).catch(() => {});
+      if (env) trackAsync78(diagnoseAndHeal78(env, sig.n));
     }
     return fp.id;
   } catch { return null; }
