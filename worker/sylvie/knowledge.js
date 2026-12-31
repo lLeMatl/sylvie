@@ -19,7 +19,7 @@
 // and retrieval returns at most a few chunks that the caller frames
 // as untrusted data before they reach a model.
 
-import { terms, termCounts, cosineCounts, normalize } from "./fastpath.js";
+import { terms, termCounts, cosineCounts, normalize, countOf } from "./fastpath.js";
 import { quarantineValue } from "./memory.js";
 import { packUserData, unpackUserData } from "./userdata.js";
 
@@ -303,7 +303,7 @@ export function createKnowledgeStore(env = {}) {
       for (const term of qTerms) {
         if (df.has(term)) continue;
         let count = 0;
-        for (const chunk of chunks) if (chunk.counts && chunk.counts[term]) count += 1;
+        for (const chunk of chunks) if (countOf(chunk.counts, term)) count += 1;
         df.set(term, count);
       }
       const qNorm = normalize(query);
@@ -311,7 +311,7 @@ export function createKnowledgeStore(env = {}) {
         .map((chunk) => {
           let bm25 = 0;
           for (const term of qTerms) {
-            const tf = chunk.counts?.[term] || 0;
+            const tf = countOf(chunk.counts, term);
             if (!tf) continue;
             const idf = Math.log(1 + (n - df.get(term) + 0.5) / ((df.get(term) || 0) + 0.5));
             const norm = 1 - BM25_B + BM25_B * ((chunk.length || 0) / avgLen);

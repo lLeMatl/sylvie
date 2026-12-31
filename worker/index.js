@@ -10,7 +10,7 @@ import { SKILL_BODIES } from "./skill-bodies.js";
 const SKILL_REGISTRY_INDEX_BY_NAME = new Map(SKILL_REGISTRY.map((e, i) => [e.name, i]));
 import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped, isGlobalIpLiteral } from "./sylvie/netguard.js";
-import { escapeHtml, stripTelegramHtml, convertMarkdownTables, markdownToTelegramHtml, splitTelegramHtml } from "./sylvie/telegram_html.js";
+import { escapeHtml, stripTelegramHtml, convertMarkdownTables, markdownToTelegramHtml, splitTelegramHtml, telegramVisibleLength } from "./sylvie/telegram_html.js";
 import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { styleFaReply } from "./sylvie/persian.js";
@@ -9764,7 +9764,7 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
     ? applyResponsiveKeyboardLayout(extra.replyMarkup, { surface: surfaceFromChatId(chatId) })
     : null;
   const htmlStr = String(html || "");
-  const htmlChunks = htmlStr.length > 4096 ? splitTelegramHtml(htmlStr, 4050) : [htmlStr];
+  const htmlChunks = telegramVisibleLength(htmlStr) > 4096 ? splitTelegramHtml(htmlStr, 4050) : [htmlStr];
 
   const dispatchOneHtmlChunk = async (chunkText, chunkMarkup, isFirst) => {
     const payload = {
@@ -9989,7 +9989,8 @@ async function sendMessage(token, chatId, text, extra = null) {
     } catch {}
   }
   const html = markdownToTelegramHtml(text);
-  const chunks = html.length > 4096 ? splitTelegramHtml(html, 4050) : [html];
+  // Cycle 122: split on VISIBLE length (Telegram limit is after entity parsing).
+  const chunks = telegramVisibleLength(html) > 4096 ? splitTelegramHtml(html, 4050) : [html];
   let lastRes = null;
   for (let i = 0; i < chunks.length; i++) {
     const payload = { chat_id: chatId, text: chunks[i], parse_mode: "HTML" };
@@ -10050,7 +10051,8 @@ async function sendMessageWithKeyboard(token, chatId, text, keyboard, extra = nu
     ? applyResponsiveKeyboardLayout(keyboard, { surface: surfaceFromChatId(chatId) })
     : null;
   const html = markdownToTelegramHtml(text);
-  const chunks = html.length > 4096 ? splitTelegramHtml(html, 4050) : [html];
+  // Cycle 122: split on VISIBLE length (Telegram limit is after entity parsing).
+  const chunks = telegramVisibleLength(html) > 4096 ? splitTelegramHtml(html, 4050) : [html];
   let lastRes = null;
   for (let i = 0; i < chunks.length; i++) {
     const isLast = i === chunks.length - 1;
