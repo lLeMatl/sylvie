@@ -2289,18 +2289,21 @@ finally:
 _mgr80.state["stage"] = "connecting"
 
 
-async def _late_connect85():
-    await _asyncio80.sleep(0.3)
-    _mgr80.state["stage"] = "connected"
-    return {"ok": True}
-
-
-_late85 = _asyncio80.run_coroutine_threadsafe(_late_connect85(), _mgr80.loop)
-_joined85 = _asyncio80.run_coroutine_threadsafe(_mgr80._wait_connected(5), _mgr80.loop).result(timeout=10)
-check("userbot wait_connected joins when connection lands", _joined85 is True)
-_mgr80.state["stage"] = "connect_failed"
-_never85 = _asyncio80.run_coroutine_threadsafe(_mgr80._wait_connected(1), _mgr80.loop).result(timeout=10)
-check("userbot wait_connected times out cleanly", _never85 is False)
+# Cycle 120: deterministic. The shared manager above runs a real connect loop
+# in the background, which can overwrite the stage the test sets. These checks
+# use a fresh, unstarted manager so only the test drives the stage.
+import tempfile as _tf85b, threading as _th85b
+import time as _time85
+_fresh85 = _ub80mod.UserbotManager(_tf85b.mkdtemp(prefix="sylvie85-"), client_factory=_factory80)
+def _late85b():
+    _time85.sleep(0.3)
+    _fresh85.state["stage"] = "connected"
+_th85b.Thread(target=_late85b, daemon=True).start()
+check("userbot wait_connected joins when connection lands",
+      _asyncio80.run(_fresh85._wait_connected(5)) is True)
+_fresh85.state["stage"] = "connect_failed"
+check("userbot wait_connected times out cleanly",
+      _asyncio80.run(_fresh85._wait_connected(1)) is False)
 # Cycle 86: transport selection (cloudflare relay > proxy > direct)
 os.environ["SYLVIE_MT_RELAY"] = "wss://worker.example.invalid/telegram/mtproto-relay"
 _fake_ws86 = type(_types80)("websockets")
@@ -3212,6 +3215,36 @@ with _tmp108.TemporaryDirectory() as _vws112:
     _capped_ok = _ve._download_file("https://example.invalid/huge.onnx", _ve.piper_dir / "huge.onnx", min_bytes=1, max_bytes=130000)
     check("VoiceEngine._download_file aborts streams exceeding max_bytes and cleans .part",
           _capped_ok is False and not (_ve.piper_dir / "huge.onnx.part").exists())
+
+# Cycle 120: workspace symlinks must not let read/write escape the workspace.
+import tempfile as _tf120
+_root120 = Path(_tf120.mkdtemp(prefix="sylvie120-"))
+_ws120 = _root120 / "ws"
+_out120 = _root120 / "outside"
+_ws120.mkdir()
+_out120.mkdir()
+(_out120 / "target.txt").write_text("ORIGINAL", encoding="utf-8")
+try:
+    (_ws120 / "linkdir").symlink_to(_out120, target_is_directory=True)
+    (_ws120 / "linkfile.txt").symlink_to(_out120 / "target.txt")
+    _orig_ws120 = agent.WORKSPACE
+    agent.WORKSPACE = _ws120.resolve()
+    try:
+        r1 = agent.execute_job({"kind": "write", "path": "linkdir/new.txt", "content": "PWNED"})
+        check("write through symlinked directory refused", not r1["ok"], str(r1)[:120])
+        check("symlinked directory: outside file not created", not (_out120 / "new.txt").exists())
+        r2 = agent.execute_job({"kind": "write", "path": "linkfile.txt", "content": "PWNED"})
+        check("write through symlinked file refused", not r2["ok"], str(r2)[:120])
+        check("symlinked file: outside content unchanged", (_out120 / "target.txt").read_text(encoding="utf-8") == "ORIGINAL")
+        r3 = agent.execute_job({"kind": "read", "path": "linkfile.txt"})
+        check("read through symlinked file refused", not r3["ok"], str(r3)[:120])
+        r4 = agent.execute_job({"kind": "write", "path": "notes/ok.txt", "content": "fine"})
+        check("normal write inside workspace still works", r4["ok"], str(r4)[:120])
+    finally:
+        agent.WORKSPACE = _orig_ws120
+finally:
+    import shutil as _sh120
+    _sh120.rmtree(_root120, ignore_errors=True)
 
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)
