@@ -45,6 +45,7 @@ import {
   parseIdCommandQuery,
   resolveTargetIdentity,
   buildIdentityGroundingLines,
+  resolveBotSelfIdentity,
   buildNativePickerReplyKeyboard,
   buildIdActionKeyboard,
   sanitizeDisplayLabel,
@@ -1160,7 +1161,7 @@ const ANSWER_QUALITY_GUIDANCE = `[Answer quality doctrine (always apply):
 // the system prompt — the model quotes, never recalls. The Persian solar
 // calendar comes from the platform's own CLDR data (Intl "fa-IR" dates
 // ARE the Persian calendar), so no new dependency is shipped.
-function buildNowGroundingBlock102(nowMs, { speakerId = null, speakerName = null, speakerUsername = null, isOwner = false, isMother = false, identityLines = [] } = {}) {
+function buildNowGroundingBlock102(nowMs, { speakerId = null, speakerName = null, speakerUsername = null, isOwner = false, isMother = false, identityLines = [], botSelf = null, turnText = "" } = {}) {
   // Speaker name comes from Telegram (user-controlled): it lands in
   // the SYSTEM PROMPT, so strip control chars/brackets, cap length —
   // never let a display name smuggle instructions or break the block.
@@ -1180,10 +1181,25 @@ function buildNowGroundingBlock102(nowMs, { speakerId = null, speakerName = null
   }
   if (Array.isArray(identityLines) && identityLines.length) {
     for (const il of identityLines) {
-      if (il) lines.push(il);
+      // The canonical bot-id line is appended below; skip its duplicate.
+      if (il && !il.includes("منبع: Bot API getMe")) lines.push(il);
     }
   }
-  lines.push("[برای هر پرسش دربارهٔ تاریخ/ساعت/روز/سال: فقط همین بلوک را نقل کن. برای هر پرسش دربارهٔ شناسهٔ عددی: فقط شناسه‌های واقعیِ همین بلوک را نقل کن؛ اگر شناسهٔ کسی اینجا نیست صادقانه بگو الان برایم قابل‌مشاهده نیست (بگو روی پیامش ریپلای بزنند یا پیامش را فوروارد کنند یا /id بزنند)، هرگز عدد نساز.]");
+  // Cycle 124: the bot's OWN numeric id, grounded only from getMe.
+  const botSelfId = botSelf && /^\\d{1,20}$/.test(String(botSelf.id ?? "")) && !String(botSelf.id).startsWith("-")
+    ? String(botSelf.id) : null;
+  if (botSelfId) {
+    const bName = sanitizeDisplayLabel(botSelf.name || "Sylvie", 64);
+    const bUname = normalizeUsername(botSelf.username);
+    lines.push(`[شناسهٔ عددی ربات (خود سیلوی، منبع: Bot API getMe): ${bName}${bUname ? ` (@${bUname})` : ""} — شناسهٔ عددی: ${botSelfId} — برای پرسش دربارهٔ آیدی سیلوی/ربات فقط همین عدد را نقل کن.]`);
+  }
+  // Cycle 124: fly-brain turns get verified facts + this repo's own
+  // cognitive layer, so the model stops reciting generic neuromorphic
+  // boilerplate with invented connectome numbers.
+  if (/(مگس|کانکتوم|نورون|نورومورفیک|fly\s*brain|flybrain|hemibrain|flywire|connectome|neuromorphic|spinnaker|loihi|spiking)/i.test(String(turnText || ""))) {
+    lines.push("[حقایق مغز مگس (از منابع بررسی‌شده، همین‌ها را نقل کن و عدد دیگری نساز): کل مغز بالغ مگس میوه FlyWire برابر ۱۳۹٬۲۵۵ نورون و حدود ۵۴٫۵ میلیون سیناپس شیمیایی است (Dorkenwald و همکاران، Nature 2024). همی‌برین (hemibrain) کل مغز نیست: بخش ناقصی از مغز مرکزی است و نباید به کل مغز مقیاس شود. لایهٔ شناختی خود سیلوی در همین پروژه هست: worker/sylvie/cognitive/neural-core.js — شبکهٔ LIF پراکندهٔ CSR با leak=0.95 ،threshold=1.0 ،refractory=3 و تأخیر یک تیک سیناپسی؛ بازپیاده‌سازی مستقل با الهام از پارامترهای snedea/flybrain (MIT). سخت‌افزارهایی مثل Loihi و SpiNNaker در این پروژه وصل نیستند؛ ادعا نکن که استفاده شده‌اند.]");
+  }
+  lines.push("[برای هر پرسش دربارهٔ تاریخ/ساعت/روز/سال: فقط همین بلوک را نقل کن. برای هر پرسش دربارهٔ شناسهٔ عددی: فقط شناسه‌های واقعیِ همین بلوک را نقل کن؛ اگر شناسهٔ کسی (از جمله شناسهٔ خودِ ربات) اینجا نیست صادقانه بگو الان برایم قابل‌مشاهده نیست (بگو روی پیامش ریپلای بزنند یا پیامش را فوروارد کنند یا /id بزنند)، هرگز عدد نساز.]");
   return lines.join("\n");
 }
 
@@ -8106,12 +8122,15 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     const effSpeakerId = /^\d{1,20}$/.test(String(speakerId ?? "")) ? String(speakerId) : (aiOpts.identities?.sender?.id || null);
     const speakerIsOwner102 = ownerConfigured && effSpeakerId != null && isOwnerUserId(env, effSpeakerId);
     const speakerIsMother102 = !speakerIsOwner102 && Boolean(getMotherId(env)) && effSpeakerId != null && isMotherUserId(env, effSpeakerId);
+    const botSelf102 = await resolveBotSelfIdentity(token).catch(() => null);
     const identityLines = await buildIdentityGroundingLines({
       env,
       chatId,
       identities: aiOpts.identities || null,
       turnText,
       isPrivate: !inGroup80,
+      botSelf: botSelf102,
+      token,
     }).catch(() => []);
     systemPrompt += "\n\n" + buildNowGroundingBlock102(Date.now(), {
       speakerId: effSpeakerId,
@@ -8120,6 +8139,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       isOwner: speakerIsOwner102,
       isMother: speakerIsMother102,
       identityLines,
+      botSelf: botSelf102,
+      turnText,
     });
   }
   if (inGroup80) {

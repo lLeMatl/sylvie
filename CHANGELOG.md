@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Bot-self ID grounding + fly-brain facts (Cycle 124, steps 0–26)
+- **Fabricated bot ID fixed:** asked for its own numeric ID in chat, Sylvie
+  invented a number because nothing grounded the bot's identity and no
+  `getMe` call existed in the Worker. Now `resolveBotSelfIdentity`
+  (`worker/sylvie/identity.js`) resolves the bot record via Bot API `getMe`
+  (per-isolate cache, honest `null` on failure), `/id bot` and natural
+  «آیدی سیلوی/ربات/خودت» asks render a dedicated labelled card, bare `/id`
+  gains the bot section, and the AI grounding block carries the real bot id.
+  When `getMe` is unavailable the reply contains no invented number.
+  Natural-intent routing (incl. the vocative «سیلوی آیدی عددیش رو اسکن کن»
+  form) is deterministic and never reaches the LLM. `/help` documents
+  `/id bot`. Test: `test/test_bot_self_id.mjs` (mutation-verified).
+- **Fly-brain answers grounded:** turns about the fly brain/connectome now
+  receive verified FlyWire figures (139,255 neurons, ~54.5M synapses,
+  Nature 2024; hemibrain is a partial volume, not scalable to a whole
+  brain) plus this repo's own LIF cognitive core
+  (`worker/sylvie/cognitive/neural-core.js`), instead of generic
+  neuromorphic boilerplate with invented numbers. Loihi/SpiNNaker are
+  stated as not connected.
+- Docs: `docs/review-roleplay-cycle124.md` (research, UI/UX role-play
+  reviews, self-doubt audits, security notes for this surface).
+
 ### UI review and self-check (Cycle 123, steps 14–20)
 - **Button labels** (`worker/sylvie/keyboard.js`): in the 11-row menu, truncation cut words in half ("بررسی اخلاقی پا…"
   for "پاسخ‌ها"). The cut now backs up to the last space when that keeps at least half the budget. Test:
