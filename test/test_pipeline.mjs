@@ -2437,13 +2437,23 @@ console.log("✓ Edge cases and security tests passed!");
     items: [{ server: "stale.example.com", port: 443, secret: "abc123abc123abc123ab" }],
     stats: { checked: 1, alive: 1, verified: 0 },
   }));
-  const t0_71 = Date.now();
-  const fast71 = await idx71s.loadMtProxiesFast(env71s, false);
-  const dt71 = Date.now() - t0_71;
+  // Deterministic: the background harvest must NOT reach the real network
+  // (its latency made this test flaky on CI). Upstream answers instantly
+  // with an empty list; the timing assertion then measures our code only.
+  const realFetch71 = globalThis.fetch;
+  globalThis.fetch = async () => new Response("", { status: 200, headers: { "Content-Type": "text/plain" } });
+  let fast71, dt71;
+  try {
+    const t0_71 = Date.now();
+    fast71 = await idx71s.loadMtProxiesFast(env71s, false);
+    dt71 = Date.now() - t0_71;
+    await Promise.race([Promise.resolve(fast71.refreshP).catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+  } finally {
+    globalThis.fetch = realFetch71;
+  }
   assert.strictEqual(fast71.record.items[0].server, "stale.example.com", "stale record served instantly");
   assert.ok(fast71.refreshP, "background refresh must be running");
   assert.ok(dt71 < 3000, "stale serving must not wait on upstream harvest");
-  await Promise.race([Promise.resolve(fast71.refreshP).catch(() => {}), new Promise((r) => setTimeout(r, 25000))]);
   console.log("✓ Cycle 71 stale-while-revalidate!");
 }
 

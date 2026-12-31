@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cognitive Architecture — live wiring, one-tap feedback, rollback & CI hardening (Cycle 113)
+- **Opt-in cognitive layer (`worker/sylvie/cognitive/`, flag `SYLVIE_COGNITION`, default `"0"`)**: experience recall
+  into the prompt (framed as untrusted data), `/cogstats`, `/cogfeedback`, `/cogrollback`, and one-tap 👍/👎 buttons
+  after substantive private-chat replies. Buttons carry the turn id; stale presses are refused.
+- **Privacy fix**: `/forget` and the user-data wipe now also clear cognitive state (in-isolate and stored).
+- **Security**: prompt-injection-marked text is never learned or injected.
+- **Tests**: `test_cognitive.mjs`, `test_cognitive_handler.mjs`, `test_cognitive_e2e.mjs` (real Worker entry, stubbed
+  provider); all wired into `npm test` and `test.yml`.
+- **Flaky test fix**: `test_pipeline.mjs` stale-while-revalidate case no longer reaches the real network (deterministic stub).
+- **Dependencies**: `ws` pinned to 8.23.4 via `overrides` (clears 3 high advisories in the devDependency toolchain).
+- Details and honest limits: `docs/cognitive-architecture.md`.
+
 ### Full-Stack Security, Telegram HTML Rendering, SSRF/Redirect Hardening & Performance Audit (Cycle 112)
 - **Balanced Telegram HTML formatter & entity/tag-safe 4096 splitter (`worker/sylvie/telegram_html.js`, `worker/index.js`)**:
   - Replaced inline regex markdown formatting with dedicated `telegram_html.js` (MIT `ameforge/md2telehtml` patterns + Sylvie tag preservation), adding `isBalancedTelegramHtml()` auto-fallback on mismatched markers, `sanitizeHrefUrl()` blocking `javascript:`/`vbscript:`/`data:` schemes, parenthesized Wikipedia-style URL preservation, consecutive blockquote merging (`^&gt;` post-escape bug fix + `<blockquote expandable>` for long quotes), and tag-reopening `splitTelegramHtml()` with guaranteed forward progress and UTF-16 surrogate-pair safety.
