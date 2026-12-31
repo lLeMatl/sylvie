@@ -2182,6 +2182,25 @@ _t118.join(timeout=5)
 check("status carries Cycle 118 telemetry",
       {"lastFinalizeMs"} <= set(_m114.status()))
 
+# Cycle 119: post-event poll grace + job pickup telemetry.
+agent._LAST_EV_POLL_AT = agent.time.time()
+check("event-poll grace active right after event poll", agent._event_poll_grace() is True)
+agent._LAST_EV_POLL_AT = agent.time.time() - 31
+check("event-poll grace expires after window", agent._event_poll_grace() is False)
+agent._LAST_EV_POLL_AT = 0.0
+agent._note_job_pickup({"queuedAt": int(agent.time.time() * 1000) - 1500})
+check("job pickup lag measured from queuedAt",
+      isinstance(agent._LAST_JOB_PICKUP_MS, int) and 1000 <= agent._LAST_JOB_PICKUP_MS < 3000,
+      str(agent._LAST_JOB_PICKUP_MS))
+agent._note_job_pickup({"kind": "x"})
+check("job pickup lag unchanged without queuedAt",
+      isinstance(agent._LAST_JOB_PICKUP_MS, int) and 1000 <= agent._LAST_JOB_PICKUP_MS < 3000)
+check("poll_once stamps grace + pickup telemetry",
+      "_LAST_EV_POLL_AT = time.time()" in _insp115.getsource(agent.poll_once)
+      and "lastJobPickupMs" in _insp115.getsource(agent.poll_once))
+check("main loop keeps active cadence in grace window",
+      "_event_poll_grace" in _insp115.getsource(agent.main))
+
 
 # pump stall: a silent peer must EOF the reader within the bound
 class _FakeReader106:
