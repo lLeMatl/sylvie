@@ -2236,6 +2236,46 @@ check("poll_once stamps grace + pickup telemetry",
 check("main loop keeps active cadence in grace window",
       "_event_poll_grace" in _insp115.getsource(agent.main))
 
+# Cycle 121: sent-ids persistence + edited-event forwarding.
+_sent121dir = Path(agent.WORKSPACE) / "sentids121"
+_sent121dir.mkdir(parents=True, exist_ok=True)
+_m121a = _ub80mod.UserbotManager(str(_sent121dir), client_factory=lambda *a: None)
+_m121a._remember_sent("9230279480", 880201)
+_m121a._remember_sent(-100777, 880202)
+_m121b = _ub80mod.UserbotManager(str(_sent121dir), client_factory=lambda *a: None)
+check("sent-ids persist across manager restarts (Cycle 121)",
+      (9230279480, 880201) in _m121b._sent_ids and (-100777, 880202) in _m121b._sent_ids,
+      str(sorted(_m121b._sent_ids)))
+_loop121 = _aio114.new_event_loop()
+_t121 = _th114.Thread(target=_loop121.run_forever, daemon=True)
+_t121.start()
+_m121b.loop = _loop121
+_m121b.state["meUsername"] = "sylvieowner"
+_ev121e = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=True,
+    chat=_types80.SimpleNamespace(id=9230279480, title="", username=None),
+    sender=_types80.SimpleNamespace(id=9230279480, first_name="Owner", last_name="", username="sylvieowner", bot=False),
+    sender_id=9230279480,
+    message=_types80.SimpleNamespace(id=880201, message="edited self text", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=None),
+)
+_aio114.run_coroutine_threadsafe(_m121b._on_edited_event121(_ev121e), _loop121).result(10)
+_d121 = _m121b.drain_events()
+check("edited own Saved message bypasses echo drop and is flagged",
+      len(_d121) == 1 and _d121[0].get("edited") is True and _d121[0].get("msgId") == 880201,
+      str(_d121)[:200])
+_ev121n = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=True,
+    chat=_types80.SimpleNamespace(id=9230279480, title="", username=None),
+    sender=_types80.SimpleNamespace(id=9230279480, first_name="Owner", last_name="", username="sylvieowner", bot=False),
+    sender_id=9230279480,
+    message=_types80.SimpleNamespace(id=880201, message="edited self text", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=None),
+)
+_aio114.run_coroutine_threadsafe(_m121b._on_event(_ev121n), _loop121).result(10)
+check("non-edited own echo still dropped by sent-ids",
+      len(_m121b.drain_events()) == 0)
+_loop121.call_soon_threadsafe(_loop121.stop)
+_t121.join(timeout=5)
+
 
 # pump stall: a silent peer must EOF the reader within the bound
 class _FakeReader106:
