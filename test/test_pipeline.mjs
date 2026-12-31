@@ -1656,6 +1656,12 @@ console.log("✓ JWT decoder and security inspector passed!");
   const len79 = (s) => [...String(s)].length;
   assert.ok(len79(toolsMenu79) < 4000, `tools menu must stay under 4000 chars (got ${len79(toolsMenu79)})`);
   assert.ok(len79(help79) < 4000, `help text must stay under 4000 chars (got ${len79(help79)})`);
+  // Cycle 126: runtime menus are paginated — every page (both views)
+  // must fit Telegram's cap with headroom, whatever the catalog does.
+  for (const pages79 of [sk79.buildHelpPages({ ownerView: true }), sk79.buildHelpPages({ ownerView: false }), sk79.buildToolsMenuPages({ ownerView: true }), sk79.buildToolsMenuPages({ ownerView: false })]) {
+    assert.ok(pages79.length > 1, "paginated menus must actually paginate");
+    for (const page79 of pages79) assert.ok(len79(page79) <= 4096, `menu page must fit Telegram cap (got ${len79(page79)})`);
+  }
   console.log(`✓ Telegram 4096-char guards: tools menu ${len79(toolsMenu79)} / help ${len79(help79)} chars both fit!`);
 }
 
@@ -2026,7 +2032,7 @@ console.log("✓ Edge cases and security tests passed!");
   // must exist, and the generated capabilities prompt must mention
   // every skill preset and every tool. Infrastructure builders exempt.
   const skillsModule = await import("../worker/skills.js");
-  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "parseBingResults", "buildBotCommands", "analyzeSecurityHeaders", "analyzeCookies", "analyzeDnsRecords", "isMp3AudioBytes", "extractLeakedTtsCommand", "extractLeakedFetchCommand"]);
+  const INFRA = new Set(["getSkillPrompt", "getSkillPreset", "getSkillName", "normalizeSkillId", "detectSkillIntentForSkill", "resolveSkill", "buildFocusedCapabilitiesPrompt", "buildSkillManifest", "buildCapabilitiesPrompt", "buildHelpText", "buildToolsMenuText", "buildHelpPages", "buildToolsMenuPages", "buildSkillsText", "buildToolManifest", "getSkillButtons", "detectSearchIntent", "detectNaturalCommandIntent", "decodeReInput", "parseBingResults", "buildBotCommands", "analyzeSecurityHeaders", "analyzeCookies", "analyzeDnsRecords", "isMp3AudioBytes", "extractLeakedTtsCommand", "extractLeakedFetchCommand"]);
   const catalogued = new Set(skillsModule.TOOL_CATALOG.filter((t) => t.fn).map((t) => t.fn));
   for (const [name, value] of Object.entries(skillsModule)) {
     if (typeof value === "function" && !INFRA.has(name)) {

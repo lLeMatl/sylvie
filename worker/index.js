@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, extractLeakedFetchCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, analyzeDnsRecords, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, extractLeakedFetchCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, analyzeDnsRecords, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildHelpPages, buildToolsMenuPages, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, providerTimeoutProfile, getCircuitStatus, buildProviders, createThinkStripper, stripThinkingTokens, isFreeTierProvider, FREE_KEYLESS_PROVIDER_IDS } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors, resetLocalMemory } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers, resetLocalKnowledge } from "./sylvie/knowledge.js";
@@ -81,7 +81,7 @@ import {
 
 function logEvent(level, event, fields = {}) {
   const cleanFields = {};
-  for (const [k, v] of Object.entries(fields)) cleanFields[k] = scrubLogValue(v);
+  for (const [k, v] of Object.entries(fields)) { if (k === "__proto__") continue; cleanFields[k] = scrubLogValue(v); } // Cycle 126: never copy __proto__ keys
   const line = JSON.stringify({ ts: new Date().toISOString(), level, event: scrubLogValue(event), ...cleanFields });
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
@@ -436,6 +436,13 @@ async function deleteAgentBlob(env, blobId) {
   }
 }
 
+// Cycle 126: /term allowlist heartbeat status. Only {on,count} are
+// kept — any command strings an agent might send are dropped here.
+function normalizeAgentTermAllowlistHb(v) {
+  if (!v || typeof v !== "object") return null;
+  const count = Number.isFinite(Number(v.count)) ? Math.min(10000, Math.max(0, Math.floor(Number(v.count)))) : 0;
+  return { on: Boolean(v.on) && count > 0, count };
+}
 function normalizeAgentVoiceHb(v) {
   if (!v || typeof v !== "object") return null;
   return {
@@ -656,6 +663,14 @@ async function touchAgentHeartbeat(env, info = {}) {
     if (newEgress !== (localAgentHeartbeat.egress || null)) patch.egress = newEgress;
     const newVoice = normalizeAgentVoiceHb(info.voice);
     if (JSON.stringify(newVoice) !== JSON.stringify(localAgentHeartbeat.voice || null)) patch.voice = newVoice;
+    // Cycle 126: term-allowlist status flip is capability-class (like
+    // browser/version) — flush immediately, never wipe on absent.
+    if (info.termAllowlist) {
+      const newTermAllowlist126 = normalizeAgentTermAllowlistHb(info.termAllowlist);
+      if (JSON.stringify(newTermAllowlist126) !== JSON.stringify(localAgentHeartbeat.termAllowlist || null)) {
+        patch.termAllowlist = newTermAllowlist126;
+      }
+    }
     // Cycle 115: an absent userbot block (events-only poll, old
     // agent, status failure) must NOT wipe the stored userbot
     // block — meId is the gate's ground truth for self-chat.
@@ -702,6 +717,7 @@ async function touchAgentHeartbeat(env, info = {}) {
       ((info.seedError ? String(info.seedError).slice(0, 160) : null) !== (current.seedError || null)) ||
       ((info.egress ? String(info.egress).slice(0, 240) : null) !== (current.egress || null)) ||
       JSON.stringify(normalizeAgentVoiceHb(info.voice)) !== JSON.stringify(current.voice || null) ||
+      (info.termAllowlist ? JSON.stringify(normalizeAgentTermAllowlistHb(info.termAllowlist)) !== JSON.stringify(current.termAllowlist || null) : false) ||
       userbotStableKey88(normalizeAgentUserbotHb(info.userbot)) !== userbotStableKey88(current.userbot);
     if (!changed) return;
   }
@@ -718,6 +734,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     browser: info.browser ? String(info.browser).slice(0, 32) : null,
     egress: info.egress ? String(info.egress).slice(0, 240) : null,
     voice: normalizeAgentVoiceHb(info.voice),
+    termAllowlist: info.termAllowlist ? normalizeAgentTermAllowlistHb(info.termAllowlist) : (current?.termAllowlist || null),  // Cycle 126: preserve on absent (old agent)
     userbot: info.userbot ? normalizeAgentUserbotHb(info.userbot) : (current?.userbot || normalizeAgentUserbotHb(null)),  // Cycle 115: preserve on absent
   };
   localAgentHeartbeat = record;
@@ -1464,6 +1481,52 @@ const HELP_KEYBOARD54 = { inline_keyboard: [
   ],
   [{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }],
 ] };
+// Cycle 126: paginated help/tools keyboards (callback data ≤64 bytes;
+// the pager rows reuse the Cycle-54 responsive pager).
+function buildHelpKeyboard126(page, total) {
+  const rows = [];
+  if (total > 1) rows.push(...buildResponsivePager(page, total, (np) => `help_p_${np}`));
+  rows.push([
+    { text: "🧰 جعبه‌ابزار", callback_data: "cmd_tools_menu" },
+    { text: "🧩 مهارت‌ها", callback_data: "cmd_skills_menu" },
+  ]);
+  rows.push([{ text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }]);
+  return { inline_keyboard: rows };
+}
+const TOOLS_FUNCTIONAL_ROWS126 = [
+  [
+    { text: "🆔 شناسه UUID", callback_data: "tool_uuid" },
+    { text: "🔐 پسورد امن", callback_data: "tool_password" },
+  ],
+  [
+    { text: "🕒 زمان و تقویم", callback_data: "tool_time" },
+    { text: "✨ سخن روز", callback_data: "tool_quote" },
+  ],
+  [
+    { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
+    { text: "📖 راهنما", callback_data: "cmd_help" },
+  ],
+  [
+    { text: "🎨 ساخت تصویر", callback_data: "cmd_draw_help" },
+    { text: "🗣 تنظیم صدا", callback_data: "cmd_tts_help" },
+  ],
+  [
+    { text: "🆔 آیدی تلگرام", callback_data: "tool_id_card" },
+    { text: "🛡 اسکن امنیت", callback_data: "tool_security_help" },
+  ],
+  [
+    { text: "📚 دانش من", callback_data: "know_view" },
+  ],
+  [
+    { text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" },
+  ],
+];
+function buildToolsKeyboard126(page, total, surface) {
+  const rows = [];
+  if (total > 1) rows.push(...buildResponsivePager(page, total, (np) => `tools_p_${np}`));
+  for (const r of TOOLS_FUNCTIONAL_ROWS126) rows.push(r.map((b) => ({ ...b })));
+  return applyResponsiveKeyboardLayout({ inline_keyboard: rows }, { surface });
+}
 // Cycle 52: the panel's "all skills" list is the registry PLUS
 // bundled skills that never entered the registry (17: weather,
 // memory, agent-browser, ...). Registry indexes 0..199 keep
@@ -4803,7 +4866,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
                 const m = segT.match(/^([a-z]+)\s*:\s*(.*)$/s) || segT.match(/^([a-z]+)\s+(.*)$/s);
                 const kind = m ? m[1].toLowerCase() : "";
                 const arg = m ? m[2].trim() : "";
-                const field = fieldByKind[kind];
+                const field = Object.prototype.hasOwnProperty.call(fieldByKind, kind) ? fieldByKind[kind] : undefined; // Cycle 126: own keys only
                 if (!field || (kind !== "ls" && !arg)) { shorthandOk = false; break; }
                 const step = { kind };
                 step[field] = (arg || ".").slice(0, 500);
@@ -5019,8 +5082,8 @@ async function handleUserbotEvent80(env, ev, trace80) {
 
         // Help / Documentation Trigger
         if (text === "/help" || text === "راهنما") {
-          const helpMsg = buildHelpText({ ownerView: isOwnerUserId(env, fromId) });
-          ctx.waitUntil(sendMessageWithKeyboard(token, chatId, helpMsg, HELP_KEYBOARD54));
+          const helpPages126 = buildHelpPages({ ownerView: isOwnerUserId(env, fromId) });
+          ctx.waitUntil(sendMessageWithKeyboard(token, chatId, helpPages126[0], buildHelpKeyboard126(0, helpPages126.length)));
           return okResponse();
         }
 
@@ -6793,6 +6856,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   const skillAllPageOf54 = skillAllRaw54 && skillAllRaw54.includes("@") ? Number.parseInt(skillAllRaw54.split("@")[1], 10) || 0 : 0;
   const skillAllNavPage54 = data.startsWith("skillall_page_") ? Number.parseInt(data.slice(14), 10) : null;
   const regPage51 = data.startsWith("reg_page_") ? Number.parseInt(data.slice(9), 10) : null;
+  const helpPage126 = data.startsWith("help_p_") ? Number.parseInt(data.slice(7), 10) : null;
+  const toolsPage126 = data.startsWith("tools_p_") ? Number.parseInt(data.slice(8), 10) : null;
   const regInfoIdx51 = data.startsWith("reginfo_") ? Number.parseInt(data.slice(8), 10) : null;
   const regInfoSearchIdx54 = data.startsWith("reginfos_") ? Number.parseInt(data.slice(9), 10) : null;
   const regActIdx51 = data.startsWith("regact_") ? Number.parseInt(data.slice(7), 10) : null;
@@ -6859,6 +6924,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         : regDelIdx53 !== null ? "در حال حذف از VPS…"
         : null)
     : skillAllNavPage54 !== null ? null
+    : (helpPage126 !== null || toolsPage126 !== null) ? null
     : (regPage51 !== null || regInfoIdx51 !== null || regInfoSearchIdx54 !== null || idViewToggle !== null) ? null
     : !handledCallbacks.has(data) ? "این گزینه دیگر در دسترس نیست"
     : null;
@@ -6884,8 +6950,16 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "cmd_export") {
     await handleExportChatPipeline(token, chatId, env, acctKeyCb);
   } else if (data === "cmd_help") {
-    const helpMsg = buildHelpText({ ownerView: isOwnerUserId(env, cbUserId) });
-    await editMessageWithKeyboard(token, chatId, messageId, helpMsg, HELP_KEYBOARD54);
+    const helpPages126 = buildHelpPages({ ownerView: isOwnerUserId(env, cbUserId) });
+    await editMessageWithKeyboard(token, chatId, messageId, helpPages126[0], buildHelpKeyboard126(0, helpPages126.length));
+  } else if (helpPage126 !== null && !Number.isNaN(helpPage126)) {
+    const helpPages126 = buildHelpPages({ ownerView: isOwnerUserId(env, cbUserId) });
+    const p126 = Math.min(Math.max(0, helpPage126), helpPages126.length - 1);
+    await editMessageWithKeyboard(token, chatId, messageId, helpPages126[p126], buildHelpKeyboard126(p126, helpPages126.length));
+  } else if (toolsPage126 !== null && !Number.isNaN(toolsPage126)) {
+    const toolsPages126 = buildToolsMenuPages({ ownerView: isOwnerUserId(env, cbUserId) });
+    const p126 = Math.min(Math.max(0, toolsPage126), toolsPages126.length - 1);
+    await editMessageWithKeyboard(token, chatId, messageId, toolsPages126[p126], buildToolsKeyboard126(p126, toolsPages126.length, surfaceFromChatId(chatId)));
   } else if (data === "set_mode_auto") {
     userModes[acctKeyCb] = "auto";
     await saveSkillState56(env, chatId);
@@ -7155,38 +7229,8 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
   } else if (data === "cmd_tools_menu") {
-    const toolsMenuMsg = buildToolsMenuText({ ownerView: isOwnerUserId(env, cbUserId) });
-    const toolsKeyboard = applyResponsiveKeyboardLayout({
-      inline_keyboard: [
-        [
-          { text: "🆔 شناسه UUID", callback_data: "tool_uuid" },
-          { text: "🔐 پسورد امن", callback_data: "tool_password" }
-        ],
-        [
-          { text: "🕒 زمان و تقویم", callback_data: "tool_time" },
-          { text: "✨ سخن روز", callback_data: "tool_quote" }
-        ],
-        [
-          { text: "📊 وضعیت سیستم", callback_data: "cmd_status" },
-          { text: "📖 راهنما", callback_data: "cmd_help" }
-        ],
-        [
-          { text: "🎨 ساخت تصویر", callback_data: "cmd_draw_help" },
-          { text: "🗣 تنظیم صدا", callback_data: "cmd_tts_help" }
-        ],
-        [
-          { text: "🆔 آیدی تلگرام", callback_data: "tool_id_card" },
-          { text: "🛡 اسکن امنیت", callback_data: "tool_security_help" }
-        ],
-        [
-          { text: "📚 دانش من", callback_data: "know_view" }
-        ],
-        [
-          { text: "🔙 منوی اصلی", callback_data: "cmd_main_menu" }
-        ]
-      ]
-    }, { surface: surfaceFromChatId(chatId) });
-    await editMessageWithKeyboard(token, chatId, messageId, toolsMenuMsg, toolsKeyboard);
+    const toolsPages126 = buildToolsMenuPages({ ownerView: isOwnerUserId(env, cbUserId) });
+    await editMessageWithKeyboard(token, chatId, messageId, toolsPages126[0], buildToolsKeyboard126(0, toolsPages126.length, surfaceFromChatId(chatId)));
   } else if (data === "cmd_main_menu") {
     await loadPersistedSkill(env, acctKeyCb);
     const currentSkillKey = userSkills[acctKeyCb] || "general";
@@ -9370,6 +9414,10 @@ async function sendDoctorReport(token, chatId, env = {}) {
   if (env.SYLVIE_OWNER_CHAT_ID) hints.push("سیاست «پدر» فعال است؛ اگر Group Privacy ربات در @BotFather (/setprivacy) روشن است، سیلوی پیام‌های عادی گروه را نمی‌بیند — حضور شما فقط با دستورها/پاسخ‌ها تشخیص داده می‌شود. برای کامل‌شدن تشخیص حضور، /setprivacy را روی <b>Disable</b> بگذارید و برای هشدار لحظه‌ایِ خروج/ورود، ربات را ادمین گروه کنید.");
   if (agentTokenConfigured(env) && !agentHb) hints.push("توکن VPS ست شده ولی ایجنتی وصل نشده: ورک‌فلو «Deploy VPS agent» را در گیت‌هاب اجرا کنید یا <code>agent/</code> را روی VPS نصب کنید (راهنما: agent/README.md)؛ با <code>/vpsstatus</code> وضعیت را چک کنید.");
   if (agentHb && Date.now() - (agentHb.ts || 0) > 15 * 60000) hints.push("ایجنت VPS بیش از ۱۵ دقیقه است که تپش ندارد: روی VPS، <code>systemctl status sylvie-agent</code> و <code>journalctl -u sylvie-agent -n 30</code> را چک کنید؛ در صورت نیاز ورک‌فلو Deploy VPS agent را دوباره اجرا کنید.");
+  // Cycle 126: an unrestricted /term on the agent is a standing risk
+  // that used to be invisible (allowlist state lived only in the
+  // agent's startup log). The heartbeat now carries {on,count} only.
+  if (agentHb && agentHb.termAllowlist && !agentHb.termAllowlist.on) hints.push("⚠️ ایجنت VPS هیچ allowlist برای <code>/term</code> ندارد (خاموش): هر دستوری که از سیلوی برسد بدون محدودیت روی VPS اجرا می‌شود. روی VPS در <code>SYLVIE_AGENT_TERM_ALLOWLIST</code> (کامارسپریت‌شده، مثل <code>ls,df,systemctl status</code>) پیشوندهای مجاز را بگذارید و ایجنت را ری‌استارت کنید.");
   if (!configuredProviders.size) hints.push("هیچ ارائه‌دهندهٔ AI دارای کلید پیکربندی نشده است؛ ارائه‌دهنده‌های رایگان ناشناس داخلی همیشه در دسترس‌اند، ولی برای کیفیت پایدار یکی از کلیدها (GROQ_API_KEY، GEMINI_API_KEY، CROWLLM_API_KEY و…) را در Secrets بگذارید.");
 
   const providerLines = Object.keys(providerRegistry)
@@ -9394,6 +9442,13 @@ async function sendDoctorReport(token, chatId, env = {}) {
     ? `\n\n🧭 <b>برای آماده‌ترشدن</b>\n` + hints.map((h) => `▫️ ${h}`).join("\n")
     : `\n\n✅ پیکربندی‌های اصلی کامل‌اند.`;
 
+  // Cycle 126: term-allowlist status for the capability line below.
+  const termAllowlistStatus126 = !agentTokenConfigured(env)
+    ? "غیرفعال (بدون توکن)"
+    : agentHb?.termAllowlist
+      ? (agentHb.termAllowlist.on ? `فعال (${agentHb.termAllowlist.count} پیشوند)` : "⚠️ خاموش — بدون محدودیت")
+      : "نامشخص (ایجنت قدیمی یا آفلاین)";
+
   const msg =
     `🩺 <b>تشخیص سلامت سیلوی</b> · نسخهٔ ${escapeHtml(RELEASE_VERSION)}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -9413,7 +9468,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
     `<b>سلامت داده</b>\n` +
     `▫️ دادهٔ خراب قرنطینه‌شده (کل عمر): ${quarantined} · در این isolate: ${diag.isolateQuarantined}\n` +
     `▫️ قوانین دائمی مالک: ${rulesCount} · پیشنهادهای بهبود در صف: ${propsCount}\n` +
-    `▫️ پل VPS: ${boolFa(agentTokenConfigured(env))} · آخرین تپش ایجنت: ${agentTokenConfigured(env) ? (agentHb ? `${Math.max(0, Math.round((Date.now() - (agentHb.ts || 0)) / 60000))} دقیقه پیش` : "هرگز وصل نشده") : "غیرفعال (بدون توکن)"} · صف VPS: ${agentQueueLen}\n\n` +
+    `▫️ پل VPS: ${boolFa(agentTokenConfigured(env))} · آخرین تپش ایجنت: ${agentTokenConfigured(env) ? (agentHb ? `${Math.max(0, Math.round((Date.now() - (agentHb.ts || 0)) / 60000))} دقیقه پیش` : "هرگز وصل نشده") : "غیرفعال (بدون توکن)"} · allowlist ترمینال /term: ${termAllowlistStatus126} · صف VPS: ${agentQueueLen}\n\n` +
     `<b>خطاهای اخیر این isolate</b>\n${errLines}` +
     hintBlock +
     `\n\n<i>مقادیر سکرت هرگز نمایش داده نمی‌شوند؛ فقط وضعیت تنظیم‌بودن آن‌ها.</i>`;

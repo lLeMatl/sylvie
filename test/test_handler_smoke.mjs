@@ -2214,12 +2214,17 @@ assert.ok(statusRendered.includes("داشبورد پایش"), "/status must rend
 assert.ok(statusRendered.includes("Groq"), "/status must list registry providers");
 console.log("✓ /status dashboard renders!");
 
-// /help renders the full generated catalog.
+// /help renders the generated catalog (Cycle 126: paginated —
+// page 1 up front, later pages via the pager buttons).
 calls.length = 0;
 await send("/help");
 const helpRendered = telegramTexts().join("\n");
-assert.ok(helpRendered.includes("/search") && helpRendered.includes("/jwt") && helpRendered.includes("/skills"), "/help must render the full catalog");
-console.log("✓ /help renders the generated catalog!");
+assert.ok(helpRendered.includes("/search") && helpRendered.includes("صفحهٔ ۱ از"), "/help must render page 1 of the catalog");
+await sendCallback("help_p_1");
+await sendCallback("help_p_2");
+const helpAllPages = telegramTexts().join("\n");
+assert.ok(helpAllPages.includes("/jwt") && helpAllPages.includes("/skills"), "/help pager must reach the full catalog");
+console.log("✓ /help renders the generated catalog (paginated)!");
 
 // Document pipeline reads with a hard cap: the head of the file
 // reaches the model, the tail (past the cap) never does.
