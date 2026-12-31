@@ -30,6 +30,8 @@ bundled in git; see agent/fly_data/README.md for the download and attribution.
 from __future__ import annotations
 
 import gzip
+import hashlib
+import re
 import struct
 from array import array
 from collections import deque
@@ -247,6 +249,155 @@ class FlyReadout:
 
 
 # ---------------------------------------------------------------------------
+# Text encoding and stateless readout (Cycle 129).
+#
+# The Worker keeps the readout state in KV and passes it to each job, so the
+# learned weights survive VPS restarts. The VPS holds no per-user state.
+#
+# Text -> stimulus: every word token is hashed (BLAKE2b, deterministic, no
+# randomness) to K neurons inside ONE input group, the largest group. Words
+# that share a token share neurons, so similar messages drive similar spike
+# patterns. This is a reservoir-style fingerprint, not a learned language model.
+# ---------------------------------------------------------------------------
+TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+K_PER_TOKEN = 4
+MAX_TOKENS = 64
+MAX_STIM = 400
+ENCODE_TICKS = 20
+
+
+def input_group(members):
+    """Largest group, ties broken by the smaller group id (deterministic)."""
+    if not members:
+        raise ConnectomeError("connectome has no groups")
+    return max(sorted(members), key=lambda g: len(members[g]))
+
+
+def text_stimulus(text, idx):
+    """Hash word tokens to neuron indices in `idx`. Returns {neuron: current}."""
+    if not idx:
+        return {}
+    toks = TOKEN_RE.findall(str(text).lower())[:MAX_TOKENS]
+    chosen = set()
+    for tok in toks:
+        for k in range(K_PER_TOKEN):
+            h = hashlib.blake2b(("%d:%s" % (k, tok)).encode("utf-8"), digest_size=8).digest()
+            chosen.add(idx[int.from_bytes(h, "little") % len(idx)])
+            if len(chosen) >= MAX_STIM:
+                break
+    return {i: 1.0 for i in sorted(chosen)}
+
+
+FP_DIM = 512
+
+
+def spike_fingerprint(spike_counts):
+    """Hash each spiking neuron into one of FP_DIM buckets, weight by spike count,
+    and L2-normalise. Group-level counts are too coarse: with a small text the
+    whole activity stays in the input group, so every text would look the same.
+    Neuron-level hashing keeps the spike pattern. Deterministic integer mixing."""
+    vec = {}
+    for n, c in spike_counts.items():
+        b = ((int(n) * 2654435761) & 0xFFFFFFFF) % FP_DIM
+        vec[b] = vec.get(b, 0.0) + float(c)
+    norm = sum(v * v for v in vec.values()) ** 0.5 or 1.0
+    return {str(b): round(v / norm, 6) for b, v in sorted(vec.items())}
+
+
+def cosine(fp_a, fp_b):
+    """Cosine similarity of two sparse fingerprints (dict str->float)."""
+    if not fp_a or not fp_b:
+        return 0.0
+    return sum(v * fp_b.get(k, 0.0) for k, v in fp_a.items())
+
+
+def run_collect(brain, ticks, stim):
+    """Like FlyBrain.run, but also returns per-neuron spike counts (for fingerprints)."""
+    per_neuron = {}
+    brain.group_counts = {}
+    for _ in range(ticks):
+        for n in brain.step(stim):
+            per_neuron[n] = per_neuron.get(n, 0) + 1
+    return dict(brain.group_counts), per_neuron
+
+
+def _actions_of(job):
+    """Action labels from the job (default left/right). Strings only, at most 8."""
+    acts = (job or {}).get("actions")
+    if not acts:
+        return ["left", "right"]
+    if not isinstance(acts, list) or len(acts) > 8 or not all(isinstance(a, str) and a for a in acts):
+        raise ValueError("actions must be a list of up to 8 non-empty strings")
+    return list(dict.fromkeys(acts))
+
+
+def _fp_scores(w, fp, actions):
+    return {a: sum(w[a].get(b, 0.0) * v for b, v in fp.items()) for a in actions}
+
+
+def fp_readout_init(actions):
+    """Fresh stateless readout: sparse weights per action over the FP_DIM buckets."""
+    return {"w": {a: {} for a in actions}, "examples": [], "maxlen": 40}
+
+
+def fp_readout_from_state(state, actions):
+    """Rebuild readout state from JSON. Malformed input falls back to a fresh state."""
+    st = fp_readout_init(actions)
+    if not isinstance(state, dict):
+        return st
+    w = state.get("w")
+    if isinstance(w, dict):
+        for a in actions:
+            row = w.get(a)
+            if isinstance(row, dict):
+                st["w"][a] = {str(b): float(v) for b, v in row.items()
+                              if isinstance(v, (int, float)) and str(b).isdigit() and int(b) < FP_DIM}
+    for ex in (state.get("examples") or [])[-st["maxlen"]:]:
+        try:
+            f, a, r = ex
+            if a in st["w"]:
+                st["examples"].append(({str(b): float(v) for b, v in f.items()}, a, float(r)))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return st
+
+
+def fp_choose(state, fp, actions):
+    sc = _fp_scores(state["w"], fp, actions)
+    return max(actions, key=lambda a: (sc[a], -actions.index(a)))
+
+
+def _fp_replay_accuracy(state, actions):
+    pos = [(f, a) for f, a, r in state["examples"] if r > 0]
+    if not pos:
+        return None
+    return sum(1 for f, a in pos if fp_choose(state, f, actions) == a) / len(pos)
+
+
+def fp_learn(state, fp, action, reward, actions, *, lr=0.1, max_drop=0.0):
+    """One reward-modulated step, credited only to `action`, then verified by replaying
+    the recent positive examples. If replay accuracy drops, the update is rolled back.
+    Same credit/verify/rollback rule as FlyReadout.feedback, on fingerprint features."""
+    if action not in actions:
+        raise ValueError("unknown action: %s" % action)
+    r = max(-1.0, min(1.0, float(reward)))
+    before = _fp_replay_accuracy(state, actions)
+    snap = {"w": {a: dict(row) for a, row in state["w"].items()},
+            "examples": list(state["examples"])}
+    state["examples"].append((dict(fp), action, r))
+    if len(state["examples"]) > state["maxlen"]:
+        state["examples"] = state["examples"][-state["maxlen"]:]
+    row = state["w"][action]
+    for b, v in fp.items():
+        row[b] = max(-5.0, min(5.0, row.get(b, 0.0) + lr * r * v))
+    after = _fp_replay_accuracy(state, actions)
+    if before is not None and after is not None and after < before - max_drop:
+        state["w"], state["examples"] = snap["w"], snap["examples"]
+        return state, {"applied": False, "rolled_back": True, "before": before, "after": after}
+    return state, {"applied": True, "rolled_back": False, "before": before, "after": after}
+
+
+# ---------------------------------------------------------------------------
 # Agent job handler ("fly"). Same {ok, error, output, truncated} shape as the
 # other JOB_HANDLERS. The connectome is loaded lazily, once per process, from
 # FLY_CONNECTOME_PATH. If it is not configured the job fails with a clear error.
@@ -327,6 +478,34 @@ def handle_job(job):
             action = job.get("action")
             rec = readout.feedback(counts, action, job.get("reward", 0.0))
             return _result(True, output={"counts": counts, "feedback": rec})
+        if op == "encode":
+            # Cycle 129: fingerprint one text (spike pattern hashed to FP_DIM buckets).
+            # With `state`, also returns the readout's prediction (shadow mode: recorded, never
+            # applied to the reply).
+            j = job or {}
+            text = str(j.get("text") or "")[:2000]
+            ticks = max(1, min(int(j.get("ticks") or ENCODE_TICKS), MAX_TICKS))
+            actions = _actions_of(j)
+            group = input_group(members)
+            stim = text_stimulus(text, members[group])
+            brain.reset()
+            counts, per_neuron = run_collect(brain, ticks, stim)
+            fp = spike_fingerprint(per_neuron)
+            pred = fp_choose(fp_readout_from_state(j.get("state"), actions), fp, actions) if fp else None
+            return _result(True, output={"group": group, "stimNeurons": len(stim),
+                                         "spikes": sum(per_neuron.values()),
+                                         "groups": sorted(counts), "fingerprint": fp,
+                                         "predicted": pred})
+        if op == "learn":
+            # Cycle 129: one verified step on the state passed in. The Worker stores the
+            # returned state and keeps the previous one for rollback.
+            j = job or {}
+            actions = _actions_of(j)
+            fp = {str(k): float(v) for k, v in (j.get("fingerprint") or {}).items()
+                  if str(k).isdigit() and int(k) < FP_DIM}
+            st = fp_readout_from_state(j.get("state"), actions)
+            st, rec = fp_learn(st, fp, str(j.get("action") or ""), j.get("reward", 0.0), actions)
+            return _result(True, output={"state": st, "feedback": rec})
         return _result(False, error="unknown fly op: %s" % op)
     except (ValueError, TypeError) as exc:
         return _result(False, error=str(exc))

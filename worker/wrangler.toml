@@ -46,6 +46,9 @@ SYLVIE_DRAFT_PREVIEW = "0"
 # Cycle 113: cognitive layer (experience recall + feedback learning). Opt-in; "0" = off.
 SYLVIE_COGNITION = "1"
 
+# Cycle 129: fly-network fingerprints for deep turns, SHADOW MODE (recorded and
+# compared with feedback; never changes a reply). Needs SYLVIE_COGNITION = "1".
+SYLVIE_FLY = "1"
 # Cycle 108 data policy: ALL user information (long-term memory, learned
 # knowledge, participant directories) lives in this store and is written
 # gzip-packed (`gz1:`), never as readable JSON; the VPS agent keeps

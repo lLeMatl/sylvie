@@ -41,3 +41,15 @@ commercial product without a separate license from FlyWire.**
 - The path is `FLY_CONNECTOME_PATH` if set. If it is unset, the default is this file.
 - Setting `FLY_CONNECTOME_PATH` to an empty string disables the job.
 - Measured on the real file: parse about 1 s, peak RSS about 72–95 MiB.
+
+## Text encoding and readout (Cycle 129)
+
+- `encode`: word tokens are hashed (BLAKE2b) to neurons in the largest input group
+  (group 2, 82,318 neurons). The stimulus is 1.0 per neuron, sustained for 20 ticks.
+  The spiking neurons are hashed into 512 buckets and L2-normalised (`spike_fingerprint`).
+- `learn`: reward-modulated linear readout, verified and rolled back, state passed in by the Worker.
+- Measured on the real file: different texts give cosine 0.0 to 0.17. The same text gives 1.0.
+  Group-level counts are NOT used: all activity stays in group 2, so they cannot separate texts.
+- Measured limit: stimuli of 8 to 40 neurons, and drives of 2,000 to 17,000 neurons, do not
+  propagate beyond the stimulated set (`/home/user/mut/sweep.py`, `popdrive.py`). The
+  connectome does not compute on text yet. The fingerprint is a sparse projection.
