@@ -48,6 +48,8 @@ async function post(body, env) {
 }
 const msg = (text, env) => post({ update_id: ++seq, message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text } }, env);
 const cb = (data, env) => post({ update_id: ++seq, callback_query: { id: `cb-${seq}`, from: { id: 555 }, data, message: { message_id: seq, chat: { id: 555, type: "private" } } } }, env);
+// Cycle 119: press from another account (forwarded message scenario). Chat is the presser's own private chat.
+const cbAs = (data, env, uid) => post({ update_id: ++seq, callback_query: { id: `cb-${seq}`, from: { id: uid }, data, message: { message_id: seq, chat: { id: uid, type: "private" } } } }, env);
 const texts = () => sent.map((b) => { try { return JSON.parse(b).text || ""; } catch { return ""; } });
 
 const kvMap = new Map();
@@ -116,18 +118,30 @@ await msg(PORT_Q, ON);
 const idA = lastButtonId("good") || lastButtonId("bad");
 assert.ok(idA, "a private-chat reply must carry feedback buttons tagged with the turn id");
 sent.length = 0;
-await cb(`cog_fb_good:${idA}`, ON);
+await cb(`cog_fb_good:${idA}:555`, ON);
 assert.ok(texts().some((t) => t.includes("ممنون")), "a fresh button press must be recorded");
 
 await msg(PORT_Q2, ON);
 const idB = lastButtonId("good") || lastButtonId("bad");
 assert.notStrictEqual(idB, idA, "each turn gets a new id");
 sent.length = 0;
-await cb(`cog_fb_bad:${idA}`, ON);
+await cb(`cog_fb_bad:${idA}:555`, ON);
 assert.ok(texts().some((t) => t.includes("پاسخ قدیمی‌تر")), "a stale button must be refused, not scored onto the newer turn");
 sent.length = 0;
-await cb(`cog_fb_bad:${idB}`, ON);
+await cb(`cog_fb_bad:${idB}:555`, ON);
 assert.ok(texts().some((t) => t.includes("ممنون") || t.includes("برگشت")), "the current turn's button is applied");
+// Cycle 119: a button is bound to its scope. A press from another account, or an
+// unbound button from before this change, must be refused and must not score anything.
+sent.length = 0;
+await msg(PORT_Q2, ON);
+const idC = lastButtonId("good") || lastButtonId("bad");
+sent.length = 0;
+await cbAs(`cog_fb_good:${idC}:555`, ON, 999);
+assert.ok(texts().some((t) => t.includes("مربوط به حساب شما نیست")), "a press from another account must be refused");
+sent.length = 0;
+await cb(`cog_fb_good:${idC}`, ON);
+assert.ok(texts().some((t) => t.includes("مربوط به حساب شما نیست")), "an unbound (legacy) button must be refused");
+console.log("✓ E2E button ownership: foreign and unbound presses refused (Cycle 119)!");
 console.log("✓ E2E buttons: tagged per turn, fresh press recorded, stale press refused!");
 
 // 5b. Short replies get NO feedback buttons (noise control).

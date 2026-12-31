@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Callback ownership for one-tap feedback (Cycle 119)
+- Review of callback handlers (step 16/17): destructive callbacks (`know_forget_yes`, `mem_forget_yes`,
+  `userdata_reset_yes`, `selfrules_clear_yes`) re-check the owner inside the handler, not only in the role gate.
+- Fix: a feedback button now carries the account it was made for (`cog_fb_good:<turn>:<account>`). A press from
+  another account, for example a forwarded bot message, or an old unbound button is refused and scores nothing.
+  Previously a forwarded button could score a turn id that happened to exist in the presser's own scope.
+- Tests: `test/test_cognitive_e2e.mjs` covers foreign and unbound presses; a mutation that disables the check fails.
+
 ### Tool-assisted security scan (Cycle 118)
 - bandit over `agent/` and eslint-plugin-security over `worker/`, triaged in `docs/security-scan.md`.
 - Fix: the VPS feed parser refuses DOCTYPE/ENTITY declarations before parsing (defence in depth; expat 2.5 already

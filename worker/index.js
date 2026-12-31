@@ -6878,7 +6878,13 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (String(data).startsWith("cog_fb_good:") || String(data).startsWith("cog_fb_bad:")) {
     // Cycle 113d: one-tap feedback. The turn id in the button must match the
     // scope's latest suggestion, otherwise the press is refused as stale.
-    const [kind, turnRaw] = String(data).split(":");
+    // Cycle 119: the button is bound to the scope it was made for. A press from
+    // another account (e.g. a forwarded bot message) or an old unbound button is refused.
+    const [kind, turnRaw, ownerRaw] = String(data).split(":");
+    if (!ownerRaw || String(ownerRaw) !== String(acctKeyCb)) {
+      await editMessageWithKeyboard(token, chatId, messageId, "🔒 این دکمه مربوط به حساب شما نیست یا قدیمی است؛ بازخورد ثبت نشد.", { inline_keyboard: [] }).catch(() => {});
+      return okResponse();
+    }
     const rr = await recordFeedback(env, acctKeyCb, kind === "cog_fb_good" ? 1 : -1, turnRaw);
     const msg = rr.ok
       ? (rr.rolledBack ? "بازخورد ثبت شد؛ چون دقت یادگیری افت کرد، آن به‌روزرسانی برگشت داده شد." : "ممنون! بازخورد شما ثبت و یادگیری اعمال شد.")
@@ -8581,8 +8587,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       if (cogTurn && cogTurn.turnId && cognitionEnabled(env) && Number(chatId) > 0 && finalReply55.length >= 120) {
         await sendMessageWithKeyboard(token, chatId, "🧠 این پاسخ به کارتان آمد؟", {
           inline_keyboard: [[
-            { text: "👍 بله", callback_data: `cog_fb_good:${cogTurn.turnId}` },
-            { text: "👎 نه", callback_data: `cog_fb_bad:${cogTurn.turnId}` },
+            { text: "👍 بله", callback_data: `cog_fb_good:${cogTurn.turnId}:${acct75}` },
+            { text: "👎 نه", callback_data: `cog_fb_bad:${cogTurn.turnId}:${acct75}` },
           ]],
         }).catch(() => {});
       }
