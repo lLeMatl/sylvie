@@ -39,6 +39,12 @@ jobs:
         run: node test/test_access_policy.mjs
       - name: User-data storage policy tests (Cloudflare-only, compressed, VPS training-only)
         run: node test/test_userdata_policy.mjs
+      - name: Cognitive architecture tests (fly-brain-inspired core, learning, rollback, erasure)
+        run: node test/test_cognitive.mjs
+      - name: Cognitive command handler tests (real Worker entry, flag OFF/ON)
+        run: node test/test_cognitive_handler.mjs
+      - name: Cognitive end-to-end tests (full turn, feedback, /forget; stubbed provider)
+        run: node test/test_cognitive_e2e.mjs
       - name: Syntax check (Worker entry and Sylvie modules)
         run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: VPS agent unit tests (stdlib python, no network)

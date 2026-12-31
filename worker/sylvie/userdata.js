@@ -58,6 +58,7 @@ export const USER_DATA_PREFIXES = [
   "sylvie:dir:",            // participant directory (names + ids)
   "sylvie:sticky-registry:", "sylvie:sticky-guard:", "sylvie:sticky-bundled:",
   "sylvie:agent:result:",   // job results (may carry user command output)
+  "sylvie:cog:",            // cognitive state: experience records + learned readout (Cycle 113)
 ];
 
 // ---------------------------------------------------------------------------

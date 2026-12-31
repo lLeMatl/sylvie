@@ -1,0 +1,138 @@
+// Runtime adapter: connects the cognitive controller to the live Worker turn.
+//
+// Opt-in: nothing happens unless env.SYLVIE_COGNITION is "1" or "true".
+// Every public function is failure-safe (returns null / false on any error),
+// so the cognitive layer can never break a chat turn. It only ADDS context
+// (recalled past experiences, framed as untrusted data) and records feedback.
+// It never replaces the LLM or any existing skill.
+
+import { createCognitiveController, saveCognition, loadCognition, COG_PREFIX } from "./controller.js";
+import { hasInjectionMarkers } from "../knowledge.js";
+
+// The routing categories the readout chooses between. They are advisory labels
+// for experience matching and are not used to change the reply path.
+export const COG_ACTIONS = ["general", "research", "code", "security"];
+
+const MAX_SCOPES = 32; // bounded per-isolate cache (RAM guard)
+const cache = new Map(); // scope -> { controller, last: {text, action} | null, loaded: Promise }
+
+export function cognitionEnabled(env) {
+  const v = String(env && env.SYLVIE_COGNITION != null ? env.SYLVIE_COGNITION : "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "on";
+}
+
+function kvOf(env) {
+  return env && env.SYLVIE_KV && typeof env.SYLVIE_KV.get === "function" ? env.SYLVIE_KV : null;
+}
+
+function entryFor(env, scope) {
+  let e = cache.get(scope);
+  if (e) {
+    cache.delete(scope);
+    cache.set(scope, e); // refresh LRU order
+    return e;
+  }
+  const controller = createCognitiveController({ actions: COG_ACTIONS });
+  const kv = kvOf(env);
+  e = {
+    controller,
+    last: null,
+    loaded: kv ? loadCognition(kv, scope, controller).catch(() => false) : Promise.resolve(false),
+  };
+  cache.set(scope, e);
+  if (cache.size > MAX_SCOPES) cache.delete(cache.keys().next().value);
+  return e;
+}
+
+async function persist(env, scope, entry) {
+  const kv = kvOf(env);
+  if (!kv) return false;
+  try {
+    await saveCognition(kv, scope, entry.controller);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Called before the LLM turn. Returns { recalled, action, confidence, uncertain }
+// or null. Also remembers the suggestion so a later /cogfeedback can score it.
+export async function observeTurn(env, scope, text) {
+  if (!cognitionEnabled(env) || !text) return null;
+  try {
+    const entry = entryFor(env, scope);
+    await entry.loaded;
+    const t = entry.controller.handleTurn(String(text).slice(0, 2000));
+    entry.last = { text: String(text).slice(0, 2000), action: t.action };
+    return { recalled: t.recalled, action: t.action, confidence: t.confidence, uncertain: t.uncertain };
+  } catch {
+    return null;
+  }
+}
+
+// Text block for the system prompt. Only past experiences are injected, and the
+// caller must frame them as untrusted data.
+export function formatRecalled(turn) {
+  if (!turn || !turn.recalled || !turn.recalled.length) return "";
+  return turn.recalled
+    .filter((r) => !hasInjectionMarkers(r.text))
+    .map((r) => `- [${r.reward > 0 ? "موفق" : "ناموفق"}، ${r.action}] ${r.text}`)
+    .join("\n");
+}
+
+// Applies user feedback (+1 good / -1 bad) to the last suggestion of this scope.
+export async function recordFeedback(env, scope, reward) {
+  if (!cognitionEnabled(env)) return { ok: false, reason: "disabled" };
+  try {
+    const entry = entryFor(env, scope);
+    await entry.loaded;
+    if (!entry.last) return { ok: false, reason: "no-turn" };
+    if (hasInjectionMarkers(entry.last.text)) {
+      entry.last = null;
+      return { ok: false, reason: "quarantined" };
+    }
+    const r = reward > 0 ? 1 : -1;
+    const res = entry.controller.feedback({ text: entry.last.text, action: entry.last.action, reward: r });
+    entry.last = null;
+    await persist(env, scope, entry);
+    return { ok: true, applied: res.applied, rolledBack: res.rolledBack, replayAccuracy: res.after };
+  } catch {
+    return { ok: false, reason: "error" };
+  }
+}
+
+export async function cogStats(env, scope) {
+  if (!cognitionEnabled(env)) return null;
+  try {
+    const entry = entryFor(env, scope);
+    await entry.loaded;
+    const ev = entry.controller.selfEvaluate();
+    return { replayAccuracy: ev.replayAccuracy, experiences: ev.experiences, weaknesses: ev.weaknesses, health: entry.controller.health() };
+  } catch {
+    return null;
+  }
+}
+
+// Drops every in-isolate cognitive controller. Called by the user-data wipe
+// paths so a wiped controller can never be written back to storage.
+export function clearCognitionCache() {
+  cache.clear();
+}
+
+// /forget for one scope: drops its in-isolate controller AND its stored state.
+export async function forgetCognition(env, scope) {
+  cache.delete(scope);
+  const kv = kvOf(env);
+  if (!kv) return false;
+  try {
+    await kv.delete(COG_PREFIX + scope);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Test hook.
+export function resetCognitionRuntimeForTests() {
+  cache.clear();
+}
