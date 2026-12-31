@@ -54,9 +54,18 @@ export function cosine(a, b) {
   return denom ? dot / denom : 0;
 }
 
+// Cycle 122: term-count maps are dictionaries keyed by user text. A plain {}
+// inherits Object.prototype, so the word "constructor" (or toString, valueOf,
+// hasOwnProperty) read the inherited function, turned the count into a string,
+// and corrupted the chunk length and every BM25/cosine score. Build maps with
+// no prototype, and read them only through own properties.
+const hasOwnKey = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+export function countOf(map, term) {
+  return map && hasOwnKey(map, term) ? map[term] : 0;
+}
 export function termCounts(list) {
-  const counts = {};
-  for (const t of list) counts[t] = (counts[t] || 0) + 1;
+  const counts = Object.create(null);
+  for (const t of list) counts[t] = (hasOwnKey(counts, t) ? counts[t] : 0) + 1;
   return counts;
 }
 
@@ -69,7 +78,7 @@ export function cosineCounts(a, b) {
   let nb = 0;
   for (const k in a) {
     na += a[k] * a[k];
-    if (k in b) dot += a[k] * b[k];
+    if (hasOwnKey(b, k)) dot += a[k] * b[k];
   }
   for (const k in b) nb += b[k] * b[k];
   const denom = Math.sqrt(na) * Math.sqrt(nb);
