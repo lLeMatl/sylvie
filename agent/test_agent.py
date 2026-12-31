@@ -2082,6 +2082,53 @@ _t116.join(timeout=5)
 check("status carries Cycle 116 telemetry",
       {"senderUpdates", "updateLoopAlive", "localPts", "serverPts", "ptsVerdict"} <= set(_m114.status()))
 
+# Cycle 117: latency — queue timing, bounded enrich, job ms, resync decoupling
+_loop117 = _aio114.new_event_loop()
+_t117 = _th114.Thread(target=_loop117.run_forever, daemon=True)
+_t117.start()
+_m117 = type(_mgr80)(_mgr80.workspace, client_factory=lambda *a: None)
+_m117.loop = _loop117
+_m117.state["meUsername"] = "sylvieowner"
+_ev117 = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=True,
+    chat=_types80.SimpleNamespace(id=9230279480, title="", username=None),
+    sender=_types80.SimpleNamespace(id=9230279480, first_name="Owner", last_name="", username="sylvieowner", bot=False),
+    sender_id=9230279480,
+    message=_types80.SimpleNamespace(id=880001, message="plain117", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=None),
+)
+_aio114.run_coroutine_threadsafe(_m117._on_event(_ev117), _loop117).result(10)
+_d117 = _m117.drain_events()
+check("plain event queued with queue-ms telemetry",
+      len(_d117) == 1 and isinstance(getattr(_m117, "_last_queue_ms", None), int)
+      and 0 <= _m117._last_queue_ms < 3000, str(getattr(_m117, "_last_queue_ms", None)))
+async def _slow_reply117():
+    await _aio114.sleep(2.5)
+    return _types80.SimpleNamespace(sender_id=9230279480, sender=None, fwd_from=None)
+_ev117r = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=True,
+    chat=_types80.SimpleNamespace(id=9230279480, title="", username=None),
+    sender=_types80.SimpleNamespace(id=9230279480, first_name="Owner", last_name="", username="sylvieowner", bot=False),
+    sender_id=9230279480,
+    message=_types80.SimpleNamespace(id=880002, message="reply117", reply_to_msg_id=870000, fwd_from=None, entities=None, file=None, photo=None),
+    get_reply_message=_slow_reply117,
+)
+_t0_117 = _ub80mod.time.time()
+_aio114.run_coroutine_threadsafe(_m117._on_event(_ev117r), _loop117).result(10)
+_el117 = _ub80mod.time.time() - _t0_117
+_d117r = _m117.drain_events()
+check("slow enrich bounded (reply path)",
+      _el117 < 5.5 and len(_d117r) == 1 and isinstance(getattr(_m117, "_last_queue_ms", None), int)
+      and _m117._last_queue_ms < 4500, "el=%.2f qms=%s" % (_el117, getattr(_m117, "_last_queue_ms", None)))
+_loop117.call_soon_threadsafe(_loop117.stop)
+_t117.join(timeout=5)
+_r117 = _mgr80.send_message(-100999, "timing117")
+check("job ms telemetry recorded on _call",
+      _r117.get("ok") is True and isinstance(getattr(_mgr80, "_last_job_ms", None), int))
+check("monitor resync decoupled at ~15s",
+      "last_resync117" in _insp115.getsource(_ub80mod.UserbotManager._run))
+check("status carries Cycle 117 telemetry",
+      {"lastQueueMs", "lastJobMs"} <= set(_m114.status()))
+
 
 # pump stall: a silent peer must EOF the reader within the bound
 class _FakeReader106:
