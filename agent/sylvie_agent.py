@@ -59,7 +59,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.51.0"
+VERSION = "1.52.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -4511,8 +4511,15 @@ def run_idcheck_deep(job):
     return _ok(json.dumps(out_obj, ensure_ascii=False))
 
 
+def _fly_handle(job):
+    import fly_brain
+    return fly_brain.handle_job(job)
+
+
 JOB_HANDLERS = {
     "term": lambda j: run_term(j.get("cmd") or ""),
+    # Fruit-fly connectome simulator (agent/fly_brain.py): stimulate / feedback / status.
+    "fly": lambda j: _fly_handle(j),
     "ls": lambda j: run_ls(j.get("path") or "."),
     "read": lambda j: run_read(j.get("path") or "", j.get("encoding"),
                                j.get("startLine") or 0, j.get("lineCount") or 0),

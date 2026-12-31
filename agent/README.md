@@ -197,6 +197,14 @@ GIT_SSH_COMMAND="ssh -i ~/.ssh/sylvie-deploy" git clone git@github.com:lLeMatl/s
 | `websockets` | پل WebSocket یوزربات | همان‌طور، یوزربات خاموش |
 | `cryptography` | تسریع ChaCha20 برای رمزنگاری پیام‌ها و وضعیت | پیاده‌سازی خالص پایتون با **خروجی یکسان** (کندتر) |
 
+## مغز مگس (connectome FlyWire) — `agent/fly_brain.py`
+
+- job کدِ `fly` با عملیات `stimulate` / `feedback` / `reset` / `status`. استاندارد-only و بدون وابستگی جدید.
+- داده: `agent/fly_data/connectome.bin.gz` (کپی بایت‌به‌بایت از `snedea/flybrain`). **مجوز داده CC BY-NC 4.0 — فقط غیرتجاری.** جزئیات و استنادها در `agent/fly_data/README.md`.
+- `FLY_CONNECTOME_PATH` مسیر دیگری می‌دهد؛ مقدار خالی یعنی غیرفعال.
+- اندازه‌گیری‌شده روی فایل واقعی: parse حدود ۱ ثانیه، RSS حدود ۷۲–۹۵ MiB، حدود ۷۷ میلی‌ثانیه برای هر tick روی جمعیت بزرگ.
+- تست: `cd agent && python3 -m unittest test_fly_brain` (در CI هم اجرا می‌شود).
+
 ## تست
 
 ```bash
