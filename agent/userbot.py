@@ -25,6 +25,7 @@ import asyncio
 import concurrent.futures
 import html
 import io
+import json
 import logging
 import os
 import queue
@@ -465,6 +466,19 @@ def _relay_connection_class():
     return _RELAY_CONN_CLS
 
 
+class _EditedShim121:
+    # Cycle 121: adapts a Telethon MessageEdited event to the
+    # shape _on_event/serialize_event expect (.message plus
+    # delegated chat/sender/attrs), flagged _sylvie_edited.
+    def __init__(self, orig, message):
+        self._orig121 = orig
+        self.message = message
+        self._sylvie_edited = True
+
+    def __getattr__(self, name):
+        return getattr(self._orig121, name)
+
+
 class UserbotManager:
     def __init__(self, workspace, client_factory=None, proxy_provider=None, wake_callback=None):
         self.workspace = workspace
@@ -488,6 +502,18 @@ class UserbotManager:
         # their NewMessage echoes must never re-enter the pipeline
         # (self-chat loop prevention, agent-side layer).
         self._sent_ids = {}  # insertion-ordered
+        # Cycle 121: persist sent-ids across restarts. RAM-only
+        # made reply-to-own detection (and echo suppression)
+        # cold after every agent restart.
+        self._sent_ids_file = os.path.join(sess_dir, "sent-ids.json")
+        try:
+            if os.path.isfile(self._sent_ids_file):
+                with open(self._sent_ids_file, encoding="utf-8") as _fh121:
+                    for _pair121 in json.load(_fh121):
+                        if isinstance(_pair121, (list, tuple)) and len(_pair121) == 2:
+                            self._sent_ids[(_peer_key(_pair121[0]), _pair121[1])] = True
+        except Exception:
+            pass
         self._action_tasks = {}
         self._send_lock = None  # created on the userbot loop
         self._relay_failures = 0
@@ -945,6 +971,9 @@ class UserbotManager:
         try:
             from telethon import events as _events
             client.add_event_handler(self._on_event, _events.NewMessage())
+            _ME121 = getattr(_events, "MessageEdited", None)  # Cycle 121
+            if _ME121 is not None:
+                client.add_event_handler(self._on_edited_event121, _ME121())
         except Exception:
             pass
         self._wrap_sender_updates(client)  # Cycle 116 telemetry
@@ -1472,6 +1501,23 @@ class UserbotManager:
             pass
         return "unknown"
 
+    async def _on_edited_event121(self, event):
+        # Cycle 121: edits are conversation too. Telethon
+        # delivers them via MessageEdited (never NewMessage),
+        # so edited texts used to vanish silently. Forward
+        # through the normal handler with _sylvie_edited:
+        # serialize bypasses the sent-ids echo drop (own Saved
+        # Messages edits are real input) and flags ev["edited"];
+        # Worker claim-dedupe stops re-answers to edits of
+        # already-answered messages.
+        try:
+            _msg121 = getattr(event, "message", None) or getattr(event, "msg", None)
+            if _msg121 is None:
+                return
+            await self._on_event(_EditedShim121(event, _msg121))
+        except Exception:
+            pass
+
     async def _on_event(self, event):
         # Cycle 114: count EVERY handler invocation first — the
         # gap vs eventsSeen isolates where events die.
@@ -1783,7 +1829,7 @@ class UserbotManager:
             bot_chat_id = getattr(chat, "id", None)
         if bot_chat_id is None:
             return None
-        if (bot_chat_id, getattr(msg, "id", None)) in self._sent_ids:
+        if not getattr(event, "_sylvie_edited", False) and (bot_chat_id, getattr(msg, "id", None)) in self._sent_ids:
             return None
         self._entity_cache[bot_chat_id] = chat
         if getattr(event, "is_private", False):
@@ -1824,6 +1870,7 @@ class UserbotManager:
             "replyToOwner": bool(reply_to and (bot_chat_id, reply_to) in self._sent_ids),
             "ts": int(time.time()),
             "hasMedia": bool(getattr(msg, "file", None) or getattr(msg, "photo", None)),
+            "edited": bool(getattr(event, "_sylvie_edited", False)),
         }
         if fwd_id is not None:
             out["forwardFromId"] = fwd_id
@@ -2110,6 +2157,13 @@ class UserbotManager:
         self._sent_ids[(bot_id, msg_id)] = True
         while len(self._sent_ids) > 1000:
             self._sent_ids.pop(next(iter(self._sent_ids)))
+        # Cycle 121: persist (best-effort; small capped file).
+        try:
+            os.makedirs(self._sess_dir, exist_ok=True)
+            with open(self._sent_ids_file, "w", encoding="utf-8") as _fh121:
+                json.dump([[_c121, _m121] for (_c121, _m121) in list(self._sent_ids.keys())[-1000:]], _fh121)
+        except Exception:
+            pass
 
     def send_file(self, bot_id, data_b64, file_name, caption="", reply_to=None, username=None):
         import base64
@@ -2421,6 +2475,12 @@ class UserbotManager:
                 return {"ok": False, "stage": "error", "error": "logout failed: Telegram rejected the request"}
             self._entity_cache.clear()
             self._sent_ids.clear()
+            try:  # Cycle 121: forget persisted sent-ids on logout
+                _sf121 = getattr(self, "_sent_ids_file", None)
+                if _sf121 and os.path.isfile(_sf121):
+                    os.unlink(_sf121)
+            except Exception:
+                pass
             self.state["loggedIn"] = False
             self.state["meId"] = None
             self.state["meUsername"] = None

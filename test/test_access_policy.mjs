@@ -163,7 +163,7 @@ const pending = [];
 const ctx = { waitUntil(p) { pending.push(Promise.resolve(p).catch(() => {})); } };
 const OWNER = "777001";
 const MOTHER = "888002";
-const env = { TELEGRAM_BOT_TOKEN: "test-token", SYLVIE_OWNER_CHAT_ID: OWNER, SYLVIE_MOTHER_CHAT_ID: MOTHER, SYLVIE_BOT_ID: "777000111" };
+const env = { TELEGRAM_BOT_TOKEN: "test-token", SYLVIE_OWNER_CHAT_ID: OWNER, SYLVIE_MOTHER_CHAT_ID: MOTHER, SYLVIE_BOT_ID: "777000111", SYLVIE_BOT_USERNAME: "brainboxbot" };
 
 function mkUpdate(seq, message) {
   return new Request("http://worker.local/", {
@@ -174,12 +174,17 @@ function mkUpdate(seq, message) {
 }
 
 let seq = 700000;
-async function sendAs({ chatId, chatType, fromId, text, replyToFromId }) {
+async function sendAs({ chatId, chatType, fromId, text, replyToFromId, entities, edited, messageId }) {
   seq += 1;
-  const message = { message_id: seq, chat: { id: chatId, type: chatType }, text };
-  if (replyToFromId !== undefined) message.reply_to_message = { message_id: seq - 1, from: { id: replyToFromId, is_bot: true } };
+  const message = { message_id: messageId ?? seq, chat: { id: chatId, type: chatType }, text };
+  if (replyToFromId !== undefined) message.reply_to_message = { message_id: (messageId ?? seq) - 1, from: { id: replyToFromId, is_bot: true } };
+  if (entities !== undefined) message.entities = entities;
   if (fromId !== undefined) message.from = { id: fromId };
-  const req = mkUpdate(seq, message);
+  const req = edited ? new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ update_id: seq, edited_message: message }),
+  }) : mkUpdate(seq, message);
   const before = pending.length;
   const res = await worker.fetch(req, env, ctx);
   assert.strictEqual(res.status, 200, "handler must answer 200");
@@ -792,6 +797,32 @@ const telegramTexts = () => calls
   assert.strictEqual(providerBodies.length, 0, "replying to someone else is NOT addressed (Cycle 120)");
   assert.ok(!telegramTexts().includes("پاسخ تستی"), "unaddressed reply-to-other gets no answer (Cycle 120)");
   console.log("✓ group: replies to Sylvie herself are addressed; replies to others stay silent!");
+}
+
+// Cycle 121: entity-mention addressing + edited dedupe.
+{
+  const groupId121 = -100121001;
+  await sendChatMemberUpdate({ chatId: groupId121, chatType: "supergroup", userId: OWNER, status: "member", isMember: true });
+  calls.length = 0; providerBodies.length = 0;
+  await sendAs({ chatId: groupId121, chatType: "supergroup", fromId: 900121, text: "سلام", entities: [{ type: "text_mention", offset: 0, length: 4, user: { id: 777000111 } }] });
+  assert.ok(providerBodies.length > 0, "text_mention of the bot (tap-mention, no name in text) must be answered (Cycle 121)");
+  calls.length = 0; providerBodies.length = 0;
+  await sendAs({ chatId: groupId121, chatType: "supergroup", fromId: 900122, text: "@brainboxbot سلام", entities: [{ type: "mention", offset: 0, length: 12 }] });
+  assert.ok(providerBodies.length > 0, "@mention entity of the bot username must be answered even without a sylvi-name (Cycle 121)");
+  calls.length = 0; providerBodies.length = 0;
+  await sendAs({ chatId: groupId121, chatType: "supergroup", fromId: 900123, text: "سلام", entities: [{ type: "text_mention", offset: 0, length: 4, user: { id: 31337 } }] });
+  assert.strictEqual(providerBodies.length, 0, "text_mention of someone else is NOT addressed (Cycle 121)");
+  calls.length = 0; providerBodies.length = 0;
+  await sendAs({ chatId: groupId121, chatType: "supergroup", fromId: 900124, text: "@someoneelse سلام", entities: [{ type: "mention", offset: 0, length: 12 }] });
+  assert.strictEqual(providerBodies.length, 0, "@mention of someone else is NOT addressed (Cycle 121)");
+  calls.length = 0; providerBodies.length = 0;
+  const mEd121 = seq + 1;
+  await sendAs({ chatId: groupId121, chatType: "supergroup", fromId: OWNER, text: "سیلوی ساعت چند است؟", messageId: mEd121 });
+  assert.ok(providerBodies.length > 0, "named group message answered (baseline for edit dedupe)");
+  const afterFirst121 = providerBodies.length;
+  await sendAs({ chatId: groupId121, chatType: "supergroup", fromId: OWNER, text: "سیلوی ساعت چند است؟ ویرایش", edited: true, messageId: mEd121 });
+  assert.strictEqual(providerBodies.length, afterFirst121, "edited_message of an already-claimed message must not re-answer (Cycle 121)");
+  console.log("✓ group: bot entity-mentions are addressed; edits of answered messages do not re-answer!");
 }
 
 console.log("🎉 ALL ACCESS POLICY (CYCLE 67) TESTS COMPLETED AND FULLY VERIFIED!");

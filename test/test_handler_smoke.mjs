@@ -854,12 +854,12 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   // (== SYLVIE_BOT_ID) qualify; replies to anyone else do not.
   const ubEnv120 = { ...agentEnv, SYLVIE_BOT_ID: "777000111" };
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.50.0",
+    version: "1.51.0",
     userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480 },
   });
   calls.length = 0;
   await agentPost(ubEnv120, "/agent/poll", "smoke-agent-token", {
-    version: "1.50.0",
+    version: "1.51.0",
     userbotEvents: [
       { chatId: -100900, chatType: "group", fromId: 4245, fromName: "Guest3", text: "ادامه بده لطفا", outgoing: false, mentionsOwner: false, replyToFromId: 9230279480, msgId: 71, ts: 11 },
       { chatId: -100901, chatType: "group", fromId: 4246, fromName: "Guest4", text: "ادامه بده لطفا", outgoing: false, mentionsOwner: false, replyToFromId: 777000111, msgId: 77, ts: 12 },
@@ -870,6 +870,45 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   assert.ok(jobs120.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100900"), "reply to a userbot-sent message via replyToFromId==meId must reach the pipeline (Cycle 120)");
   assert.ok(jobs120.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100901"), "reply to a bot-sent message via replyToFromId==botId must reach the pipeline (Cycle 120)");
   assert.ok(!jobs120.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100902"), "reply to an unrelated user must stay unaddressed (Cycle 120)");
+  // Cycle 121: cross-surface dedupe (same chat+msg arriving on
+  // the second surface stays silent); owner-main -> userbot DM
+  // is self-chat; family (mother) DM gets conversation but
+  // never commands/login; edited addressed messages answer.
+  const ubEnv121 = { ...agentEnv, SYLVIE_MOTHER_CHAT_ID: "888002" };
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.51.0",
+    userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480 },
+  });
+  calls.length = 0;
+  await agentPost(ubEnv121, "/agent/poll", "smoke-agent-token", {
+    version: "1.51.0",
+    userbotEvents: [
+      { chatId: -100910, chatType: "group", fromId: 4248, fromName: "Guest6", text: "سیلوی یک سوال", outgoing: false, mentionsOwner: false, msgId: 910, ts: 21 },
+    ],
+  });
+  const jobs121a = await drainUb80();
+  assert.ok(jobs121a.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100910"), "first-surface group answer claims the message (Cycle 121)");
+  await agentPost(ubEnv121, "/agent/poll", "smoke-agent-token", {
+    version: "1.51.0",
+    userbotEvents: [
+      { chatId: -100910, chatType: "group", fromId: 4248, fromName: "Guest6", text: "سیلوی یک سوال", outgoing: false, mentionsOwner: false, msgId: 910, ts: 21 },
+    ],
+  });
+  const jobs121b = await drainUb80();
+  assert.ok(!jobs121b.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100910"), "second-surface duplicate of a claimed group message must stay silent (Cycle 121)");
+  await agentPost(ubEnv121, "/agent/poll", "smoke-agent-token", {
+    version: "1.51.0",
+    userbotEvents: [
+      { chatId: 9230279480, chatType: "private", fromId: 555, fromName: "Owner", text: "سلام سیلوی از حساب اصلی", outgoing: false, mentionsOwner: false, msgId: 920, ts: 23 },
+      { chatId: 9230279480, chatType: "private", fromId: 888002, fromName: "Mother", text: "سلام سیلوی خوبی؟", outgoing: false, mentionsOwner: false, msgId: 921, ts: 24 },
+      { chatId: 9230279480, chatType: "private", fromId: 888002, fromName: "Mother", text: "/ublogin +989121234567", outgoing: false, mentionsOwner: false, msgId: 922, ts: 25 },
+      { chatId: -100911, chatType: "group", fromId: 4249, fromName: "Guest7", text: "ادامه بده", outgoing: false, mentionsOwner: false, replyToFromId: 9230279480, msgId: 911, ts: 26, edited: true },
+    ],
+  });
+  const jobs121c = await drainUb80();
+  assert.ok(jobs121c.some((j) => j.kind === "userbot_send" && String(j.chatId) === "9230279480"), "owner-main -> userbot DM and family DM must be answered (Cycle 121)");
+  assert.ok(!jobs121c.some((j) => j.kind === "userbot_login"), "family DM must never reach login flows (Cycle 121)");
+  assert.ok(jobs121c.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100911"), "edited addressed group message must be answered (Cycle 121)");
   // Group speakers are never the owner; Saved Messages slash commands run.
   calls.length = 0; providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
@@ -981,7 +1020,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   const ubText116b = telegramTexts().join("\n");
   assert.ok(ubText116b.includes("حلقهٔ آپدیت مرده است"), "/ubstatus must flag a dead update loop (Cycle 116)");
   // Cycle 117: latency telemetry renders in /ubstatus.
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.50.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480, connAlive: true, eventsSeen: 8, eventsQueued: 7, eventsDrained: 7, updatesSeen: 3, senderUpdates: 6, catchUps: 9, lastQueueMs: 4200, lastJobMs: 1800, lastFinalizeMs: 2600, lastJobPickupMs: 3400, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.51.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480, connAlive: true, eventsSeen: 8, eventsQueued: 7, eventsDrained: 7, updatesSeen: 3, senderUpdates: 6, catchUps: 9, lastQueueMs: 4200, lastJobMs: 1800, lastFinalizeMs: 2600, lastJobPickupMs: 3400, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
   calls.length = 0;
   await sendAgent("/ubstatus");
   const ubText117 = telegramTexts().join("\n");
