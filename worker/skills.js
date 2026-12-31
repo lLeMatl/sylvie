@@ -764,6 +764,14 @@ export function detectSearchIntent(rawText) {
     const topic = topicClean(mid[1]);
     if (topic) return topic;
   }
+  // Cycle 125: colloquial web-search imperatives — «تو وب جستجو کن X»,
+  // «در اینترنت سرچ کن X», and topic-first «X رو سرچ کن».
+  const webMid = text.match(/(?:تو|در|روی)\s*(?:وب|اینترنت)\s*(?:جستجو|سرچ|گوگل)\s*کن\s+(.+)$/i)
+    || text.match(/^(.+?)\s+رو\s+(?:سرچ|جستجو|گوگل)\s*کن$/i);
+  if (webMid) {
+    const topic = topicClean(webMid[1]);
+    if (topic && topic.length >= 2 && !/^(سرچ|جستجو|گوگل)$/.test(topic)) return topic;
+  }
   const match = text.match(/^\/?(?:search(?:\s+the\s+web)?(?:\s+for)?|look up|google|سرچ کن|جستجو کن|گوگل کن|سرچ|جستجو|گوگل)(?:\s+(.*))?$/i);
   const news = /^(چخبر|چه خبر|آخرین خبرها|آخرین اخبار|اخبار امروز|خبرهای امروز|خبر تازه|تازهترین خبرها|خبرها چیه|latest news|top news today)$/i.test(text);
   // Cycle 102: freshness-dependent questions («علی خامنه‌ای زنده است
@@ -3155,9 +3163,34 @@ export function detectNaturalCommandIntent(raw) {
   const m = normFa(text);
   const lower = m.toLowerCase();
   const compact = lower.replace(/ /g, "");
+  // Cycle 125: compact matching must touch a token boundary.
+  // Plain substring search on the space-stripped copy fabricated the
+  // needle «کرون» across «مالک رو نشون» («…ک‌رو ن…») and routed
+  // «قوانین مالک رو نشون بده» to the VPS scheduler. A compact hit now
+  // counts only when its start or its end aligns with a whitespace
+  // boundary, so «می شود» still matches «می‌شود» and the spaced
+  // «زمان بندی» matches «زمان‌بند», but cross-word inventions —
+  // which begin inside one word and end inside another — cannot.
+  const compactBoundaries = new Set([0]);
+  {
+    let acc = 0;
+    for (const tok of lower.split(" ").filter(Boolean)) {
+      acc += tok.length;
+      compactBoundaries.add(acc);
+    }
+  }
+  const compactHas = (needleCompact) => {
+    if (!needleCompact) return false;
+    let idx = compact.indexOf(needleCompact);
+    while (idx !== -1) {
+      if (compactBoundaries.has(idx) || compactBoundaries.has(idx + needleCompact.length)) return true;
+      idx = compact.indexOf(needleCompact, idx + 1);
+    }
+    return false;
+  };
   const has = (...needles) => needles.some((n) => {
     const nn = normFa(n).toLowerCase();
-    return lower.includes(nn) || compact.includes(nn.replace(/ /g, ""));
+    return lower.includes(nn) || compactHas(nn.replace(/ /g, ""));
   });
   const digitNorm = (s) => s
     .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
@@ -3177,6 +3210,219 @@ export function detectNaturalCommandIntent(raw) {
     .replace(/\s*(?:برام|لطفا|لطفاً)?\s*(?:بساز|درست\s*کن|تولید\s*کن)\s*$/i, "")
     .replace(/\?\s*$/, "")
     .trim();
+
+  // ── Cycle 125: plain-Persian command layer ───────────────────────
+  // Colloquial asks that used to miss every handler and fall through
+  // to the LLM — which then invented memory contents, VPS status,
+  // bot version, member counts... — now rewrite to the same
+  // deterministic handlers (and gates) the slash forms use.
+  // Precision rules: an imperative/show verb is required, conceptual
+  // questions (چیه/درباره/توضیح) are excluded, and argument commands
+  // route only with a real body in the same message.
+  {
+    const faTail = tailAfterSep(text);
+    const showAsk = /(نشون|بگو|بفرست|لیست|فهرست|پیدا\s*کن)/.test(m);
+    const conceptAsk = /(یعنی\s*چی|چی\s*هست|چیست|درباره|در\s*مورد|توضیح\s*بده|توضیح\s*بگو)/.test(m);
+
+    // Bot version / member count / active model: facts only the bot
+    // itself (or Telegram) knows — never the model's recall.
+    if (!conceptAsk && /(نسخه|ورژن)/.test(m) && /(سیلوی|بات|ربات|sylvie|تو)/i.test(m) && (/(چنده|چیه|نسخها?یه|بگو|نشون)/.test(m) || m.length <= 40)) return hit("/doctor");
+    if (!conceptAsk && /(تعداد\s+(اعضا|کاربر|نفر)|چند\s+(نفر|عضو|کاربر)\s+(تو\s+)?(گروه|چت)|اعضای\s+(گروه|چت)\s+چقدر)/.test(m)) return hit("/info", "گروه");
+    if (/(وضعیت\s+مدل|مدل\s+(فعال|فعلی|الان)|کدوم\s+مدل\s+(الان\s+)?(فعاله|روشنه)|الان\s+با\s+چه\s+مدلی|مدل\s+الان\s+(چیه|چی\s*هست))/i.test(m)) return hit("/status");
+
+    // «این پیام/کاربر مال کیه؟» (usually sent as a reply): the bare
+    // /info card is built from Telegram identities, never guessed.
+    if (!conceptAsk && /(این\s*(پیام|کاربر|شخص|فایل|استیکر|اکانت)|مال\s*کیه)/.test(m) && /(مال\s*کیه|کیه\s*[؟?]?$)/.test(m) && !/(نظر|تحلیل)/.test(m) && !/(آیدی|ایدی|شناسه)/.test(m)) return hit("/info", "");
+
+    // Help / skills catalogs.
+    if (/^(?:سلام\s+)?(?:سیلوی\s+)?(?:کمک\s+کن|help)[؟?]?$/i.test(m)) return hit("/help");
+    if (showAsk && !conceptAsk && /(راهنما|دستورات|دستورها)/.test(m) && !/(سفر|آشپزی|مصاحبه|رزومه)/.test(m)) return hit("/help");
+    if (!conceptAsk && /چه\s+(دستورات|دستورهایی|دستورها|کمکی)/.test(m)) return hit("/help");
+    if (!conceptAsk && (/(مهارت|توانایی|قابلیت)(هات|هایت|هاش|ها)?\s*(رو\s+)?(نشون|بگو|لیست)/.test(m) || /چه\s+(مهارت|توانایی|قابلیت|کارهایی|چیزهایی)/.test(m)) && !/(جدید\s+یاد|یادم\s+بده)/.test(m)) return hit("/skills");
+
+    // Memory / knowledge listings — the LLM must never recite these.
+    if (!conceptAsk && showAsk && /(حافظه\s*(من|خودم)|حافظهم|چی\s+یادته|چه\s+چیزهایی\s+یادته|درباره\s*من\s+چی)/.test(m) && !/(کامپیوتر|گوشی|موبایل|گفتگو)/.test(m)) return hit("/memory");
+    if (!conceptAsk && showAsk && /(دانش\s*(یادگرفته|سیلوی|تو)|دانشت|دانسته\s*ها|چی\s+یاد\s+گرفتی|چیزی\s+که\s+یاد\s+گرفتی)/.test(m)) return hit("/knowledge", faTail.slice(0, 200));
+    if (!conceptAsk && showAsk && /(لایه\s*شناختی|آمار\s*شناختی|وضعیت\s*شناختی)/.test(m)) return hit("/cogstats");
+
+    // Erase intents, most-specific first: همهٔ کاربرها > دانش >
+    // حافظهٔ خود کاربر > گفتگوی جاری. Confirm buttons stay in charge.
+    if (/(حافظه\s*(همه|کل)|همه\s*(کاربرها|حافظه)|کل\s*دیتابیس|دیتابیس\s*کاربر)/.test(m) && /(پاک|ریست|حذف)/.test(m)) return hit("/memoryreset");
+    if (/دانش/.test(m) && /(پاک|فراموش|حذف)/.test(m)) return hit("/forgetknowledge");
+    if (/(حافظه\s*(من|خودم|بلندمدت)|درباره\s*من\s+چی\s+یادته|هرچی\s+درباره\s*من)/.test(m) && /(پاک|فراموش|حذف)/.test(m)) return hit("/forget");
+    if (/(چت|گفتگو|مکالمه|حافظه\s*گفتگو)/.test(m) && /(پاک\s*کن|خالی\s*کن|از\s*اول\s*شروع)/.test(m)) return hit("/clear");
+
+    // /learn: only with an inline body — bare «یاد بگیر» is the
+    // learn-by-reply flow and must stay untouched.
+    {
+      const lm = m.match(/(?:یاد\s*بگیر|یادش\s*بگیر)(?:\s+و\s+نگه\s*دار)?\s*(?:[:؛]\s*|که\s+)(.+)$/);
+      const body = faTail && /(یاد\s*بگیر|یادش\s*بگیر)/.test(m) ? faTail : (lm ? lm[1].trim() : "");
+      if (body.length >= 3 && !/^(یاد\s*بگیر|نگه\s*دار)/.test(body)) return hit("/learn", body.slice(0, 4000));
+    }
+
+    // Prompt / SQL / table / sentiment / diff: body required.
+    if (!conceptAsk && /(پرامپت|prompt)/i.test(m) && /(بهتر\s*کن|اصلاح\s*کن|بهینه\s*کن|درست\s*کن|بنویس|بساز|rewrite|improve)/i.test(m)) {
+      let body = faTail;
+      if (!body) {
+        body = m
+          .replace(/(این\s+پرامپت\s+رو\s*)?(بهتر\s*کن|اصلاح\s*کن|بهینه\s*کن|درست\s*کن)\s*/i, "")
+          .replace(/پرامپت\s*(منو|من|این|رو|را)?\s*/i, "")
+          .replace(/^(لطفا\s+)?/i, "")
+          .trim();
+      }
+      body = cleanTailVerbs(body);
+      if (body.length >= 3 && !/(پرامپت|prompt)/i.test(body.slice(0, 12))) return hit("/prompt", body.slice(0, 2000));
+    }
+    if (!conceptAsk && /(sql|اسکیوال|کوئری|query)/i.test(m) && /(بهینه|اصلاح|درست\s*کن|تحلیل|بررسی)/.test(m)) {
+      const sel = text.match(/\b(?:SELECT|INSERT|UPDATE|DELETE)\b[\s\S]*$/i);
+      const body = faTail || (sel ? sel[0].trim() : "");
+      if (body.length >= 8) return hit("/sql", body.slice(0, 2000));
+    }
+    if (!conceptAsk && /(جدول\s*بساز|جدول\s*درست\s*کن|یه\s+جدول|یک\s+جدول)/.test(m)) {
+      let body = faTail;
+      if (!body) body = m.replace(/.*جدول\s*(?:بساز|درست\s*کن)?\s*(?:از\s*)?(?:این\s+داده\s*ها\s*)?[:؛]?\s*/i, "").trim();
+      if (body.length >= 3) return hit("/table", body.slice(0, 4000));
+    }
+    if (!conceptAsk && /(لحن|حس\s+متن|احساسات\s+متن)/.test(m) && /(تحلیل\s*کن|آنالیز\s*کن|ارزیابی\s*کن|بگو)/.test(m)) {
+      let body = faTail;
+      if (!body) body = m.replace(/^(?:لطفا\s+)?لحن\s+(?:این\s+متن\s+رو\s+|اینو\s+رو\s+|متن\s+رو\s+)?(?:تحلیل\s*کن|آنالیز\s*کن|ارزیابی\s*کن|بگو)\s*[:؛]?\s*/i, "").trim();
+      if (body.length >= 2 && !/(لحن|تحلیل)/.test(body)) return hit("/sentiment", body.slice(0, 2000));
+    }
+    if (!conceptAsk && /(مقایسه|تفاوت|فرق)/.test(m) && /(متن|دو)/.test(m)) {
+      const body = faTail;
+      if (body && (body.includes("|") || body.includes("---") || /\bVS\b/.test(body))) {
+        return hit("/diff", body.replace("|", " VS ").slice(0, 4000));
+      }
+    }
+
+    // Password / time / quote / doctor / self-heal / terminal.
+    if (/(رمز|پسورد|گذرواژه)/.test(m) && /(قوی|امن|تصادفی|سخت|پیچیده)/.test(m) && /(بساز|تولید\s*کن|درست\s*کن|بده)/.test(m)) return hit("/password");
+    if (/(امروز\s+(چندمه|چه\s+روزیه|تاریخ\s+چیه)|تاریخ\s+رو\s+بگو|تاریخ\s+امروز\s+چیه|الان\s+چه\s+تاریخیه)/.test(m)) return hit("/time");
+    if (has("سخن روز") && /(بگو|نشون|بفرست)/.test(m)) return hit("/quote");
+    if (/(خودترمیمی|self\s*-?\s*heal)/i.test(m)) return hit("/selfheal", /(اجرا|انجام|run)/i.test(m) ? "run" : "");
+    if (!/(کدت|کد\s*خودت|کد\s*منبع)/.test(m) && /(تعمیر\s*کن|درستش\s*کن)/.test(m) && /(بات|خودت|سیلوی)/.test(m)) return hit("/selfheal", "run");
+    if (!/(تعمیر|خودترمیمی)/.test(m) && /(بات|سیلوی).*?(چک\s*کن|سالمی|درست\s*کار\s*میکنه|کار\s*میکنه)/.test(m)) return hit("/doctor");
+    if (/(ترمینال|terminal)/i.test(m) && !conceptAsk) {
+      if (faTail) return hit("/term", faTail.slice(0, 500));
+      if (/(باز\s*کن|رو\s*باز\s*کن|اجرا\s*کن|نشون\s*بده)/.test(m)) return hit("/term");
+    }
+
+    // Owner self-rules & improvement proposals (gated downstream).
+    if (/(قانون|قوانین)/.test(m) && /(مالک|رفتاری|سیلوی)/.test(m)) {
+      if (/(پاک|حذف)/.test(m)) return hit("/clearselfrules");
+      if (showAsk) return hit("/selfrules");
+      if (faTail && /(بذار|ثبت|بنویس|اضافه)/.test(m)) return hit("/selfrule", faTail.slice(0, 1000));
+    }
+    // Bot-directed rule without the مالک word («یه قانون بذار: کوتاه جواب بده»).
+    if (/قانون/.test(m) && /(بذار|ثبت\s*کن)/.test(m) && faTail && /(جواب|پاسخ|رفتار)/.test(faTail)) {
+      return hit("/selfrule", faTail.slice(0, 1000));
+    }
+    if (/پیشنهاد/.test(m)) {
+      const delN = dm.match(/پیشنهاد[\s\S]*?(\d{1,3})(?!\d)[\s\S]*?(حذف|پاک)/)
+        || dm.match(/پیشنهاد[\s\S]*?(حذف|پاک)[\s\S]*?(\d{1,3})(?!\d)/);
+      const num = delN ? (/^\d+$/.test(delN[1]) ? delN[1] : delN[2]) : "";
+      if (num && /(حذف|پاک)/.test(m)) return hit("/delpropose", num);
+      if (showAsk && /(پیشنهادها|پیشنهادهای)/.test(m)) return hit("/proposals");
+      if (faTail && /(ثبت|بنویس|اضافه)/.test(m)) return hit("/propose", faTail.slice(0, 1000));
+    }
+
+    // VPS surface (owner-gated downstream by agentGateReply).
+    if (/(سرور|vps)/i.test(m) && /(وضعیت|آنلاین|در\s*دسترس|زنده|سلامت)/.test(m) && !/(اجرا|بزن|دستور\s*بده)/.test(m)) return hit("/vpsstatus");
+    if (/(ابزار|tools?)/i.test(m) && /(ایجنت|agent)/i.test(m) && showAsk) return hit("/vpstools");
+    // ls before the generic /vps runner further below.
+    if (/(فایل|پوشه)/.test(m) && /(سرور|vps|وی\s*پی\s*اس)/i.test(m) && /(لیست|فهرست|نشون|ببین)/.test(m)) {
+      const tick = text.match(/`([^`\n]+)`/);
+      const pTok = tick ? tick[1] : (text.match(/[\w.-]+\/[^\s]*|[\w.-]+\.[a-zA-Z0-9]{1,5}\b/)?.[0] || "");
+      return hit("/vpsls", pTok && pTok !== "vps" ? pTok.slice(0, 200) : "");
+    }
+    if (/(پلن|plan)/i.test(m) && /(سرور|vps|اجرا|لیست|نشون|بگو|وضعیت|ادامه|list|status|resume)/i.test(m)) {
+      const idTok = (dm.match(/[A-Za-z0-9_-]{4,}/g) || []).find((t) => /[A-Za-z_]/.test(t) && !/^(plan|vps|list|status|resume|run)$/i.test(t));
+      if (faTail && /(ls|read|grep|term|browse|shot)\s*:/i.test(faTail)) return hit("/vpsplan", `run ${faTail}`.slice(0, 1000));
+      if (/(ادامه|resume)/i.test(m) && idTok) return hit("/vpsplan", `resume ${idTok}`);
+      if (/(وضعیت|status)/i.test(m) && idTok) return hit("/vpsplan", `status ${idTok}`);
+      if (showAsk || /list/i.test(m)) return hit("/vpsplan", "list");
+    }
+    if (/(فید|rss)/i.test(m)) {
+      const urlTok2 = text.match(/https?:\/\/[^\s"'<>]+/i)?.[0] || "";
+      if (urlTok2 && /(اضافه|ثبت|جدید)/.test(m)) return hit("/vpsfeeds", `add ${urlTok2}`.slice(0, 600));
+      if (/(حذف|پاک)/.test(m)) {
+        const t = urlTok2 || dm.match(/\b(\d{1,3})\b/)?.[1] || "";
+        if (t) return hit("/vpsfeeds", `del ${t}`);
+      }
+      if (/(اسکن|تازه\s*ها|بررسی)/.test(m)) return hit("/vpsfeeds", "scan");
+      if (showAsk) return hit("/vpsfeeds", "");
+    }
+    if (/(پی\s*دی\s*اف|pdf)/i.test(m)) {
+      const pTok = (text.match(/[\w.\/-]+\.pdf\b/i) || [])[0] || "";
+      if (pTok) {
+        const arrowIdx = text.indexOf("=>");
+        if (arrowIdx > 0) {
+          const after = text.slice(text.indexOf(pTok) + pTok.length, arrowIdx).trim();
+          const newText = text.slice(arrowIdx + 2).trim();
+          if (after && newText) return hit("/vpspdf", `replace ${pTok} ${after} => ${newText}`.slice(0, 800));
+        }
+        if (/(متن|استخراج|بکش|بیرون|بخوان|extract)/i.test(m)) return hit("/vpspdf", `extract ${pTok}`);
+        if (/(مشخصات|اطلاعات|info)/i.test(m)) return hit("/vpspdf", `info ${pTok}`);
+      }
+    }
+    // Guarded file write: path + content in the same message only;
+    // without them there is nothing honest to queue.
+    if (/(سرور|vps)/i.test(m) && /(فایل|متن)/.test(m) && /(بنویس|ذخیره\s*کن)/.test(m)) {
+      const body = faTail;
+      if (body) {
+        const sp = body.indexOf(" ");
+        const p0 = sp > 0 ? body.slice(0, sp).trim() : "";
+        const content = sp > 0 ? body.slice(sp + 1).trim() : "";
+        if (p0 && content && (/[\w.-]+\.[a-zA-Z0-9]{1,5}$/.test(p0) || p0.includes("/"))) {
+          return hit("/vpswrite", `${p0}\n${content}`.slice(0, 4000));
+        }
+      }
+    }
+    if (/(نتیجه|خروجی|جواب)/.test(m) && /(سرور|vps|ایجنت|کار|job)/i.test(m) && /(بیار|بده|نشون|بفرست|دوباره)/.test(m)) {
+      const tok = (text.match(/\bjob-[a-z0-9]+-[a-z0-9]+\b/i)?.[0] || "")
+        || ((text.match(/[A-Za-z0-9_-]{8,}/g) || []).find((t) => /[A-Za-z]/.test(t) && /\d/.test(t) && !/^(result|vps|agent|server)$/i.test(t)) || "");
+      if (tok) return hit("/vpsresult", tok);
+    }
+    // Interactive VPS browser session (explicit session words only —
+    // plain «باز کن» stays with the /browse rendered-page read).
+    if (/(مرورگر\s+تعاملی|مرورگر\s+سرور|جلسه\s+مرورگر)/.test(m)) {
+      const um = text.match(/https?:\/\/[^\s"'<>]+/i)?.[0] || (text.match(/\b[a-z0-9-]+\.[a-z]{2,}(?:\/[^\s"'<>]*)?/i)?.[0] || "");
+      return hit("/vpsbrowser", um ? `open ${um}` : "");
+    }
+    if (/(مرورگر|صفحه)/.test(m) && /(ببند|خاموش\s*کن|تموم\s*کن)/.test(m) && /(تعاملی|سرور|مرورگر)/.test(m)) return hit("/vpsbrowser", "close");
+    {
+      const refTok = text.match(/@[A-Za-z]*e\d+\b/i)?.[0] || text.match(/\be\d+\b/i)?.[0] || "";
+      if (refTok && /کلیک\s*کن/.test(m)) return hit("/vpsbrowser", `click ${refTok}`);
+      if (refTok && /(پر\s*کن|وارد\s*کن|بنویس)/.test(m)) {
+        const ft = faTail || (text.includes("=>") ? text.slice(text.indexOf("=>") + 2).trim() : "");
+        if (ft) return hit("/vpsbrowser", `fill ${refTok} => ${ft}`.slice(0, 1000));
+      }
+    }
+    if (/(ردتیم|red\s*-?\s*team)/i.test(m) && /(بسته|ارزیابی|بساز|ساخت|تولید)/.test(m)) {
+      const pTok = text.match(/`([^`\n]+)`/)?.[1] || "";
+      return hit("/redevalpack", pTok.slice(0, 200));
+    }
+
+    // Workflow recipes by their Persian names — the word «رسپی»
+    // is optional when the task itself names the recipe.
+    if (/(رسپی|recipe)/i.test(m)
+      || (/(گزارش\s*(تحقیق|پژوهش)|تحقیق\s*کامل)/i.test(m) && /(بنویس|بساز|تهیه\s*کن|اجرا\s*کن)/.test(m))
+      || (/(اسپرینت|sprint\s*plan)/i.test(m) && /(طراحی|بساز|بنویس|برنامه)/.test(m))) {
+      if (/(ریسک\s*انتشار|بررسی\s*ریسک|release\s*risk)/i.test(m)) {
+        return hit("/recipe", faTail ? `release-risk-check ${faTail}`.slice(0, 1000) : "release-risk-check");
+      }
+      const aboutM = m.match(/(?:درباره|در\s*مورد)\s+(.+)$/);
+      if (/(گزارش\s*(تحقیق|پژوهش|کامل)|تحقیق\s*کامل|research\s*report)/i.test(m)) {
+        const topic = (faTail || (aboutM ? aboutM[1].trim() : "")).replace(/\s*(رو\s+)?(بنویس|بساز|تهیه\s*کن)\s*[؟?]?$/, "").trim();
+        return hit("/recipe", topic ? `research-report ${topic}`.slice(0, 1000) : "research-report");
+      }
+      if (/(اسپرینت|چابک|sprint)/i.test(m)) {
+        const task = (faTail || (aboutM ? aboutM[1].trim() : "")).replace(/\s*(رو\s+)?(بنویس|بساز|طراحی\s*کن|تهیه\s*کن)\s*[؟?]?$/, "").trim();
+        return hit("/recipe", task ? `sprint-plan ${task}`.slice(0, 1000) : "sprint-plan");
+      }
+      if (showAsk) return hit("/recipes");
+    }
+  }
 
   // JWT by shape — distinctive enough on its own.
   const jwt = text.match(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/);
@@ -3431,7 +3677,7 @@ export function detectNaturalCommandIntent(raw) {
   // Base64 encode/decode (the handler auto-detects direction).
   {
     const dmLower = dm.toLowerCase();
-    const b64Trigger = dmLower.includes("base64") || /(?:^|\s)b64(?:\s|:|؛|$)/.test(dmLower) || dmLower.includes("بیس 64") || dmLower.replace(/ /g, "").includes("بیس64") || /(?:دیکود|decode)\s*کن/i.test(m);
+    const b64Trigger = dmLower.includes("base64") || /(?:^|\s)b64(?:\s|:|؛|$)/.test(dmLower) || dmLower.includes("بیس 64") || dmLower.replace(/ /g, "").includes("بیس64") || /(?:دیکود|decode|انکود|encode)\s*کن/i.test(m);
     if (b64Trigger) {
       let body = tailAfterSep(text);
       if (!body) {
@@ -3500,7 +3746,7 @@ export function detectNaturalCommandIntent(raw) {
     if (body.length >= 3) return hit("/remember", body);
   }
 
-  if (has("جمله انگیزشی", "جملهٔ انگیزشی", "سخن انگیزشی", "انگیزشی بگو", "motivational quote")) return hit("/quote");
+  if (has("جمله انگیزشی", "جملهٔ انگیزشی", "سخن انگیزشی", "انگیزشی بگو", "motivational quote", "سخن روز")) return hit("/quote");
 
   if (has("خروجی چت", "دانلود چت") || /(?:چت|گفتگو|مکالمه).{0,20}(?:خروجی\s*بگیر|دانلود\s*کن|اکسپورت\s*کن)/.test(m)) return hit("/export");
 
@@ -3644,7 +3890,13 @@ export function detectNaturalCommandIntent(raw) {
 
   // Scheduling on the VPS agent ("کرون هر ۳۰ دقیقه ..."): rewrites
   // to /vpscron with the tail as args (owner-gated downstream).
+  // A pure list ask («کارهای زمان‌بندی‌شده چیان؟») must list, not
+  // forward the leftover words as a bogus schedule (Cycle 125).
   if (has("کرون", "زمان‌بند", "cron job")) {
+    if (/(نشون|لیست|فهرست|چی\s*هست|چی\s*هستند|چی\s*هستن|چیان)/.test(m)
+      && !/(هر\s+\d|هر\s+روز|نیم\s+ساعت|روزانه|add|ثبت\s*کن|بذار)/.test(m)) {
+      return hit("/vpscron", "");
+    }
     const km = text.match(/(کرون|زمان‌بند|cron job)/i);
     const tail = km ? text.slice(km.index + km[0].length).trim() : "";
     return hit("/vpscron", tail);
@@ -3801,6 +4053,26 @@ export function detectNaturalCommandIntent(raw) {
           return hit(cmdChoice, targetName);
         }
       }
+    }
+  }
+
+  // Explicit web-search imperatives in plain words (Cycle 125),
+  // placed last so ID/exposure intents always win. The /search
+  // rewrite is picked up by detectSearchIntent in the webhook
+  // dispatcher; on surfaces without it, it still reads as a search.
+  {
+    if (/(آخرین|تازه‌ترین|تازهترین|جدیدترین)\s+(خبر|اخبار)/.test(m) && /(بگو|نشون|بفرست)/.test(m)) {
+      const aboutN = m.match(/(?:درباره|در\s*مورد)\s+(.+)$/);
+      const nTopic = aboutN ? cleanTailVerbs(aboutN[1]).replace(/\s*(رو\s+)?(بگو|نشون\s*بده|بفرست)\s*[؟?]?$/, "").trim() : "";
+      return hit("/search", nTopic || "آخرین اخبار ایران و جهان");
+    }
+    const webM = m.match(/(?:تو|در|روی)\s*(?:وب|اینترنت)\s*(?:جستجو|سرچ|گوگل)\s*کن\s+(.+)$/)
+      || m.match(/^(?:لطفا\s+)?(?:جستجو|سرچ|گوگل)\s*کن\s+(.+)$/)
+      || m.match(/^(.+?)\s+رو\s+(?:سرچ|جستجو|گوگل)\s*کن\s*$/)
+      || m.match(/(?:درباره|در\s*مورد)\s+(.+?)\s+(?:جستجو|سرچ|گوگل)\s*کن\s*$/);
+    if (webM) {
+      const topic = cleanTailVerbs(webM[1]);
+      if (topic.length >= 2 && !/(چیه|چیست|یعنی)/.test(topic)) return hit("/search", topic.slice(0, 300));
     }
   }
 

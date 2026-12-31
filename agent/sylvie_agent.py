@@ -59,7 +59,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.50.0"
+VERSION = "1.51.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 

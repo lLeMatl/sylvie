@@ -1133,7 +1133,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.110.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.111.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -1199,7 +1199,10 @@ function buildNowGroundingBlock102(nowMs, { speakerId = null, speakerName = null
   if (/(مگس|کانکتوم|نورون|نورومورفیک|fly\s*brain|flybrain|hemibrain|flywire|connectome|neuromorphic|spinnaker|loihi|spiking)/i.test(String(turnText || ""))) {
     lines.push("[حقایق مغز مگس (از منابع بررسی‌شده، همین‌ها را نقل کن و عدد دیگری نساز): کل مغز بالغ مگس میوه FlyWire برابر ۱۳۹٬۲۵۵ نورون و حدود ۵۴٫۵ میلیون سیناپس شیمیایی است (Dorkenwald و همکاران، Nature 2024). همی‌برین (hemibrain) کل مغز نیست: بخش ناقصی از مغز مرکزی است و نباید به کل مغز مقیاس شود. لایهٔ شناختی خود سیلوی در همین پروژه هست: worker/sylvie/cognitive/neural-core.js — شبکهٔ LIF پراکندهٔ CSR با leak=0.95 ،threshold=1.0 ،refractory=3 و تأخیر یک تیک سیناپسی؛ بازپیاده‌سازی مستقل با الهام از پارامترهای snedea/flybrain (MIT). سخت‌افزارهایی مثل Loihi و SpiNNaker در این پروژه وصل نیستند؛ ادعا نکن که استفاده شده‌اند.]");
   }
-  lines.push("[برای هر پرسش دربارهٔ تاریخ/ساعت/روز/سال: فقط همین بلوک را نقل کن. برای هر پرسش دربارهٔ شناسهٔ عددی: فقط شناسه‌های واقعیِ همین بلوک را نقل کن؛ اگر شناسهٔ کسی (از جمله شناسهٔ خودِ ربات) اینجا نیست صادقانه بگو الان برایم قابل‌مشاهده نیست (بگو روی پیامش ریپلای بزنند یا پیامش را فوروارد کنند یا /id بزنند)، هرگز عدد نساز.]");
+  // Cycle 125: the bot's own version is a local fact the model used to
+  // invent («نسخهٔ سیلوی چنده؟»). Ground it like the clock and ids.
+  lines.push(`[نسخهٔ ربات: ${RELEASE_VERSION} — اگر دربارهٔ نسخهٔ سیلوی/ربات پرسیدند فقط همین را نقل کن.]`);
+  lines.push("[برای هر پرسش دربارهٔ تاریخ/ساعت/روز/سال: فقط همین بلوک را نقل کن. برای هر پرسش دربارهٔ شناسهٔ عددی: فقط شناسه‌های واقعیِ همین بلوک را نقل کن؛ اگر شناسهٔ کسی (از جمله شناسهٔ خودِ ربات) اینجا نیست صادقانه بگو الان برایم قابل‌مشاهده نیست (بگو روی پیامش ریپلای بزنند یا پیامش را فوروارد کنند یا /id بزنند)، هرگز عدد نساز. قاعدهٔ کلی: هر عدد یا واقعی دربارهٔ همین بات/چت/پروژه (نسخه، شمارش، شناسه، وضعیت) فقط از همین بلوک یا از نتیجهٔ ابزاری که همین نوبت اجرا شده نقل می‌شود؛ اگر اینجا نیست، صادقانه بگو قابل‌تأیید نیست و عدد نساز.]");
   return lines.join("\n");
 }
 
@@ -2830,6 +2833,111 @@ export class MtprotoRelayDO {
   }
 }
 
+// Cycle 121: the Cycle 120/121 bot-id/claim helpers below
+// live at MODULE scope on purpose. (They were first placed
+// beside handleUserbotEvent80 — which sits inside the
+// sylvieWorker.fetch body — so the caches and the claim
+// registry reset on every request and dedupe never held;
+// caught by the access-policy edited-message test.)
+// Cycle 120: our own Bot API id (getMe, isolate-cached 1h, or
+// SYLVIE_BOT_ID env when pinned). A reply TO Sylvie's own
+// message carries no name, so the name-only gates dropped it
+// silently on both surfaces; with the bot id (and the
+// userbot account id) as signals, reply-to-Sylvie counts as
+// addressed. Telegram delivers replies-to-bot even under
+// group privacy mode, and the userbot surface gets the
+// replied-to sender id from agent enrich (replyToFromId).
+let cachedBotId120 = null;
+let cachedBotUsername120 = null;  // Cycle 121: getMe username (entity mentions)
+let botUsernameTryAt121 = 0;
+let cachedBotIdAt120 = 0;
+let botIdInflight120 = null;
+async function sylvieBotId120(env) {
+  const envId = String(env?.SYLVIE_BOT_ID || "");
+  if (/^\d{1,20}$/.test(envId)) return envId;
+  const now = Date.now();
+  if (cachedBotId120 && now - cachedBotIdAt120 < 3600000) return cachedBotId120;
+  if (botIdInflight120) return botIdInflight120;
+  const token = env?.TELEGRAM_BOT_TOKEN || "";
+  if (!token) return cachedBotId120;
+  botIdInflight120 = (async () => {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/getMe`);
+      const j = await r.json();
+      const id = j?.result?.id;
+      if (id) { cachedBotId120 = String(id); cachedBotIdAt120 = Date.now(); }
+      if (j?.result?.username) cachedBotUsername120 = String(j.result.username);
+    } catch {}
+    return cachedBotId120;
+  })().finally(() => { botIdInflight120 = null; });
+  return botIdInflight120;
+}
+function isReplyToSylvie120(fromId, sylvieId) {
+  if (fromId === undefined || fromId === null || fromId === "" || !sylvieId) return false;
+  return String(fromId) === String(sylvieId);
+}
+
+// Cycle 121: bot identity for entity-mention addressing.
+// Username from env override, the getMe cache, or one
+// throttled fetch when still unknown.
+async function sylvieBotInfo121(env) {
+  const id = await sylvieBotId120(env);
+  let username = String(env?.SYLVIE_BOT_USERNAME || "").replace(/^@/, "") || cachedBotUsername120 || "";
+  if (!username && env?.TELEGRAM_BOT_TOKEN && Date.now() - botUsernameTryAt121 > 60000) {
+    botUsernameTryAt121 = Date.now();
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getMe`);
+      const j = await r.json();
+      if (j?.result?.username) { cachedBotUsername120 = String(j.result.username); username = cachedBotUsername120; }
+      if (j?.result?.id && !cachedBotId120) { cachedBotId120 = String(j.result.id); cachedBotIdAt120 = Date.now(); }
+    } catch {}
+  }
+  return { id: id || cachedBotId120 || "", username };
+}
+
+// Cycle 121: entity-mention addressing. A text_mention of the
+// bot (tap-mention shows only a display name, which the name
+// regex may miss) or a @mention entity naming the bot counts
+// as addressed. Entities are server-generated (spoof-proof).
+function isBotMentioned121(message, info) {
+  if (!message || !info) return false;
+  const textSrc = typeof message.text === "string" ? message.text : (typeof message.caption === "string" ? message.caption : "");
+  for (const list of [message.entities, message.caption_entities]) {
+    if (!Array.isArray(list)) continue;
+    for (const ent of list) {
+      if (!ent || typeof ent !== "object") continue;
+      if (ent.type === "text_mention" && ent.user && info.id && String(ent.user.id) === String(info.id)) return true;
+      if (ent.type === "mention" && info.username) {
+        const piece = textSrc.slice(ent.offset || 0, (ent.offset || 0) + (ent.length || 0));
+        if (piece.toLowerCase() === ("@" + info.username).toLowerCase()) return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Cycle 121: cross-surface answer dedupe. The same group
+// message arrives via the Bot API webhook AND the userbot
+// poll in dual-member groups; the first surface to claim a
+// (chat,msg) key answers, the other stays silent. The same
+// registry dedupes edited_message / MessageEdited repeats
+// within the TTL. Synthetic command dispatches are exempt
+// (they already passed gate #1).
+const answerClaims121 = new Map();
+function claimAnswer121(chatId, msgId) {
+  if (msgId === undefined || msgId === null || msgId === "") return true; // unkeyable: never dedupe
+  const key = `${chatId}:${msgId}`;
+  const now = Date.now();
+  const prev = answerClaims121.get(key);
+  if (prev && now - prev < 600000) return false;
+  answerClaims121.set(key, now);
+  if (answerClaims121.size > 5000) {
+    for (const [k, v] of answerClaims121) if (now - v >= 600000) answerClaims121.delete(k);
+  }
+  return true;
+}
+
+
 const sylvieWorker = {
   async fetch(request, env, ctx) {
     env = withStore(env);
@@ -3277,41 +3385,6 @@ async function ubDispatchCommand(env, chatId, ownerId, ev, text) {
   await Promise.allSettled(tasks);
 }
 
-// Cycle 120: our own Bot API id (getMe, isolate-cached 1h, or
-// SYLVIE_BOT_ID env when pinned). A reply TO Sylvie's own
-// message carries no name, so the name-only gates dropped it
-// silently on both surfaces; with the bot id (and the
-// userbot account id) as signals, reply-to-Sylvie counts as
-// addressed. Telegram delivers replies-to-bot even under
-// group privacy mode, and the userbot surface gets the
-// replied-to sender id from agent enrich (replyToFromId).
-let cachedBotId120 = null;
-let cachedBotIdAt120 = 0;
-let botIdInflight120 = null;
-async function sylvieBotId120(env) {
-  const envId = String(env?.SYLVIE_BOT_ID || "");
-  if (/^\d{1,20}$/.test(envId)) return envId;
-  const now = Date.now();
-  if (cachedBotId120 && now - cachedBotIdAt120 < 3600000) return cachedBotId120;
-  if (botIdInflight120) return botIdInflight120;
-  const token = env?.TELEGRAM_BOT_TOKEN || "";
-  if (!token) return cachedBotId120;
-  botIdInflight120 = (async () => {
-    try {
-      const r = await fetch(`https://api.telegram.org/bot${token}/getMe`);
-      const j = await r.json();
-      const id = j?.result?.id;
-      if (id) { cachedBotId120 = String(id); cachedBotIdAt120 = Date.now(); }
-    } catch {}
-    return cachedBotId120;
-  })().finally(() => { botIdInflight120 = null; });
-  return botIdInflight120;
-}
-function isReplyToSylvie120(fromId, sylvieId) {
-  if (fromId === undefined || fromId === null || fromId === "" || !sylvieId) return false;
-  return String(fromId) === String(sylvieId);
-}
-
 async function handleUserbotEvent80(env, ev, trace80) {
   const __done113 = (v, s) => { try { if (trace80) trace80.stage = s; } catch {} return v; };  // Cycle 109 restored: gate-stage trace
   if (!ev || typeof ev !== "object") return __done113(false, "invalid-ev");
@@ -3333,14 +3406,23 @@ async function handleUserbotEvent80(env, ev, trace80) {
   // is his bot-facing id; the userbot account is 9230279480).
   const ubAccountId = String(localAgentHeartbeat?.userbot?.meId || env.SYLVIE_USERBOT_ID || env.USERBOT_ID || "");
   const fromId = String(ev.fromId || "");
+  // Cycle 121: family (mother) DMing the userbot account gets
+  // conversation, mirroring the bot surface — but commands and
+  // login flows stay owner-only (familyOnly121 skips that block).
+  let familyOnly121 = false;
   if (chatType === "private") {
     // Only the owner talking to himself (Saved Messages on ownerId or
     // the logged-in userbot account's own Saved Messages) may command
     // the account — nobody else can steer Sylvie through this surface.
+    // Cycle 121: the owner DMing the userbot account from his main
+    // account (chatId=ubAccountId, fromId=ownerId) is self-chat too.
     const selfChat =
-      (Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId)) ||
-      (Boolean(ubAccountId) && chatId === ubAccountId && (fromId === ubAccountId || !fromId));
-    if (!selfChat) return __done113(false, "owner-mismatch");
+      (Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || fromId === ubAccountId || !fromId)) ||
+      (Boolean(ubAccountId) && chatId === ubAccountId && (fromId === ubAccountId || fromId === ownerId || !fromId));
+    if (!selfChat) {
+      familyOnly121 = Boolean(ubAccountId) && chatId === ubAccountId && fromId !== "" && fromId !== ubAccountId && fromId !== ownerId && isFamilyUserId(env, fromId);
+      if (!familyOnly121) return __done113(false, "owner-mismatch");
+    }
   } else if (chatType === "channel" && !(ownerId && fromId === ownerId)) {
     // Same policy as the bot surface: channels are silent for non-owners.
     return __done113(false, "channel-silent");
@@ -3360,6 +3442,9 @@ async function handleUserbotEvent80(env, ev, trace80) {
       replyToSylvie120 = isReplyToSylvie120(rtFrom120, await sylvieBotId120(env));
     }
     if (!ev.mentionsOwner && !replyToSylvie120 && !isSylvieAddressed(text)) return __done113(false, "group-unaddressed");
+    // Cycle 121: cross-surface dedupe — if the bot surface
+    // already claimed this exact group message, stay silent.
+    if (!claimAnswer121(chatId, ev.msgId)) return __done113(false, "dup-surface");
   }
   ubMark80(chatId);
   if (ubIdentities) await persistChatIdentities(env, chatId, ubIdentities).catch(() => {});
@@ -3376,14 +3461,20 @@ async function handleUserbotEvent80(env, ev, trace80) {
   }
   // A forwarded message is someone else's text: never run it as a command.
   const effectiveSelfId = fromId || ubAccountId || chatId || ownerId;
-  if (chatType === "private" && !ev.forwarded) {
+  // Cycle 121: family-private reaches conversation only —
+  // login flows and slash/natural commands stay owner-only.
+  if (chatType === "private" && !ev.forwarded && !familyOnly121) {
     if (await handleUbLoginText80(env, chatId, text)) return __done113(true, "accepted-login");
     if (text.trim().startsWith("/")) {
       await ubDispatchCommand(env, chatId, effectiveSelfId, ev, text.trim());
       return __done113(true, "accepted-command");
     }
     const ubNaturalPv = detectNaturalCommandIntent(text);
-    if (ubNaturalPv && (ubNaturalPv.command === "/id" || ubNaturalPv.command === "/info" || ubNaturalPv.command === "/idcheck" || ubNaturalPv.command === "/free")) {
+    // Cycle 125: plain-Persian commands on the userbot private surface
+    // dispatch exactly like their slash forms (the synthetic webhook
+    // re-applies every role/owner gate). Previously only /id-family
+    // phrases were honoured here and the rest fell through to the LLM.
+    if (ubNaturalPv && ubNaturalPv.rewritten) {
       await ubDispatchCommand(env, chatId, effectiveSelfId, ev, ubNaturalPv.rewritten);
       return __done113(true, "accepted-natid");
     }
@@ -4026,7 +4117,18 @@ async function handleUserbotEvent80(env, ev, trace80) {
               const addressedByReply120 = replyFrom120 !== undefined && replyFrom120 !== null
                 ? isReplyToSylvie120(replyFrom120, await sylvieBotId120(env))
                 : false;
+              // Cycle 121: entity-mentions of the bot count as
+              // addressed too (tap-mention display names and
+              // non-"sylvi" usernames miss the name regex).
+              let addressedByMention121 = false;
               if (!addressedByReply120) {
+                const hasMentionEnt121 = [...(message.entities || []), ...(message.caption_entities || [])]
+                  .some((e) => e && (e.type === "mention" || e.type === "text_mention"));
+                if (hasMentionEnt121) {
+                  addressedByMention121 = isBotMentioned121(message, await sylvieBotInfo121(env));
+                }
+              }
+              if (!addressedByReply120 && !addressedByMention121) {
                 if (identities67 && ownerPresenceCache.get(chatId)?.present !== false) {
                   observeChatIdentitiesMem(chatId, identities67);
                 }
@@ -4058,6 +4160,12 @@ async function handleUserbotEvent80(env, ev, trace80) {
                 }
                 return okResponse();
               }
+            }
+            // Cycle 121: first surface to claim answers (see
+            // claimAnswer121); synthetic command dispatches
+            // (already gated at the userbot surface) exempt.
+            if (!isUbSynth73 && !claimAnswer121(chatId, message.message_id)) {
+              return okResponse();
             }
           } else if (isChannelChatType(chatType)) {
             if (!isOwnerUserId(env, fromId)) {
@@ -4290,8 +4398,10 @@ async function handleUserbotEvent80(env, ev, trace80) {
           return okResponse();
         }
 
-        // Cycle 80: self-heal status / manual trigger (owner-gated)
-        if (text === "/selfheal" || text === "خودترمیمی" || text === "/learn" || text === "/selfheal run") {
+        // Cycle 80: self-heal status / manual trigger (owner-gated).
+        // Cycle 125: bare "/learn" was aliased here by mistake, which
+        // made the /learn usage reply below unreachable — removed.
+        if (text === "/selfheal" || text === "خودترمیمی" || text === "/selfheal run") {
           const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           ctx.waitUntil(sendSelfHealReport78(token, chatId, env, text === "/selfheal run"));
