@@ -91,3 +91,19 @@ cd worker && npm audit --audit-level=high
 - `/forget` و `/forgetknowledge` برای مهمان: رد فوری (پیش از دکمهٔ مرده). **اصلاح شد.** سیاست خودحذفی مهمان هنوز **تصمیم مالک** است.
 - بیداری حلقهٔ آپدیت یوزربات: تغییر وضعیت از کنترل ۱۲۰ ثانیه‌ای خارج شد. **اصلاح شد.**
 - وابستگی زمانی تست smoke به همین گارد: **فرضیه**، تأیید نشده.
+
+## دور سوم ممیزی (Cycle 122)
+
+| یافته | وضعیت | شواهد |
+|---|---|---|
+| `$constructor` در پیام کاربر → تزریق `function Object()` در system prompt | رفع شد | تست `test_skill_catalog_proto` (روی کد قبلی شکست می‌خورد) |
+| `constructor` در متن فارسی → TTS | رفع شد | تست `test_persian_proto` (روی کد قبلی شکست می‌خورد) |
+| `guardtoggle_<proto>` callback | رفع شد (با catalog) | کاتالوگ null-prototype |
+| ReDoS: regex تگ HTML با `[^>]*` (۳ جا) | رفع شد | ۶۵ KB: ۱۱ ثانیه → کمتر از ۲ میلی‌ثانیه (۲۶۲ KB) |
+| ReDoS: `NOISE_YEAR_RE` | کاهش‌یافته (cap 256) | ورودی ۴ KB و ۸ KB: زیر ۵۰ ms |
+| ReDoS: `FA` whitespace regex | غیرقابل‌دسترس | فاصله‌های طولانی قبل از regex حذف می‌شوند |
+| Object-injection (۳۲۳ هشدار ESLint) | بازبینی دستی؛ کلیدهای عددی (chatId/acct/idx) و کاتالوگ‌ها رفع شد | کلیدهای رشته‌ای کاربر: `persian.js`، کاتالوگ‌ها، term counts |
+| B314 فید RSS/Atom | کاهش‌یافته | DOCTYPE/ENTITY قبل از parse رد می‌شود؛ حجم محدود است |
+
+**باز:** پوشش ReDoS ورودی‌های بزرگ‌تر از ۶۴ KB بررسی نشده؛ اندازه‌گیری روی Cloudflare Workers انجام نشده.
+
