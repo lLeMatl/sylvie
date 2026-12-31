@@ -1133,7 +1133,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.111.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.112.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2716,6 +2716,140 @@ function renderMtProxyReply(items, ts, show = MTPROXY_SHOW, stats = null) {
 // TCP socket (cloudflare:sockets). VPS->Telegram direct reachability
 // therefore no longer matters. Token-gated (the agent bridge token)
 // and restricted to literal IPv4 targets on MTProto ports.
+// Cycle 126: the MTProto relay pipe now runs in the plain Worker
+// route, NOT inside the Durable Object. An open outbound TCP socket
+// pins a DO awake for the whole connection (the pump must read
+// continuously — hibernation cannot help), burning account-wide DO
+// duration quota 24/7; when that quota exhausts the DO rejects every
+// WS open (observed 2026-12-31: HTTP 500 on every relay handshake,
+// framesIn/Out frozen at 0 — the failure the 2026-12-29 line
+// predicted before its revert restored the DO path). The pipe is
+// stateless per connection, so the Worker route carries it
+// directly. The exported DO class stays (binding + migration
+// compat) and delegates to this same handler. Every failure stage
+// is tagged: the 500 body + X-Relay-Stage header name it and a
+// relay_err_<stage> diag counter bumps, so the next relay outage is
+// diagnosable from /doctor alone.
+async function handleMtprotoRelayRequest(request, env, ctx) {
+  let stage = "auth";
+  try {
+    const authStatus = await agentAuthorized(env, request);
+    if (authStatus !== true) {
+      return new Response("unauthorized", { status: 401 });
+    }
+    stage = "upgrade";
+    if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
+      return new Response("websocket required", { status: 400 });
+    }
+    stage = "target";
+    const url = new URL(request.url);
+    const host = url.searchParams.get("host") || "";
+    const port = Number(url.searchParams.get("port") || "443");
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || !isGlobalIpLiteral(host) || ![443, 80, 5222].includes(port)) {
+      return new Response("bad target", { status: 400 });
+    }
+    stage = "sockets";
+    let connectFn = null;
+    try {
+      ({ connect: connectFn } = await import("cloudflare:sockets"));
+    } catch {
+      connectFn = null;
+    }
+    if (typeof connectFn !== "function") {
+      return new Response("tcp connect unavailable", { status: 503 });
+    }
+    stage = "connect";
+    let socket;
+    try {
+      socket = connectFn({ hostname: host, port });
+    } catch {
+      return new Response("connect failed", { status: 502 });
+    }
+    stage = "pair";
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    server.accept();
+    stage = "streams";
+    const writer = socket.writable.getWriter();
+    const reader = socket.readable.getReader();
+    try { socket.closed?.catch?.(() => {}); } catch {}
+    try { reader.closed?.catch?.(() => {}); } catch {}
+    try { writer.closed?.catch?.(() => {}); } catch {}
+    let closed = false;
+    const closer = (code = 1000, reason = "relay closed") => {
+      if (closed) return;
+      closed = true;
+      try { reader.cancel().catch(() => {}); } catch {}
+      try { writer.close().catch(() => {}); } catch {}
+      try { socket.close(); } catch {}
+      try { server.close(code, reason); } catch { try { server.close(); } catch {} }
+    };
+    stage = "handlers";
+    server.addEventListener("message", (ev) => {
+      if (closed) return;
+      const data = ev.data;
+      const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+      writer.write(bytes).catch(() => { closer(1011, "tcp write failed"); try { server.close(); } catch {} });  // Cycle 97: fail fast on dead socket — never black-hole frames
+    });
+    server.addEventListener("close", () => closer(1000, "ws closed"));
+    server.addEventListener("error", () => closer(1011, "ws error"));
+    const pump = (async () => {
+      let closeCode = 1000;
+      let closeReason = "tcp eof";
+      try {
+        // Cycle 106: DC-socket watchdog. A half-open socket (no
+        // FIN/RST, just silence) black-holed every frame while
+        // the WS looked perfectly healthy — the agent starved
+        // behind stage=connected with framesIn frozen. Reads
+        // normally land at least every ~60s (Telethon keepalive
+        // pong + manager pings); 180s of read silence means a
+        // dead socket → close the WS so the agent reconnects
+        // onto a fresh one. socket.closed covers FIN/error
+        // fast paths.
+        let lastReadAt = Date.now();
+        let pending = reader.read();
+        if (socket.closed && typeof socket.closed.then === "function") {
+          socket.closed.then(() => closer(1011, "tcp closed")).catch(() => closer(1011, "tcp closed"));
+        }
+        while (!closed) {
+          let timerId = null;
+          const raced = await Promise.race([
+            pending.then((r) => ({ r })),
+            new Promise((res) => { timerId = setTimeout(() => res(null), 15000); }),
+          ]);
+          if (timerId !== null) clearTimeout(timerId);
+          if (!raced) {
+            if (Date.now() - lastReadAt > 180000) {
+              closeCode = 1011;
+              closeReason = "tcp read stall";
+              break;
+            }
+            continue;
+          }
+          const { done, value } = raced.r;
+          if (done) break;
+          lastReadAt = Date.now();
+          pending = reader.read();
+          try { server.send(value); } catch { closeCode = 1011; closeReason = "ws send failed"; break; }
+        }
+      } catch {
+        closeCode = 1011;
+        closeReason = "pump error";
+      } finally {
+        try { reader.releaseLock(); } catch {}
+      }
+      closer(closeCode, closeReason);
+    })();
+    stage = "response";
+    try { ctx?.waitUntil?.(pump); } catch {}
+    return new Response(null, { status: 101, webSocket: client });
+  } catch {
+    await bumpDiagCounter(env, `relay_err_${stage}`).catch(() => {});
+    return new Response(`relay error (${stage})`, { status: 500, headers: { "X-Relay-Stage": stage } });
+  }
+}
+
 export class MtprotoRelayDO {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -2723,113 +2857,10 @@ export class MtprotoRelayDO {
   }
 
   async fetch(request) {
-    try {
-      const authStatus = await agentAuthorized(this.env, request);
-      if (authStatus !== true) {
-        return new Response("unauthorized", { status: 401 });
-      }
-      if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
-        return new Response("websocket required", { status: 400 });
-      }
-      const url = new URL(request.url);
-      const host = url.searchParams.get("host") || "";
-      const port = Number(url.searchParams.get("port") || "443");
-      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || !isGlobalIpLiteral(host) || ![443, 80, 5222].includes(port)) {
-        return new Response("bad target", { status: 400 });
-      }
-      let connectFn = null;
-      try {
-        ({ connect: connectFn } = await import("cloudflare:sockets"));
-      } catch {
-        connectFn = null;
-      }
-      if (typeof connectFn !== "function") {
-        return new Response("tcp connect unavailable", { status: 503 });
-      }
-      let socket;
-      try {
-        socket = connectFn({ hostname: host, port });
-      } catch {
-        return new Response("connect failed", { status: 502 });
-      }
-      const pair = new WebSocketPair();
-      const client = pair[0];
-      const server = pair[1];
-      server.accept();
-      const writer = socket.writable.getWriter();
-      const reader = socket.readable.getReader();
-      try { socket.closed?.catch?.(() => {}); } catch {}
-      try { reader.closed?.catch?.(() => {}); } catch {}
-      try { writer.closed?.catch?.(() => {}); } catch {}
-      let closed = false;
-      const closer = (code = 1000, reason = "relay closed") => {
-        if (closed) return;
-        closed = true;
-        try { reader.cancel().catch(() => {}); } catch {}
-        try { writer.close().catch(() => {}); } catch {}
-        try { socket.close(); } catch {}
-        try { server.close(code, reason); } catch { try { server.close(); } catch {} }
-      };
-      server.addEventListener("message", (ev) => {
-        if (closed) return;
-        const data = ev.data;
-        const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
-        writer.write(bytes).catch(() => { closer(1011, "tcp write failed"); try { server.close(); } catch {} });  // Cycle 97: fail fast on dead socket — never black-hole frames
-      });
-      server.addEventListener("close", () => closer(1000, "ws closed"));
-      server.addEventListener("error", () => closer(1011, "ws error"));
-      const pump = (async () => {
-        let closeCode = 1000;
-        let closeReason = "tcp eof";
-        try {
-          // Cycle 106: DC-socket watchdog. A half-open socket (no
-          // FIN/RST, just silence) black-holed every frame while
-          // the WS looked perfectly healthy — the agent starved
-          // behind stage=connected with framesIn frozen. Reads
-          // normally land at least every ~60s (Telethon keepalive
-          // pong + manager pings); 180s of read silence means a
-          // dead socket → close the WS so the agent reconnects
-          // onto a fresh one. socket.closed covers FIN/error
-          // fast paths.
-          let lastReadAt = Date.now();
-          let pending = reader.read();
-          if (socket.closed && typeof socket.closed.then === "function") {
-            socket.closed.then(() => closer(1011, "tcp closed")).catch(() => closer(1011, "tcp closed"));
-          }
-          while (!closed) {
-            let timerId = null;
-            const raced = await Promise.race([
-              pending.then((r) => ({ r })),
-              new Promise((res) => { timerId = setTimeout(() => res(null), 15000); }),
-            ]);
-            if (timerId !== null) clearTimeout(timerId);
-            if (!raced) {
-              if (Date.now() - lastReadAt > 180000) {
-                closeCode = 1011;
-                closeReason = "tcp read stall";
-                break;
-              }
-              continue;
-            }
-            const { done, value } = raced.r;
-            if (done) break;
-            lastReadAt = Date.now();
-            pending = reader.read();
-            try { server.send(value); } catch { closeCode = 1011; closeReason = "ws send failed"; break; }
-          }
-        } catch {
-          closeCode = 1011;
-          closeReason = "pump error";
-        } finally {
-          try { reader.releaseLock(); } catch {}
-        }
-        closer(closeCode, closeReason);
-      })();
-      this.ctx.waitUntil(pump);
-      return new Response(null, { status: 101, webSocket: client });
-    } catch {
-      return new Response("relay error", { status: 500 });
-    }
+    // Cycle 126: legacy binding kept for deploy compat; the live
+    // relay route pipes in the Worker (see above). Delegating keeps
+    // a single implementation if anything still stubs the DO.
+    return handleMtprotoRelayRequest(request, this.env, this.ctx);
   }
 }
 
@@ -3556,9 +3587,10 @@ async function handleUserbotEvent80(env, ev, trace80) {
 }
 
     if (pathname === "/telegram/mtproto-relay") {
-      if (!env.MT_RELAY_DO) return jsonResponse({ error: "mtproto relay unavailable" }, 503);
-      const stub86 = env.MT_RELAY_DO.get(env.MT_RELAY_DO.idFromName("sylvie-userbot"));
-      return stub86.fetch(request);
+      // Cycle 126: pipe in the Worker route (no DO duration-quota
+      // burn). The MT_RELAY_DO binding/class remain exported for
+      // deploy compat and delegate to the same handler.
+      return handleMtprotoRelayRequest(request, env, ctx);
     }
     if (pathname === "/telegram/userbot-events") {
       if (request.method !== "POST") {

@@ -854,12 +854,12 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   // (== SYLVIE_BOT_ID) qualify; replies to anyone else do not.
   const ubEnv120 = { ...agentEnv, SYLVIE_BOT_ID: "777000111" };
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.51.0",
+    version: "1.52.0",
     userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480 },
   });
   calls.length = 0;
   await agentPost(ubEnv120, "/agent/poll", "smoke-agent-token", {
-    version: "1.51.0",
+    version: "1.52.0",
     userbotEvents: [
       { chatId: -100900, chatType: "group", fromId: 4245, fromName: "Guest3", text: "ادامه بده لطفا", outgoing: false, mentionsOwner: false, replyToFromId: 9230279480, msgId: 71, ts: 11 },
       { chatId: -100901, chatType: "group", fromId: 4246, fromName: "Guest4", text: "ادامه بده لطفا", outgoing: false, mentionsOwner: false, replyToFromId: 777000111, msgId: 77, ts: 12 },
@@ -876,12 +876,12 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   // never commands/login; edited addressed messages answer.
   const ubEnv121 = { ...agentEnv, SYLVIE_MOTHER_CHAT_ID: "888002" };
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
-    version: "1.51.0",
+    version: "1.52.0",
     userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480 },
   });
   calls.length = 0;
   await agentPost(ubEnv121, "/agent/poll", "smoke-agent-token", {
-    version: "1.51.0",
+    version: "1.52.0",
     userbotEvents: [
       { chatId: -100910, chatType: "group", fromId: 4248, fromName: "Guest6", text: "سیلوی یک سوال", outgoing: false, mentionsOwner: false, msgId: 910, ts: 21 },
     ],
@@ -889,7 +889,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   const jobs121a = await drainUb80();
   assert.ok(jobs121a.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100910"), "first-surface group answer claims the message (Cycle 121)");
   await agentPost(ubEnv121, "/agent/poll", "smoke-agent-token", {
-    version: "1.51.0",
+    version: "1.52.0",
     userbotEvents: [
       { chatId: -100910, chatType: "group", fromId: 4248, fromName: "Guest6", text: "سیلوی یک سوال", outgoing: false, mentionsOwner: false, msgId: 910, ts: 21 },
     ],
@@ -897,7 +897,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   const jobs121b = await drainUb80();
   assert.ok(!jobs121b.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100910"), "second-surface duplicate of a claimed group message must stay silent (Cycle 121)");
   await agentPost(ubEnv121, "/agent/poll", "smoke-agent-token", {
-    version: "1.51.0",
+    version: "1.52.0",
     userbotEvents: [
       { chatId: 9230279480, chatType: "private", fromId: 555, fromName: "Owner", text: "سلام سیلوی از حساب اصلی", outgoing: false, mentionsOwner: false, msgId: 920, ts: 23 },
       { chatId: 9230279480, chatType: "private", fromId: 888002, fromName: "Mother", text: "سلام سیلوی خوبی؟", outgoing: false, mentionsOwner: false, msgId: 921, ts: 24 },
@@ -931,8 +931,18 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   const jobsLogin80 = await drainUb80();
   assert.ok(jobsLogin80.some((j) => j.kind === "userbot_login" && j.step === "start"), "bot-surface /ublogin must queue userbot_login start (Cycle 82 bootstrap)");
   await sendAgent("/vpsgrep bugprobe86");
-  const relayProbe86 = await worker.fetch(new Request("http://worker.local/telegram/mtproto-relay?host=91.108.4.1&port=443"), agentEnv, ctx);
-  assert.strictEqual(relayProbe86.status, 503, "relay route must fail closed without the DO binding (Cycle 86)");
+  // Cycle 126: the relay pipes in the Worker route now (no DO
+  // duration-quota burn). Node has no cloudflare:sockets, so a
+  // fully-valid probe ends at 503; every guard before it is real.
+  const relayBase126 = "http://worker.local/telegram/mtproto-relay";
+  const relayNoAuth126 = await worker.fetch(new Request(`${relayBase126}?host=91.108.4.1&port=443`), agentEnv, ctx);
+  assert.strictEqual(relayNoAuth126.status, 401, "relay route must reject a missing agent token (Cycle 126)");
+  const relayNoUpg126 = await worker.fetch(new Request(`${relayBase126}?host=91.108.4.1&port=443`, { headers: { Authorization: "Bearer smoke-agent-token" } }), agentEnv, ctx);
+  assert.strictEqual(relayNoUpg126.status, 400, "relay route must require the websocket Upgrade (Cycle 126)");
+  const relayBadHost126 = await worker.fetch(new Request(`${relayBase126}?host=127.0.0.1&port=443`, { headers: { Authorization: "Bearer smoke-agent-token", Upgrade: "websocket" } }), agentEnv, ctx);
+  assert.strictEqual(relayBadHost126.status, 400, "relay route must refuse non-global targets (Cycle 126)");
+  const relayGood126 = await worker.fetch(new Request(`${relayBase126}?host=91.108.4.1&port=443`, { headers: { Authorization: "Bearer smoke-agent-token", Upgrade: "websocket" } }), agentEnv, ctx);
+  assert.strictEqual(relayGood126.status, 503, "relay probe reaches the sockets stage in Node (Cycle 126; production pipes to the DC)");
   calls.length = 0;
   const drainedBug86 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
   let grepJob86 = (await drainedBug86.json()).job;
@@ -1020,7 +1030,7 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   const ubText116b = telegramTexts().join("\n");
   assert.ok(ubText116b.includes("حلقهٔ آپدیت مرده است"), "/ubstatus must flag a dead update loop (Cycle 116)");
   // Cycle 117: latency telemetry renders in /ubstatus.
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.51.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480, connAlive: true, eventsSeen: 8, eventsQueued: 7, eventsDrained: 7, updatesSeen: 3, senderUpdates: 6, catchUps: 9, lastQueueMs: 4200, lastJobMs: 1800, lastFinalizeMs: 2600, lastJobPickupMs: 3400, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.52.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480, connAlive: true, eventsSeen: 8, eventsQueued: 7, eventsDrained: 7, updatesSeen: 3, senderUpdates: 6, catchUps: 9, lastQueueMs: 4200, lastJobMs: 1800, lastFinalizeMs: 2600, lastJobPickupMs: 3400, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
   calls.length = 0;
   await sendAgent("/ubstatus");
   const ubText117 = telegramTexts().join("\n");
