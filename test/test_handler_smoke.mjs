@@ -954,12 +954,13 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   const ubText116b = telegramTexts().join("\n");
   assert.ok(ubText116b.includes("حلقهٔ آپدیت مرده است"), "/ubstatus must flag a dead update loop (Cycle 116)");
   // Cycle 117: latency telemetry renders in /ubstatus.
-  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.48.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480, connAlive: true, eventsSeen: 8, eventsQueued: 7, eventsDrained: 7, updatesSeen: 3, senderUpdates: 6, catchUps: 9, lastQueueMs: 4200, lastJobMs: 1800, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.49.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480, connAlive: true, eventsSeen: 8, eventsQueued: 7, eventsDrained: 7, updatesSeen: 3, senderUpdates: 6, catchUps: 9, lastQueueMs: 4200, lastJobMs: 1800, lastFinalizeMs: 2600, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
   calls.length = 0;
   await sendAgent("/ubstatus");
   const ubText117 = telegramTexts().join("\n");
   assert.ok(ubText117.includes("صف رویداد 4.2 ثانیه"), "/ubstatus must show event queue latency (Cycle 117)");
   assert.ok(ubText117.includes("اجرای جاب 1.8 ثانیه"), "/ubstatus must show job execution latency (Cycle 117)");
+  assert.ok(ubText117.includes("تکمیل رویداد 2.6 ثانیه"), "/ubstatus must show finalize latency (Cycle 118)");
   }
   // Cycle 88: /agent/status must surface kvPutError/touchError keys
   // (null when storage is healthy) — the frozen-heartbeat postmortem.

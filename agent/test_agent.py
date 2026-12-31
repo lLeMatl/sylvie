@@ -2129,6 +2129,59 @@ check("monitor resync decoupled at ~15s",
 check("status carries Cycle 117 telemetry",
       {"lastQueueMs", "lastJobMs"} <= set(_m114.status()))
 
+# Cycle 118: enrich+media finalize OFF-handler — queue
+# immediately, drain waits (bounded) for the slot, FIFO kept.
+_loop118 = _aio114.new_event_loop()
+_t118 = _th114.Thread(target=_loop118.run_forever, daemon=True)
+_t118.start()
+_m118 = type(_mgr80)(_mgr80.workspace, client_factory=lambda *a: None)
+_m118.loop = _loop118
+_m118.state["meUsername"] = "sylvieowner"
+_m118.state["meId"] = 9230279480
+async def _slow_dl118(file=None):
+    if file is not bytes:
+        return "photo_118.jpg"
+    await _aio114.sleep(1.2)
+    return b"\xff\xd8\xffIMG118"
+_ev118m = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=True,
+    chat=_types80.SimpleNamespace(id=9230279480, title="", username=None),
+    sender=_types80.SimpleNamespace(id=9230279480, first_name="Owner", last_name="", username="sylvieowner", bot=False),
+    sender_id=9230279480,
+    message=_types80.SimpleNamespace(id=880101, message="photo118", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=object()),
+    download_media=_slow_dl118,
+)
+_t0_118 = _ub80mod.time.time()
+_aio114.run_coroutine_threadsafe(_m118._on_event(_ev118m), _loop118).result(10)
+_el118 = _ub80mod.time.time() - _t0_118
+_ev118t = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=True,
+    chat=_types80.SimpleNamespace(id=9230279480, title="", username=None),
+    sender=_types80.SimpleNamespace(id=9230279480, first_name="Owner", last_name="", username="sylvieowner", bot=False),
+    sender_id=9230279480,
+    message=_types80.SimpleNamespace(id=880102, message="text118", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=None),
+)
+_aio114.run_coroutine_threadsafe(_m118._on_event(_ev118t), _loop118).result(10)
+_td118 = _ub80mod.time.time()
+_d118 = _m118.drain_events()
+_eld118 = _ub80mod.time.time() - _td118
+check("media event queues off-handler, FIFO order kept",
+      _el118 < 0.9 and len(_d118) == 2
+      and _d118[0].get("msgId") == 880101 and _d118[1].get("msgId") == 880102,
+      "el=%.2f ids=%s" % (_el118, [e.get("msgId") for e in _d118]))
+check("drained media event carries payload, slot stripped, telemetry set",
+      _eld118 >= 0.9
+      and _d118[0].get("mediaKind") == "photo" and bool(_d118[0].get("mediaB64"))
+      and "_pending118" not in _d118[0] and "_pending118" not in _d118[1]
+      and isinstance(getattr(_m118, "_last_finalize_ms", None), int)
+      and isinstance(getattr(_m118, "_last_queue_ms", None), int)
+      and _m118._last_queue_ms < 900,
+      "drain=%.2f fms=%s qms=%s" % (_eld118, getattr(_m118, "_last_finalize_ms", None), getattr(_m118, "_last_queue_ms", None)))
+_loop118.call_soon_threadsafe(_loop118.stop)
+_t118.join(timeout=5)
+check("status carries Cycle 118 telemetry",
+      {"lastFinalizeMs"} <= set(_m114.status()))
+
 
 # pump stall: a silent peer must EOF the reader within the bound
 class _FakeReader106:
