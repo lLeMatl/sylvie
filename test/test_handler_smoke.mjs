@@ -848,6 +848,28 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   const jobsAddr80 = await drainUb80();
   assert.ok(jobsAddr80.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100777"), "name-addressed group userbot message must reach the pipeline (Cycle 81)");
   assert.ok(jobsAddr80.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100888"), "reply-to-owner group userbot message must reach the pipeline (Cycle 81)");
+  // Cycle 120: enriched replyToFromId counts as addressed even
+  // when replyToOwner is false (agent _sent_ids is RAM-only and
+  // dies on restart): userbot-sent (== meId) and bot-sent
+  // (== SYLVIE_BOT_ID) qualify; replies to anyone else do not.
+  const ubEnv120 = { ...agentEnv, SYLVIE_BOT_ID: "777000111" };
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {
+    version: "1.50.0",
+    userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480 },
+  });
+  calls.length = 0;
+  await agentPost(ubEnv120, "/agent/poll", "smoke-agent-token", {
+    version: "1.50.0",
+    userbotEvents: [
+      { chatId: -100900, chatType: "group", fromId: 4245, fromName: "Guest3", text: "ادامه بده لطفا", outgoing: false, mentionsOwner: false, replyToFromId: 9230279480, msgId: 71, ts: 11 },
+      { chatId: -100901, chatType: "group", fromId: 4246, fromName: "Guest4", text: "ادامه بده لطفا", outgoing: false, mentionsOwner: false, replyToFromId: 777000111, msgId: 77, ts: 12 },
+      { chatId: -100902, chatType: "group", fromId: 4247, fromName: "Guest5", text: "ادامه بده لطفا", outgoing: false, mentionsOwner: false, replyToFromId: 31337, msgId: 78, ts: 13 },
+    ],
+  });
+  const jobs120 = await drainUb80();
+  assert.ok(jobs120.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100900"), "reply to a userbot-sent message via replyToFromId==meId must reach the pipeline (Cycle 120)");
+  assert.ok(jobs120.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100901"), "reply to a bot-sent message via replyToFromId==botId must reach the pipeline (Cycle 120)");
+  assert.ok(!jobs120.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-100902"), "reply to an unrelated user must stay unaddressed (Cycle 120)");
   // Group speakers are never the owner; Saved Messages slash commands run.
   calls.length = 0; providerBodies.length = 0;
   await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {

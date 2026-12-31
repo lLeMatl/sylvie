@@ -163,7 +163,7 @@ const pending = [];
 const ctx = { waitUntil(p) { pending.push(Promise.resolve(p).catch(() => {})); } };
 const OWNER = "777001";
 const MOTHER = "888002";
-const env = { TELEGRAM_BOT_TOKEN: "test-token", SYLVIE_OWNER_CHAT_ID: OWNER, SYLVIE_MOTHER_CHAT_ID: MOTHER };
+const env = { TELEGRAM_BOT_TOKEN: "test-token", SYLVIE_OWNER_CHAT_ID: OWNER, SYLVIE_MOTHER_CHAT_ID: MOTHER, SYLVIE_BOT_ID: "777000111" };
 
 function mkUpdate(seq, message) {
   return new Request("http://worker.local/", {
@@ -174,9 +174,10 @@ function mkUpdate(seq, message) {
 }
 
 let seq = 700000;
-async function sendAs({ chatId, chatType, fromId, text }) {
+async function sendAs({ chatId, chatType, fromId, text, replyToFromId }) {
   seq += 1;
   const message = { message_id: seq, chat: { id: chatId, type: chatType }, text };
+  if (replyToFromId !== undefined) message.reply_to_message = { message_id: seq - 1, from: { id: replyToFromId, is_bot: true } };
   if (fromId !== undefined) message.from = { id: fromId };
   const req = mkUpdate(seq, message);
   const before = pending.length;
@@ -771,6 +772,26 @@ const telegramTexts = () => calls
   await Promise.allSettled(pending.splice(before));
   assert.strictEqual(providerBodies.length > 0, true, "zero-config keeps the historical open behavior");
   console.log("✓ owner unset: policy disabled (zero-config parity)!");
+}
+
+// Cycle 120: a reply to Sylvie herself counts as addressed in
+// groups, even without her name; replies to anyone else stay
+// silent. (Bot id pinned via SYLVIE_BOT_ID; production learns
+// it via cached getMe.)
+{
+  const groupId120 = -100120001;
+  await sendChatMemberUpdate({ chatId: groupId120, chatType: "supergroup", userId: OWNER, status: "member", isMember: true });
+  calls.length = 0; providerBodies.length = 0;
+  await sendAs({ chatId: groupId120, chatType: "supergroup", fromId: OWNER, text: "ادامه بده", replyToFromId: 777000111 });
+  assert.ok(providerBodies.length > 0, "owner replying to Sylvie (no name) must reach the provider (Cycle 120)");
+  calls.length = 0; providerBodies.length = 0;
+  await sendAs({ chatId: groupId120, chatType: "supergroup", fromId: 900120, text: "مرسی، ادامه بده", replyToFromId: 777000111 });
+  assert.ok(providerBodies.length > 0, "guest replying to Sylvie (no name) must reach the provider (Cycle 120)");
+  calls.length = 0; providerBodies.length = 0;
+  await sendAs({ chatId: groupId120, chatType: "supergroup", fromId: OWNER, text: "ادامه بده", replyToFromId: 31337 });
+  assert.strictEqual(providerBodies.length, 0, "replying to someone else is NOT addressed (Cycle 120)");
+  assert.ok(!telegramTexts().includes("پاسخ تستی"), "unaddressed reply-to-other gets no answer (Cycle 120)");
+  console.log("✓ group: replies to Sylvie herself are addressed; replies to others stay silent!");
 }
 
 console.log("🎉 ALL ACCESS POLICY (CYCLE 67) TESTS COMPLETED AND FULLY VERIFIED!");

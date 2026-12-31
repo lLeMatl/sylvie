@@ -1132,7 +1132,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.109.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.110.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -3261,6 +3261,41 @@ async function ubDispatchCommand(env, chatId, ownerId, ev, text) {
   await Promise.allSettled(tasks);
 }
 
+// Cycle 120: our own Bot API id (getMe, isolate-cached 1h, or
+// SYLVIE_BOT_ID env when pinned). A reply TO Sylvie's own
+// message carries no name, so the name-only gates dropped it
+// silently on both surfaces; with the bot id (and the
+// userbot account id) as signals, reply-to-Sylvie counts as
+// addressed. Telegram delivers replies-to-bot even under
+// group privacy mode, and the userbot surface gets the
+// replied-to sender id from agent enrich (replyToFromId).
+let cachedBotId120 = null;
+let cachedBotIdAt120 = 0;
+let botIdInflight120 = null;
+async function sylvieBotId120(env) {
+  const envId = String(env?.SYLVIE_BOT_ID || "");
+  if (/^\d{1,20}$/.test(envId)) return envId;
+  const now = Date.now();
+  if (cachedBotId120 && now - cachedBotIdAt120 < 3600000) return cachedBotId120;
+  if (botIdInflight120) return botIdInflight120;
+  const token = env?.TELEGRAM_BOT_TOKEN || "";
+  if (!token) return cachedBotId120;
+  botIdInflight120 = (async () => {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/getMe`);
+      const j = await r.json();
+      const id = j?.result?.id;
+      if (id) { cachedBotId120 = String(id); cachedBotIdAt120 = Date.now(); }
+    } catch {}
+    return cachedBotId120;
+  })().finally(() => { botIdInflight120 = null; });
+  return botIdInflight120;
+}
+function isReplyToSylvie120(fromId, sylvieId) {
+  if (fromId === undefined || fromId === null || fromId === "" || !sylvieId) return false;
+  return String(fromId) === String(sylvieId);
+}
+
 async function handleUserbotEvent80(env, ev, trace80) {
   const __done113 = (v, s) => { try { if (trace80) trace80.stage = s; } catch {} return v; };  // Cycle 109 restored: gate-stage trace
   if (!ev || typeof ev !== "object") return __done113(false, "invalid-ev");
@@ -3298,7 +3333,17 @@ async function handleUserbotEvent80(env, ev, trace80) {
     // to date for observed non-self speakers (0 KV, 0 API, 0 AI calls).
     if (ev.outgoing) return __done113(false, "group-outgoing");
     if (ubIdentities) observeChatIdentitiesMem(chatId, ubIdentities);
-    if (!ev.mentionsOwner && !ev.replyToOwner && !isSylvieAddressed(text)) return __done113(false, "group-unaddressed");
+    // Cycle 120: reply-to-Sylvie counts as addressed too.
+    // replyToOwner depends on the agent's RAM _sent_ids (lost on
+    // restart); enriched replyToFromId also covers replies to
+    // userbot-sent messages (== ubAccountId) and bot-sent ones
+    // (== bot id). Replies to anyone else stay unaddressed.
+    const rtFrom120 = ev.replyToFromId !== undefined && ev.replyToFromId !== null ? String(ev.replyToFromId) : "";
+    let replyToSylvie120 = Boolean(ev.replyToOwner) || (rtFrom120 !== "" && ubAccountId !== "" && rtFrom120 === ubAccountId);
+    if (!replyToSylvie120 && rtFrom120 !== "") {
+      replyToSylvie120 = isReplyToSylvie120(rtFrom120, await sylvieBotId120(env));
+    }
+    if (!ev.mentionsOwner && !replyToSylvie120 && !isSylvieAddressed(text)) return __done113(false, "group-unaddressed");
   }
   ubMark80(chatId);
   if (ubIdentities) await persistChatIdentities(env, chatId, ubIdentities).catch(() => {});
@@ -3957,11 +4002,21 @@ async function handleUserbotEvent80(env, ev, trace80) {
             const addressedText67 = message.text || message.caption || "";
             if (isOwnerUserId(env, fromId)) noteOwnerActivity(env, ctx, chatId);
             if (!isSylvieAddressed(addressedText67)) {
-              if (identities67 && ownerPresenceCache.get(chatId)?.present !== false) {
-                observeChatIdentitiesMem(chatId, identities67);
+              // Cycle 120: a reply to Sylvie's own message counts
+              // as addressed (Telegram delivers replies-to-bot
+              // even in privacy mode; the name-only gate dropped
+              // plain follow-ups like «ادامه بده» silently).
+              const replyFrom120 = message.reply_to_message?.from?.id;
+              const addressedByReply120 = replyFrom120 !== undefined && replyFrom120 !== null
+                ? isReplyToSylvie120(replyFrom120, await sylvieBotId120(env))
+                : false;
+              if (!addressedByReply120) {
+                if (identities67 && ownerPresenceCache.get(chatId)?.present !== false) {
+                  observeChatIdentitiesMem(chatId, identities67);
+                }
+                logEvent("info", "access_group_not_addressed", {});
+                return okResponse();
               }
-              logEvent("info", "access_group_not_addressed", {});
-              return okResponse();
             }
             const present = await ownerPresentInChat(env, token, chatId, fromId, ctx);
             if (!present) {
