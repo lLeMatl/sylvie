@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### One test gate everywhere: CI + deploy run the full npm test chain (Cycle 128, steps 0–26)
+- **The three hand-listed suite lists had drifted apart:** `npm test`
+  runs 26 suites, `test.yml` ran 12, and the deploy gate ran 9 — so
+  the Cycle 125–127 suites (plain-Persian commands, pagination,
+  caption limits, object-injection hardening, bot-self ID, …) were
+  green locally but never gated CI or production deploys. Both
+  workflows now invoke the single `npm --prefix worker test` chain
+  (timeout raised to 20m), and a pipeline source-lock (Test 52b)
+  pins that invocation and bans hand-listed subsets.
+- **Syntax-check loop covers the whole tree:** the old
+  `worker/sylvie/*.js` glob missed `worker/sylvie/cognitive/*.js`;
+  both workflows now `find` every JS file (32) outside node_modules.
+
 ### Media-caption limits + native bot-menu headroom (Cycle 127, steps 0–26)
 - **Long `/draw` prompts and QR payloads no longer lose the media:**
   captions were built from untruncated user text, but Telegram caps

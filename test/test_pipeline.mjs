@@ -1191,6 +1191,22 @@ console.log("✓ JWT decoder and security inspector passed!");
   console.log("✓ Cycle 28 KV auto-provisioning guard (deploy injects the binding)!");
 }
 
+// Test 52b: Cycle 128 — CI and the deploy gate must run the FULL npm
+// test chain (single source of truth in worker/package.json). The
+// previous hand-listed subsets had drifted: test.yml ran 12 of 26
+// suites and deploy.yml 9, so the Cycle 125-127 suites never gated
+// anything. Lock the npm-test invocation (and ban hand-listed
+// `node test/test_*.mjs` steps) in both workflows.
+{
+  const { readFileSync } = await import("node:fs");
+  for (const wfRel of ["../.github/workflows/test.yml", "../.github/workflows/deploy.yml"]) {
+    const wfSrc = readFileSync(new URL(wfRel, import.meta.url), "utf8");
+    assert.ok(wfSrc.includes("npm --prefix worker test"), `${wfRel} must run the full npm test chain`);
+    assert.ok(!/node test\/test_\w+\.mjs/.test(wfSrc), `${wfRel} must not hand-list a subset of suites`);
+  }
+  console.log("✓ Cycle 128 workflow gate parity: CI + deploy run the full npm test chain!");
+}
+
 // Test 53: Cycle 29 — Durable Object store fallback wiring:
 // wrangler.toml binds SYLVIE_DO to the exported SylvieStore class
 // with a migration, and withStore prefers a real KV binding.
