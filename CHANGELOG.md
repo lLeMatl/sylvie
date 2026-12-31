@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security + correctness follow-up (Cycle 122, step 16 audit)
+- **Prototype-key lookups** (`worker/guard-skills.js`, `worker/nano-skills.js`, `worker/sylvie/persian.js`):
+  user-written `$constructor` injected `function Object() { [native code] }` into the system prompt, and
+  Persian normalization/TTS turned the word `constructor` into the same string. Catalogs and word tables are now
+  null-prototype objects. Term counts (`fastpath.js`, `knowledge.js`) read own properties only.
+- **Quadratic HTML tag regexes** (`telegram_html.js`, `id_exposure.js`): `[^>]*` → `[^<>]*`. 65 KB of unclosed `<`
+  took 11 s before; now linear (262 KB < 2 ms). Output identical on sample markdown (differential check).
+- **Telegram length**: the 4096 limit applies after entity parsing; splitting now uses visible length
+  (`telegramVisibleLength`), not raw HTML length.
+- Agent feed parser: B314 documented as mitigated (DOCTYPE/ENTITY refused before parse; body size-capped).
+- New tests (in `npm test`): `test_term_counts_proto`, `test_telegram_visible_length`, `test_skill_catalog_proto`,
+  `test_persian_proto`, `test_html_tag_linear`. Each fails on the original code.
+
 ### Role-play review fixes: guest-visible surfaces and a throttle defect (Cycle 121, steps 20–24)
 - **Guest `/help` and tools menu** listed owner-only commands (`/vpswrite`, `/vpsupdate`, `/term`, `/clear`, ...). Now
   filtered per view (`buildHelpText({ownerView})`, `buildToolsMenuText({ownerView})`), with separate caches. The owner
