@@ -65,6 +65,14 @@ jobs:
           SYLVIE_USERBOT_ID: ${{ secrets.SYLVIE_USERBOT_ID }}
           USERBOT_ID: ${{ secrets.USERBOT_ID }}
         run: |
+          # Security gate (Cycle 129): the Worker accepts any POST when
+          # TELEGRAM_WEBHOOK_SECRET is unset (zero-config for local dev). A
+          # production deploy must never ship unsigned: refuse before wrangler
+          # runs. The value is never printed.
+          if [ -z "${TELEGRAM_WEBHOOK_SECRET:-}" ]; then
+            echo "::error::TELEGRAM_WEBHOOK_SECRET is empty. Refusing to deploy an unauthenticated webhook. Set the GitHub repository secret, then re-run."
+            exit 1
+          fi
           cd worker
           # Locked local Wrangler (package-lock.json), never a floating
           # global install: the deployed bundle must be reproducible.

@@ -185,3 +185,28 @@ cd worker && npm audit --audit-level=high
 **بررسی‌شده و دست‌نخورده:** بایندینگ `MT_RELAY_DO` پس از انتقال پایپ relay به مسیر Worker (PR #352) ظاهراً بلااستفاده است، ولی حذف کلاس Durable Object نیازمند migration حذفی و تأیید deploy است؛ لمسش در این چرخه ریسک بی‌مورد بود.
 
 **باز (تصمیم مالک، بدون تغییر):** مقدار واقعی `SYLVIE_AGENT_TERM_ALLOWLIST` روی VPS، و سیاست خودحذفی حافظهٔ مهمان.
+
+## ممیزی خط‌به‌خط مرزهای اعتماد (Cycle 129)
+
+دامنه: مسیرهای احراز هویت و ورودی در `worker/index.js` (۱۰٬۴۲۵ خط)، `worker/sylvie/netguard.js`، `agent/sylvie_agent.py`.
+این بخش **کل** فایل را خط‌به‌خط پوشش نمی‌دهد. بازبینی شامل مرزهای زیر است. بقیهٔ handlerها هنوز ممیزی کامل نشده‌اند.
+
+### یافته‌ها
+
+| شناسه | شدت | وضعیت | شرح |
+|---|---|---|---|
+| F1 | **بالا** (در مسیر دیپلوی کاهش یافت) | اصلاح شد (گیت دیپلوی) | اگر `TELEGRAM_WEBHOOK_SECRET` خالی باشد، Worker هر POST را می‌پذیرد (`worker/index.js` ~۴۰۰۴: `if (env.TELEGRAM_WEBHOOK_SECRET)`). یک درخواست جعلی با `from.id` مالک می‌توانست دستورهای مالک را اجرا کند. **اصلاح:** `deploy.yml` پیش از `wrangler` اگر secret خالی باشد دیپلوی را متوقف می‌کند و مقدار را چاپ نمی‌کند. **باقی‌مانده:** خود Worker در حالت بدون secret باز است (برای توسعهٔ محلی و ۱۱ فایل تست که بدون secret صدا می‌زنند). سخت‌کردن کامل Worker پیشنهاد پیگیری است. |
+| F2 | پایین | ثبت شد، فعلاً بدون تغییر | `cbUserId = callbackQuery.from?.id ?? chatId` (~۶۸۶۳). اگر `from` نباشد از `chatId` استفاده می‌شود. Bot API همیشه `from` را برای callback می‌فرستد، پس این مسیر عملاً قابل دسترسی نیست. اگر روزی شد، گیت مالک با `chatId` گروه مقایسه می‌شود. |
+
+### بررسی‌های سالم (شواهد)
+
+- **احراز هویت ایجنت** (`agentAuthorized`, ~۲۳۵): توکن با `timingSafeEqualStr` مقایسه می‌شود، هر دو توکن فعلی و قبلی را بدون early-exit چک می‌کند، و بدون توکن پیکربندی‌شده با `503` بسته می‌ماند. همهٔ مسیرهای `/agent/*` و `/telegram/userbot-events` از آن استفاده می‌کنند.
+- **رِلهٔ MTProto** (`/telegram/mtproto-relay`): اول احراز هویت، سپس فقط هدف IPv4 عمومی literal و پورت‌های `443/80/5222`. `isGlobalIpLiteral` (در `netguard.js`) بلاک‌های private، loopback، link-local، metadata و فرم‌های embedded IPv4 در IPv6 (mapped، NAT64، 6to4، compatible) را رد می‌کند.
+- **گیت مالک** (`ownerGateUser`): اگر `SYLVIE_OWNER_CHAT_ID` ست نشده باشد نتیجه `not-configured` است و `ownerGateReply` آن را **بسته** می‌کند (پیام «قابلیت فعال نیست»). فقط `"ok"` اجازه می‌دهد.
+- **`/term` در Worker** (`worker/skills.js` `runTermCommand`): سوئیچ روی دستورهای داخلی JavaScript است (`echo`, `date`, `hash`, `b64`، ...). شِلی در کار نیست. ورودی بیش از ۱۰۰۰ نویسه رد می‌شود.
+- **callback مالک در PV** (~۴۰۹۹): callbackهای PV از غیرمالک قبل از هر پردازشی دور انداخته می‌شوند (فقط spinner پاک می‌شود).
+
+### مواردی که هنوز باقی‌اند
+
+- ممیزی خط‌به‌خط تمام handlerهای `worker/index.js` (حدود ۱۴ نقطهٔ مصرف گیت مالک بررسی شد، نه همهٔ آن‌ها).
+- `_egress_run_hook` و `run_term` در ایجنت هنوز `shell=True` دارند. اولی از env اپراتور می‌آید و دومی پشت allowlist است؛ این دو قبلاً در Cycle 124 ثبت شده‌اند.
