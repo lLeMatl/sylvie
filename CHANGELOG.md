@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fruit-fly connectome on the VPS agent (real FlyWire data)
+- New `agent/fly_brain.py` (stdlib only): parser for the FlyWire connectome (139,255 neurons, 2,698,236
+  synapses), a sparse LIF simulator with upstream parameters (leak 0.95, threshold 1.0, refractory 3,
+  weights normalised by max |w| times 0.15), and a reward-modulated readout with replay check and rollback.
+- New agent job kind `fly` (`stimulate`, `feedback`, `reset`, `status`), registered in `JOB_HANDLERS`.
+  It runs when a `fly` job reaches the agent queue. No Worker code enqueues one yet. `FLY_CONNECTOME_PATH` overrides the bundled file; an empty value disables it.
+- Connectome data in `agent/fly_data/` (byte-identical to `snedea/flybrain`, blob `5559a1ea`), with
+  attribution and license notes (FlyWire CC BY-NC 4.0, non-commercial use only).
+- Bug fixes against the upstream port: refractory neurons are now decayed; the sustained stimulus is applied on every tick.
+- Tests: `agent/test_fly_brain.py` (28 tests, including regression tests and real-data propagation). Run in CI.
+- Limits (not done): the Worker's per-turn cognitive path still uses the JavaScript neural core; the fly network is not called from chat yet.
+  Readout state lives in process memory and is lost on restart.
+
 ### Professionalisation: paginated menus, visible /term allowlist, object-injection triage (Cycle 126, steps 0–26)
 - **`/help` and the tools menu are paginated:** both texts sat ~100 chars
   under Telegram's 4096 hard limit (3998/3960), so any catalog growth
