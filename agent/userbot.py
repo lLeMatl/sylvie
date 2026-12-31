@@ -513,6 +513,9 @@ class UserbotManager:
         self._server_pts = None
         self._pts_verdict = None
         self._update_loop_error = None
+        # Cycle 117: latency telemetry (event->queue, job exec).
+        self._last_queue_ms = None
+        self._last_job_ms = None
         # Cycle 113: VPS->Telegram tunnel endpoint, parsed
         # once; credentials never leave this process.
         self._tunnel_error = None  # before spec parse (it may set a reason)
@@ -765,6 +768,9 @@ class UserbotManager:
             "localPts": getattr(self, "_local_pts", None),
             "serverPts": getattr(self, "_server_pts", None),
             "ptsVerdict": getattr(self, "_pts_verdict", None),
+            # Cycle 117: latency telemetry.
+            "lastQueueMs": getattr(self, "_last_queue_ms", None),
+            "lastJobMs": getattr(self, "_last_job_ms", None),
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -1321,6 +1327,7 @@ class UserbotManager:
                 except Exception as exc:
                     self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
                 last_keep = time.time()
+                last_resync117 = 0.0  # Cycle 117: decoupled ~15s pts resync
                 while True:
                     await asyncio.sleep(5)
                     if self._login_busy or self._login_reconnecting or self._active_rpc > 0:
@@ -1333,6 +1340,23 @@ class UserbotManager:
                             self.state["error"] = "telethon storm reset (time_offset cleared)"
                         died = True
                         break
+                    # Cycle 117: pts resync decoupled from the 45s ping
+                    # (bounds pull latency ~15s if push regresses;
+                    # GetState is one cheap RPC). Dead-loop check too.
+                    if time.time() - last_resync117 >= 15:
+                        last_resync117 = time.time()
+                        await self._pts_resync_quiet(client)
+                        _lh116 = getattr(client, "_updates_handle", None)
+                        if _lh116 is not None and not _lh116.done():
+                            self._update_loop_error = None
+                        elif _lh116 is not None and not _lh116.cancelled():
+                            try:
+                                _exc116 = _lh116.exception()
+                            except Exception:
+                                _exc116 = None
+                            self._update_loop_error = ("%s: %s" % (type(_exc116).__name__, str(_exc116)[:120])) if _exc116 is not None else "done"
+                            died = True
+                            break
                     if time.time() - last_keep >= 45:
                         last_keep = time.time()
                         try:
@@ -1340,25 +1364,6 @@ class UserbotManager:
                             self._relay_failures = 0  # Cycle 106: round trip proven
                             if self.state.get("transport") == "tunnel":
                                 self._tunnel_failures = 0  # Cycle 113: tunnel ping proven
-                            # Cycle 115/116: periodic pts resync+heal
-                            # (push can be silently dead while RPCs
-                            # flow — see _pts_resync_quiet; it also
-                            # force-heals an ahead-drifted local pts).
-                            await self._pts_resync_quiet(client)
-                            # Cycle 116: a DONE Telethon update loop
-                            # means permanent silence even while the
-                            # sender still answers RPCs — rebuild.
-                            _lh116 = getattr(client, "_updates_handle", None)
-                            if _lh116 is not None and not _lh116.done():
-                                self._update_loop_error = None
-                            elif _lh116 is not None and not _lh116.cancelled():
-                                try:
-                                    _exc116 = _lh116.exception()
-                                except Exception:
-                                    _exc116 = None
-                                self._update_loop_error = ("%s: %s" % (type(_exc116).__name__, str(_exc116)[:120])) if _exc116 is not None else "done"
-                                died = True
-                                break
                         except asyncio.CancelledError:
                             if _task_is_cancelling():
                                 raise
@@ -1488,13 +1493,18 @@ class UserbotManager:
                     self._lock_timeouts = getattr(self, "_lock_timeouts", 0) + 1
                 except Exception:
                     pass
+            # Cycle 117: resolve chat/sender concurrently (was two
+            # sequential relay RPCs up to 10s each on cache misses).
+            _fetches117 = []
             for attr, getter in (("chat", "get_chat"), ("sender", "get_sender")):
                 fetch = getattr(event, getter, None)
                 if getattr(event, attr, None) is None and callable(fetch):
-                    try:
-                        await asyncio.wait_for(fetch(), timeout=10)
-                    except Exception:
-                        pass
+                    _fetches117.append(fetch())
+            if _fetches117:
+                try:
+                    await asyncio.wait_for(asyncio.gather(*_fetches117, return_exceptions=True), timeout=6)
+                except Exception:
+                    pass
             ev = self.serialize_event(event)
             if ev is None:
                 # Cycle 114: serialize drops counted + reasoned.
@@ -1508,11 +1518,15 @@ class UserbotManager:
                 self._last_event_chatId = ev.get("chatId")
             except Exception:
                 pass
+            _t0_117 = time.time()
             try:
-                # Cycle 114: bound the whole handler — Telethon
+                # Cycle 114/117: bound the whole handler — Telethon
                 # dispatches updates sequentially, so one hung
                 # enrich/media fetch stalls every later update.
-                await asyncio.wait_for(self._enrich_event_identities(event, ev), timeout=8)
+                # 3s total: enrich is best-effort identity context;
+                # its old 8s budget was pure latency on every
+                # reply-in-thread message over the relay.
+                await asyncio.wait_for(self._enrich_event_identities(event, ev), timeout=3)
             except Exception:
                 pass
             try:
@@ -1541,6 +1555,11 @@ class UserbotManager:
                             pass
                 except Exception:
                     pass
+            # Cycle 117: serialize->queue latency (enrich+media cost).
+            try:
+                self._last_queue_ms = int((time.time() - _t0_117) * 1000)
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -1818,18 +1837,31 @@ class UserbotManager:
             finally:
                 self._active_rpc = max(0, getattr(self, "_active_rpc", 1) - 1)
 
+        _t0_117 = time.time()
         fut = asyncio.run_coroutine_threadsafe(_guarded(), self.loop)
         try:
             _res113 = fut.result(timeout=timeout)
             self._note_job_result(_res113)
+            try:
+                self._last_job_ms = int((time.time() - _t0_117) * 1000)
+            except Exception:
+                pass
             return _res113
         except (concurrent.futures.CancelledError, asyncio.CancelledError):
             fut.cancel()
+            try:
+                self._last_job_ms = int((time.time() - _t0_117) * 1000)
+            except Exception:
+                pass
             _r113 = {"ok": False, "error": "ConnectionError: userbot RPC cancelled (%s)" % self._login_diag()}
             self._note_job_result(_r113)
             return _r113
         except Exception as exc:
             fut.cancel()  # do not let an abandoned job act later
+            try:
+                self._last_job_ms = int((time.time() - _t0_117) * 1000)
+            except Exception:
+                pass
             # Cycle 98: a phase-tagged TimeoutError raised inside
             # the job keeps its message; only a BARE timeout (the
             # _call deadline itself / untagged inner waits, str()

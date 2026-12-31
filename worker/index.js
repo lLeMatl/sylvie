@@ -593,6 +593,9 @@ function normalizeAgentUserbotHb(u) {
       localPts: u.localPts == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.localPts)) || 0)),
       serverPts: u.serverPts == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.serverPts)) || 0)),
       ptsVerdict: u.ptsVerdict == null ? null : String(u.ptsVerdict).slice(0, 40),
+      // Cycle 117: latency telemetry (ms, clamped).
+      lastQueueMs: u.lastQueueMs == null ? null : Math.min(120000, Math.max(0, Math.floor(Number(u.lastQueueMs)) || 0)),
+      lastJobMs: u.lastJobMs == null ? null : Math.min(120000, Math.max(0, Math.floor(Number(u.lastJobMs)) || 0)),
       lastClose: u.lastClose ? String(u.lastClose).slice(0, 80) : null,
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
@@ -600,7 +603,7 @@ function normalizeAgentUserbotHb(u) {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, eventsDrained: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, tunnelConfigured: null, tunnelDown: null, tunnelHost: null, tunnelError: null, updatesSeen: null, serializeDropped: null, serializeDropReason: null, lockTimeouts: null, catchUps: null, senderUpdates: null, senderLastUpdate: null, updateLoopAlive: null, updateLoopError: null, localPts: null, serverPts: null, ptsVerdict: null, lastClose: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, eventsDrained: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, tunnelConfigured: null, tunnelDown: null, tunnelHost: null, tunnelError: null, updatesSeen: null, serializeDropped: null, serializeDropReason: null, lockTimeouts: null, catchUps: null, senderUpdates: null, senderLastUpdate: null, updateLoopAlive: null, updateLoopError: null, localPts: null, serverPts: null, ptsVerdict: null, lastQueueMs: null, lastJobMs: null, lastClose: null, lastLog: null };
   }
 }
 
@@ -1114,7 +1117,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.106.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.107.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -3020,6 +3023,9 @@ async function ubStatusText80(env) {
       const pvFa116 = pv116.startsWith("ahead") ? "جلوتر از سرور" : pv116.startsWith("behind") ? "عقب‌تر از سرور" : pv116 === "equal" ? "همگام" : pv116 === "no-local-state" ? "pts محلی نیست" : "";
       hBits114.push(`pts ${u.localPts}/${u.serverPts}${pvFa116 ? " (" + pvFa116 + ")" : ""}`);
     }
+    // Cycle 117: latency bits (event->queue, job execution).
+    if (u.lastQueueMs !== null && u.lastQueueMs !== undefined) hBits114.push(`صف رویداد ${(Number(u.lastQueueMs) / 1000).toFixed(1)} ثانیه`);
+    if (u.lastJobMs !== null && u.lastJobMs !== undefined) hBits114.push(`اجرای جاب ${(Number(u.lastJobMs) / 1000).toFixed(1)} ثانیه`);
     t += `\nهندلر یوزربات: ${hBits114.join(" · ")}`;
   }
   if (u.lastJobError) t += `\nآخرین خطای کار یوزربات: ${escapeHtml(u.lastJobError)}`;
