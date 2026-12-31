@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cognitive Architecture — honest generalization measurement (Cycle 116)
+- Self-review found that the "0.33 → 1.00" held-out result reused training keywords. A disjoint held-out set
+  (no shared content words) measures **0.30 → 0.40**. Docs now state both numbers; a guard test keeps the disjoint
+  result below 0.6. No capability claim was raised.
+- Security audit pass (step 16): Worker routes checked for auth (`/agent/*`, `/telegram/*`, the MTProto DO
+  enforces `agentAuthorized`); `/vps*` and `/term` owner gates confirmed; SSRF guard on `/learn <url>` confirmed;
+  VPS path resolution confirmed (symlink-resolved, must stay under the workspace); no secrets in logs; `npm audit` 0.
+  Decision recorded: `/learn <text>` is not owner-gated because knowledge is strictly per user (`accountKeyFor75`).
+- UX pass (steps 20–21): end-user messages no longer show the internal `SYLVIE_COGNITION` name or the word «نمونه»;
+  the `/cogfeedback` usage hint now lists the Persian words the parser accepts; the `/learn` confirmation names the
+  undo command `/forgetknowledge`.
+- `agent/README.md`: optional Python packages documented (`telethon`, `websockets`, `cryptography`); the agent
+  otherwise uses the standard library.
+
 ### Cognitive Architecture — `/learn` ingestion into experience store (Cycle 115)
 - `/learn`, taught replies, websites, and documents write bounded, redacted, injection-safe knowledge notes into the
   cognitive experience store when `SYLVIE_COGNITION=1`; they are recalled as reference data and removed by

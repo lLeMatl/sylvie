@@ -37,7 +37,12 @@ No LLM weights are updated. Only the small readout (`~1.4k` synapses, ~16 KB in 
 
 - Held-out Persian/English routing task (6 unseen phrasings, 3 actions), 5 seeds, 6 epochs of
   feedback: mean accuracy **0.33 → 1.00**. Per seed: 0→1, 0.83→1, 0.5→1, 0.33→1, 0→1.
-  This is a small, same-vocabulary benchmark. It does not prove general generalization.
+  **Correction (Cycle 116):** these 6 phrasings reuse training keywords (پایتون, ssh, brute force, …), so this
+  measures keyword transfer, not generalization.
+- Disjoint held-out set (6 phrasings sharing NO content word with training), same seeds: mean accuracy
+  **0.30 → 0.40**; training reaches 1.00. The learner memorizes training items and transfers mainly through
+  shared vocabulary. Generalization is limited. Guarded in `test/test_cognitive.mjs` (must stay below 0.6).
+  Improving it needs a real semantic layer (not implemented here).
 - Resident weight memory 16,295 bytes; compressed persisted state ≈ 2.3 KB for the test workload.
 - Feedback loops are O(experience window × trial) per update: trials are 12 ticks over 387 neurons.
 

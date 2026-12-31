@@ -5673,7 +5673,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
             // Cycle 115: new knowledge becomes reference notes in the cognitive experience store.
             if (result.added) await recordKnowledge(env, acctKey, ingestInput.text, ingestInput.source);
             if (result.added) {
-              await sendMessageWithKeyboard(token, chatId, `📚 <b>یاد گرفتم!</b>\nبخش‌های تازه: ${result.added}\nمجموع بخش‌های دانسته‌شده: ${result.total}`, {
+              await sendMessageWithKeyboard(token, chatId, `📚 <b>یاد گرفتم!</b>\nبخش‌های تازه: ${result.added}\nمجموع بخش‌های دانسته‌شده: ${result.total}\nبرای پاک‌کردن دانش یادگرفته‌شده: /forgetknowledge`, {
                 inline_keyboard: [[{ text: "📚 مشاهدهٔ دانش", callback_data: "know_view" }]],
               });
             } else if (result.chunks) {
@@ -5737,12 +5737,12 @@ async function handleUserbotEvent80(env, ev, trace80) {
           const arg = text.slice("/cogfeedback".length).trim().toLowerCase();
           ctx.waitUntil((async () => {
             if (!cognitionEnabled(env)) {
-              await sendMessage(token, chatId, "ℹ️ لایهٔ شناختی روشن نیست (SYLVIE_COGNITION).");
+              await sendMessage(token, chatId, "ℹ️ لایهٔ شناختی روشن نیست.");
               return;
             }
             const reward = /^(good|خوب|👍|\+)$/.test(arg) ? 1 : /^(bad|بد|👎|-)$/.test(arg) ? -1 : 0;
             if (!reward) {
-              await sendMessage(token, chatId, "استفاده: <code>/cogfeedback good</code> یا <code>/cogfeedback bad</code>");
+              await sendMessage(token, chatId, "استفاده: <code>/cogfeedback خوب</code> یا <code>/cogfeedback بد</code> (همچنین good / bad)");
               return;
             }
             const r = await recordFeedback(env, acctKey, reward);
@@ -5759,13 +5759,13 @@ async function handleUserbotEvent80(env, ev, trace80) {
         if (text === "/cogrollback") {
           ctx.waitUntil((async () => {
             if (!cognitionEnabled(env)) {
-              await sendMessage(token, chatId, "ℹ️ لایهٔ شناختی روشن نیست (SYLVIE_COGNITION).");
+              await sendMessage(token, chatId, "ℹ️ لایهٔ شناختی روشن نیست.");
               return;
             }
             const rb = await rollbackCognition(env, acctKey);
             const msg = rb.ok
               ? "↩️ آخرین به‌روزرسانی خودکار برگشت داده شد."
-              : rb.reason === "no-snapshot" ? "چیزی برای برگشت نیست (پس از راه‌اندازی مجدد نمونه، برگشت فقط برای به‌روزرسانی‌های همین نشست ممکن است)."
+              : rb.reason === "no-snapshot" ? "چیزی برای برگشت نیست. (پس از راه‌اندازی مجدد سرور، برگشت فقط برای به‌روزرسانی‌های همین نشست ممکن است.)"
               : "برگشت انجام نشد.";
             await sendMessage(token, chatId, msg);
           })());
@@ -5775,7 +5775,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
           ctx.waitUntil((async () => {
             const st = await cogStats(env, acctKey);
             if (!st) {
-              await sendMessage(token, chatId, "ℹ️ لایهٔ شناختی روشن نیست (SYLVIE_COGNITION).");
+              await sendMessage(token, chatId, "ℹ️ لایهٔ شناختی روشن نیست.");
               return;
             }
             const acc = st.replayAccuracy == null ? "—" : faDigits73(Math.round(st.replayAccuracy * 100)) + "٪";
@@ -6102,7 +6102,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
             }).catch(() => ({ added: 0, duplicates: 0, chunks: 0, total: 0 }));
             if (result.added) await recordKnowledge(env, acctKey, replyText, "reply");
             if (result.added) {
-              await sendMessageWithKeyboard(token, chatId, `📚 <b>یاد گرفتم!</b>\nبخش‌های تازه: ${result.added}\nمجموع بخش‌های دانسته‌شده: ${result.total}`, {
+              await sendMessageWithKeyboard(token, chatId, `📚 <b>یاد گرفتم!</b>\nبخش‌های تازه: ${result.added}\nمجموع بخش‌های دانسته‌شده: ${result.total}\nبرای پاک‌کردن دانش یادگرفته‌شده: /forgetknowledge`, {
                 inline_keyboard: [[{ text: "📚 مشاهدهٔ دانش", callback_data: "know_view" }]],
               });
             } else {

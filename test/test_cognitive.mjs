@@ -189,7 +189,31 @@ for (const seed of seeds) {
 const meanBefore = beforeSum / seeds.length;
 const meanAfter = afterSum / seeds.length;
 assert.ok(meanAfter > meanBefore + 0.4, `learning must clearly improve held-out accuracy (${meanBefore.toFixed(2)} -> ${meanAfter.toFixed(2)})`);
-console.log(`✓ Feedback learning on held-out tasks: mean accuracy ${meanBefore.toFixed(2)} -> ${meanAfter.toFixed(2)} over ${seeds.length} seeds ${JSON.stringify(perSeed)}`);
+console.log(`✓ Feedback learning on keyword-overlap held-out tasks (NOT generalization, see below): mean accuracy ${meanBefore.toFixed(2)} -> ${meanAfter.toFixed(2)} over ${seeds.length} seeds ${JSON.stringify(perSeed)}`);
+
+// Honest limit (Cycle 116): a held-out set with NO content word shared with training.
+// Measured mean 0.30 -> 0.40 over the same seeds; training reaches 1.0. The learner
+// memorizes training items and transfers mainly through shared vocabulary. This guard
+// keeps the claim from being inflated: the disjoint result must stay clearly below the
+// keyword-overlap result. Do not raise it without a real semantic layer.
+const disjoint = [
+  ["نقشه شهر تهران را برایم نشان بده", "search"],
+  ["دیروز چه کسی به فینال رسید؟", "search"],
+  ["ساختار داده صف را توضیح بده", "code"],
+  ["نقشه شهر را روی کاغذ بکش", "search"],
+  ["رمز قوی برای حساب بانکی چطور انتخاب کنم؟", "security"],
+  ["سیستم امنیتی خانه را بررسی کن", "security"],
+];
+let disjointAfter = 0;
+for (const seed of seeds) {
+  const c = createCognitiveController({ actions, seed });
+  for (let epoch = 0; epoch < 6; epoch++) trainEpoch(c);
+  assert.ok(accuracy(c, train) === 1, "training must be solved");
+  disjointAfter += accuracy(c, disjoint);
+}
+disjointAfter /= seeds.length;
+assert.ok(disjointAfter < 0.6, `disjoint held-out must stay clearly below keyword-overlap accuracy (got ${disjointAfter.toFixed(2)})`);
+console.log(`✓ Disjoint held-out (no shared words): mean accuracy after learning ${disjointAfter.toFixed(2)} over ${seeds.length} seeds — generalization is limited`);
 
 // ---------------------------------------------------------------------------
 // 5. Rollback of failed automatic changes
