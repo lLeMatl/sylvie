@@ -2882,7 +2882,7 @@ function clampTelegramHtml(html, maxLen = 3980) {
   const lastNl = sliced.lastIndexOf("\n");
   if (lastNl > maxLen * 0.6) sliced = sliced.slice(0, lastNl);
   const stack = [];
-  const tagRe = /<\/?(b|strong|i|em|u|ins|s|strike|del|code|pre|a|blockquote|tg-spoiler|span)(?:\s[^>]*)?>/gi;
+  const tagRe = /<\/?(b|strong|i|em|u|ins|s|strike|del|code|pre|a|blockquote|tg-spoiler|span)(?:\s[^<>]*)?>/gi;
   for (const m of sliced.matchAll(tagRe)) {
     const full = m[0];
     const name = m[1].toLowerCase();

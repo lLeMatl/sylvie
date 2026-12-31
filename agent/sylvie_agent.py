@@ -3283,6 +3283,8 @@ def _parse_feed(text):
     if re.search(r"<!\s*(DOCTYPE|ENTITY)", raw, re.IGNORECASE):
         return out
     try:
+        # nosec B314: DOCTYPE/ENTITY are refused above and the body is size-capped
+        # by _fetch_feed_text (FEED_MAX_BYTES); no external entities are resolved.
         root = ET.fromstring(raw)
     except Exception:
         return out
