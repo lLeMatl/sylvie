@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fix: Sylvie answered her own messages in groups (Cycle 129)
+- Bot replies and the userbot account's own messages reach the userbot event stream as non-outgoing group events. The outgoing-only guard let them through, so Sylvie treated her own answers as new questions and answered again (repeated replies, the same topic answered several times).
+- Fix: `worker/sylvie/userbot_guard.js` `isUserbotSelfSpeech` drops events from the bot id or the userbot account id in non-private chats, before any answer path. Private self-chat is unchanged.
+- `test/test_userbot_self_speech.mjs` (in `npm test`). Negative check: removing the guard call fails the wiring assertion.
+
 ### Security: deploy refuses an unsigned webhook (Cycle 129)
 - UX (role-play review, `docs/review-roleplay-cycle129.md`): the `/start` status block now explains the 🔘 selected-marker (`test/test_start_legend.mjs`).
 - `deploy.yml` now stops before `wrangler` when `TELEGRAM_WEBHOOK_SECRET` is empty. Previously a production

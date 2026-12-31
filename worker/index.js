@@ -67,6 +67,7 @@ import {
   fitLabelToColumn,
   surfaceFromChatId,
 } from "./sylvie/keyboard.js";
+import { isUserbotSelfSpeech } from "./sylvie/userbot_guard.js";
 
 // Constant-time secret comparison and log scrubbing live in
 // sylvie/security.js (Cycle 59): timingSafeEqualStr is imported
@@ -3492,6 +3493,15 @@ async function handleUserbotEvent80(env, ev, trace80) {
   if (!text.trim() && !hasMedia80) {
     if (ubIdentities && chatType !== "private") observeChatIdentitiesMem(chatId, ubIdentities);
     return __done113(false, "empty-text");
+  }
+  // Cycle 129 loop fix: Sylvie's own speech is never input. In groups the
+  // bot account's replies (sent via Bot API) and the userbot account's own
+  // messages reach this surface as NON-outgoing events, so only the text
+  // echo check ran and the bot answered its own answers. Private chats are
+  // exempt: the owner's self-chat legitimately uses the userbot account id.
+  if (chatType !== "private") {
+    const selfIds129 = [await sylvieBotId120(env).catch(() => ""), env.SYLVIE_USERBOT_ID, env.USERBOT_ID, localAgentHeartbeat?.userbot?.meId];
+    if (isUserbotSelfSpeech(ev, selfIds129)) return __done113(false, "self-speech");
   }
   if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return __done113(false, "echo");
   const ownerId = String(env.SYLVIE_OWNER_CHAT_ID || "");
