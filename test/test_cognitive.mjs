@@ -93,7 +93,7 @@ console.log("✓ Neural core: delay, leak/threshold, refractory, causal reinforc
   const xp = createExperienceStore({ maxEntries: 4 });
   xp.record({ text: "پورت باز سرور را اسکن کن", action: "security", reward: 1 });
   xp.record({ text: "کد پایتون را تحلیل کن", action: "code", reward: 1 });
-  xp.record({ text: "پورت باز را بررسی کن", action: "security", reward: -1, note: "api_key=sk-SECRETVALUE123456" });
+  xp.record({ text: "پورت باز را بررسی کن", action: "security", reward: -1, note: "api_key=zzSECRETVALUEzz1234" });
   const hits = xp.retrieve("پورت سرور", 2);
   assert.strictEqual(hits[0].action, "security", "retrieval ranks the similar past task first");
   assert.ok(!JSON.stringify(xp.toJSON()).includes("SECRETVALUE"), "secrets are redacted before storage");
