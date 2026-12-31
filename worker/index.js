@@ -250,8 +250,20 @@ async function agentAuthorized(env, request) {
   return primaryOk || prevOk;
 }
 
+// Cycle 128: agent-bridge persistence (queue / pending / results /
+// heartbeat / diag counters) rides the fused DO store (Cycle 89),
+// NOT raw KV. Raw KV puts share the 1,000/day free write budget —
+// the heartbeat alone writes every ~3s poll, so the budget died
+// ~an hour after each deploy and every enqueue after that failed
+// with the misleading "queue full" ack while the queue sat empty
+// (owner live-fire 2026-12-31). Fused reads stay compatible: a
+// legacy raw-KV value is still found via the KV fallback.
+function agentBridgeKv(env) {
+  try { return withStore(env)?.SYLVIE_KV || env?.SYLVIE_KV || null; } catch { return env?.SYLVIE_KV || null; }
+}
+
 async function loadAgentQueue(env) {
-  const kv = env?.SYLVIE_KV || null;
+  const kv = agentBridgeKv(env);
   if (kv) {
     try {
       const raw = await kv.get(AGENT_QUEUE_KEY);
@@ -271,7 +283,7 @@ async function loadAgentQueue(env) {
 async function saveAgentQueue(env, queue) {
   localAgentQueue.length = 0;
   localAgentQueue.push(...queue);
-  const kv = env?.SYLVIE_KV || null;
+  const kv = agentBridgeKv(env);
   if (kv) {
     try {
       const ok = await kv.put(AGENT_QUEUE_KEY, JSON.stringify(queue));
@@ -283,7 +295,7 @@ async function saveAgentQueue(env, queue) {
   return true;
 }
 async function loadAgentPending(env) {
-  const kv = env?.SYLVIE_KV || null;
+  const kv = agentBridgeKv(env);
   if (kv) {
     try {
       const raw = await kv.get(AGENT_PENDING_KEY);
@@ -298,7 +310,7 @@ async function loadAgentPending(env) {
 async function saveAgentPending(env, pending) {
   localAgentPending.clear();
   for (const [k, v] of Object.entries(pending)) localAgentPending.set(k, v);
-  const kv = env?.SYLVIE_KV || null;
+  const kv = agentBridgeKv(env);
   if (kv) {
     try {
       const ok = await kv.put(AGENT_PENDING_KEY, JSON.stringify(pending));
@@ -585,7 +597,7 @@ async function clearPendingTts(env, chatId) {
   }
 }
 async function agentHeartbeat(env) {
-  const kv = env?.SYLVIE_KV || null;
+  const kv = agentBridgeKv(env);
   if (kv) {
     try {
       const raw = await kv.get(AGENT_HEARTBEAT_KEY);
@@ -746,7 +758,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     }
     if (Object.keys(patch).length) {
       localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
-      const kv2 = env?.SYLVIE_KV || null;
+      const kv2 = agentBridgeKv(env);
       if (kv2) {
         try {
           const putOk = await kv2.put(AGENT_HEARTBEAT_KEY, JSON.stringify(localAgentHeartbeat));
@@ -790,7 +802,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     userbot: info.userbot ? normalizeAgentUserbotHb(info.userbot) : (current?.userbot || normalizeAgentUserbotHb(null)),  // Cycle 115: preserve on absent
   };
   localAgentHeartbeat = record;
-  const kv = env?.SYLVIE_KV || null;
+  const kv = agentBridgeKv(env);
   if (kv) {
     try {
       const putOk = await kv.put(AGENT_HEARTBEAT_KEY, JSON.stringify(record));
@@ -799,7 +811,7 @@ async function touchAgentHeartbeat(env, info = {}) {
   }
 }
 async function loadAgentResult(env, jobId) {
-  const kv = env?.SYLVIE_KV || null;
+  const kv = agentBridgeKv(env);
   if (kv) {
     try {
       const raw = await kv.get(AGENT_RESULT_PREFIX + jobId);
@@ -1202,7 +1214,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.113.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.114.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2007,7 +2019,7 @@ function doKvAdapter(env) {
 // WHY the agent looks absent instead of guessing.
 const diagBumpSeen88 = new Map();
 async function bumpDiagCounter(env, kind) {
-  const kv = env?.SYLVIE_KV || null;
+  const kv = agentBridgeKv(env);
   recordDiagError(kind);
   if (!kv) return;
   // Cycle 88: diag counters are signals, not ledgers — coalesce KV
@@ -2024,7 +2036,7 @@ async function bumpDiagCounter(env, kind) {
 }
 async function readDiagCounter(env, kind) {
   let stored = 0;
-  const kv = env?.SYLVIE_KV || null;
+  const kv = agentBridgeKv(env);
   if (kv) {
     try { stored = parseInt(await kv.get(`sylvie:diag:${kind}`), 10) || 0; } catch {}
   }
@@ -3852,7 +3864,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
       localAgentResults.set(res.jobId, record);
       const pending = await loadAgentPending(env).catch(() => ({}));
       const meta = pending[res.jobId];
-      const kv = env?.SYLVIE_KV || null;
+      const kv = agentBridgeKv(env);
       if (kv) {
         try {
           const toStore = meta && meta.kind === "tts" ? { ...record, contentB64: "" } : record;
@@ -8183,34 +8195,51 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}, op
 // by the same agentGateReply; non-owners get a clean refusal and
 // nothing is queued. Returns the ack suffix for the visible reply.
 async function executeLeakedVpsCommands127(commands, env, chatId, speakerId) {
-  const list = (commands || []).slice(0, 3);
-  if (!list.length) return "";
-  const gateMsg = agentGateReply(env, speakerId);
-  if (gateMsg) {
-    await bumpDiagCounter(env, "vps_leak_refused").catch(() => {});
-    return "🔒 دستور ترمینال فقط برای مالک است؛ اجرا نشد.";
-  }
-  const lines = [];
-  for (const c of list) {
-    if (c.op === "status") {
-      lines.push("📊 وضعیت VPS: دستور ‏/vpsstatus را بفرستید تا نمایش داده شود.");
-      continue;
+  const all = (commands || []).slice(0, 8);
+  const execCmds = all.filter((c) => c.op !== "view").slice(0, 3);
+  const viewCmds = [...new Set(all.filter((c) => c.op === "view").map((c) => c.cmd))].slice(0, 3);
+  const ackLines = [];
+  const views = [];
+  const owner128 = isOwnerUserId(env, speakerId);
+  if (execCmds.length) {
+    const gateMsg = agentGateReply(env, speakerId);
+    if (!owner128) {
+      ackLines.push("🔒 دستور ترمینال فقط برای مالک است؛ اجرا نشد.");
+      await bumpDiagCounter(env, "vps_leak_refused").catch(() => {});
+    } else if (gateMsg) {
+      ackLines.push(gateMsg);
+    } else {
+      let okCount = 0, failCount = 0;
+      for (const c of execCmds) {
+        let job = null;
+        if (c.op === "term") job = { kind: "term", cmd: String(c.cmd || "").slice(0, 500), chatId };
+        else if (c.op === "read") job = { kind: "read", path: String(c.path || "").slice(0, 200), chatId };
+        else if (c.op === "ls") job = { kind: "ls", path: String(c.path || ".").slice(0, 200) || ".", chatId };
+        else if (c.op === "send") job = { kind: "read", path: String(c.path || "").slice(0, 200), encoding: "base64", chatId };
+        if (!job) continue;
+        if (job.kind === "term" && !job.cmd) continue;
+        if (job.kind !== "term" && job.kind !== "ls" && !job.path) continue;
+        const jobId = await enqueueAgentJob(env, job).catch(() => null);
+        if (jobId) {
+          okCount += 1;
+          ackLines.push(`🖥 در صف VPS اجرا می‌شود: <code>${escapeHtml(job.kind === "term" ? job.cmd : job.path)}</code> · job: <code>${escapeHtml(jobId)}</code>`);
+        } else failCount += 1;
+      }
+      // Cycle 128: failures coalesce to ONE line — per-command
+      // "queue full" repeats taught the room (and the model, via
+      // memory) that the VPS was broken when storage was.
+      if (failCount && okCount) ackLines.push("⚠️ ثبت بعضی دستورها در صف VPS ناموفق بود.");
+      else if (failCount) ackLines.push("⚠️ ثبت دستورها در صف VPS ناموفق بود؛ کمی بعد دوباره تلاش کنید.");
+      if (okCount) await bumpDiagCounter(env, "vps_leak_executed").catch(() => {});
+      if (failCount) await bumpDiagCounter(env, "vps_leak_enqueue_failed").catch(() => {});
     }
-    let job = null;
-    if (c.op === "term") job = { kind: "term", cmd: String(c.cmd || "").slice(0, 500), chatId };
-    else if (c.op === "read") job = { kind: "read", path: String(c.path || "").slice(0, 200), chatId };
-    else if (c.op === "ls") job = { kind: "ls", path: String(c.path || ".").slice(0, 200) || ".", chatId };
-    else if (c.op === "send") job = { kind: "read", path: String(c.path || "").slice(0, 200), encoding: "base64", chatId };
-    if (!job) continue;
-    if (job.kind === "term" && !job.cmd) continue;
-    if (job.kind !== "term" && job.kind !== "ls" && !job.path) continue;
-    const jobId = await enqueueAgentJob(env, job).catch(() => null);
-    lines.push(jobId
-      ? `🖥 در صف VPS اجرا می‌شود: <code>${escapeHtml(job.kind === "term" ? job.cmd : job.path)}</code> · job: <code>${escapeHtml(jobId)}</code>`
-      : "⚠️ صف VPS پر است؛ دستور اجرا نشد.");
   }
-  if (lines.length) await bumpDiagCounter(env, "vps_leak_executed").catch(() => {});
-  return lines.join("\n");
+  if (viewCmds.length && owner128) {
+    views.push(...viewCmds);
+    ackLines.push("🩺 گزارش وضعیت درخواستی اجرا شد.");
+    await bumpDiagCounter(env, "vps_view_executed").catch(() => {});
+  }
+  return { ack: ackLines.join("\n"), views };
 }
 
 async function executeFetchCommand104(token, chatId, fetchUrl, env, acctKey) {
@@ -8971,20 +9000,28 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
     // stripped from the visible reply and (owner turns only)
     // executed through the agent queue — never shown raw.
     let vpsAck127 = "";
+    let leakVpsViews127 = [];
     const leakVps127 = extractLeakedVpsCommands(finalReply55);
     if (leakVps127) {
       finalReply55 = leakVps127.cleaned;
-      vpsAck127 = await executeLeakedVpsCommands127(leakVps127.commands, env, chatId, speakerId);
+      const leakExec127 = await executeLeakedVpsCommands127(leakVps127.commands, env, chatId, speakerId);
+      vpsAck127 = leakExec127.ack || "";
+      leakVpsViews127 = leakExec127.views || [];
     }
     // Cycle 77: teach the final Persian reply the polite-colloquial
     // register algorithmically (mirrors the user's own formality:
     // official/formal requests stay formal). Display, memory and
     // the auto TTS voice reply all speak the same natural Persian.
     if (finalReply55) finalReply55 = styleFaReply(finalReply55, userText, env);
+    // Cycle 128: memory stores the model's cleaned words only —
+    // runtime acks in history teach the model to repeat them.
+    const memoryText127 = finalReply55;
     if (vpsAck127) finalReply55 = finalReply55 ? `${finalReply55}\n\n${vpsAck127}` : vpsAck127;
     if (finalReply55) {
-      chatMemory[acct75].push({ role: "assistant", content: finalReply55 });
-      memoryStore.remember(acct75, "assistant", finalReply55).catch(() => {});
+      if (memoryText127) {
+        chatMemory[acct75].push({ role: "assistant", content: memoryText127 });
+        memoryStore.remember(acct75, "assistant", memoryText127).catch(() => {});
+      }
       if (messageId) {
         const editRes = await editMessage(token, chatId, messageId, finalReply55).catch(() => null);
         if (!editRes?.ok) await deliverFinalResponse(token, chatId, finalReply55, groupFinalExtra80);
@@ -9009,6 +9046,19 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       }
     } else if (messageId) {
       await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
+    }
+    // Cycle 128: leaked read-only view commands (/doctor, /status,
+    // /ubstatus, /vpsstatus) execute for the owner after the reply.
+    for (const view128 of leakVpsViews127) {
+      try {
+        if (view128 === "/doctor") await sendDoctorReport(token, chatId, env).catch(() => {});
+        else if (view128 === "/status") await sendStatusReport(token, chatId, env, acct75).catch(() => {});
+        else if (view128 === "/ubstatus") await sendMessage(token, chatId, await ubStatusText80(env)).catch(() => {});
+        else if (view128 === "/vpsstatus") {
+          const vv128 = await buildVpsStatusView(env, true);
+          await sendHtmlSafe(token, chatId, vv128.text, { replyMarkup: vv128.keyboard, ...(groupFinalExtra80 || {}) }).catch(() => {});
+        }
+      } catch {}
     }
     if (leak55) await handleTtsPipeline(token, chatId, leak55.spoken, (env?.POLLINATIONS_API_KEY || "").trim(), env, { accountKey: acct75, ...(inGroup80 ? { isGroup: true, replyToMessageId: aiOpts.replyToMessageId || null } : {}) });
     else if (wantVoiceReply && finalReply55 && finalReply55.length <= 1500 && voicePref.replyMode !== "off") {
@@ -10034,7 +10084,7 @@ async function ubWaitResult80(env, jobId, timeoutMs = 6000) {
   while (Date.now() < deadline) {
     const local = localAgentResults.get(jobId);
     if (local) return local;
-    const kv = env?.SYLVIE_KV || null;
+    const kv = agentBridgeKv(env);
     if (kv) {
       try {
         const raw = await kv.get(AGENT_RESULT_PREFIX + jobId);

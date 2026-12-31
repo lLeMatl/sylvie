@@ -2090,6 +2090,78 @@ console.log("✓ Cycle 104 leaked /fetch executes (no raw command echo)!");
   }
 }
 console.log("✓ Cycle 127 leaked vps tool commands execute owner-gated (no raw JSON in chat)!");
+// 4zw. Cycle 128: bridge persistence rides the fused DO store —
+// raw-KV daily write quota death (heartbeat writes every poll)
+// must not fail enqueues; leaked /doctor executes the view for
+// the owner; runtime acks never enter chat memory.
+{
+  const doMap128 = new Map();
+  const stub128 = {
+    async kvGet(k) { const r = doMap128.get(k); if (!r) return null; if (r.exp && Date.now() > r.exp) { doMap128.delete(k); return null; } return r.v; },
+    async kvPut(k, v, ttl) { doMap128.set(k, { v: String(v), exp: ttl ? Date.now() + ttl * 1000 : 0 }); },
+    async kvDelete(k) { doMap128.delete(k); },
+  };
+  const doBinding128 = { idFromName: (n) => n, get: () => stub128 };
+  const throwingKv128 = {
+    get: async () => null,
+    put: async () => { throw new Error("KV put() limit exceeded for the day"); },
+    delete: async () => {},
+  };
+  const env128 = { ...agentEnv, SYLVIE_DO: doBinding128, SYLVIE_KV: throwingKv128 };
+  seq += 1;
+  const req128 = new Request("http://worker.local/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: 555, type: "private" }, from: { id: 555 }, text: "/vps uptime128" } }),
+  });
+  const before128 = pending.length;
+  const res128 = await worker.fetch(req128, env128, ctx);
+  assert.strictEqual(res128.status, 200, "fused-bridge /vps must answer 200 (Cycle 128)");
+  await Promise.allSettled(pending.splice(before128));
+  const seg128 = JSON.stringify(calls);
+  assert.ok(seg128.includes("job:"), "enqueue must succeed on the DO store despite raw-KV write quota death (Cycle 128)");
+  let dj128 = null;
+  for (let i = 0; i < 16 && !(dj128 && dj128.cmd === "uptime128"); i++) {
+    const dp128 = await agentPost(env128, "/agent/poll", "smoke-agent-token", {});
+    const pj128 = (await dp128.json()).job;
+    if (!pj128) break;
+    dj128 = pj128;
+    await agentPost(env128, "/agent/result", "smoke-agent-token", { jobId: pj128.id, ok: true, output: "up 128" });
+    await Promise.allSettled(pending.splice(0));
+  }
+  assert.ok(dj128 && dj128.kind === "term" && dj128.cmd === "uptime128", "poll must deliver the DO-stored term job (Cycle 128)");
+  // leaked /doctor (owner) executes the read-only view after the reply
+  stubReply = "/doctor";
+  try {
+    const markDoc128 = calls.length;
+    await sendAgent("خود ترمیمی جامع انجام بده");
+    const segDoc128 = JSON.stringify(calls.slice(markDoc128));
+    assert.ok(!segDoc128.includes("\"text\":\"/doctor\""), "leaked /doctor line must not be delivered as reply text (Cycle 128)");
+    assert.ok(segDoc128.includes("گزارش وضعیت درخواستی اجرا شد"), "owner /doctor leak must ack the executed view (Cycle 128)");
+    assert.ok(segDoc128.includes("تشخیص سلامت سیلوی"), "doctor report must actually be sent for an owner leak (Cycle 128)");
+  } finally {
+    stubReply = null;
+  }
+  // memory hygiene: runtime ack must not be stored into chat memory
+  stubReply = "انجام شد:\n{\"tool\":\"vps\",\"args\":{\"cmd\":\"true128\"}}";
+  try {
+    await sendAgent("دستور را اجرا کن");
+    const drain128 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+    const djob128 = (await drain128.json()).job;
+    assert.ok(djob128 && djob128.cmd === "true128", "third leak must queue its term job (Cycle 128)");
+    await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: djob128.id, ok: true, output: "ok" });
+    await Promise.allSettled(pending.splice(0));
+    stubReply = "پاسخ بعدی";
+    providerBodies.length = 0;
+    await sendAgent("ممنون، بعدی چیست؟");
+    const body128 = providerBodies.join("\n");
+    assert.ok(!body128.includes("در صف VPS اجرا می‌شود"), "runtime ack must not enter chat memory (Cycle 128)");
+  } finally {
+    stubReply = null;
+  }
+}
+console.log("✓ Cycle 128 bridge persistence on fused store + view leaks + memory hygiene!");
+
 
 
 // 4zt. Cycle 56: skill activations persist across restarts —
