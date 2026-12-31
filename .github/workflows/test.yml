@@ -49,6 +49,8 @@ jobs:
         run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
       - name: VPS agent unit tests (stdlib python, no network)
         run: python3 agent/test_agent.py
+      - name: Fruit-fly connectome tests (LIF core, readout learning, rollback, real bundled data)
+        run: cd agent && python3 -m unittest test_fly_brain
       - name: Secret-shaped string scan (no live credentials in tree)
         run: |
           set -e
