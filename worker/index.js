@@ -585,6 +585,14 @@ function normalizeAgentUserbotHb(u) {
       serializeDropReason: u.serializeDropReason == null ? null : String(u.serializeDropReason).slice(0, 40),
       lockTimeouts: u.lockTimeouts == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.lockTimeouts)) || 0)),
       catchUps: u.catchUps == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.catchUps)) || 0)),
+      // Cycle 116: sender/loop/pts telemetry.
+      senderUpdates: u.senderUpdates == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.senderUpdates)) || 0)),
+      senderLastUpdate: u.senderLastUpdate == null ? null : String(u.senderLastUpdate).slice(0, 40),
+      updateLoopAlive: u.updateLoopAlive == null ? null : Boolean(u.updateLoopAlive),
+      updateLoopError: u.updateLoopError == null ? null : String(u.updateLoopError).slice(0, 120),
+      localPts: u.localPts == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.localPts)) || 0)),
+      serverPts: u.serverPts == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.serverPts)) || 0)),
+      ptsVerdict: u.ptsVerdict == null ? null : String(u.ptsVerdict).slice(0, 40),
       lastClose: u.lastClose ? String(u.lastClose).slice(0, 80) : null,
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
@@ -592,7 +600,7 @@ function normalizeAgentUserbotHb(u) {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, eventsDrained: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, tunnelConfigured: null, tunnelDown: null, tunnelHost: null, tunnelError: null, updatesSeen: null, serializeDropped: null, serializeDropReason: null, lockTimeouts: null, catchUps: null, lastClose: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, eventsDrained: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, tunnelConfigured: null, tunnelDown: null, tunnelHost: null, tunnelError: null, updatesSeen: null, serializeDropped: null, serializeDropReason: null, lockTimeouts: null, catchUps: null, senderUpdates: null, senderLastUpdate: null, updateLoopAlive: null, updateLoopError: null, localPts: null, serverPts: null, ptsVerdict: null, lastClose: null, lastLog: null };
   }
 }
 
@@ -645,7 +653,10 @@ async function touchAgentHeartbeat(env, info = {}) {
     } else if (newUserbot && JSON.stringify(newUserbot) !== JSON.stringify(localAgentHeartbeat.userbot || null)) {
       // Refresh volatile userbot fields (connAlive/stage/frames/lastClose) in RAM
       // without burning a KV write quota slot.
-      localAgentHeartbeat = { ...localAgentHeartbeat, userbot: newUserbot };
+      // Cycle 116: bump ts so agentHeartbeat() prefers this RAM
+      // copy — without it the stale KV record wins and volatile
+      // diagnostics (frames/pts/loop) never reach /ubstatus.
+      localAgentHeartbeat = { ...localAgentHeartbeat, userbot: newUserbot, ts: now };
     }
     if (Object.keys(patch).length) {
       localAgentHeartbeat = { ...localAgentHeartbeat, ...patch, ts: now };
@@ -1103,7 +1114,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.105.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.106.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -3001,6 +3012,14 @@ async function ubStatusText80(env) {
     if (u.serializeDropped) hBits114.push(`حذف در ایجنت ${u.serializeDropped} (${escapeHtml(u.serializeDropReason || "?")})`);
     if (u.lockTimeouts) hBits114.push(`بلاک قفل ${u.lockTimeouts}`);
     if (u.catchUps) hBits114.push(`همگام‌سازی آپدیت ${u.catchUps}`);
+    // Cycle 116: sender packets, loop liveness, pts drift verdict.
+    if (u.senderUpdates) hBits114.push(`بستهٔ آپدیت از سرور ${u.senderUpdates}`);
+    if (u.updateLoopAlive === false) hBits114.push(`حلقهٔ آپدیت مرده است ❌ (${escapeHtml(u.updateLoopError || "?")})`);
+    if (u.localPts !== null && u.localPts !== undefined && u.serverPts !== null && u.serverPts !== undefined) {
+      const pv116 = String(u.ptsVerdict || "");
+      const pvFa116 = pv116.startsWith("ahead") ? "جلوتر از سرور" : pv116.startsWith("behind") ? "عقب‌تر از سرور" : pv116 === "equal" ? "همگام" : pv116 === "no-local-state" ? "pts محلی نیست" : "";
+      hBits114.push(`pts ${u.localPts}/${u.serverPts}${pvFa116 ? " (" + pvFa116 + ")" : ""}`);
+    }
     t += `\nهندلر یوزربات: ${hBits114.join(" · ")}`;
   }
   if (u.lastJobError) t += `\nآخرین خطای کار یوزربات: ${escapeHtml(u.lastJobError)}`;

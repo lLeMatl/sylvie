@@ -2005,6 +2005,83 @@ check("make_client passes catch_up=True",
       "catch_up=True" in _insp115.getsource(_ub80mod.UserbotManager._make_client))
 check("status carries catchUps", _m114.status()["catchUps"] == 0)
 
+# Cycle 116: pts heal (ahead/behind/equal) + sender wrap + telemetry
+class _St116:
+    def __init__(self, pts):
+        self.pts = pts
+
+class _Mb116:
+    def __init__(self, pts):
+        self.map = {"ACC": _St116(pts)}
+        self.set_calls = []
+        self.possible_gaps = {}
+        self.getting_diff_for = set()
+    def set_state(self, st):
+        self.set_calls.append(st)
+        self.map["ACC"] = _St116(st.pts)
+
+class _PtsClient116:
+    def __init__(self, server_pts, local_pts):
+        self._message_box = _Mb116(local_pts)
+        self._server_pts = server_pts
+        self.catch_calls = 0
+    async def __call__(self, req):
+        return _St116(self._server_pts)
+    async def catch_up(self):
+        self.catch_calls += 1
+
+_old_tl116 = _ub80mod._telethon_tl
+class _Funcs116:
+    class updates:
+        @staticmethod
+        def GetStateRequest():
+            return object()
+_ub80mod._telethon_tl = lambda: (_Funcs116, None, None)
+_loop116 = _aio114.new_event_loop()
+_t116 = _th114.Thread(target=_loop116.run_forever, daemon=True)
+_t116.start()
+_m116 = _bare_mgr113()
+_pc116 = _PtsClient116(100, 150)
+_v116 = _aio114.run_coroutine_threadsafe(_m116._pts_resync_quiet(_pc116), _loop116).result(10)
+check("pts ahead forced heal via set_state",
+      _v116 == "ahead+50" and len(_pc116._message_box.set_calls) == 1
+      and _pc116._message_box.map["ACC"].pts == 100 and _pc116.catch_calls == 1
+      and getattr(_m116, "_server_pts", None) == 100 and getattr(_m116, "_local_pts", None) == 150)
+_pc116b = _PtsClient116(100, 100)
+_v116b = _aio114.run_coroutine_threadsafe(_m116._pts_resync_quiet(_pc116b), _loop116).result(10)
+check("pts equal verdict without heal", _v116b == "equal" and not _pc116b._message_box.set_calls)
+_pc116c = _PtsClient116(100, 90)
+_v116c = _aio114.run_coroutine_threadsafe(_m116._pts_resync_quiet(_pc116c), _loop116).result(10)
+check("pts behind verdict", _v116c == "behind-10")
+_ub80mod._telethon_tl = _old_tl116
+
+class _Sender116:
+    def __init__(self):
+        self.handled = 0
+    async def _handle_update(self, message):
+        self.handled += 1
+        return "orig116"
+
+class _WrapClient116:
+    def __init__(self):
+        self._sender = _Sender116()
+
+_wc116 = _WrapClient116()
+_m116._wrap_sender_updates(_wc116)
+async def _firewrap116():
+    return await _wc116._sender._handle_update(_types80.SimpleNamespace(obj=_types80.SimpleNamespace()))
+_r116 = _aio114.run_coroutine_threadsafe(_firewrap116(), _loop116).result(10)
+check("sender wrap counts and delegates",
+      _r116 == "orig116" and _wc116._sender.handled == 1 and getattr(_m116, "_sender_updates", 0) == 1)
+_m116._wrap_sender_updates(_wc116)
+_r116b = _aio114.run_coroutine_threadsafe(_firewrap116(), _loop116).result(10)
+check("sender wrap install is idempotent",
+      _wc116._sender.handled == 2 and getattr(_m116, "_sender_updates", 0) == 2)
+_loop116.call_soon_threadsafe(_loop116.stop)
+_t116.join(timeout=5)
+check("status carries Cycle 116 telemetry",
+      {"senderUpdates", "updateLoopAlive", "localPts", "serverPts", "ptsVerdict"} <= set(_m114.status()))
+
 
 # pump stall: a silent peer must EOF the reader within the bound
 class _FakeReader106:
