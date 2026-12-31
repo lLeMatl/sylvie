@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### VPS bridge review: symlink escapes and a racy agent test (Cycle 120)
+- Review of `/vpswrite` and the agent write/read jobs: owner gate, 12,000-character cap, and path resolution confirmed.
+- New regression tests: writes and reads through a workspace symlink (to a directory and to a file) are refused, and
+  the outside target is left unchanged. A mutation that removes resolution makes the traversal tests fail.
+- Handler smoke test: the userbot drain polled until a 25 s wall-clock cap in 5 of 8 cases (measured). It now ends when no job is queued and no Worker task is in flight. Suite: 118 checks, exit 0, runtime about 138 s (was about 263 s). Honest note: a mutant that stops on the first empty poll still passes, so this change removes a timing dependency and speeds the test up, but it does not prove the cause of the intermittent CI failure, which remains unconfirmed.
+- Fix: two userbot `wait_connected` checks shared a manager with a live background connect loop, so they could race.
+  They now use a fresh, unstarted manager. The suite passed three times in a row after the change.
+
 ### Callback ownership for one-tap feedback (Cycle 119)
 - Review of callback handlers (step 16/17): destructive callbacks (`know_forget_yes`, `mem_forget_yes`,
   `userdata_reset_yes`, `selfrules_clear_yes`) re-check the owner inside the handler, not only in the role gate.
