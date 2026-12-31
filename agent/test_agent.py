@@ -556,6 +556,13 @@ _feedxml39 = ('<?xml version="1.0"?><rss version="2.0"><channel>'
 check("feed parser extracts entries",
       [e[1] for e in agent._parse_feed(_feedxml39)] == ["Post One", "Post Two"],
       str(agent._parse_feed(_feedxml39))[:160])
+_bomb117 = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY a "x">'
+            '<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]>'
+            '<rss><channel><item><title>&b;</title><link>https://e.com/x</link></item></channel></rss>')
+check("feed parser refuses DOCTYPE/ENTITY (no entity expansion)", agent._parse_feed(_bomb117) == [],
+      str(agent._parse_feed(_bomb117))[:120])
+check("feed parser refuses lowercase ENTITY too", agent._parse_feed(_bomb117.replace("<!DOCTYPE", "<!doctype")) == [])
+check("feed parser still reads a plain RSS feed", len(agent._parse_feed(_feedxml39)) == 2)
 _orig_feed_fetch39 = agent._fetch_feed_text
 _orig_feed_problem39 = agent._feed_url_problem
 agent._fetch_feed_text = lambda url: _feedxml39

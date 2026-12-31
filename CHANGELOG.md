@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Tool-assisted security scan (Cycle 118)
+- bandit over `agent/` and eslint-plugin-security over `worker/`, triaged in `docs/security-scan.md`.
+- Fix: the VPS feed parser refuses DOCTYPE/ENTITY declarations before parsing (defence in depth; expat 2.5 already
+  limits amplification on this host). Covered by two new agent tests.
+- Verified, no change needed: bidi control characters (only inside a sanitizer regex), ReDoS candidates (max 0.28 ms
+  on adversarial 5k-char inputs), timing findings (enum comparison, not secrets), SSRF/feedwatch guard.
+
 ### Mission report (Cycle 117)
 - `docs/mission-report.md`: architecture map (seven components → files), PR history, test evidence, measured
   per-turn CPU (≈0.14 ms, sandbox Node) and RAM, learning results with limits, security audit scope, license
