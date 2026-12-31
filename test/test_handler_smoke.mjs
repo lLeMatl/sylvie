@@ -788,18 +788,23 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
     const d0 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
     if (!(await d0.json()).job) break;
   }
+  // Cycle 120: event-driven drain (was a 25 s wall-clock cap that every drain hit).
+  // Poll for jobs; when nothing is queued, wait for the in-flight Worker tasks to
+  // settle (they may enqueue more jobs), then look once more. Ends when there is
+  // no job and no in-flight work, with a round cap as a safety bound only.
   const drainUb80 = async () => {
     const got = [];
-    const deadline = Date.now() + 25000;
-    while (Date.now() < deadline) {
+    for (let round = 0; round < 400; round++) {
       const d = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
       const dj = (await d.json()).job;
       if (dj) {
         got.push(dj);
         await agentPost(agentEnv, "/agent/result", "smoke-agent-token", { jobId: dj.id, ok: true, output: "781", meta: { messageId: 781 } });
+        continue;
       }
-      if (!dj && !pending.length) break;
-      await new Promise((r) => setTimeout(r, 120));
+      const inflight = pending.splice(0);
+      if (inflight.length === 0) break;
+      await Promise.allSettled(inflight);
     }
     await Promise.allSettled(pending.splice(0));
     for (let i = 0; i < 40; i++) {
