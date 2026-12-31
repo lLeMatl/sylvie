@@ -1973,6 +1973,38 @@ check("status carries Cycle 114 diagnostics",
 _loop114.call_soon_threadsafe(_loop114.stop)
 _t114.join(timeout=5)
 
+# Cycle 115: catch_up pts resync helper + client kwarg.
+class _CuClient115:
+    def __init__(self):
+        self.calls = 0
+    async def catch_up(self):
+        self.calls += 1
+
+_cu115 = _CuClient115()
+_m115 = _bare_mgr113()
+_loop115 = _aio114.new_event_loop()
+_t115 = _th114.Thread(target=_loop115.run_forever, daemon=True)
+_t115.start()
+_ok115 = _aio114.run_coroutine_threadsafe(_m115._catch_up_quiet(_cu115), _loop115).result(10)
+check("catch_up_quiet invokes client catch_up and counts",
+      _ok115 is True and _cu115.calls == 1 and getattr(_m115, "_catch_ups", 0) == 1)
+_ok115b = _aio114.run_coroutine_threadsafe(_m115._catch_up_quiet(object()), _loop115).result(10)
+check("catch_up_quiet tolerates client without catch_up", _ok115b is False)
+
+class _CuBad115:
+    async def catch_up(self):
+        raise RuntimeError("boom115")
+
+_ok115c = _aio114.run_coroutine_threadsafe(_m115._catch_up_quiet(_CuBad115()), _loop115).result(10)
+check("catch_up_quiet swallows client errors",
+      _ok115c is False and getattr(_m115, "_catch_ups", 0) == 1)
+_loop115.call_soon_threadsafe(_loop115.stop)
+_t115.join(timeout=5)
+import inspect as _insp115
+check("make_client passes catch_up=True",
+      "catch_up=True" in _insp115.getsource(_ub80mod.UserbotManager._make_client))
+check("status carries catchUps", _m114.status()["catchUps"] == 0)
+
 
 # pump stall: a silent peer must EOF the reader within the bound
 class _FakeReader106:

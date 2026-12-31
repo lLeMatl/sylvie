@@ -584,6 +584,7 @@ function normalizeAgentUserbotHb(u) {
       serializeDropped: u.serializeDropped == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.serializeDropped)) || 0)),
       serializeDropReason: u.serializeDropReason == null ? null : String(u.serializeDropReason).slice(0, 40),
       lockTimeouts: u.lockTimeouts == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.lockTimeouts)) || 0)),
+      catchUps: u.catchUps == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.catchUps)) || 0)),
       lastClose: u.lastClose ? String(u.lastClose).slice(0, 80) : null,
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
@@ -591,7 +592,7 @@ function normalizeAgentUserbotHb(u) {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, eventsDrained: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, tunnelConfigured: null, tunnelDown: null, tunnelHost: null, tunnelError: null, updatesSeen: null, serializeDropped: null, serializeDropReason: null, lockTimeouts: null, lastClose: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, eventsDrained: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, tunnelConfigured: null, tunnelDown: null, tunnelHost: null, tunnelError: null, updatesSeen: null, serializeDropped: null, serializeDropReason: null, lockTimeouts: null, catchUps: null, lastClose: null, lastLog: null };
   }
 }
 
@@ -635,8 +636,11 @@ async function touchAgentHeartbeat(env, info = {}) {
     if (newEgress !== (localAgentHeartbeat.egress || null)) patch.egress = newEgress;
     const newVoice = normalizeAgentVoiceHb(info.voice);
     if (JSON.stringify(newVoice) !== JSON.stringify(localAgentHeartbeat.voice || null)) patch.voice = newVoice;
-    const newUserbot = normalizeAgentUserbotHb(info.userbot);
-    if (userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot)) {
+    // Cycle 115: an absent userbot block (events-only poll, old
+    // agent, status failure) must NOT wipe the stored userbot
+    // block — meId is the gate's ground truth for self-chat.
+    const newUserbot = info.userbot ? normalizeAgentUserbotHb(info.userbot) : null;
+    if (newUserbot && userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot)) {
       patch.userbot = newUserbot;
     } else if (newUserbot && JSON.stringify(newUserbot) !== JSON.stringify(localAgentHeartbeat.userbot || null)) {
       // Refresh volatile userbot fields (connAlive/stage/frames/lastClose) in RAM
@@ -684,7 +688,7 @@ async function touchAgentHeartbeat(env, info = {}) {
     browser: info.browser ? String(info.browser).slice(0, 32) : null,
     egress: info.egress ? String(info.egress).slice(0, 240) : null,
     voice: normalizeAgentVoiceHb(info.voice),
-    userbot: normalizeAgentUserbotHb(info.userbot),
+    userbot: info.userbot ? normalizeAgentUserbotHb(info.userbot) : (current?.userbot || normalizeAgentUserbotHb(null)),  // Cycle 115: preserve on absent
   };
   localAgentHeartbeat = record;
   const kv = env?.SYLVIE_KV || null;
@@ -1099,7 +1103,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.104.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.105.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2975,11 +2979,13 @@ async function ubStatusText80(env) {
     t += `\nآخرین رویداد یوزربات: ${escapeHtml(stFa109)} · ${Math.max(0, Math.round((Date.now() - Number(ubLast109.at)) / 1000))} ثانیه پیش`;
   }
   {
-    const ownerCfg109 = String(env?.SYLVIE_OWNER_CHAT_ID || "");
-    const ubCfg110 = String(env?.SYLVIE_USERBOT_ID || env?.SYLVIE_USERBOT_ME_ID || env?.USERBOT_ID || "");
-    const cfgMatch110 = Boolean(u.meId) && ((ownerCfg109 !== "" && ownerCfg109 === String(u.meId)) || (ubCfg110 !== "" && ubCfg110 === String(u.meId)));
-    const cfgShown110 = (ubCfg110 !== "" && ubCfg110 === String(u.meId)) ? ubCfg110 : (ownerCfg109 || ubCfg110);
-    if (cfgShown110 && u.meId) t += `\nشناسهٔ مالک (…${escapeHtml(cfgShown110.slice(-4))}): ${cfgMatch110 ? "هم‌خوان با حساب یوزربات ✅" : "ناهم‌خوان با حساب یوزربات ❌"}`;
+    // Cycle 115: owner id and userbot id are DIFFERENT accounts
+    // (owner talks to the bot; userbot is its own account) — say
+    // so plainly instead of one ambiguous match line.
+    const ownerCfg115 = String(env?.SYLVIE_OWNER_CHAT_ID || "");
+    const ubCfg115 = String(env?.SYLVIE_USERBOT_ID || env?.SYLVIE_USERBOT_ME_ID || env?.USERBOT_ID || "");
+    if (ownerCfg115 && u.meId) t += `\nشناسهٔ مالک (…${escapeHtml(ownerCfg115.slice(-4))}): ${ownerCfg115 === String(u.meId) ? "همان حساب یوزربات است ✅" : "حساب جدا از یوزربات است (چت بات)"}`;
+    if (ubCfg115 && u.meId) t += `\nشناسهٔ یوزربات تنظیم‌شده (…${escapeHtml(ubCfg115.slice(-4))}): ${ubCfg115 === String(u.meId) ? "هم‌خوان با حساب واردشده ✅" : "ناهم‌خوان با حساب واردشده ❌"}`;
   }
   // Cycle 113: VPS->Telegram tunnel state.
   if (u.tunnelConfigured !== null && u.tunnelConfigured !== undefined) {
@@ -2994,6 +3000,7 @@ async function ubStatusText80(env) {
     const hBits114 = [`آپدیت ${u.updatesSeen}`];
     if (u.serializeDropped) hBits114.push(`حذف در ایجنت ${u.serializeDropped} (${escapeHtml(u.serializeDropReason || "?")})`);
     if (u.lockTimeouts) hBits114.push(`بلاک قفل ${u.lockTimeouts}`);
+    if (u.catchUps) hBits114.push(`همگام‌سازی آپدیت ${u.catchUps}`);
     t += `\nهندلر یوزربات: ${hBits114.join(" · ")}`;
   }
   if (u.lastJobError) t += `\nآخرین خطای کار یوزربات: ${escapeHtml(u.lastJobError)}`;
@@ -3224,7 +3231,11 @@ async function handleUserbotEvent80(env, ev, trace80) {
   }
   if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return __done113(false, "echo");
   const ownerId = String(env.SYLVIE_OWNER_CHAT_ID || "");
-  const ubAccountId = String(env.SYLVIE_USERBOT_ID || env.USERBOT_ID || localAgentHeartbeat?.userbot?.meId || "");
+  // Cycle 115: heartbeat meId (the actually logged-in account) beats
+  // env config — a stale/wrong SYLVIE_USERBOT_ID secret must never
+  // lock the owner out of his own Saved Messages (owner 8987218679
+  // is his bot-facing id; the userbot account is 9230279480).
+  const ubAccountId = String(localAgentHeartbeat?.userbot?.meId || env.SYLVIE_USERBOT_ID || env.USERBOT_ID || "");
   const fromId = String(ev.fromId || "");
   if (chatType === "private") {
     // Only the owner talking to himself (Saved Messages on ownerId or

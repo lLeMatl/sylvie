@@ -741,6 +741,7 @@ class UserbotManager:
             "serializeDropped": int(getattr(self, "_serialize_dropped", 0) or 0),
             "serializeDropReason": getattr(self, "_serialize_drop_reason", None),
             "lockTimeouts": int(getattr(self, "_lock_timeouts", 0) or 0),
+            "catchUps": int(getattr(self, "_catch_ups", 0) or 0),
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -848,7 +849,13 @@ class UserbotManager:
         # loop owns retry cadence with backoff.
         kwargs = dict(device_model="Sylvie Agent", system_version="1",
                       flood_sleep_threshold=30, connection_retries=0, retry_delay=2,
-                      auto_reconnect=False)
+                      auto_reconnect=False,
+                      # Cycle 115: resync pts on every connect. Without
+                      # it, a session pts ahead of the server makes
+                      # Telethon's MessageBox silently drop EVERY
+                      # pushed update (updatesSeen stuck at 0 while
+                      # frames/RPCs flow fine) — the live-fire bug.
+                      catch_up=True)
         if kind == "tunnel":
             spec = self._active_tunnel() or {}
             if spec.get("kind") in ("mtproto-dd", "mtproto-plain"):
@@ -911,6 +918,22 @@ class UserbotManager:
             pass
         self.client = client
         return client
+
+    async def _catch_up_quiet(self, client):
+        # Cycle 115: forced pts resync — catch_up() enqueues
+        # UpdatesTooLong, Telethon's update loop then runs
+        # getDifference and re-syncs pts from server state,
+        # healing ahead/behind drift and fetching anything
+        # missed while push was broken. Never raises.
+        fn = getattr(client, "catch_up", None)
+        if not callable(fn):
+            return False
+        try:
+            await asyncio.wait_for(fn(), timeout=10)
+            self._catch_ups = getattr(self, "_catch_ups", 0) + 1
+            return True
+        except Exception:
+            return False
 
     async def _ping(self, client, timeout=8):
         # A REAL round trip. is_user_authorized() is cached by Telethon
@@ -1218,6 +1241,10 @@ class UserbotManager:
                             self._relay_failures = 0  # Cycle 106: round trip proven
                             if self.state.get("transport") == "tunnel":
                                 self._tunnel_failures = 0  # Cycle 113: tunnel ping proven
+                            # Cycle 115: periodic forced pts resync
+                            # (push can be silently dead while RPCs
+                            # flow — see _catch_up_quiet).
+                            await self._catch_up_quiet(client)
                         except asyncio.CancelledError:
                             if _task_is_cancelling():
                                 raise
