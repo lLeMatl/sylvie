@@ -63,8 +63,9 @@ export async function observeTurn(env, scope, text) {
     const entry = entryFor(env, scope);
     await entry.loaded;
     const t = entry.controller.handleTurn(String(text).slice(0, 2000));
-    entry.last = { text: String(text).slice(0, 2000), action: t.action };
-    return { recalled: t.recalled, action: t.action, confidence: t.confidence, uncertain: t.uncertain };
+    entry.seq = (entry.seq || 0) + 1;
+    entry.last = { id: entry.seq, text: String(text).slice(0, 2000), action: t.action };
+    return { turnId: entry.seq, recalled: t.recalled, action: t.action, confidence: t.confidence, uncertain: t.uncertain };
   } catch {
     return null;
   }
@@ -81,12 +82,13 @@ export function formatRecalled(turn) {
 }
 
 // Applies user feedback (+1 good / -1 bad) to the last suggestion of this scope.
-export async function recordFeedback(env, scope, reward) {
+export async function recordFeedback(env, scope, reward, turnId = null) {
   if (!cognitionEnabled(env)) return { ok: false, reason: "disabled" };
   try {
     const entry = entryFor(env, scope);
     await entry.loaded;
     if (!entry.last) return { ok: false, reason: "no-turn" };
+    if (turnId != null && Number(turnId) !== entry.last.id) return { ok: false, reason: "stale" };
     if (hasInjectionMarkers(entry.last.text)) {
       entry.last = null;
       return { ok: false, reason: "quarantined" };
@@ -110,6 +112,24 @@ export async function cogStats(env, scope) {
     return { replayAccuracy: ev.replayAccuracy, experiences: ev.experiences, weaknesses: ev.weaknesses, health: entry.controller.health() };
   } catch {
     return null;
+  }
+}
+
+// User-requested rollback of the last applied automatic update (/cogrollback).
+// Snapshots are kept in isolate memory only, so after a cold start there is
+// nothing to roll back and the caller is told so.
+export async function rollbackCognition(env, scope) {
+  if (!cognitionEnabled(env)) return { ok: false, reason: "disabled" };
+  try {
+    const entry = entryFor(env, scope);
+    await entry.loaded;
+    const r = entry.controller.rollback();
+    if (!r.rolledBack) return { ok: false, reason: "no-snapshot" };
+    entry.last = null;
+    await persist(env, scope, entry);
+    return { ok: true, action: r.action, reward: r.reward };
+  } catch {
+    return { ok: false, reason: "error" };
   }
 }
 

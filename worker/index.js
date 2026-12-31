@@ -2,7 +2,7 @@ import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSk
 import { getOrderedProviders, recordStats, providerRegistry, providerTimeoutProfile, getCircuitStatus, buildProviders, createThinkStripper, stripThinkingTokens, isFreeTierProvider, FREE_KEYLESS_PROVIDER_IDS } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors, resetLocalMemory } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers, resetLocalKnowledge } from "./sylvie/knowledge.js";
-import { observeTurn, formatRecalled, recordFeedback, cogStats, cognitionEnabled, clearCognitionCache, forgetCognition } from "./sylvie/cognitive/runtime.js";
+import { observeTurn, formatRecalled, recordFeedback, cogStats, cognitionEnabled, clearCognitionCache, forgetCognition, rollbackCognition } from "./sylvie/cognitive/runtime.js";
 import { ensureUserDataPolicy, purgeUserData, userDataFootprint, USER_DATA_EPOCH, EPOCH_KEY } from "./sylvie/userdata.js";
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
@@ -5738,6 +5738,21 @@ async function handleUserbotEvent80(env, ev, trace80) {
           })());
           return okResponse();
         }
+        if (text === "/cogrollback") {
+          ctx.waitUntil((async () => {
+            if (!cognitionEnabled(env)) {
+              await sendMessage(token, chatId, "ℹ️ لایهٔ شناختی روشن نیست (SYLVIE_COGNITION).");
+              return;
+            }
+            const rb = await rollbackCognition(env, acctKey);
+            const msg = rb.ok
+              ? "↩️ آخرین به‌روزرسانی خودکار برگشت داده شد."
+              : rb.reason === "no-snapshot" ? "چیزی برای برگشت نیست (پس از راه‌اندازی مجدد نمونه، برگشت فقط برای به‌روزرسانی‌های همین نشست ممکن است)."
+              : "برگشت انجام نشد.";
+            await sendMessage(token, chatId, msg);
+          })());
+          return okResponse();
+        }
         if (text === "/cogstats") {
           ctx.waitUntil((async () => {
             const st = await cogStats(env, acctKey);
@@ -5747,7 +5762,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
             }
             const acc = st.replayAccuracy == null ? "—" : faDigits73(Math.round(st.replayAccuracy * 100)) + "٪";
             const weak = st.weaknesses.length ? st.weaknesses.map((w) => `${escapeHtml(w.action)} (${faDigits73(Math.round(w.rate * 100))}٪ از ${faDigits73(w.n)})`).join("، ") : "ندارد";
-            await sendMessage(token, chatId, `🧠 <b>وضعیت لایهٔ شناختی</b>\nتجربه‌ها: ${faDigits73(st.experiences)}\nدقت بازپخش: ${acc}\nنقاط ضعف: ${weak}\nحافظهٔ وزن‌ها: ${faDigits73(st.health.bytes)} بایت`);
+            await sendMessage(token, chatId, `🧠 <b>وضعیت لایهٔ شناختی</b>\nتجربه‌ها: ${faDigits73(st.experiences)}\nدقت بازپخش: ${acc}\nنقاط ضعف: ${weak}\nحجم حافظهٔ شناختی: ${faDigits73(st.health.bytes)} بایت`);
           })());
           return okResponse();
         }
@@ -6596,7 +6611,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     "cmd_draw_help", "cmd_tts_help", "set_mode_auto", "set_mode_fast", "set_mode_free", "set_mode_uncensored", "set_mode_strict",
     "free_refresh", "vps_refresh", "vps_update_run",
     "tool_uuid", "tool_password", "tool_time", "tool_quote", "tool_id_card", "know_view",
-    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "userdata_reset_yes", "userdata_reset_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no", "regsearchback",
+    "know_forget_yes", "know_forget_no", "mem_forget_yes", "mem_forget_no", "userdata_reset_yes", "userdata_reset_no", "tool_security_help", "selfrules_clear_yes", "selfrules_clear_no", "regsearchback", "cog_fb_good", "cog_fb_bad",
     "voice_menu", "voice_refresh", "voice_mode_auto", "voice_mode_on", "voice_mode_off",
     "voice_pick_mana", "voice_pick_magnoliasis", "voice_pick_gyro", "voice_pick_gyrofem", "voice_pick_amir", "voice_pick_en",
     "voice_spd_09", "voice_spd_10", "voice_spd_115", "id_open_picker", "idcheck_hardening",
@@ -6840,6 +6855,18 @@ async function handleCallbackQuery(token, callbackQuery, env) {
     await editMessageWithKeyboard(token, chatId, messageId, text, {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
+  } else if (String(data).startsWith("cog_fb_good:") || String(data).startsWith("cog_fb_bad:")) {
+    // Cycle 113d: one-tap feedback. The turn id in the button must match the
+    // scope's latest suggestion, otherwise the press is refused as stale.
+    const [kind, turnRaw] = String(data).split(":");
+    const rr = await recordFeedback(env, acctKeyCb, kind === "cog_fb_good" ? 1 : -1, turnRaw);
+    const msg = rr.ok
+      ? (rr.rolledBack ? "بازخورد ثبت شد؛ چون دقت یادگیری افت کرد، آن به‌روزرسانی برگشت داده شد." : "ممنون! بازخورد شما ثبت و یادگیری اعمال شد.")
+      : rr.reason === "stale" ? "این دکمه مربوط به پاسخ قدیمی‌تر است؛ بازخورد ثبت نشد."
+      : rr.reason === "no-turn" ? "این پاسخ دیگر قابل امتیازدهی نیست."
+      : rr.reason === "quarantined" ? "این پیام محتوای مشکوک داشت و از یادگیری کنار گذاشته شد."
+      : "ثبت بازخورد انجام نشد.";
+    await editMessageWithKeyboard(token, chatId, messageId, msg, { inline_keyboard: [] });
   } else if (data === "mem_forget_yes" || data === "mem_forget_no") {
     if (data === "mem_forget_yes") {
       await createMemoryStore(env).clear(acctKeyCb).catch(() => {});
@@ -8526,6 +8553,17 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
         if (!editRes?.ok) await deliverFinalResponse(token, chatId, finalReply55, groupFinalExtra80);
       } else {
         await deliverFinalResponse(token, chatId, finalReply55, groupFinalExtra80);
+      }
+      // Cycle 113d: one-tap feedback for the reply just delivered. Private chats
+      // only (positive chat ids), flag-gated, and tagged with the turn id so a
+      // stale button can never score a newer turn.
+      if (cogTurn && cogTurn.turnId && cognitionEnabled(env) && Number(chatId) > 0 && finalReply55.length >= 120) {
+        await sendMessageWithKeyboard(token, chatId, "🧠 این پاسخ به کارتان آمد؟", {
+          inline_keyboard: [[
+            { text: "👍 بله", callback_data: `cog_fb_good:${cogTurn.turnId}` },
+            { text: "👎 نه", callback_data: `cog_fb_bad:${cogTurn.turnId}` },
+          ]],
+        }).catch(() => {});
       }
     } else if (messageId) {
       await deleteTelegramMessage(token, chatId, messageId).catch(() => {});
