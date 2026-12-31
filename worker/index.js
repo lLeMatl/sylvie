@@ -659,7 +659,14 @@ async function touchAgentHeartbeat(env, info = {}) {
     // agent, status failure) must NOT wipe the stored userbot
     // block — meId is the gate's ground truth for self-chat.
     const newUserbot = info.userbot ? normalizeAgentUserbotHb(info.userbot) : null;
-    if (newUserbot && userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot)) {
+    // Cycle 121: a health flip (connection stage or update-loop liveness) is a
+    // capability-class change. Before this, it waited for the 120 s throttle, so
+    // a dead update loop could stay hidden across isolates for up to two minutes.
+    const ubHealthFlip121 = !!newUserbot && (
+      (newUserbot.stage || null) !== ((localAgentHeartbeat.userbot || {}).stage || null)
+      || (newUserbot.updateLoopAlive ?? null) !== ((localAgentHeartbeat.userbot || {}).updateLoopAlive ?? null)
+    );
+    if (newUserbot && (ubHealthFlip121 || userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot))) {
       patch.userbot = newUserbot;
     } else if (newUserbot && JSON.stringify(newUserbot) !== JSON.stringify(localAgentHeartbeat.userbot || null)) {
       // Refresh volatile userbot fields (connAlive/stage/frames/lastClose) in RAM
@@ -1698,7 +1705,10 @@ async function buildVpsStatusView(env, callerIsOwner = false) {
     ? "پل غیرفعال است (توکن ست نشده)"
     : !hb
       ? (env.SYLVIE_KV ? "توکن ست است ولی ایجنتی هنوز وصل نشده" : "توکن ست است؛ KV وصل نیست پس تپش ایجنت بین isolateها دیده نمی‌شود (حافظهٔ موقت)")
-      : `آخرین تپش ${hbAgeMin} دقیقه پیش${hbAgeMin > 5 ? " ⚠️ (احتمالاً آفلاین)" : ""} · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}`;
+      : `آخرین تپش ${hbAgeMin} دقیقه پیش${hbAgeMin > 5 ? " ⚠️ (احتمالاً آفلاین)" : ""}` +
+        // Cycle 121: the agent build is owner-only detail (a guest must not learn
+        // which version to target); guests still see liveness.
+        (callerIsOwner ? ` · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}` : "");
   const text =
     `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
     `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · ذخیره: ${storeKindOf(env) === "kv" ? "KV ✅" : storeKindOf(env) === "do" ? "DO ✅" : "➖"}\n` +
@@ -3323,7 +3333,10 @@ async function handleUserbotEvent80(env, ev, trace80) {
   if (inGroup && ownerId && speakerId !== ownerId) {
     const probe = text.trim();
     const cls = classifySensitiveRequest(probe);
-    const adminCmd = /^(\/clear\b|\/export\b|خروجی چت|دانلود چت|\/skill\s+godmode\b)/i.test(probe);
+    // Cycle 121: the forget openers are refused for non-owners too (their confirm
+    // buttons already are, test_access_policy 13f). Anchored, so a normal sentence
+    // that starts with "فراموش کن" is not caught.
+    const adminCmd = /^(\/clear\b|\/export\b|خروجی چت|دانلود چت|\/skill\s+godmode\b|\/forget(knowledge)?\b|دانش را فراموش کن$|فراموش کن$)/i.test(probe);
     if (cls.sensitive || adminCmd) {
       logEvent("info", "access_sensitive_owner_only", { reason: adminCmd ? "owner-command" : cls.reason });
       if (noticeAllowed(`sensitive:${chatId}:${speakerId}`)) {
@@ -3965,7 +3978,8 @@ async function handleUserbotEvent80(env, ev, trace80) {
             if (!isOwnerUserId(env, fromId)) {
               const probeText = message.text || message.caption || "";
               const cls = classifySensitiveRequest(probeText);
-              const guestAdminCmd = /^(\/clear\b|\/export\b|خروجی چت|دانلود چت|\/skill\s+godmode\b)/i.test(probeText.trim());
+              // Cycle 121: same anchored set as the userbot gate (forget openers included).
+              const guestAdminCmd = /^(\/clear\b|\/export\b|خروجی چت|دانلود چت|\/skill\s+godmode\b|\/forget(knowledge)?\b|دانش را فراموش کن$|فراموش کن$)/i.test(probeText.trim());
               if (cls.sensitive || guestAdminCmd) {
                 logEvent("info", "access_sensitive_owner_only", { reason: guestAdminCmd ? "owner-command" : cls.reason });
                 if (noticeAllowed(`sensitive:${chatId}:${fromId ?? "anon"}`)) {
@@ -4824,7 +4838,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
 
         // Help / Documentation Trigger
         if (text === "/help" || text === "راهنما") {
-          const helpMsg = buildHelpText();
+          const helpMsg = buildHelpText({ ownerView: isOwnerUserId(env, fromId) });
           ctx.waitUntil(sendMessageWithKeyboard(token, chatId, helpMsg, HELP_KEYBOARD54));
           return okResponse();
         }
@@ -6542,7 +6556,12 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         const d67 = String(callbackQuery.data || "");
         if (d67 === "set_mode_uncensored" || d67 === "set_mode_strict" || d67 === "skill_godmode"
           || d67 === "cmd_clear" || d67 === "cmd_export"
+          // Cycle 120: selfrules_clear_yes / userdata_reset_yes are global and
+          // owner-only (their handlers gate too). know_forget_yes / mem_forget_yes
+          // stay owner-only here by the explicit policy in test_access_policy 13f;
+          // see docs/security-scan.md (open decision: per-account forget for guests).
           || d67 === "know_forget_yes" || d67 === "mem_forget_yes"
+          || d67 === "selfrules_clear_yes" || d67 === "userdata_reset_yes"
           || d67 === "vps_update_run"
           || d67.startsWith("guardtoggle_")) {
           toast = SENSITIVE_OWNER_ONLY_TOAST;
@@ -6684,7 +6703,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "cmd_export") {
     await handleExportChatPipeline(token, chatId, env, acctKeyCb);
   } else if (data === "cmd_help") {
-    const helpMsg = buildHelpText();
+    const helpMsg = buildHelpText({ ownerView: isOwnerUserId(env, cbUserId) });
     await editMessageWithKeyboard(token, chatId, messageId, helpMsg, HELP_KEYBOARD54);
   } else if (data === "set_mode_auto") {
     userModes[acctKeyCb] = "auto";
@@ -6955,7 +6974,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
   } else if (data === "cmd_tools_menu") {
-    const toolsMenuMsg = buildToolsMenuText();
+    const toolsMenuMsg = buildToolsMenuText({ ownerView: isOwnerUserId(env, cbUserId) });
     const toolsKeyboard = applyResponsiveKeyboardLayout({
       inline_keyboard: [
         [

@@ -412,6 +412,15 @@ res = agent.execute_job({"kind": "term", "cmd": "rm -rf ."})
 check("allowlist blocks rm", not res["ok"] and "allowlist" in (res["error"] or ""), str(res))
 res = agent.execute_job({"kind": "term", "cmd": "echo still-ok"})
 check("allowlist permits echo", res["ok"] and "still-ok" in res["output"], str(res))
+# Cycle 120: shell chaining/substitution must not bypass a prefix allowlist.
+agent.TERM_ALLOWLIST = ["echo"]
+for _inj in ["echo ok ; rm -rf .", "echo ok && rm -rf .", "echo ok | sh", "echo $(id)", "echo `id`", "echo ok > pwned.txt", "echo ok\nrm -rf ."]:
+    _r = agent.execute_job({"kind": "term", "cmd": _inj})
+    check("allowlist refuses chaining: %r" % _inj, not _r["ok"] and "control character" in (_r["error"] or ""), str(_r))
+check("allowlist: no pwned file created", not (TMP / "pwned.txt").exists())
+_r = agent.execute_job({"kind": "term", "cmd": "echo plain-words-ok"})
+check("allowlist still runs plain allowed command", _r["ok"] and "plain-words-ok" in _r["output"], str(_r))
+agent.TERM_ALLOWLIST = []
 agent.TERM_ALLOWLIST = []
 
 # unknown kind
@@ -562,6 +571,25 @@ _bomb117 = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY a "x">'
 check("feed parser refuses DOCTYPE/ENTITY (no entity expansion)", agent._parse_feed(_bomb117) == [],
       str(agent._parse_feed(_bomb117))[:120])
 check("feed parser refuses lowercase ENTITY too", agent._parse_feed(_bomb117.replace("<!DOCTYPE", "<!doctype")) == [])
+# Cycle 120: nested "billion laughs" behaviour check. HONEST SCOPE: expat 2.5
+# (this sandbox) already refuses this payload on its own, so this test does NOT
+# prove the DOCTYPE guard. The guard itself is proven by the Cycle 118 test
+# above (harmless <!ENTITY> is refused, and fails when the guard is removed).
+_lol = ['<?xml version="1.0"?>\n<!DOCTYPE lolz [\n<!ENTITY lol "lol">\n']
+_lol.append('<!ENTITY lol1 "' + "&lol;" * 10 + '">\n')
+for _i in range(2, 10):
+    _lol.append('<!ENTITY lol%d "' % _i + ("&lol%d;" % (_i - 1)) * 10 + '">\n')
+_lol.append(']>\n<rss version="2.0"><channel><item><guid>g1</guid><title>&lol9;</title><link>https://example.com/a</link></item></channel></rss>')
+_bomb_nested = "".join(_lol)
+_t0 = _time31.time()
+_parsed_bomb = agent._parse_feed(_bomb_nested)
+_dt_bomb = _time31.time() - _t0
+check("billion-laughs feed refused (no items)", _parsed_bomb == [], str(_parsed_bomb)[:120])
+check("billion-laughs refused quickly (<1s, no expansion)", _dt_bomb < 1.0, "%.3fs" % _dt_bomb)
+_good_feed = ('<?xml version="1.0"?><rss version="2.0"><channel>'
+              '<item><guid>g-ok</guid><title>Hello</title><link>https://example.com/ok</link></item>'
+              '</channel></rss>')
+check("normal RSS feed still parses (positive control)", any(g == "g-ok" for g, _t, _l in agent._parse_feed(_good_feed)))
 check("feed parser still reads a plain RSS feed", len(agent._parse_feed(_feedxml39)) == 2)
 _orig_feed_fetch39 = agent._fetch_feed_text
 _orig_feed_problem39 = agent._feed_url_problem

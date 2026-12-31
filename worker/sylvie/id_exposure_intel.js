@@ -176,7 +176,10 @@ const NOISE_YEAR_RE = /(?:[\s._-]*\(?((?:19|20)\d{2})\)?)+$/i;
 const NOISE_SUFFIX_RE = /(?:[\s._-]*(?:data\s+)?(?:breaches?|breach|leaks?|leak|dumped|dump|incidents?|compromise|exposure|collections?|lists?|logs?|threat(?:\s+data)?|dataset|combolists?))+$/i;
 
 export function stripBreachNoise(rawName) {
-  let cur = String(rawName || "").trim();
+  // Cycle 120 (ReDoS triage): NOISE_YEAR_RE is quadratic on long runs of
+  // separators (measured: 8 KB 39 ms, 32 KB 580 ms). Breach names are short,
+  // so a hard cap changes no real result and bounds the regex cost.
+  let cur = String(rawName || "").slice(0, 256).trim();
   for (let i = 0; i < 6; i++) {
     const nextY = cur.replace(NOISE_YEAR_RE, "").replace(/[\s._\-()[\]]+$/g, "");
     if (nextY && nextY !== cur) { cur = nextY; continue; }

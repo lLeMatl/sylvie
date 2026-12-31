@@ -538,6 +538,48 @@ const telegramTexts = () => calls
   console.log("✓ guest vs owner keyboards on /start!");
 }
 
+// 13e2) Cycle 121: a guest's /help is one message WITH the keyboard, and it
+//       does not list owner-only commands (owner's /help is unchanged).
+{
+  memberProbe = { status: 200, body: { ok: true, result: { status: "member", is_member: true } } };
+  calls.length = 0;
+  await sendAs({ chatId: -1004200, chatType: "supergroup", fromId: 900800, text: "/help" });
+  const sms = calls.filter((c) => c.url.includes("sendMessage")).map((c) => JSON.parse(String(c.init.body || "{}")));
+  assert.strictEqual(sms.length, 1, `guest /help must arrive as one message (got ${sms.length})`);
+  assert.ok(sms[0].reply_markup, "guest /help must carry the keyboard");
+  assert.ok(!sms[0].text.includes("/vpswrite") && !sms[0].text.includes("/term"), "guest /help must hide owner-only commands");
+  assert.ok(sms[0].text.includes("/search"), "guest /help keeps public commands");
+  calls.length = 0;
+  await sendAs({ chatId: 880800, chatType: "private", fromId: Number(OWNER), text: "/help" });
+  const owned = calls.filter((c) => c.url.includes("sendMessage")).map((c) => String(c.init.body || "")).join("\n");
+  assert.ok(owned.includes("/vpswrite"), "owner /help still lists owner-only commands");
+  console.log("✓ guest /help: one message with keyboard, owner-only commands hidden (Cycle 121)!");
+}
+
+// 13e3) Cycle 121: the forget openers match the policy. A guest gets the
+//       owner-only refusal (no dead-end confirmation); the owner gets the
+//       confirmation. (The regex is anchored so a longer sentence is not caught; that
+//       anchoring is by design and is not separately exercised by this test.)
+{
+  memberProbe = { status: 200, body: { ok: true, result: { status: "member", is_member: true } } };
+  const texts = () => calls.filter((c) => c.url.includes("sendMessage")).map((c) => { try { return String(JSON.parse(c.init.body || "{}").text || ""); } catch { return ""; } }).join("\n");
+  for (const [i, t] of ["/forget", "/forgetknowledge"].entries()) {
+    calls.length = 0;
+    await sendAs({ chatId: -1004300 - i, chatType: "supergroup", fromId: 900900 + i, text: t });
+    assert.ok(!texts().includes("برگشت‌ناپذیر"), `guest ${t} must not open a confirmation`);
+    assert.ok(texts().includes("پدرم"), `guest ${t} must get the owner-only refusal`);
+  }
+  // A bare "فراموش کن" in a group that does not address Sylvie is ignored before
+  // the gate (group messages need an address). It must get NO reply at all.
+  calls.length = 0;
+  await sendAs({ chatId: -1004305, chatType: "supergroup", fromId: 900905, text: "فراموش کن" });
+  assert.strictEqual(texts(), "", "an unaddressed bare phrase in a group must get no reply");
+  calls.length = 0;
+  await sendAs({ chatId: 880900, chatType: "private", fromId: Number(OWNER), text: "/forget" });
+  assert.ok(texts().includes("برگشت‌ناپذیر"), "owner /forget must still open the confirmation");
+  console.log("✓ forget openers: guest refused up front, owner still confirms (Cycle 121)!");
+}
+
 // 13f) Memory/data-egress actions are owner-only too: /clear, /export
 //      (typed) and their callback_data variants never act for a guest
 //      — the shared group state cannot be wiped or leaked from a

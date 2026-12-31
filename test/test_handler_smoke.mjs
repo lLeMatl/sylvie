@@ -1148,6 +1148,24 @@ console.log("✓ single-escaped placeholders + honest KV line in /vpsstatus!");
   const b29 = calls.filter((c) => c.url.includes("/sendMessage")).map((c) => String(c.init?.body || "")).join("\n");
   assert.ok(b29.includes("DO ✅"), "status must report the DO fallback store kind");
   assert.ok(b29.includes("نسخهٔ ایجنت") && b29.includes("firefox"), "status must show the DO-persisted heartbeat + browser");
+  // Cycle 121: a guest in a group sees bridge liveness but NOT the agent build.
+  {
+    seq += 1;
+    const gReq = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, message: { message_id: seq, chat: { id: -100555, type: "supergroup", title: "g" }, from: { id: 777 }, text: "/vpsstatus" } }),
+    });
+    calls.length = 0;
+    const gBefore = pending.length;
+    const gRes = await worker.fetch(gReq, env29, ctx);
+    assert.strictEqual(gRes.status, 200, "guest /vpsstatus must answer 200");
+    await Promise.allSettled(pending.splice(gBefore));
+    const gBody = calls.filter((c) => c.url.includes("/sendMessage")).map((c) => String(c.init?.body || "")).join("\n");
+    assert.ok(gBody.includes("وضعیت پل VPS"), "guest must get the bridge status view");
+    assert.ok(!gBody.includes("نسخهٔ ایجنت"), "guest view must not reveal the agent build");
+    console.log("✓ /vpsstatus: owner sees agent build, guest sees liveness only (Cycle 121)!");
+  }
   assert.strictEqual(providerBodies.length, 0, "DO-store paths must not call providers");
   console.log("✓ DO store fallback: heartbeat persists without KV!");
 }
