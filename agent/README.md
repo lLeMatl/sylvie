@@ -98,7 +98,7 @@ journalctl -u sylvie-agent -f   # لاگ زنده
 | `SYLVIE_EGRESS_ROTATE_CMD` | خالی | دستور اپراتور هنگام چرخش، مثل سوییچ کانفیگ WireGuard (مکانیزم ۳) |
 | `SYLVIE_AGENT_POLL_INTERVAL` | `3` ثانیه | فاصلهٔ poll |
 | `SYLVIE_AGENT_TERM_TIMEOUT` | `15` ثانیه | سقف اجرای هر دستور ترمینال |
-| `SYLVIE_AGENT_TERM_ALLOWLIST` | خالی = آزاد (برای مالک) | مثل `echo,pwd,ls,uptime,git` — فقط این پیشوندها اجرا می‌شوند |
+| `SYLVIE_AGENT_TERM_ALLOWLIST` | خالی = آزاد (برای مالک) | مثل `echo,pwd,ls,uptime,git` — فقط این پیشوندها اجرا می‌شوند. با allowlist، کاراکترهای کنترل شل (`; & | < > ` $ ( ) { }`، خط جدید) رد می‌شوند (چرخهٔ ۱۲۱) |
 | `SYLVIE_VOICE_DIR` | `$WORKSPACE/.sylvie-voice` | مسیر کش مدل‌های Piper TTS (`.onnx`) و `whisper.cpp` (`.bin`) |
 | `SYLVIE_PIPER_BIN` | شناسایی خودکار | مسیر باینری `piper` (در نبودش `/opt/sylvie-agent/venv` یا `python3 -m piper`) |
 | `SYLVIE_WHISPER_BIN` | شناسایی خودکار | مسیر باینری `whisper-cli` (در نبودش `pywhispercpp`) |

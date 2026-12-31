@@ -111,7 +111,7 @@ export function isFamilyUserId(env, userId) {
 // Normalization handles the common Arabic/Persian ی/ي and ک/ك mix.
 function normalizeName67(text) {
   return String(text || "")
-    .replace(/[؜‏‎‎‎‏‪-‮]/g, "")
+    .replace(/[\u061c\u200f\u200e\u200e\u200e\u200f\u202a-\u202e]/g, "")
     .replace(/ي/g, "ی")
     .replace(/ك/g, "ک");
 }

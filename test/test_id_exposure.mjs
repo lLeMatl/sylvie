@@ -31,6 +31,7 @@ import {
   extractPivotPlatformHandle,
   corroborateCrossPlatformProfiles,
   assessProfessionalExposureRisk,
+  stripBreachNoise,
 } from "../worker/sylvie/id_exposure_intel.js";
 
 console.log("--- Running Multi-Source /idcheck Exposure Audit Tests ---");
@@ -986,4 +987,15 @@ console.log("✓ Cycle 110 multi-hop bio pivot, Gravatar v3, OpenPGP VKS, 422 cl
   );
 }
 console.log("✓ Cycle 110 cache, anti-bot challenge detection, `refresh`, interactive evidence/deep callbacks & natural domain intent verified!");
+// Cycle 120 (ReDoS triage): a long run of separators must not be quadratic,
+// and normal breach-name cleanup must be unchanged.
+{
+  const t0 = Date.now();
+  const out = stripBreachNoise("-".repeat(32000) + "x");
+  const ms = Date.now() - t0;
+  if (ms > 250) throw new Error("stripBreachNoise too slow on adversarial input: " + ms + "ms");
+  if (typeof out !== "string") throw new Error("stripBreachNoise must return a string");
+  if (stripBreachNoise("Adobe (2013)") !== "Adobe") throw new Error("year suffix stripping regressed: " + stripBreachNoise("Adobe (2013)"));
+  console.log("✓ breach-name regex bounded (32 KB in " + ms + "ms) and year stripping unchanged!");
+}
 console.log("🎉 ALL MULTI-SOURCE /idcheck TESTS PASSED!");

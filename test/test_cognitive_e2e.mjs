@@ -10,6 +10,7 @@ console.log("--- Running Cognitive End-to-End Tests (real Worker, stubbed Telegr
 const providerBodies = [];
 let shortReply = false; // when true the provider answers briefly (no feedback buttons expected)
 const sent = [];
+let ownerPresentStub = false;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
@@ -26,6 +27,10 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (u.includes("api.telegram.org")) {
     if (init.body && typeof init.body === "string") sent.push(init.body);
+    // Cycle 120: opt-in owner presence for group role-gate tests (default: absent).
+    if (u.includes("/getChatMember") && ownerPresentStub) {
+      return new Response(JSON.stringify({ ok: true, result: { status: "member", user: { id: 111 } } }), { headers: { "Content-Type": "application/json" } });
+    }
     return new Response(JSON.stringify({ ok: true, result: { message_id: 1, chat: { id: 555 } } }), { headers: { "Content-Type": "application/json" } });
   }
   return realFetch(url, init);
@@ -142,6 +147,30 @@ sent.length = 0;
 await cb(`cog_fb_good:${idC}`, ON);
 assert.ok(texts().some((t) => t.includes("مربوط به حساب شما نیست")), "an unbound (legacy) button must be refused");
 console.log("✓ E2E button ownership: foreign and unbound presses refused (Cycle 119)!");
+
+// 4b. Cycle 120: callback role gate, in a GROUP where the owner is present (the
+// only place a non-owner can reach these buttons: private chat is family-only).
+// Forget confirmations and global owner callbacks must refuse a non-owner.
+{
+  const envOwner = { ...ON, SYLVIE_OWNER_CHAT_ID: "111" };
+  const GROUP = -100777;
+  const postGroup = (data, uid) => post({ update_id: ++seq, callback_query: { id: `cb-${seq}`, from: { id: uid }, data, message: { message_id: seq, chat: { id: GROUP, type: "supergroup", title: "g" } } } }, envOwner);
+  ownerPresentStub = true;
+  try {
+    // Policy (test_access_policy 13f): forget confirmations stay owner-only in groups.
+    sent.length = 0;
+    await postGroup("know_forget_yes", 999);
+    assert.ok(!texts().some((t) => t.includes("دانش یادگرفته‌شده پاک شد")), "a group member must not forget knowledge (owner-only policy)");
+    assert.ok(texts().some((t) => t.includes("پدرم")), "know_forget_yes must refuse a non-owner with the owner-only toast");
+    sent.length = 0;
+    await postGroup("selfrules_clear_yes", 999);
+    assert.ok(!texts().some((t) => t.includes("قوانین دائمی مالک پاک شد")), "a group member must not clear owner rules");
+    assert.ok(texts().some((t) => t.includes("پدرم")), "selfrules_clear_yes must refuse a non-owner with the owner-only toast");
+  } finally {
+    ownerPresentStub = false;
+  }
+  console.log("✓ E2E role gate (group, owner present): owner-only policy held for forget and global callbacks (Cycle 120)!");
+}
 console.log("✓ E2E buttons: tagged per turn, fresh press recorded, stale press refused!");
 
 // 5b. Short replies get NO feedback buttons (noise control).
