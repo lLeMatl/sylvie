@@ -7865,6 +7865,7 @@ async function fetchTtsSegment53(segText, voice53, apiKey53, env = {}) {
 }
 
 async function deliverCloudTtsFallback(token, chatId, clean, voice49 = "nova", apiKey53 = "", env = {}, progressMessageId = null, caption = "", quiet = false, groupOpts = null) {
+  caption = clampCaption127(caption); // Cycle 127: caption cap
   const tryAudio = async (u) => {
     const res = await telegramPost(token, "sendAudio", { chat_id: chatId, audio: u, caption, parse_mode: "HTML" }, 60000).catch(() => null);
     return Boolean(res && res.ok);
@@ -7968,7 +7969,7 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}, op
   const imageOpts81 = opts || {};
   const imageExtra81 = groupExtras81(imageOpts81);
   const progressMessageId = await sendProgressMessage(token, chatId, progressCard81(imageOpts81, { icon: "🎨", title: "در حال خلق تصویر هوش مصنوعی…", request: prompt }), imageExtra81);
-  const caption = `✨ <b>تصویر ساخته‌شده با هوش مصنوعی:</b>\n<i>"${escapeHtml(prompt)}"</i>`;
+  const caption = clampCaption127(`✨ <b>تصویر ساخته‌شده با هوش مصنوعی:</b>\n<i>"${escapeHtml(prompt)}"</i>`); // Cycle 127: caption cap
   const extractFileId = async (res) => {
     try {
       const data = await res.clone().json();
@@ -9403,6 +9404,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
   const propsCount = (await loadOwnerList(env, "proposals").catch(() => [])).length;
   const uptimeMin = Math.max(0, Math.round((Date.now() - PROCESS_STARTED_AT) / 60000));
   const agentHb = agentTokenConfigured(env) ? await agentHeartbeat(env).catch(() => null) : null;
+  const botCmdCount127 = buildBotCommands().length; // Cycle 127: native-menu headroom (Telegram cap 100)
   const agentQueueLen = (await loadAgentQueue(env).catch(() => [])).length;
   const presenceStore67 = storeKindOf(withStore(env));
   const boolFa = (v) => v ? "✅" : "➖";
@@ -9417,6 +9419,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
   // Cycle 126: an unrestricted /term on the agent is a standing risk
   // that used to be invisible (allowlist state lived only in the
   // agent's startup log). The heartbeat now carries {on,count} only.
+  if (botCmdCount127 >= 100) hints.push("⚠️ منوی بومی دستورات تلگرام به سقف ۱۰۰ رسیده است: ثبت خودکار در deploy رد می‌شود و دستورهای جدید در منوی بومی نمی‌آیند (خود دستورها در چت کار می‌کنند). برای جا باز کردن، یک دستور کم‌مصرف را از کاتالوگ حذف کنید یا در buildBotCommands اولویت‌بندی کنید.");
   if (agentHb && agentHb.termAllowlist && !agentHb.termAllowlist.on) hints.push("⚠️ ایجنت VPS هیچ allowlist برای <code>/term</code> ندارد (خاموش): هر دستوری که از سیلوی برسد بدون محدودیت روی VPS اجرا می‌شود. روی VPS در <code>SYLVIE_AGENT_TERM_ALLOWLIST</code> (کامارسپریت‌شده، مثل <code>ls,df,systemctl status</code>) پیشوندهای مجاز را بگذارید و ایجنت را ری‌استارت کنید.");
   if (!configuredProviders.size) hints.push("هیچ ارائه‌دهندهٔ AI دارای کلید پیکربندی نشده است؛ ارائه‌دهنده‌های رایگان ناشناس داخلی همیشه در دسترس‌اند، ولی برای کیفیت پایدار یکی از کلیدها (GROQ_API_KEY، GEMINI_API_KEY، CROWLLM_API_KEY و…) را در Secrets بگذارید.");
 
@@ -9452,7 +9455,7 @@ async function sendDoctorReport(token, chatId, env = {}) {
   const msg =
     `🩺 <b>تشخیص سلامت سیلوی</b> · نسخهٔ ${escapeHtml(RELEASE_VERSION)}\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `⏱ uptime این isolate: ${uptimeMin} دقیقه · ابزارها: ${TOOL_CATALOG.length} · مهارت‌ها: ${Object.keys(SKILL_PRESETS).length}\n\n` +
+    `⏱ uptime این isolate: ${uptimeMin} دقیقه · ابزارها: ${TOOL_CATALOG.length} · دستورهای منوی بومی تلگرام: ${botCmdCount127}/100 · مهارت‌ها: ${Object.keys(SKILL_PRESETS).length}\n\n` +
     `<b>قابلیت‌ها</b>\n` +
     `▫️ حافظهٔ پایدار (KV): ${boolFa(Boolean(env.SYLVIE_KV))} · سکرت وبهوک: ${boolFa(Boolean(env.TELEGRAM_WEBHOOK_SECRET))} · allowlist چت: ${boolFa(Boolean(env.SYLVIE_ALLOWED_CHAT_IDS))} · حالت مالک: ${boolFa(Boolean(env.SYLVIE_OWNER_CHAT_ID))} · لحن فارسی: ${String(env?.SYLVIE_FA_STYLE || "").trim().toLowerCase() === "off" ? "رسمی (غیرفعال)" : "محاوره‌ای مؤدبانه"} · خودترمیمی: ${getSelfHealSnapshot78().enabled ? `فعال (${getSelfHealSnapshot78().sigCount} الگو · ${getSelfHealSnapshot78().totalActions} اقدام)` : "خاموش"}\n\n` +
     `▫️ رمزنگاری در حالت سکون (SYLVIE_DATA_KEY): ${boolFa(dataEncryptionEnabled(env))} · حالت حریم خصوصی (SYLVIE_PRIVACY_MODE): ${boolFa(isPrivacyMode(env))} · پل VPS رمز‌شده (SYLVIE_E2E_KEY): ${boolFa(e2eEnabled(env))}\n\n` +
@@ -9584,6 +9587,7 @@ async function telegramPost(token, method, payload, timeoutMs = 10000) {
 
 async function sendTelegramFileBytes(token, chatId, bytes, filename, caption = "", opts = {}) {
   opts = opts || {}; // tolerate explicit null from callers
+  caption = clampCaption127(caption); // Cycle 127: caption cap (Bot API + userbot job)
   // Cycle 80/111: on the userbot path, files travel through the VPS agent
   // (Telethon send_file). Oversized payloads or confirmed private-chat userbot
   // send failures fall back to the Bot API when a token is available.
@@ -9706,8 +9710,20 @@ function normalizeShotTarget(raw) {
   return `https://${t}`;
 }
 
+// Cycle 127: Telegram captions cap at 1024 chars after entities
+// parsing. A long /draw prompt (or QR payload) used to make every
+// sendPhoto/sendAudio attempt fail and land on the error-link path
+// even though the media itself was fine. Clamp at the choke points;
+// splitTelegramHtml keeps the HTML balanced.
+function clampCaption127(caption) {
+  const s = String(caption ?? "");
+  if (telegramVisibleLength(s) <= 1024) return s;
+  const first = splitTelegramHtml(s, 1000)[0] || "";
+  return first.endsWith("…") ? first : `${first}…`;
+}
+
 async function sendPhoto(token, chatId, photoUrl, caption) {
-  const res = await telegramPost(token, "sendPhoto", { chat_id: chatId, photo: photoUrl, caption, parse_mode: "HTML" }, 30000).catch(() => null);
+  const res = await telegramPost(token, "sendPhoto", { chat_id: chatId, photo: photoUrl, caption: clampCaption127(caption), parse_mode: "HTML" }, 30000).catch(() => null);
   if (res && res.ok) return res.result;
   // Fallback: deliver the payload as plain text so the user still
   // receives the QR payload even if the image service is unreachable.

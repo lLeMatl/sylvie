@@ -1143,6 +1143,16 @@ console.log("✓ JWT decoder and security inspector passed!");
     if (!handled50(cmd) && cmd !== "/search" && !cmds50.has(cmd)) problems50.push(`menu command unwired: ${cmd}`);
   }
   assert.ok(sk50.buildBotCommands().length <= 100, "bot menu must fit Telegram's 100-command cap");
+  // Cycle 127: Telegram rejects the WHOLE setMyCommands payload if any
+  // name is invalid (1-32 chars: lowercase letters, digits, underscore)
+  // or any description exceeds 256 chars. The deploy step only echoes a
+  // warning, so pin validity here instead of failing silently at deploy.
+  for (const lang50 of ["fa", "en"]) {
+    for (const c50 of sk50.buildBotCommands(lang50)) {
+      assert.ok(/^[a-z0-9_]{1,32}$/.test(c50.command), `invalid bot command name: ${c50.command}`);
+      assert.ok(String(c50.description || "").length <= 256, `bot command description too long: ${c50.command}`);
+    }
+  }
   assert.deepStrictEqual(problems50, [], "every tool, skill and reference must resolve");
   console.log("✓ Cycle 27 wiring audit: all tools/skills/references resolve!");
 }

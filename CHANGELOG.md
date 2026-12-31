@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Media-caption limits + native bot-menu headroom (Cycle 127, steps 0–26)
+- **Long `/draw` prompts and QR payloads no longer lose the media:**
+  captions were built from untruncated user text, but Telegram caps
+  captions at 1024 chars after entities parsing — every send failed
+  and the user got an error link instead of the photo. `clampCaption127`
+  now clamps at the choke points (`sendPhoto`, `sendTelegramFileBytes`,
+  the TTS-audio fallback and the draw caption) with HTML-balanced
+  truncation; the QR text fallback still delivers the full payload.
+- **Native command-menu headroom is visible:** the menu sits at
+  94/100 commands with no surface showing it. `/doctor` now reports
+  `دستورهای منوی بومی تلگرام: N/100` and warns at the cap, and CI pins
+  every command name (`^[a-z0-9_]{1,32}$`) and description (≤256) for
+  both languages — Telegram rejects the whole registration payload
+  for a single invalid entry, which deploy only echoed as a warning.
+- **Docs drift fixed:** `docs/cognitive-architecture.md` still said
+  `SYLVIE_COGNITION` defaults to `"0"`; it is `"1"` in
+  `worker/wrangler.toml` since the owner's Cycle-125 decision.
+
 ### Professionalisation: paginated menus, visible /term allowlist, object-injection triage (Cycle 126, steps 0–26)
 - **`/help` and the tools menu are paginated:** both texts sat ~100 chars
   under Telegram's 4096 hard limit (3998/3960), so any catalog growth
