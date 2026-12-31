@@ -8,7 +8,7 @@
   "type": "module",
   "description": "Sylvie — unified Telegram bot and AI core on a single Cloudflare Worker",
   "scripts": {
-    "test": "node ../test/test_pipeline.mjs && node ../test/test_sylvie_core.mjs && node ../test/test_identity.mjs && node ../test/test_id_exposure.mjs && node ../test/test_keyboard_responsive.mjs && node ../test/test_handler_smoke.mjs && node ../test/test_security_hardening.mjs && node ../test/test_access_policy.mjs && node ../test/test_userdata_policy.mjs && node ../test/test_cognitive.mjs && node ../test/test_cognitive_handler.mjs && node ../test/test_cognitive_e2e.mjs && node ../test/test_agent_route_auth.mjs && node ../test/test_term_counts_proto.mjs && node ../test/test_telegram_visible_length.mjs",
+    "test": "node ../test/test_pipeline.mjs && node ../test/test_sylvie_core.mjs && node ../test/test_identity.mjs && node ../test/test_id_exposure.mjs && node ../test/test_keyboard_responsive.mjs && node ../test/test_handler_smoke.mjs && node ../test/test_security_hardening.mjs && node ../test/test_access_policy.mjs && node ../test/test_userdata_policy.mjs && node ../test/test_cognitive.mjs && node ../test/test_cognitive_handler.mjs && node ../test/test_cognitive_e2e.mjs && node ../test/test_agent_route_auth.mjs && node ../test/test_term_counts_proto.mjs && node ../test/test_telegram_visible_length.mjs && node ../test/test_skill_catalog_proto.mjs && node ../test/test_html_tag_linear.mjs && node ../test/test_persian_proto.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },

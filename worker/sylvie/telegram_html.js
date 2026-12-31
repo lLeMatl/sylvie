@@ -44,7 +44,7 @@ export function sanitizeHrefUrl(rawUrl) {
 // Check that formatting tags inside a fragment are properly nested and closed.
 export function isBalancedTelegramHtml(html) {
   const open = [];
-  const tagRe = /<(\/?)([a-z][a-z0-9-]*)(?:\s[^>]*)?>/gi;
+  const tagRe = /<(\/?)([a-z][a-z0-9-]*)(?:\s[^<>]*)?>/gi;
   let m;
   while ((m = tagRe.exec(String(html || ""))) !== null) {
     const close = m[1] === "/";
@@ -254,7 +254,7 @@ export function markdownToTelegramHtml(md) {
 // [{ name, openTag, closeTag }, ...] in opening order.
 function scanOpenTagStack(html) {
   const stack = [];
-  const tagRe = /<(\/?)([a-z][a-z0-9-]*)(\s[^>]*)?>/gi;
+  const tagRe = /<(\/?)([a-z][a-z0-9-]*)(\s[^<>]*)?>/gi;
   let m;
   while ((m = tagRe.exec(String(html || ""))) !== null) {
     const close = m[1] === "/";
