@@ -516,6 +516,7 @@ class UserbotManager:
         # Cycle 117: latency telemetry (event->queue, job exec).
         self._last_queue_ms = None
         self._last_job_ms = None
+        self._last_finalize_ms = None
         # Cycle 113: VPS->Telegram tunnel endpoint, parsed
         # once; credentials never leave this process.
         self._tunnel_error = None  # before spec parse (it may set a reason)
@@ -771,6 +772,7 @@ class UserbotManager:
             # Cycle 117: latency telemetry.
             "lastQueueMs": getattr(self, "_last_queue_ms", None),
             "lastJobMs": getattr(self, "_last_job_ms", None),
+            "lastFinalizeMs": getattr(self, "_last_finalize_ms", None),
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -1479,8 +1481,8 @@ class UserbotManager:
                 # Cycle 114: BOUNDED wait for the send lock. A send
                 # RPC that swallowed cancellation (Telethon zombie,
                 # Cycles 98/111) can hold _sending() forever; the
-                # old unbounded acquire then stalled Telethon's
-                # SEQUENTIAL update dispatch — every outgoing
+                # old unbounded acquire then stalled this event's
+                # handler task — every outgoing
                 # (Saved Messages) event froze before serialize,
                 # invisible to all counters, while frames kept
                 # flowing. On timeout proceed anyway: the Worker's
@@ -1519,22 +1521,22 @@ class UserbotManager:
             except Exception:
                 pass
             _t0_117 = time.time()
+            # Cycle 118: enrich+media finalize OFF-handler.
+            # Telethon dispatches each update as its own task
+            # (sequential_updates=False), so awaiting a 30s media
+            # download here did not stall dispatch — but it DID
+            # delay this event's queueing behind the download
+            # and let later events overtake it in the queue. Now
+            # the event queues (and wakes the poll) immediately;
+            # a background finalizer enriches/fetches media
+            # concurrently (same bounds) and drain_events waits
+            # (bounded) for the slot, keeping FIFO end-to-end.
+            _slot118 = {"done": threading.Event(), "finalize_ms": None}
+            ev["_pending118"] = _slot118
             try:
-                # Cycle 114/117: bound the whole handler — Telethon
-                # dispatches updates sequentially, so one hung
-                # enrich/media fetch stalls every later update.
-                # 3s total: enrich is best-effort identity context;
-                # its old 8s budget was pure latency on every
-                # reply-in-thread message over the relay.
-                await asyncio.wait_for(self._enrich_event_identities(event, ev), timeout=3)
+                asyncio.ensure_future(self._finalize_event118(event, ev, _slot118))
             except Exception:
-                pass
-            try:
-                media = await asyncio.wait_for(self._fetch_media(event), timeout=30)
-                if media:
-                    ev.update(media)
-            except Exception:
-                pass
+                _slot118["done"].set()
             try:
                 self.events.put_nowait(ev)
                 self._events_queued = getattr(self, "_events_queued", 0) + 1
@@ -1555,13 +1557,49 @@ class UserbotManager:
                             pass
                 except Exception:
                     pass
-            # Cycle 117: serialize->queue latency (enrich+media cost).
+            # Cycle 117/118: serialize->queue latency (enrich+media
+            # now finalize off-handler; see _slot118 above).
             try:
                 self._last_queue_ms = int((time.time() - _t0_117) * 1000)
             except Exception:
                 pass
         except Exception:
             pass
+
+    async def _finalize_event118(self, event, ev, slot):
+        # Cycle 118: off-handler enrich+media (see _on_event).
+        # Both keep their Cycle 114/117 bounds (enrich 3s total,
+        # media 30s) but run concurrently with each other and
+        # with other handlers/finalizers. Signals drain_events
+        # via the slot; finalize_ms feeds /ubstatus telemetry.
+        _t0 = time.time()
+        try:
+            async def _enrich118():
+                try:
+                    await asyncio.wait_for(self._enrich_event_identities(event, ev), timeout=3)
+                except Exception:
+                    pass
+
+            async def _media118():
+                try:
+                    return await asyncio.wait_for(self._fetch_media(event), timeout=30)
+                except Exception:
+                    return None
+
+            _r118 = await asyncio.gather(_enrich118(), _media118())
+            if _r118[1]:
+                ev.update(_r118[1])
+        except Exception:
+            pass
+        finally:
+            try:
+                slot["finalize_ms"] = int((time.time() - _t0) * 1000)
+            except Exception:
+                pass
+            try:
+                slot["done"].set()
+            except Exception:
+                pass
 
     async def _fetch_media(self, event):
         # Cycle 81: pull inbound media bytes through MTProto so the
@@ -1802,6 +1840,25 @@ class UserbotManager:
                 out.append(self.events.get_nowait())
             except queue.Empty:
                 break
+        # Cycle 118: wait (bounded) for off-handler finalizers so
+        # enrich/media land before an event leaves the process.
+        # Finalizers run concurrently, so sequential waits cost
+        # ~max(finalize times), not the sum. The slot key never
+        # leaves this process (popped here, before any JSON send).
+        for _ev118 in out:
+            _slot118 = _ev118.pop("_pending118", None)
+            if _slot118 is None:
+                continue
+            try:
+                _slot118["done"].wait(timeout=35)
+            except Exception:
+                pass
+            try:
+                _fms118 = _slot118.get("finalize_ms")
+                if isinstance(_fms118, int):
+                    self._last_finalize_ms = _fms118
+            except Exception:
+                pass
         if out:
             # Cycle 108 restored: delivered-event counter.
             self._events_drained = getattr(self, "_events_drained", 0) + len(out)
