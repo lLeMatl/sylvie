@@ -172,6 +172,7 @@ console.log("✓ E2E rollback: /cogrollback reports applied / nothing-to-roll-ba
 sent.length = 0;
 await msg("/learn رنگ مورد علاقهٔ کاربر سبز زمردی است و این موضوع در پروندهٔ او ثبت شده است", ON);
 assert.ok(texts().some((t) => t.includes("یاد گرفتم")), "/learn must confirm the new knowledge");
+assert.ok(texts().some((t) => t.includes("/forgetknowledge")), "/learn confirmation must say how to undo it (UX, Cycle 116)");
 providerBodies.length = 0;
 await msg("رنگ مورد علاقهٔ کاربر چیست؟", ON);
 assert.ok(providerBodies.length >= 1, "provider called for the recall turn");
