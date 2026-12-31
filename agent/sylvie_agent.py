@@ -59,7 +59,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.49.0"
+VERSION = "1.50.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -4787,10 +4787,37 @@ def note_poll_result(ok):
 
 
 _LAST_UB_DRAINED = False
+# Cycle 119: post-event cadence grace + job pickup telemetry.
+_LAST_EV_POLL_AT = 0.0
+_LAST_JOB_PICKUP_MS = None
+_EVENT_POLL_GRACE_SEC = 30.0
+
+
+# Cycle 119: after an event-bearing poll, a brain reply job is
+# expected within seconds (LLM + enqueue). Holding the active
+# cadence through a grace window bounds job pickup delay to
+# ~POLL_INTERVAL instead of the 8s idle poll the main loop
+# would otherwise decay into before the job lands.
+def _event_poll_grace():
+    try:
+        return (time.time() - _LAST_EV_POLL_AT) < _EVENT_POLL_GRACE_SEC
+    except Exception:
+        return False
+
+
+def _note_job_pickup(job):
+    # Cycle 119: queuedAt (Worker enqueue stamp) -> pickup lag.
+    global _LAST_JOB_PICKUP_MS
+    try:
+        _qa = job.get("queuedAt") if isinstance(job, dict) else None
+        if _qa:
+            _LAST_JOB_PICKUP_MS = max(0, int(time.time() * 1000) - int(_qa))
+    except Exception:
+        pass
 
 
 def poll_once():
-    global _LAST_UB_DRAINED
+    global _LAST_UB_DRAINED, _LAST_EV_POLL_AT
     _b = find_browser()
     payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED),
                "browser": os.path.basename(_b) if _b else ""}
@@ -4819,6 +4846,15 @@ def poll_once():
     except Exception:
         pass
     _LAST_UB_DRAINED = bool(_ub_events)
+    if _ub_events:
+        _LAST_EV_POLL_AT = time.time()
+        # Cycle 119: pickup lag rides the userbot block (volatile
+        # telemetry; excluded from the stable-key KV write set).
+        try:
+            if isinstance(payload.get("userbot"), dict) and _LAST_JOB_PICKUP_MS is not None:
+                payload["userbot"]["lastJobPickupMs"] = _LAST_JOB_PICKUP_MS
+        except Exception:
+            pass
     try:
         payload["cronNotes"] = _cron_drain_notes()
         payload["cronJobs"] = len(_cron_load().get("jobs") or [])
@@ -4915,6 +4951,7 @@ def run_cycle():
     job = poll_once()
     if not job:
         return False
+    _note_job_pickup(job)  # Cycle 119: Worker enqueue -> pickup lag
     log("job %s kind=%s" % (job.get("id"), job.get("kind")))
     result = execute_job(job)
     try:
@@ -5023,6 +5060,12 @@ def main():
                 log("re-exec failed:", type(exc).__name__, str(exc)[:160])
         if ran or _LAST_UB_DRAINED:
             idle_streak = 0
+        elif _event_poll_grace():
+            # Cycle 119: reply job expected within seconds — stay
+            # on the active cadence; do not decay to the 8s idle
+            # poll before the job lands. Wake still interrupts.
+            idle_streak = 0
+            _WAKE_EVENT.wait(timeout=_poll_sleep(idle=False))
         else:
             idle_streak += 1
             _WAKE_EVENT.wait(timeout=_poll_sleep(idle=(idle_streak >= 3)))
