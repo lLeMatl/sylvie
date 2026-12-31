@@ -28,18 +28,13 @@ jobs:
           cache-dependency-path: worker/package-lock.json
       - name: Install locked Wrangler (package-lock.json)
         run: npm --prefix worker ci --no-audit --no-fund
+      # Cycle 128: the deploy gate is the FULL npm test chain — the same
+      # command CI runs. (The previous hand-listed subset skipped 17 of
+      # 26 suites, incl. the cognitive suites and every Cycle 125-127 one.)
       - name: Run test suites (deploy gate)
         run: |
-          node test/test_pipeline.mjs
-          node test/test_sylvie_core.mjs
-          node test/test_identity.mjs
-          node test/test_id_exposure.mjs
-          node test/test_keyboard_responsive.mjs
-          node test/test_handler_smoke.mjs
-          node test/test_security_hardening.mjs
-          node test/test_access_policy.mjs
-          node test/test_userdata_policy.mjs
-          for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
+          npm --prefix worker test
+          for f in $(find worker -name "*.js" -not -path "*/node_modules/*" | sort); do node --check "$f"; done
       - name: Deploy Worker and Register Webhook
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

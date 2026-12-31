@@ -11,7 +11,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,32 +21,13 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: worker/package-lock.json
-      - name: Bot skill tests
-        run: node test/test_pipeline.mjs
-      - name: Sylvie core (merged Worker) tests
-        run: node test/test_sylvie_core.mjs
-      - name: Handler smoke tests (mocked Telegram + providers)
-        run: node test/test_handler_smoke.mjs
-      - name: Telegram identity & /id lookup tests
-        run: node test/test_identity.mjs
-      - name: Multi-source ID exposure & /idcheck audit tests
-        run: node test/test_id_exposure.mjs
-      - name: Responsive Telegram keyboard & Bot API 10.5 validation tests
-        run: node test/test_keyboard_responsive.mjs
-      - name: Security hardening tests (encryption, scrubbing, privacy mode)
-        run: node test/test_security_hardening.mjs
-      - name: Access policy tests («پدر»/«مادر», group name-call, sensitive gate)
-        run: node test/test_access_policy.mjs
-      - name: User-data storage policy tests (Cloudflare-only, compressed, VPS training-only)
-        run: node test/test_userdata_policy.mjs
-      - name: Cognitive architecture tests (fly-brain-inspired core, learning, rollback, erasure)
-        run: node test/test_cognitive.mjs
-      - name: Cognitive command handler tests (real Worker entry, flag OFF/ON)
-        run: node test/test_cognitive_handler.mjs
-      - name: Cognitive end-to-end tests (full turn, feedback, /forget; stubbed provider)
-        run: node test/test_cognitive_e2e.mjs
+      # Cycle 128: run the FULL chain from worker/package.json (single
+      # source of truth). The previous hand-listed subset had drifted:
+      # 14 of 26 suites (incl. every Cycle 125-127 suite) never ran in CI.
+      - name: Full worker test chain (npm test)
+        run: npm --prefix worker test
       - name: Syntax check (Worker entry and Sylvie modules)
-        run: for f in worker/index.js worker/skills.js worker/sylvie/*.js; do node --check "$f"; done
+        run: for f in $(find worker -name "*.js" -not -path "*/node_modules/*" | sort); do node --check "$f"; done
       - name: VPS agent unit tests (stdlib python, no network)
         run: python3 agent/test_agent.py
       - name: Fruit-fly connectome tests (LIF core, readout learning, rollback, real bundled data)
