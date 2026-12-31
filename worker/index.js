@@ -69,6 +69,7 @@ import {
 } from "./sylvie/keyboard.js";
 import { isUserbotSelfSpeech } from "./sylvie/userbot_guard.js";
 import { classifyTurn } from "./sylvie/cognitive/tier.js";
+import { flyEnabled, buildEncodeJob, buildLearnJob, flyTurnKey, flyStateKey, flyPrevKey, flyEvalKey, evalUpdate, FLY_TURN_TTL_SEC } from "./sylvie/cognitive/fly.js";
 
 // Constant-time secret comparison and log scrubbing live in
 // sylvie/security.js (Cycle 59): timingSafeEqualStr is imported
@@ -308,6 +309,55 @@ async function saveAgentPending(env, pending) {
   }
   return true;
 }
+// Cycle 129: fly-network helpers (shadow mode, see worker/sylvie/cognitive/fly.js).
+async function flyReadJson129(kv, key) {
+  try {
+    const raw = await kv.get(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+async function flyEncodeTurn129(env, scope, turnId, text, action) {
+  if (!flyEnabled(env) || !env.SYLVIE_KV) return false;
+  const state = await flyReadJson129(env.SYLVIE_KV, flyStateKey(scope));
+  const jobId = await enqueueAgentJob(env, buildEncodeJob({ text, state, scope, turnId, action })).catch(() => null);
+  return Boolean(jobId);
+}
+async function flyLearnFromFeedback129(env, scope, turnId, reward) {
+  if (!flyEnabled(env) || !env.SYLVIE_KV) return false;
+  const kv = env.SYLVIE_KV;
+  const rec = await flyReadJson129(kv, flyTurnKey(scope, turnId));
+  if (!rec || !rec.fingerprint) return false;
+  const state = await flyReadJson129(kv, flyStateKey(scope));
+  const jobId = await enqueueAgentJob(env, buildLearnJob({
+    state, fingerprint: rec.fingerprint, action: rec.action, reward, scope, turnId, predicted: rec.predicted,
+  })).catch(() => null);
+  return Boolean(jobId);
+}
+// Result of a fly job. `output` is the raw object from the agent (not stringified).
+async function flyHandleResult129(env, output, meta) {
+  const kv = env && env.SYLVIE_KV;
+  const m = (meta && meta.meta) || {};
+  if (!kv || !m.scope || !Number.isFinite(Number(m.turnId))) return;
+  if (m.op === "encode") {
+    const rec = {
+      action: m.action || "",
+      fingerprint: output.fingerprint && typeof output.fingerprint === "object" ? output.fingerprint : {},
+      predicted: output.predicted || null,
+      spikes: Number(output.spikes) || 0,
+      ts: Date.now(),
+    };
+    await kv.put(flyTurnKey(m.scope, m.turnId), JSON.stringify(rec), { expirationTtl: FLY_TURN_TTL_SEC });
+  } else if (m.op === "learn") {
+    const prev = await kv.get(flyStateKey(m.scope));
+    if (prev) await kv.put(flyPrevKey(m.scope), prev, { expirationTtl: FLY_TURN_TTL_SEC }); // rollback snapshot
+    if (output.state) await kv.put(flyStateKey(m.scope), JSON.stringify(output.state));
+    const stats = await flyReadJson129(kv, flyEvalKey(m.scope));
+    await kv.put(flyEvalKey(m.scope), JSON.stringify(evalUpdate(stats, m.predicted, m.action, m.reward)));
+  }
+}
+
 async function enqueueAgentJob(env, job) {
   const queue = await loadAgentQueue(env);
   if (queue.length >= AGENT_QUEUE_MAX) return null;
@@ -3776,6 +3826,19 @@ async function handleUserbotEvent80(env, ev, trace80) {
       } else if (e2eEnabled(env)) {
         await bumpDiagCounter(env, "agent_unsealed").catch(() => {});
       }
+      if (res.output && typeof res.output === "object") {
+        // Cycle 129: structured (object) output comes only from fly jobs. Handle it
+        // here, before String() would turn it into "[object Object]".
+        const pendFly = await loadAgentPending(env).catch(() => ({}));
+        const flyMeta = pendFly[res.jobId];
+        if (flyMeta && flyMeta.kind === "fly") {
+          if (res.ok) await flyHandleResult129(env, res.output, flyMeta).catch(() => {});
+          else logEvent("warn", "fly_job_failed", { error: String(res.error || "").slice(0, 160) });
+          delete pendFly[res.jobId];
+          await saveAgentPending(env, pendFly).catch(() => {});
+          return jsonResponse({ ok: true });
+        }
+      }
       const record = {
         ok: Boolean(res.ok),
         output: String(res.output ?? "").slice(0, AGENT_RESULT_CAP),
@@ -6048,6 +6111,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
               return;
             }
             const r = await recordFeedback(env, acctKey, reward);
+            if (r.ok && r.turnId != null) await flyLearnFromFeedback129(env, acctKey, r.turnId, reward).catch(() => {});
             const msg = !r.ok
               ? (r.reason === "no-turn" ? "هنوز پاسخی برای بازخورد نیست."
                 : r.reason === "quarantined" ? "این پیام محتوای مشکوک داشت و از یادگیری کنار گذاشته شد."
@@ -7204,6 +7268,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       return okResponse();
     }
     const rr = await recordFeedback(env, acctKeyCb, kind === "cog_fb_good" ? 1 : -1, turnRaw);
+    if (rr.ok && rr.turnId != null) await flyLearnFromFeedback129(env, acctKeyCb, rr.turnId, kind === "cog_fb_good" ? 1 : -1).catch(() => {});
     const msg = rr.ok
       ? (rr.rolledBack ? "بازخورد ثبت شد؛ چون دقت یادگیری افت کرد، آن به‌روزرسانی برگشت داده شد." : "ممنون! بازخورد شما ثبت و یادگیری اعمال شد.")
       : rr.reason === "stale" ? "این دکمه مربوط به پاسخ قدیمی‌تر است؛ بازخورد ثبت نشد."
@@ -8884,6 +8949,11 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       // Cycle 113d: one-tap feedback for the reply just delivered. Private chats
       // only (positive chat ids), flag-gated, and tagged with the turn id so a
       // stale button can never score a newer turn.
+      if (cogTurn && cogTurn.turnId && cognitionEnabled(env) && Number(chatId) > 0 && finalReply55.length >= 120 && turnTier129 === "deep") {
+        // Cycle 129: fingerprint this deep turn on the fly network (async, shadow mode).
+        // Only turns with a feedback button are encoded, because only they can be learned from.
+        await flyEncodeTurn129(env, acct75, cogTurn.turnId, turnText, cogTurn.action).catch(() => {});
+      }
       if (cogTurn && cogTurn.turnId && cognitionEnabled(env) && Number(chatId) > 0 && finalReply55.length >= 120) {
         await sendMessageWithKeyboard(token, chatId, "🧠 این پاسخ به کارتان آمد؟", {
           inline_keyboard: [[

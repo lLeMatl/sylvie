@@ -285,5 +285,150 @@ class RealConnectomeTests(unittest.TestCase):
         self.assertEqual(set(counts), {self.big}, counts)
 
 
+class TextEncodingTests(unittest.TestCase):
+    """Cycle 129: text -> stimulus -> spike fingerprint, and the stateless learned readout."""
+
+    def setUp(self):
+        # Group 0 = 40 neurons, group 1 = 20 (input = group 0), group 2 = 10 (motor-like).
+        edges = [(i, 60 + (i % 10), 1.0) for i in range(40)] + [(40 + i, 60 + (i % 10), 1.0) for i in range(20)]
+        meta = [(0, 0)] * 40 + [(0, 1)] * 20 + [(1, 2)] * 10
+        self.raw = build_binary(70, edges, meta)
+        self.conn = fb.parse_connectome(self.raw)
+        self.members = fb.group_members(self.conn)
+
+    def test_input_group_is_largest_and_deterministic(self):
+        self.assertEqual(fb.input_group(self.members), 0)
+        with self.assertRaises(fb.ConnectomeError):
+            fb.input_group({})
+
+    def test_stimulus_is_deterministic_and_inside_group(self):
+        idx = self.members[0]
+        a = fb.text_stimulus("سلام دنیا مغز مگس", idx)
+        self.assertEqual(a, fb.text_stimulus("سلام دنیا مغز مگس", idx))
+        self.assertTrue(set(a) <= set(idx))
+        self.assertGreater(len(a), 0)
+
+    def test_similar_texts_share_neurons_and_different_texts_differ(self):
+        idx = self.members[0]
+        base = set(fb.text_stimulus("pattern recognition code", idx))
+        self.assertEqual(base, set(fb.text_stimulus("code recognition pattern", idx)))  # order-free
+        other = set(fb.text_stimulus("cooking pasta tonight", idx))
+        self.assertLess(len(base & other), len(base))
+
+    def test_empty_text_gives_no_stimulus(self):
+        self.assertEqual(fb.text_stimulus("", self.members[0]), {})
+        self.assertEqual(fb.text_stimulus("!!! ...", self.members[0]), {})
+
+    def test_stimulus_is_capped(self):
+        long = " ".join("w%d" % i for i in range(500))
+        self.assertLessEqual(len(fb.text_stimulus(long, self.members[0])), fb.MAX_STIM)
+
+    def test_fingerprint_is_unit_norm_and_empty_safe(self):
+        fp = fb.spike_fingerprint({3: 2, 90: 1})
+        self.assertAlmostEqual(sum(v * v for v in fp.values()), 1.0, places=4)
+        self.assertEqual(fb.spike_fingerprint({}), {})
+        self.assertEqual(fb.cosine({}, fp), 0.0)
+
+    def test_fingerprint_identical_for_same_pattern_and_separates_patterns(self):
+        a = fb.spike_fingerprint({5: 1, 9: 2, 77: 1})
+        b = fb.spike_fingerprint({77: 1, 5: 1, 9: 2})
+        c = fb.spike_fingerprint({100: 1, 200: 1, 300: 1})
+        self.assertAlmostEqual(fb.cosine(a, b), 1.0, places=5)
+        self.assertLess(fb.cosine(a, c), 0.5)
+
+    def test_actions_validation(self):
+        with self.assertRaises(ValueError):
+            fb._actions_of({"actions": "code"})
+        with self.assertRaises(ValueError):
+            fb._actions_of({"actions": [1, 2]})
+        self.assertEqual(fb._actions_of({}), ["left", "right"])
+        self.assertEqual(fb._actions_of({"actions": ["a", "a", "b"]}), ["a", "b"])
+
+    def test_fp_state_round_trip_and_malformed_fallback(self):
+        acts = ["general", "code"]
+        st, _ = fb.fp_learn(fb.fp_readout_init(acts), {"5": 0.6, "9": 0.8}, "code", 1.0, acts)
+        st2 = fb.fp_readout_from_state(st, acts)
+        self.assertAlmostEqual(st2["w"]["code"]["5"], st["w"]["code"]["5"], places=9)
+        self.assertEqual(len(st2["examples"]), 1)
+        bad = fb.fp_readout_from_state({"w": "garbage", "examples": [[1, 2]]}, acts)
+        self.assertEqual(bad["w"], {"general": {}, "code": {}})
+        self.assertEqual(bad["examples"], [])
+
+    def test_learning_moves_the_rewarded_action_only(self):
+        acts = ["general", "code"]
+        fp = {"5": 0.6, "9": 0.8}
+        st, rec = fb.fp_learn(fb.fp_readout_init(acts), fp, "code", 1.0, acts)
+        self.assertTrue(rec["applied"])
+        self.assertGreater(st["w"]["code"]["5"], 0)
+        self.assertEqual(st["w"]["general"], {})  # not credited
+        self.assertEqual(fb.fp_choose(st, fp, acts), "code")
+
+    def test_rollback_when_replay_accuracy_drops(self):
+        acts = ["general", "code"]
+        fp = {"1": 1.0}
+        st = fb.fp_readout_init(acts)
+        for _ in range(3):
+            st, rec = fb.fp_learn(st, fp, "code", 1.0, acts)
+            self.assertTrue(rec["applied"])
+        before_w = {a: dict(row) for a, row in st["w"].items()}
+        # A large positive "general" update on the same vector makes the three earlier
+        # "code" examples misclassified, so replay accuracy drops and the step is rolled back.
+        st2, rec = fb.fp_learn(st, fp, "general", 1.0, acts, lr=50.0, max_drop=0.0)
+        self.assertTrue(rec["rolled_back"], rec)
+        self.assertFalse(rec["applied"])
+        self.assertEqual(st2["w"], before_w)
+        self.assertEqual(len(st2["examples"]), 3)
+        with self.assertRaises(ValueError):
+            fb.fp_learn(fb.fp_readout_init(acts), fp, "security", 1.0, acts)
+
+    def _job_env(self):
+        import tempfile
+        tmp = tempfile.NamedTemporaryFile(suffix=".bin", delete=False)
+        tmp.write(self.raw)
+        tmp.close()
+        os.environ["FLY_CONNECTOME_PATH"] = tmp.name
+        fb._state.update({"conn": None, "brain": None, "readout": None, "members": None})
+        self._tmp = tmp.name
+
+    def tearDown(self):
+        os.environ.pop("FLY_CONNECTOME_PATH", None)
+        if getattr(self, "_tmp", None):
+            os.unlink(self._tmp)
+        fb._state.update({"conn": None, "brain": None, "readout": None, "members": None})
+
+    def test_encode_job_is_deterministic_and_reports_spikes(self):
+        self._job_env()
+        acts = ["general", "code"]
+        r = fb.handle_job({"op": "encode", "text": "کد امنیت را بررسی کن", "actions": acts})
+        self.assertTrue(r["ok"], r)
+        out = r["output"]
+        self.assertEqual(out["group"], 0)
+        self.assertGreater(out["stimNeurons"], 0)
+        self.assertGreater(out["spikes"], 0)
+        self.assertIn(out["predicted"], acts)
+        r2 = fb.handle_job({"op": "encode", "text": "کد امنیت را بررسی کن", "actions": acts})
+        self.assertEqual(out["fingerprint"], r2["output"]["fingerprint"])
+
+    def test_learn_job_then_encode_predicts_learned_action(self):
+        self._job_env()
+        acts = ["general", "code"]
+        text = "stack trace debug"
+        fp = fb.handle_job({"op": "encode", "text": text, "actions": acts})["output"]["fingerprint"]
+        state = None
+        for _ in range(5):
+            res = fb.handle_job({"op": "learn", "state": state, "fingerprint": fp,
+                                 "action": "code", "reward": 1.0, "actions": acts})
+            self.assertTrue(res["ok"], res)
+            state = res["output"]["state"]
+        after = fb.handle_job({"op": "encode", "text": text, "actions": acts, "state": state})
+        self.assertEqual(after["output"]["predicted"], "code")
+
+    def test_learn_job_rejects_unknown_action(self):
+        self._job_env()
+        bad = fb.handle_job({"op": "learn", "state": None, "fingerprint": {"1": 1.0},
+                             "action": "security", "reward": 1.0, "actions": ["general", "code"]})
+        self.assertFalse(bad["ok"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

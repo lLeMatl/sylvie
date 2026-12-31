@@ -97,10 +97,12 @@ export async function recordFeedback(env, scope, reward, turnId = null) {
       return { ok: false, reason: "quarantined" };
     }
     const r = reward > 0 ? 1 : -1;
+    const turnId129 = entry.last.id;
     const res = entry.controller.feedback({ text: entry.last.text, action: entry.last.action, reward: r });
     entry.last = null;
     await persist(env, scope, entry);
-    return { ok: true, applied: res.applied, rolledBack: res.rolledBack, replayAccuracy: res.after };
+    // Cycle 129: turnId lets the caller link feedback to the fly fingerprint of that turn.
+    return { ok: true, applied: res.applied, rolledBack: res.rolledBack, replayAccuracy: res.after, turnId: turnId129 };
   } catch {
     return { ok: false, reason: "error" };
   }
