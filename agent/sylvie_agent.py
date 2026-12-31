@@ -109,6 +109,8 @@ except ValueError:
 _WAKE_EVENT = threading.Event()
 _PENDING_REEXEC = None
 TERM_ALLOWLIST = [p.strip() for p in _env("SYLVIE_AGENT_TERM_ALLOWLIST").split(",") if p.strip()]
+# Cycle 120: characters that let one allowed prefix chain or substitute other commands.
+_TERM_SHELL_METACHARS = (";", "&", "|", "<", ">", "`", "$", "(", ")", "{", "}", "\n", "\r", "\\")
 try:
     TERM_TIMEOUT = max(1, int(_env("SYLVIE_AGENT_TERM_TIMEOUT", "15") or 15))
 except ValueError:
@@ -1562,6 +1564,12 @@ def run_term(cmd):
         if not allowed:
             first = stripped.split()[0]
             return _err("command not in allowlist: %s" % first)
+        # Cycle 120: the command runs with shell=True, so a prefix match alone is
+        # bypassable ("ls -d . ; rm ..." passes an "ls" allowlist). With an
+        # allowlist set, refuse any shell control character outright.
+        bad = next((ch for ch in _TERM_SHELL_METACHARS if ch in cmd), None)
+        if bad is not None:
+            return _err("shell control character not allowed with an allowlist: %r" % bad)
     try:
         proc = subprocess.run(
             cmd,
@@ -3268,8 +3276,16 @@ def _parse_feed(text):
     """[(guid, title, link)] from RSS/Atom via ElementTree; [] on failure."""
     import xml.etree.ElementTree as ET
     out = []
+    raw = str(text or "")
+    # Defence in depth (Cycle 117): RSS/Atom never needs a DTD. Refuse any
+    # DOCTYPE/ENTITY declaration before parsing, so entity-expansion ("billion
+    # laughs") cannot depend on the expat version of the host.
+    if re.search(r"<!\s*(DOCTYPE|ENTITY)", raw, re.IGNORECASE):
+        return out
     try:
-        root = ET.fromstring(str(text or ""))
+        # nosec B314: DOCTYPE/ENTITY are refused above and the body is size-capped
+        # by _fetch_feed_text (FEED_MAX_BYTES); no external entities are resolved.
+        root = ET.fromstring(raw)
     except Exception:
         return out
 

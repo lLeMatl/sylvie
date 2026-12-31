@@ -141,3 +141,5 @@ const CORE_SKILLS = {
   "web-scout": "---\nname: web-scout\ndescription: Pick the right web tool — /search to find, /fetch to read static pages, /browse (VPS browser) for JS-rendered pages, /shot for visuals.\nmetadata: {\"nanobot\":{\"emoji\":\"🧭\"}}\n---\n\n# Web Scout\n\nChoose by page kind, not habit:\n\n- Unknown location or fresh facts: `/search <topic>` (live web search).\n- Static article/page text: `/fetch <url>` (fast, no JS).\n- JS-heavy app or empty shell from /fetch: `/browse <url>` owner-only\n  VPS Chromium renders it (JS runs) and returns readable text.\n- Visual proof needed: `/shot <url>` (append `--wait=10` when the\n  user wants a fully-loaded capture).\n\nFormat adapted from HKUDS/nanobot (MIT) for Sylvie; tool names are Sylvie's.\n",
 };
 export const ALL_SKILLS = { ...NANO_SKILLS, ...CORE_SKILLS, ...EXTRA_SKILLS };
+// Cycle 122: same reason as GUARD_SKILLS (user-supplied $refs).
+Object.setPrototypeOf(ALL_SKILLS, null);

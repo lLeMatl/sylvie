@@ -57,4 +57,7 @@ While this skill is active:
 `,
 };
 
+// Cycle 122: lookups use user-supplied names ($ref, callback data). A plain
+// object would answer "constructor"/"__proto__" with inherited members.
+Object.setPrototypeOf(GUARD_SKILLS, null);
 export const GUARD_SLUGS = Object.keys(GUARD_SKILLS);

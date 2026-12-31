@@ -156,6 +156,13 @@ export function fitButtonLabel(text, maxUnits = 26) {
     acc += cl;
     w += cw;
   }
+  // Cycle 123 (UI review): do not cut a word in half ("پا…" for "پاسخ‌ها").
+  // Back up to the last space when that keeps at least half of the budget,
+  // so one long first word still gets a hard cut instead of a tiny label.
+  if (acc.length < str.length && !/\s/.test(str.charAt(acc.length)) && /\s/.test(acc)) {
+    const cut = acc.lastIndexOf(" ");
+    if (measureVisualWidth(acc.slice(0, cut)) >= budget / 2) acc = acc.slice(0, cut);
+  }
   acc = acc.replace(/[\s\-_.:،,/|(\[]+$/u, "").trim();
   if (!acc) {
     // Edge case: first cluster itself exceeds tiny budget

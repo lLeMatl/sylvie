@@ -10,7 +10,7 @@ import { SKILL_BODIES } from "./skill-bodies.js";
 const SKILL_REGISTRY_INDEX_BY_NAME = new Map(SKILL_REGISTRY.map((e, i) => [e.name, i]));
 import { GUARD_SKILLS, GUARD_SLUGS } from "./guard-skills.js";
 import { fetchPublicText, fetchPublicBytes, fetchPublicHeaders, htmlToText, readTextCapped, readBytesCapped, isGlobalIpLiteral } from "./sylvie/netguard.js";
-import { escapeHtml, stripTelegramHtml, convertMarkdownTables, markdownToTelegramHtml, splitTelegramHtml } from "./sylvie/telegram_html.js";
+import { escapeHtml, stripTelegramHtml, convertMarkdownTables, markdownToTelegramHtml, splitTelegramHtml, telegramVisibleLength } from "./sylvie/telegram_html.js";
 import { scrubLogValue, timingSafeEqualStr, timingSafeEqualStr as secretTokenMatches, encryptText, decryptText, dataEncryptionEnabled, isPrivacyMode, e2eEnabled, sealE2E, unsealE2E } from "./sylvie/security.js";
 import { buildExplicitSkillContext, buildSkillBodyBlock, getSkillDescription, findExplicitSkillRefs, ALL_SKILLS, stripSkillFrontmatter } from "./nano-skills.js";
 import { styleFaReply } from "./sylvie/persian.js";
@@ -659,7 +659,14 @@ async function touchAgentHeartbeat(env, info = {}) {
     // agent, status failure) must NOT wipe the stored userbot
     // block — meId is the gate's ground truth for self-chat.
     const newUserbot = info.userbot ? normalizeAgentUserbotHb(info.userbot) : null;
-    if (newUserbot && userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot)) {
+    // Cycle 121: a health flip (connection stage or update-loop liveness) is a
+    // capability-class change. Before this, it waited for the 120 s throttle, so
+    // a dead update loop could stay hidden across isolates for up to two minutes.
+    const ubHealthFlip121 = !!newUserbot && (
+      (newUserbot.stage || null) !== ((localAgentHeartbeat.userbot || {}).stage || null)
+      || (newUserbot.updateLoopAlive ?? null) !== ((localAgentHeartbeat.userbot || {}).updateLoopAlive ?? null)
+    );
+    if (newUserbot && (ubHealthFlip121 || userbotStableKey88(newUserbot) !== userbotStableKey88(localAgentHeartbeat.userbot))) {
       patch.userbot = newUserbot;
     } else if (newUserbot && JSON.stringify(newUserbot) !== JSON.stringify(localAgentHeartbeat.userbot || null)) {
       // Refresh volatile userbot fields (connAlive/stage/frames/lastClose) in RAM
@@ -1698,7 +1705,10 @@ async function buildVpsStatusView(env, callerIsOwner = false) {
     ? "پل غیرفعال است (توکن ست نشده)"
     : !hb
       ? (env.SYLVIE_KV ? "توکن ست است ولی ایجنتی هنوز وصل نشده" : "توکن ست است؛ KV وصل نیست پس تپش ایجنت بین isolateها دیده نمی‌شود (حافظهٔ موقت)")
-      : `آخرین تپش ${hbAgeMin} دقیقه پیش${hbAgeMin > 5 ? " ⚠️ (احتمالاً آفلاین)" : ""} · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}`;
+      : `آخرین تپش ${hbAgeMin} دقیقه پیش${hbAgeMin > 5 ? " ⚠️ (احتمالاً آفلاین)" : ""}` +
+        // Cycle 121: the agent build is owner-only detail (a guest must not learn
+        // which version to target); guests still see liveness.
+        (callerIsOwner ? ` · نسخهٔ ایجنت: ${escapeHtml(hb.version || "?")}` : "");
   const text =
     `🖥 <b>وضعیت پل VPS</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
     `▫️ توکن Worker: ${agentTokenConfigured(env) ? "✅ ست شده" : "➖ ست نشده"} · ذخیره: ${storeKindOf(env) === "kv" ? "KV ✅" : storeKindOf(env) === "do" ? "DO ✅" : "➖"}\n` +
@@ -3368,7 +3378,10 @@ async function handleUserbotEvent80(env, ev, trace80) {
   if (inGroup && ownerId && speakerId !== ownerId) {
     const probe = text.trim();
     const cls = classifySensitiveRequest(probe);
-    const adminCmd = /^(\/clear\b|\/export\b|خروجی چت|دانلود چت|\/skill\s+godmode\b)/i.test(probe);
+    // Cycle 121: the forget openers are refused for non-owners too (their confirm
+    // buttons already are, test_access_policy 13f). Anchored, so a normal sentence
+    // that starts with "فراموش کن" is not caught.
+    const adminCmd = /^(\/clear\b|\/export\b|خروجی چت|دانلود چت|\/skill\s+godmode\b|\/forget(knowledge)?\b|دانش را فراموش کن$|فراموش کن$)/i.test(probe);
     if (cls.sensitive || adminCmd) {
       logEvent("info", "access_sensitive_owner_only", { reason: adminCmd ? "owner-command" : cls.reason });
       if (noticeAllowed(`sensitive:${chatId}:${speakerId}`)) {
@@ -4020,7 +4033,8 @@ async function handleUserbotEvent80(env, ev, trace80) {
             if (!isOwnerUserId(env, fromId)) {
               const probeText = message.text || message.caption || "";
               const cls = classifySensitiveRequest(probeText);
-              const guestAdminCmd = /^(\/clear\b|\/export\b|خروجی چت|دانلود چت|\/skill\s+godmode\b)/i.test(probeText.trim());
+              // Cycle 121: same anchored set as the userbot gate (forget openers included).
+              const guestAdminCmd = /^(\/clear\b|\/export\b|خروجی چت|دانلود چت|\/skill\s+godmode\b|\/forget(knowledge)?\b|دانش را فراموش کن$|فراموش کن$)/i.test(probeText.trim());
               if (cls.sensitive || guestAdminCmd) {
                 logEvent("info", "access_sensitive_owner_only", { reason: guestAdminCmd ? "owner-command" : cls.reason });
                 if (noticeAllowed(`sensitive:${chatId}:${fromId ?? "anon"}`)) {
@@ -4879,7 +4893,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
 
         // Help / Documentation Trigger
         if (text === "/help" || text === "راهنما") {
-          const helpMsg = buildHelpText();
+          const helpMsg = buildHelpText({ ownerView: isOwnerUserId(env, fromId) });
           ctx.waitUntil(sendMessageWithKeyboard(token, chatId, helpMsg, HELP_KEYBOARD54));
           return okResponse();
         }
@@ -6597,7 +6611,12 @@ async function handleCallbackQuery(token, callbackQuery, env) {
         const d67 = String(callbackQuery.data || "");
         if (d67 === "set_mode_uncensored" || d67 === "set_mode_strict" || d67 === "skill_godmode"
           || d67 === "cmd_clear" || d67 === "cmd_export"
+          // Cycle 120: selfrules_clear_yes / userdata_reset_yes are global and
+          // owner-only (their handlers gate too). know_forget_yes / mem_forget_yes
+          // stay owner-only here by the explicit policy in test_access_policy 13f;
+          // see docs/security-scan.md (open decision: per-account forget for guests).
           || d67 === "know_forget_yes" || d67 === "mem_forget_yes"
+          || d67 === "selfrules_clear_yes" || d67 === "userdata_reset_yes"
           || d67 === "vps_update_run"
           || d67.startsWith("guardtoggle_")) {
           toast = SENSITIVE_OWNER_ONLY_TOAST;
@@ -6739,7 +6758,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "cmd_export") {
     await handleExportChatPipeline(token, chatId, env, acctKeyCb);
   } else if (data === "cmd_help") {
-    const helpMsg = buildHelpText();
+    const helpMsg = buildHelpText({ ownerView: isOwnerUserId(env, cbUserId) });
     await editMessageWithKeyboard(token, chatId, messageId, helpMsg, HELP_KEYBOARD54);
   } else if (data === "set_mode_auto") {
     userModes[acctKeyCb] = "auto";
@@ -6933,7 +6952,13 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (String(data).startsWith("cog_fb_good:") || String(data).startsWith("cog_fb_bad:")) {
     // Cycle 113d: one-tap feedback. The turn id in the button must match the
     // scope's latest suggestion, otherwise the press is refused as stale.
-    const [kind, turnRaw] = String(data).split(":");
+    // Cycle 119: the button is bound to the scope it was made for. A press from
+    // another account (e.g. a forwarded bot message) or an old unbound button is refused.
+    const [kind, turnRaw, ownerRaw] = String(data).split(":");
+    if (!ownerRaw || String(ownerRaw) !== String(acctKeyCb)) {
+      await editMessageWithKeyboard(token, chatId, messageId, "🔒 این دکمه مربوط به حساب شما نیست یا قدیمی است؛ بازخورد ثبت نشد.", { inline_keyboard: [] }).catch(() => {});
+      return okResponse();
+    }
     const rr = await recordFeedback(env, acctKeyCb, kind === "cog_fb_good" ? 1 : -1, turnRaw);
     const msg = rr.ok
       ? (rr.rolledBack ? "بازخورد ثبت شد؛ چون دقت یادگیری افت کرد، آن به‌روزرسانی برگشت داده شد." : "ممنون! بازخورد شما ثبت و یادگیری اعمال شد.")
@@ -7004,7 +7029,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
       inline_keyboard: [[{ text: "🔙 جعبه‌ابزار", callback_data: "cmd_tools_menu" }]]
     });
   } else if (data === "cmd_tools_menu") {
-    const toolsMenuMsg = buildToolsMenuText();
+    const toolsMenuMsg = buildToolsMenuText({ ownerView: isOwnerUserId(env, cbUserId) });
     const toolsKeyboard = applyResponsiveKeyboardLayout({
       inline_keyboard: [
         [
@@ -8636,8 +8661,8 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       if (cogTurn && cogTurn.turnId && cognitionEnabled(env) && Number(chatId) > 0 && finalReply55.length >= 120) {
         await sendMessageWithKeyboard(token, chatId, "🧠 این پاسخ به کارتان آمد؟", {
           inline_keyboard: [[
-            { text: "👍 بله", callback_data: `cog_fb_good:${cogTurn.turnId}` },
-            { text: "👎 نه", callback_data: `cog_fb_bad:${cogTurn.turnId}` },
+            { text: "👍 بله", callback_data: `cog_fb_good:${cogTurn.turnId}:${acct75}` },
+            { text: "👎 نه", callback_data: `cog_fb_bad:${cogTurn.turnId}:${acct75}` },
           ]],
         }).catch(() => {});
       }
@@ -9794,7 +9819,7 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
     ? applyResponsiveKeyboardLayout(extra.replyMarkup, { surface: surfaceFromChatId(chatId) })
     : null;
   const htmlStr = String(html || "");
-  const htmlChunks = htmlStr.length > 4096 ? splitTelegramHtml(htmlStr, 4050) : [htmlStr];
+  const htmlChunks = telegramVisibleLength(htmlStr) > 4096 ? splitTelegramHtml(htmlStr, 4050) : [htmlStr];
 
   const dispatchOneHtmlChunk = async (chunkText, chunkMarkup, isFirst) => {
     const payload = {
@@ -10019,7 +10044,8 @@ async function sendMessage(token, chatId, text, extra = null) {
     } catch {}
   }
   const html = markdownToTelegramHtml(text);
-  const chunks = html.length > 4096 ? splitTelegramHtml(html, 4050) : [html];
+  // Cycle 122: split on VISIBLE length (Telegram limit is after entity parsing).
+  const chunks = telegramVisibleLength(html) > 4096 ? splitTelegramHtml(html, 4050) : [html];
   let lastRes = null;
   for (let i = 0; i < chunks.length; i++) {
     const payload = { chat_id: chatId, text: chunks[i], parse_mode: "HTML" };
@@ -10080,7 +10106,8 @@ async function sendMessageWithKeyboard(token, chatId, text, keyboard, extra = nu
     ? applyResponsiveKeyboardLayout(keyboard, { surface: surfaceFromChatId(chatId) })
     : null;
   const html = markdownToTelegramHtml(text);
-  const chunks = html.length > 4096 ? splitTelegramHtml(html, 4050) : [html];
+  // Cycle 122: split on VISIBLE length (Telegram limit is after entity parsing).
+  const chunks = telegramVisibleLength(html) > 4096 ? splitTelegramHtml(html, 4050) : [html];
   let lastRes = null;
   for (let i = 0; i < chunks.length; i++) {
     const isLast = i === chunks.length - 1;

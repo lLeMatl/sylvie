@@ -44,7 +44,7 @@ export function sanitizeHrefUrl(rawUrl) {
 // Check that formatting tags inside a fragment are properly nested and closed.
 export function isBalancedTelegramHtml(html) {
   const open = [];
-  const tagRe = /<(\/?)([a-z][a-z0-9-]*)(?:\s[^>]*)?>/gi;
+  const tagRe = /<(\/?)([a-z][a-z0-9-]*)(?:\s[^<>]*)?>/gi;
   let m;
   while ((m = tagRe.exec(String(html || ""))) !== null) {
     const close = m[1] === "/";
@@ -254,7 +254,7 @@ export function markdownToTelegramHtml(md) {
 // [{ name, openTag, closeTag }, ...] in opening order.
 function scanOpenTagStack(html) {
   const stack = [];
-  const tagRe = /<(\/?)([a-z][a-z0-9-]*)(\s[^>]*)?>/gi;
+  const tagRe = /<(\/?)([a-z][a-z0-9-]*)(\s[^<>]*)?>/gi;
   let m;
   while ((m = tagRe.exec(String(html || ""))) !== null) {
     const close = m[1] === "/";
@@ -319,6 +319,23 @@ function safeHtmlSplitIndex(str, targetEnd) {
 
 // Split an already-rendered Telegram HTML message into valid chunks <= limit,
 // closing any open tags at chunk seams and reopening them in the next chunk.
+// Cycle 122: Telegram's 4096 limit applies to the text AFTER entity parsing
+// (Bot API sendMessage: "1-4096 characters after entities parsing"). Tags do
+// not count and entities count as the one character they stand for. Splitting
+// on raw HTML length (the old rule) split messages that Telegram would accept.
+export function telegramVisibleLength(html) {
+  const visible = String(html ?? "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;/g, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_m, d) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&amp;/g, "&");
+  return visible.length;
+}
+
 export function splitTelegramHtml(html, limit = TELEGRAM_MAX_HTML_CHARS) {
   const src = String(html || "");
   if (!src) return [];

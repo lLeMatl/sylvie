@@ -412,6 +412,15 @@ res = agent.execute_job({"kind": "term", "cmd": "rm -rf ."})
 check("allowlist blocks rm", not res["ok"] and "allowlist" in (res["error"] or ""), str(res))
 res = agent.execute_job({"kind": "term", "cmd": "echo still-ok"})
 check("allowlist permits echo", res["ok"] and "still-ok" in res["output"], str(res))
+# Cycle 120: shell chaining/substitution must not bypass a prefix allowlist.
+agent.TERM_ALLOWLIST = ["echo"]
+for _inj in ["echo ok ; rm -rf .", "echo ok && rm -rf .", "echo ok | sh", "echo $(id)", "echo `id`", "echo ok > pwned.txt", "echo ok\nrm -rf ."]:
+    _r = agent.execute_job({"kind": "term", "cmd": _inj})
+    check("allowlist refuses chaining: %r" % _inj, not _r["ok"] and "control character" in (_r["error"] or ""), str(_r))
+check("allowlist: no pwned file created", not (TMP / "pwned.txt").exists())
+_r = agent.execute_job({"kind": "term", "cmd": "echo plain-words-ok"})
+check("allowlist still runs plain allowed command", _r["ok"] and "plain-words-ok" in _r["output"], str(_r))
+agent.TERM_ALLOWLIST = []
 agent.TERM_ALLOWLIST = []
 
 # unknown kind
@@ -556,6 +565,32 @@ _feedxml39 = ('<?xml version="1.0"?><rss version="2.0"><channel>'
 check("feed parser extracts entries",
       [e[1] for e in agent._parse_feed(_feedxml39)] == ["Post One", "Post Two"],
       str(agent._parse_feed(_feedxml39))[:160])
+_bomb117 = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY a "x">'
+            '<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]>'
+            '<rss><channel><item><title>&b;</title><link>https://e.com/x</link></item></channel></rss>')
+check("feed parser refuses DOCTYPE/ENTITY (no entity expansion)", agent._parse_feed(_bomb117) == [],
+      str(agent._parse_feed(_bomb117))[:120])
+check("feed parser refuses lowercase ENTITY too", agent._parse_feed(_bomb117.replace("<!DOCTYPE", "<!doctype")) == [])
+# Cycle 120: nested "billion laughs" behaviour check. HONEST SCOPE: expat 2.5
+# (this sandbox) already refuses this payload on its own, so this test does NOT
+# prove the DOCTYPE guard. The guard itself is proven by the Cycle 118 test
+# above (harmless <!ENTITY> is refused, and fails when the guard is removed).
+_lol = ['<?xml version="1.0"?>\n<!DOCTYPE lolz [\n<!ENTITY lol "lol">\n']
+_lol.append('<!ENTITY lol1 "' + "&lol;" * 10 + '">\n')
+for _i in range(2, 10):
+    _lol.append('<!ENTITY lol%d "' % _i + ("&lol%d;" % (_i - 1)) * 10 + '">\n')
+_lol.append(']>\n<rss version="2.0"><channel><item><guid>g1</guid><title>&lol9;</title><link>https://example.com/a</link></item></channel></rss>')
+_bomb_nested = "".join(_lol)
+_t0 = _time31.time()
+_parsed_bomb = agent._parse_feed(_bomb_nested)
+_dt_bomb = _time31.time() - _t0
+check("billion-laughs feed refused (no items)", _parsed_bomb == [], str(_parsed_bomb)[:120])
+check("billion-laughs refused quickly (<1s, no expansion)", _dt_bomb < 1.0, "%.3fs" % _dt_bomb)
+_good_feed = ('<?xml version="1.0"?><rss version="2.0"><channel>'
+              '<item><guid>g-ok</guid><title>Hello</title><link>https://example.com/ok</link></item>'
+              '</channel></rss>')
+check("normal RSS feed still parses (positive control)", any(g == "g-ok" for g, _t, _l in agent._parse_feed(_good_feed)))
+check("feed parser still reads a plain RSS feed", len(agent._parse_feed(_feedxml39)) == 2)
 _orig_feed_fetch39 = agent._fetch_feed_text
 _orig_feed_problem39 = agent._feed_url_problem
 agent._fetch_feed_text = lambda url: _feedxml39
@@ -2282,18 +2317,21 @@ finally:
 _mgr80.state["stage"] = "connecting"
 
 
-async def _late_connect85():
-    await _asyncio80.sleep(0.3)
-    _mgr80.state["stage"] = "connected"
-    return {"ok": True}
-
-
-_late85 = _asyncio80.run_coroutine_threadsafe(_late_connect85(), _mgr80.loop)
-_joined85 = _asyncio80.run_coroutine_threadsafe(_mgr80._wait_connected(5), _mgr80.loop).result(timeout=10)
-check("userbot wait_connected joins when connection lands", _joined85 is True)
-_mgr80.state["stage"] = "connect_failed"
-_never85 = _asyncio80.run_coroutine_threadsafe(_mgr80._wait_connected(1), _mgr80.loop).result(timeout=10)
-check("userbot wait_connected times out cleanly", _never85 is False)
+# Cycle 120: deterministic. The shared manager above runs a real connect loop
+# in the background, which can overwrite the stage the test sets. These checks
+# use a fresh, unstarted manager so only the test drives the stage.
+import tempfile as _tf85b, threading as _th85b
+import time as _time85
+_fresh85 = _ub80mod.UserbotManager(_tf85b.mkdtemp(prefix="sylvie85-"), client_factory=_factory80)
+def _late85b():
+    _time85.sleep(0.3)
+    _fresh85.state["stage"] = "connected"
+_th85b.Thread(target=_late85b, daemon=True).start()
+check("userbot wait_connected joins when connection lands",
+      _asyncio80.run(_fresh85._wait_connected(5)) is True)
+_fresh85.state["stage"] = "connect_failed"
+check("userbot wait_connected times out cleanly",
+      _asyncio80.run(_fresh85._wait_connected(1)) is False)
 # Cycle 86: transport selection (cloudflare relay > proxy > direct)
 os.environ["SYLVIE_MT_RELAY"] = "wss://worker.example.invalid/telegram/mtproto-relay"
 _fake_ws86 = type(_types80)("websockets")
@@ -3205,6 +3243,36 @@ with _tmp108.TemporaryDirectory() as _vws112:
     _capped_ok = _ve._download_file("https://example.invalid/huge.onnx", _ve.piper_dir / "huge.onnx", min_bytes=1, max_bytes=130000)
     check("VoiceEngine._download_file aborts streams exceeding max_bytes and cleans .part",
           _capped_ok is False and not (_ve.piper_dir / "huge.onnx.part").exists())
+
+# Cycle 120: workspace symlinks must not let read/write escape the workspace.
+import tempfile as _tf120
+_root120 = Path(_tf120.mkdtemp(prefix="sylvie120-"))
+_ws120 = _root120 / "ws"
+_out120 = _root120 / "outside"
+_ws120.mkdir()
+_out120.mkdir()
+(_out120 / "target.txt").write_text("ORIGINAL", encoding="utf-8")
+try:
+    (_ws120 / "linkdir").symlink_to(_out120, target_is_directory=True)
+    (_ws120 / "linkfile.txt").symlink_to(_out120 / "target.txt")
+    _orig_ws120 = agent.WORKSPACE
+    agent.WORKSPACE = _ws120.resolve()
+    try:
+        r1 = agent.execute_job({"kind": "write", "path": "linkdir/new.txt", "content": "PWNED"})
+        check("write through symlinked directory refused", not r1["ok"], str(r1)[:120])
+        check("symlinked directory: outside file not created", not (_out120 / "new.txt").exists())
+        r2 = agent.execute_job({"kind": "write", "path": "linkfile.txt", "content": "PWNED"})
+        check("write through symlinked file refused", not r2["ok"], str(r2)[:120])
+        check("symlinked file: outside content unchanged", (_out120 / "target.txt").read_text(encoding="utf-8") == "ORIGINAL")
+        r3 = agent.execute_job({"kind": "read", "path": "linkfile.txt"})
+        check("read through symlinked file refused", not r3["ok"], str(r3)[:120])
+        r4 = agent.execute_job({"kind": "write", "path": "notes/ok.txt", "content": "fine"})
+        check("normal write inside workspace still works", r4["ok"], str(r4)[:120])
+    finally:
+        agent.WORKSPACE = _orig_ws120
+finally:
+    import shutil as _sh120
+    _sh120.rmtree(_root120, ignore_errors=True)
 
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

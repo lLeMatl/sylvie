@@ -433,40 +433,58 @@ function catalogCommandLabel(tool) {
   return tool.command || tool.triggers[0] || tool.title;
 }
 
-let helpCache = null;
-let toolsMenuCache = null;
+// Cycle 121: per-view caches (owner sees everything; guests do not).
+const helpCacheByView = { owner: null, guest: null };
+// Commands that the owner gate refuses for non-owners (probe in Cycle 121:
+// each replies "فقط با اجازهٔ پدرم"). Guests should not be shown them.
+const OWNER_ONLY_HELP_COMMANDS = new Set([
+  "/term", "/vpsupdate", "/vpswrite", "/vpsfile", "/vpsresult", "/redevalpack",
+  "/export", "/clear", "/selfrules", "/clearselfrules",
+]);
 
 // Full /help text generated from TOOL_CATALOG (grouped media/tools).
-export function buildHelpText() {
-  if (helpCache) return helpCache;
+// opts.ownerView defaults to true (keeps every existing caller unchanged).
+export function buildHelpText(opts = {}) {
+  const ownerView = opts.ownerView !== false;
+  const viewKey = ownerView ? "owner" : "guest";
+  if (helpCacheByView[viewKey]) return helpCacheByView[viewKey];
+  const visible = (t) => ownerView || !OWNER_ONLY_HELP_COMMANDS.has(String(catalogCommandLabel(t)).split(/\s/)[0]);
   // 82 lines × 2 spaces of wrapper = 164 chars of pure padding; dropping
   // them keeps the whole help under Telegram's 4096 hard limit with real
   // headroom (verified by the cycle-67 drift guard in test_pipeline).
   const line = (t) => `▫️<code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code>:${t.title}`;
-  const media = TOOL_CATALOG.filter((t) => t.group === "media").map(line).join("\n");
-  const tools = TOOL_CATALOG.filter((t) => t.group !== "media").map(line).join("\n");
-  helpCache = `📖 <b>راهنمای دستورات</b>\n` +
+  const media = TOOL_CATALOG.filter((t) => t.group === "media" && visible(t)).map(line).join("\n");
+  const tools = TOOL_CATALOG.filter((t) => t.group !== "media" && visible(t)).map(line).join("\n");
+  const trailer = ownerView
+    ? `▫️<code>/free · /vpsupdate</code>:حالت رایگان و آپدیت ایجنت`
+    : `▫️<code>/free</code>:حالت رایگان`;
+  helpCacheByView[viewKey] = `📖 <b>راهنمای دستورات</b>\n` +
     `━━━━━━━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای:</b>\n${media}\n\n` +
     `🔹 <b>ابزارها:</b>\n${tools}\n` +
     `▫️<code>/id · /info · /idcheck [هدف]</code>:آیدی و افشا\n` +
-    `▫️<code>/free · /vpsupdate</code>:حالت رایگان و آپدیت ایجنت`;
-  return helpCache;
+    trailer;
+  return helpCacheByView[viewKey];
 }
 
 // Tools-menu text generated from the catalog (tools group).
-export function buildToolsMenuText() {
-  if (toolsMenuCache) return toolsMenuCache;
+// Cycle 121: same owner-view filter as /help (guests do not see owner-only tools).
+const toolsMenuCacheByView = { owner: null, guest: null };
+export function buildToolsMenuText(opts = {}) {
+  const ownerView = opts.ownerView !== false;
+  const viewKey = ownerView ? "owner" : "guest";
+  if (toolsMenuCacheByView[viewKey]) return toolsMenuCacheByView[viewKey];
+  const visible = (t) => ownerView || !OWNER_ONLY_HELP_COMMANDS.has(String(catalogCommandLabel(t)).split(/\s/)[0]);
   const lines = TOOL_CATALOG
-    .filter((t) => t.group === "tools")
+    .filter((t) => t.group === "tools" && visible(t))
     .map((t) => `▫️ <b>${t.title}:</b> <code>${catalogCommandLabel(t)}</code>`)
     .join("\n");
-  toolsMenuCache = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie</b>\n` +
+  toolsMenuCacheByView[viewKey] = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `برای استفاده سریع، روی هر دستور زیر کلیک کنید یا دکمه‌های شیشه‌ای را بزنید:\n\n` +
     lines +
     `\n\n<i>💡 مهارت ثابت: <code>/skill &lt;نام&gt;</code> — خودکار: <code>/skill auto</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code></i>`;
-  return toolsMenuCache;
+  return toolsMenuCacheByView[viewKey];
 }
 let manifestCache = null;
 

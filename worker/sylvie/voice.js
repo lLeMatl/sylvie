@@ -329,7 +329,10 @@ export function parseVoiceCommand(rawArgs, currentPref = null) {
   const spdM = arg.match(/^(?:speed|سرعت)\s+([0-9]+(?:[.,][0-9]+)?)$/i);
   if (spdM) {
     const rawSpd = parseFloat(spdM[1].replace(",", "."));
-    if (!Number.isFinite(rawSpd) || rawSpd < 0.5 || rawSpd > 2.0) {
+    // Cycle 123 (UX review): validate against the same 0.70..1.50 range the
+    // error message and normalizeVoicePref use. Before, 1.8 was accepted and
+    // silently clamped to 1.5 while the message said "between 0.7 and 1.5".
+    if (!Number.isFinite(rawSpd) || rawSpd < 0.7 || rawSpd > 1.5) {
       return { action: "error", message: "⚠️ سرعت باید بین <code>0.7</code> تا <code>1.5</code> باشد (مثال: <code>/voice speed 1.1</code>)." };
     }
     const clamped = Math.min(1.5, Math.max(0.7, Math.round(rawSpd * 100) / 100));

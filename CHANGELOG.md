@@ -7,6 +7,98 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### UI review and self-check (Cycle 123, steps 14–20)
+- **Button labels** (`worker/sylvie/keyboard.js`): in the 11-row menu, truncation cut words in half ("بررسی اخلاقی پا…"
+  for "پاسخ‌ها"). The cut now backs up to the last space when that keeps at least half the budget. Test:
+  `test/test_button_label_wordcut.mjs` (fails on the pre-fix code with `پا…`).
+- **Telegram limit citation**: the Bot API `sendMessage` text limit is "1-4096 characters after entities parsing" (checked
+  against the live docs, Cycle 123). Telegram requires `<`, `>`, `&` to be escaped in HTML text.
+- **Self-check correction**: the earlier negative run for `test_telegram_visible_length` used a copy that already had the
+  fix, so it proved nothing. Re-run against the real pre-fix tree (`1d81d03`) with a raw-length shim: fails on the
+  behavioral assertion.
+
+### Security + correctness follow-up (Cycle 122, step 16 audit)
+- **Prototype-key lookups** (`worker/guard-skills.js`, `worker/nano-skills.js`, `worker/sylvie/persian.js`):
+  user-written `$constructor` injected `function Object() { [native code] }` into the system prompt, and
+  Persian normalization/TTS turned the word `constructor` into the same string. Catalogs and word tables are now
+  null-prototype objects. Term counts (`fastpath.js`, `knowledge.js`) read own properties only.
+- **Quadratic HTML tag regexes** (`telegram_html.js`, `id_exposure.js`): `[^>]*` → `[^<>]*`. Measured on the
+  pre-fix code: `splitTelegramHtml` on 16 KB of unclosed `<` took 47 ms and 65 KB took 179 ms (quadratic). After the
+  fix both take about 1 ms. Output identical on sample markdown (differential check). Telegram requires `<` and `>`
+  inside attribute values to be escaped, so `[^<>]*` matches only valid input.
+- **Telegram length**: the 4096 limit applies after entity parsing; splitting now uses visible length
+  (`telegramVisibleLength`), not raw HTML length.
+- Agent feed parser: B314 documented as mitigated (DOCTYPE/ENTITY refused before parse; body size-capped).
+- New tests (in `npm test`): `test_term_counts_proto`, `test_telegram_visible_length`, `test_skill_catalog_proto`,
+  `test_persian_proto`, `test_html_tag_linear`. Each fails on the original code.
+
+### Role-play review fixes: guest-visible surfaces and a throttle defect (Cycle 121, steps 20–24)
+- **Guest `/help` and tools menu** listed owner-only commands (`/vpswrite`, `/vpsupdate`, `/term`, `/clear`, ...). Now
+  filtered per view (`buildHelpText({ownerView})`, `buildToolsMenuText({ownerView})`), with separate caches. The owner
+  view is unchanged. Guest `/help` now fits one message with its keyboard (was two messages, keyboard on the second).
+  Tests: `test/test_help_owner_view.mjs` (mutation fails it) and `test_access_policy` 13e2.
+- **Dead forget buttons:** typed `/forget`, `/forgetknowledge` now get the owner-only refusal up front (both webhook and
+  userbot gates, anchored regex), instead of a confirmation whose button always refused. The owner still confirms.
+  The policy itself is unchanged and the open question is in `docs/security-scan.md`. Test: `test_access_policy` 13e3
+  (mutation of the webhook gate fails it).
+- **`/vpsstatus` for guests** no longer shows the agent build; guests see liveness only. Smoke test asserts it.
+- **Userbot health flip throttled (real defect):** heartbeat writes are throttled to 120 s, and a stage or update-loop
+  liveness change was not on the bypass list. Across isolates, a dead update loop could stay hidden for up to two minutes.
+  Health flips now bypass the throttle. Test: `test/test_agent_route_auth.mjs` (mutation fails it).
+  Honest note: this is also the likely reason the handler smoke test became order- and time-dependent after the drain
+  change. The root cause of the old intermittent CI failure is still a hypothesis, not confirmed.
+- Docs: `docs/review-roleplay-cycle121.md` (the two role-play reviews, complaints as said, fixes, and open items).
+  Research: Telegram's 1–4096 limit is on the text after entity parsing; the Worker splits on raw HTML length. Open.
+
+### Security audit round 2: callbacks, `/term` allowlist, ReDoS triage (Cycle 121)
+- **Callback role gate (investigated, policy kept):** `know_forget_yes` / `mem_forget_yes` are refused for non-owners
+  by the explicit policy in `test_access_policy` 13f. A probe showed the typed `/forget` and `/forgetknowledge` open
+  the confirmation for a guest in a group, and only the confirm button refuses. That is inconsistent, but the fix
+  depends on a product decision (guest self-service deletion vs owner-only opener), so the policy is unchanged. Open
+  decision recorded in `docs/security-scan.md`. `selfrules_clear_yes` and `userdata_reset_yes` (global, owner-only) were
+  added to the pre-check list; the handlers gate too.
+- **Per-route auth verified** for `/agent/status`, `/agent/blob/`, `/agent/diag/reset`, `/telegram/userbot-events`,
+  `/agent/poll`, `/agent/result`: 401 without or with a wrong token, 503 when unconfigured, 200 with the right token
+  (positive control). New `test/test_agent_route_auth.mjs`, wired into `npm test`.
+- **Bug fixed (`/term` allowlist bypass):** the allowlist is a prefix check but the command runs with `shell=True`, so
+  `ls -d . ; echo X` passed an `ls` allowlist (verified). With an allowlist set, shell control characters are now refused
+  (`; & | < > ` $ ( ) { }`, newline, CR, backslash). Seven bypass cases tested, and the mutation fails all seven.
+  **Decision for the owner:** with an EMPTY allowlist, `/term` is still the owner's full shell, as documented. Changing
+  that default would break the existing owner workflow, so it is left as an explicit operator choice. Set the allowlist.
+- **Feed parser (Bandit B314):** the Cycle 118 DOCTYPE/ENTITY guard is covered by its own test (fails when removed).
+  Honest note: a nested billion-laughs payload is also refused by expat 2.5 on its own, so that test checks behavior only.
+- **ReDoS triage (eslint-plugin-security, 41 unsafe-regex hits):** one real quadratic case, `NOISE_YEAR_RE` in
+  `id_exposure_intel.js` (32 KB of separators: 580 ms). Input is now capped at 256 characters (breach names are short),
+  and the test runs in about 1 ms. Other flagged patterns measured as quadratic at most, on inputs of at most a few KB.
+- **Bidi characters:** `access.js` contained raw U+202A/U+202E inside a sanitizer's regex class. Now written as escapes
+  (identical behavior, verified). The remaining bidi marks are intentional RTL/LTR marks inside Persian strings.
+- **eslint-plugin-security triage (`worker/`, 18 files, 437 raw hits):** 323 `detect-object-injection` (generic, not
+  triaged one by one), 4 timing (false positives: the constant-time compare runs inside `agentAuthorized`), 4
+  non-literal `RegExp` (all escaped or fixed literals; `attrName` is only `"name"`/`"property"`).
+
+### VPS bridge review: symlink escapes and a racy agent test (Cycle 120)
+- Review of `/vpswrite` and the agent write/read jobs: owner gate, 12,000-character cap, and path resolution confirmed.
+- New regression tests: writes and reads through a workspace symlink (to a directory and to a file) are refused, and
+  the outside target is left unchanged. A mutation that removes resolution makes the traversal tests fail.
+- Handler smoke test: the userbot drain polled until a 25 s wall-clock cap in 5 of 8 cases (measured). It now ends when no job is queued and no Worker task is in flight. Suite: 118 checks, exit 0, runtime about 138 s (was about 263 s). Honest note: a mutant that stops on the first empty poll still passes, so this change removes a timing dependency and speeds the test up, but it does not prove the cause of the intermittent CI failure, which remains unconfirmed.
+- Fix: two userbot `wait_connected` checks shared a manager with a live background connect loop, so they could race.
+  They now use a fresh, unstarted manager. The suite passed three times in a row after the change.
+
+### Callback ownership for one-tap feedback (Cycle 119)
+- Review of callback handlers (step 16/17): destructive callbacks (`know_forget_yes`, `mem_forget_yes`,
+  `userdata_reset_yes`, `selfrules_clear_yes`) re-check the owner inside the handler, not only in the role gate.
+- Fix: a feedback button now carries the account it was made for (`cog_fb_good:<turn>:<account>`). A press from
+  another account, for example a forwarded bot message, or an old unbound button is refused and scores nothing.
+  Previously a forwarded button could score a turn id that happened to exist in the presser's own scope.
+- Tests: `test/test_cognitive_e2e.mjs` covers foreign and unbound presses; a mutation that disables the check fails.
+
+### Tool-assisted security scan (Cycle 118)
+- bandit over `agent/` and eslint-plugin-security over `worker/`, triaged in `docs/security-scan.md`.
+- Fix: the VPS feed parser refuses DOCTYPE/ENTITY declarations before parsing (defence in depth; expat 2.5 already
+  limits amplification on this host). Covered by two new agent tests.
+- Verified, no change needed: bidi control characters (only inside a sanitizer regex), ReDoS candidates (max 0.28 ms
+  on adversarial 5k-char inputs), timing findings (enum comparison, not secrets), SSRF/feedwatch guard.
+
 ### Mission report (Cycle 117)
 - `docs/mission-report.md`: architecture map (seven components → files), PR history, test evidence, measured
   per-turn CPU (≈0.14 ms, sandbox Node) and RAM, learning results with limits, security audit scope, license
