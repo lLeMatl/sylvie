@@ -249,7 +249,7 @@ export function buildFocusedCapabilitiesPrompt(skillId) {
     .join("\n");
   focusedCapabilitiesCache[cacheKey] =
 `[Active Sylvie skill for this turn: ${preset.id} — ${preset.description}
-Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts, voice settings /voice), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. Tool-call syntax: you have NO JSON/function-call channel — never print {"tool": ...} objects as your reply. When the owner asks you to run a VPS command, reply with ONE bare line \`/vps <command>\` (or \`/vpsfile <path>\`, \`/vpsls [path]\`, \`/vpssend <path>\`); the runtime executes that line for real and strips it from your visible reply. /tts and /fetch lines trigger the same way. If unsure what to run, say briefly what you would run instead of inventing syntax. You DO have access to your own code (synced snapshot sylvie-src/ on the VPS agent — owner reads via /vpsfile, writes via /vpswrite, live proof via /vpsstatus); NEVER claim you lack access to your own code or cannot improve it. If the user corrects a result you sent ('هنوز لود نشده', 'عکس‌ها نیامدند', 'دوباره بگیر'), the target is in context — re-run the same tool with the fix (e.g. /shot with a longer wait) instead of asking which item they mean. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language (if the user writes Persian, always answer in fluent Persian — never Arabic, even for greetings). Never emit pipe tables in Telegram; use bold-titled lines.
+Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts, voice settings /voice), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. Tool-call syntax: you have NO JSON/function-call channel — never print {"tool": ...} objects as your reply. When the owner asks you to run a VPS command, reply with ONE bare line \`/vps <command>\` (or \`/vpsfile <path>\`, \`/vpsls [path]\`, \`/vpssend <path>\`); the runtime executes that line for real and strips it from your visible reply. /tts and /fetch lines trigger the same way. If unsure what to run, say briefly what you would run instead of inventing syntax. Never emit any OTHER slash-command line (/doctor, /status, /ubstatus, /help…) as your reply either — those run only when the user types them; the runtime strips such lines (for the owner it still runs the read-only status views). You DO have access to your own code (synced snapshot sylvie-src/ on the VPS agent — owner reads via /vpsfile, writes via /vpswrite, live proof via /vpsstatus); NEVER claim you lack access to your own code or cannot improve it. If the user corrects a result you sent ('هنوز لود نشده', 'عکس‌ها نیامدند', 'دوباره بگیر'), the target is in context — re-run the same tool with the fix (e.g. /shot with a longer wait) instead of asking which item they mean. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language (if the user writes Persian, always answer in fluent Persian — never Arabic, even for greetings). Never emit pipe tables in Telegram; use bold-titled lines.
 Most relevant tools for this skill (invoke-by-user-text, or by emitting one bare command line as above; both run for real in this bot):
 ${toolLines}
 Full catalog: ${TOOL_CATALOG.length} tools and ${Object.keys(SKILL_PRESETS).length} skills — the user can browse them with /help and /skills.]`;
@@ -1061,7 +1061,8 @@ function mapLeakedToolJson127(p) {
   if (tool === "vpsfile" || op === "read") return path ? { op: "read", path: path.slice(0, 200) } : null;
   if (tool === "vpssend") return path ? { op: "send", path: path.slice(0, 200) } : null;
   if (tool === "vpsls" || op === "list" || op === "ls") return { op: "ls", path: (path || ".").slice(0, 200) || "." };
-  if (tool === "vpsstatus") return { op: "status" };
+  if (tool === "vpsstatus" || tool === "doctor") return { op: "view", cmd: "/" + tool };
+  if (tool === "status" || tool === "ubstatus") return { op: "view", cmd: "/" + tool };
   return null;
 }
 
@@ -1104,7 +1105,7 @@ export function extractLeakedVpsCommands(text) {
     }
     i = end + 1;
   }
-  const lineRe = /^(\s*)(\/vpsfile|\/vpsls|\/vpssend|\/vpsstatus|\/vps)(?:\s+(.*?))?\s*$/;
+  const lineRe = /^(\s*)(\/vpsfile|\/vpsls|\/vpssend|\/vpsstatus|\/doctor|\/status|\/ubstatus|\/vps)(?:\s+(.*?))?\s*$/;
   let offset = 0;
   for (const line of raw.split("\n")) {
     const lineStart = offset, lineEnd = offset + line.length;
@@ -1118,7 +1119,7 @@ export function extractLeakedVpsCommands(text) {
     else if (verb === "/vpsfile") { if (!arg) continue; commands.push({ op: "read", path: arg.slice(0, 200) }); }
     else if (verb === "/vpssend") { if (!arg) continue; commands.push({ op: "send", path: arg.slice(0, 200) }); }
     else if (verb === "/vpsls") commands.push({ op: "ls", path: arg.slice(0, 200) || "." });
-    else if (verb === "/vpsstatus") commands.push({ op: "status" });
+    else if (verb === "/vpsstatus" || verb === "/doctor" || verb === "/status" || verb === "/ubstatus") commands.push({ op: "view", cmd: verb });
     else continue;
     spans.push([lineStart, lineEnd]);
     if (commands.length >= 8) break;
