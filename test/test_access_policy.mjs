@@ -558,7 +558,10 @@ const telegramTexts = () => calls
   calls.length = 0;
   await sendAs({ chatId: 880800, chatType: "private", fromId: Number(OWNER), text: "/help" });
   const owned = calls.filter((c) => c.url.includes("sendMessage")).map((c) => String(c.init.body || "")).join("\n");
-  assert.ok(owned.includes("/vpswrite"), "owner /help still lists owner-only commands");
+  // Cycle 126: owner-only commands live on later help pages now.
+  await sendCallbackAs({ chatId: 880800, chatType: "private", fromId: Number(OWNER), data: "help_p_2" });
+  const ownedAll = owned + "\n" + calls.filter((c) => c.url.includes("editMessageText")).map((c) => String(c.init.body || "")).join("\n");
+  assert.ok(ownedAll.includes("/vpswrite"), "owner /help still lists owner-only commands");
   console.log("✓ guest /help: one message with keyboard, owner-only commands hidden (Cycle 121)!");
 }
 

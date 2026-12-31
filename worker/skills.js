@@ -443,9 +443,92 @@ const OWNER_ONLY_HELP_COMMANDS = new Set([
   "/export", "/clear", "/selfrules", "/clearselfrules",
 ]);
 
+// Cycle 126: paginated help/tools. The single-message texts sat at
+// 3998/3960 chars — any catalog growth broke Telegram's 4096 limit.
+// Pages (≤~1500 chars) pack catalog lines under section headers with
+// «(ادامه)» continuations; opts.page selects a page, while the
+// no-page form keeps returning the legacy full text unchanged.
+function faNum126(n) {
+  return String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+}
+function packSections126(sections, budget) {
+  const pages = [];
+  let pageLines = [];
+  let pageLen = 0;
+  let sectionOpen = false;
+  const contHeader = (h) => (h.includes("</b>") ? h.replace(/:<\/b>\s*$/, " (ادامه):</b>") : `${h} (ادامه)`);
+  const flush = () => {
+    if (pageLines.length) pages.push(pageLines.join("\n"));
+    pageLines = [];
+    pageLen = 0;
+    sectionOpen = false;
+  };
+  for (const sec of sections) {
+    sec.lines.forEach((line, li) => {
+      const firstOfSection = li === 0;
+      let h = firstOfSection ? (sec.header || "") : (sectionOpen || !sec.header ? "" : contHeader(sec.header));
+      const cost = line.length + 1 + (h ? h.length + 1 : 0);
+      if (pageLines.length && pageLen + cost > budget) {
+        flush();
+        h = firstOfSection ? (sec.header || "") : (sec.header ? contHeader(sec.header) : "");
+      }
+      if (h) { pageLines.push(h); pageLen += h.length + 1; sectionOpen = true; }
+      pageLines.push(line);
+      pageLen += line.length + 1;
+    });
+  }
+  flush();
+  return pages;
+}
+const helpPagesCacheByView = { owner: null, guest: null };
+export function buildHelpPages(opts = {}) {
+  const ownerView = opts.ownerView !== false;
+  const viewKey = ownerView ? "owner" : "guest";
+  if (helpPagesCacheByView[viewKey]) return helpPagesCacheByView[viewKey];
+  const visible = (t) => ownerView || !OWNER_ONLY_HELP_COMMANDS.has(String(catalogCommandLabel(t)).split(/\s/)[0]);
+  const line = (t) => `▫️<code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code>:${t.title}`;
+  const trailer = ownerView
+    ? `▫️<code>/free · /vpsupdate</code>:رایگان/آپدیت ایجنت`
+    : `▫️<code>/free</code>:حالت رایگان`;
+  const packed = packSections126([
+    { header: "🔹 <b>چندرسانه‌ای:</b>", lines: TOOL_CATALOG.filter((t) => t.group === "media" && visible(t)).map(line) },
+    { header: "🔹 <b>ابزارها:</b>", lines: TOOL_CATALOG.filter((t) => t.group !== "media" && visible(t)).map(line) },
+    { header: "", lines: ["▫️<code>/id · /info · /idcheck [هدف]</code>:آیدی و افشا، سیلوی <code>/id bot</code>", trailer] },
+  ], 1420);
+  const total = packed.length;
+  const pages = packed.map((body, i) =>
+    `📖 <b>راهنمای دستورات</b> · صفحهٔ ${faNum126(i + 1)} از ${faNum126(total)}\n━━━━\n\n${body}`);
+  helpPagesCacheByView[viewKey] = pages;
+  return pages;
+}
+const toolsPagesCacheByView = { owner: null, guest: null };
+export function buildToolsMenuPages(opts = {}) {
+  const ownerView = opts.ownerView !== false;
+  const viewKey = ownerView ? "owner" : "guest";
+  if (toolsPagesCacheByView[viewKey]) return toolsPagesCacheByView[viewKey];
+  const visible = (t) => ownerView || !OWNER_ONLY_HELP_COMMANDS.has(String(catalogCommandLabel(t)).split(/\s/)[0]);
+  const lines = TOOL_CATALOG
+    .filter((t) => t.group === "tools" && visible(t))
+    .map((t) => `▫️ <b>${t.title}:</b> <code>${catalogCommandLabel(t)}</code>`);
+  const packed = packSections126([
+    { header: "🔹 <b>ابزارها:</b>", lines: ["برای استفاده سریع، روی هر دستور زیر کلیک کنید یا دکمه‌های شیشه‌ای را بزنید:", ...lines] },
+    { header: "", lines: ["<i>💡 مهارت ثابت: <code>/skill &lt;نام&gt;</code> — خودکار: <code>/skill auto</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code></i>"] },
+  ], 1420);
+  const total = packed.length;
+  const pages = packed.map((body, i) =>
+    `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie</b> · صفحهٔ ${faNum126(i + 1)} از ${faNum126(total)}\n━━━━━━━━━━━━━━━━━━━━━━\n\n${body}`);
+  toolsPagesCacheByView[viewKey] = pages;
+  return pages;
+}
+
 // Full /help text generated from TOOL_CATALOG (grouped media/tools).
 // opts.ownerView defaults to true (keeps every existing caller unchanged).
+// opts.page (integer) returns that paginated page instead (Cycle 126).
 export function buildHelpText(opts = {}) {
+  if (opts && Number.isInteger(opts.page)) {
+    const pages = buildHelpPages({ ownerView: opts.ownerView !== false });
+    return pages[Math.min(Math.max(opts.page, 0), pages.length - 1)];
+  }
   const ownerView = opts.ownerView !== false;
   const viewKey = ownerView ? "owner" : "guest";
   if (helpCacheByView[viewKey]) return helpCacheByView[viewKey];
@@ -472,6 +555,10 @@ export function buildHelpText(opts = {}) {
 // Cycle 121: same owner-view filter as /help (guests do not see owner-only tools).
 const toolsMenuCacheByView = { owner: null, guest: null };
 export function buildToolsMenuText(opts = {}) {
+  if (opts && Number.isInteger(opts.page)) {
+    const pages = buildToolsMenuPages({ ownerView: opts.ownerView !== false });
+    return pages[Math.min(Math.max(opts.page, 0), pages.length - 1)];
+  }
   const ownerView = opts.ownerView !== false;
   const viewKey = ownerView ? "owner" : "guest";
   if (toolsMenuCacheByView[viewKey]) return toolsMenuCacheByView[viewKey];
@@ -1368,6 +1455,7 @@ export function parseAndAnalyzeUrl(urlString) {
     const parsed = new URL(clean);
     const params = {};
     parsed.searchParams.forEach((val, key) => {
+      if (key === "__proto__") return; // Cycle 126: query keys are user-controlled
       params[key] = val;
     });
 

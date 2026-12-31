@@ -248,6 +248,7 @@ function stripCrossOriginAuthHeaders(headers, prevUrl, nextUrl) {
   for (const [k, v] of Object.entries(headers)) {
     const low = k.toLowerCase();
     if (low === "authorization" || low === "cookie" || low === "x-api-key" || low === "hibp-api-key") continue;
+    if (k === "__proto__") continue; // Cycle 126
     cleaned[k] = v;
   }
   return cleaned;

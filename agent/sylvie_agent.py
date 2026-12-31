@@ -4837,6 +4837,11 @@ def poll_once():
     _b = find_browser()
     payload = {"version": VERSION, "uptimeSec": int(time.time() - STARTED),
                "browser": os.path.basename(_b) if _b else ""}
+    # Cycle 126: heartbeat carries only the /term allowlist STATUS
+    # (on/off + count) — never the command prefixes themselves — so
+    # /doctor can surface an empty-allowlist (unrestricted) agent.
+    payload["termAllowlist"] = {"on": bool(TERM_ALLOWLIST),
+                                "count": len(TERM_ALLOWLIST)}
     payload.update(snapshot_stats())
     try:
         vs = _voice_status_cached()

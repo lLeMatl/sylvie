@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Professionalisation: paginated menus, visible /term allowlist, object-injection triage (Cycle 126, steps 0–26)
+- **`/help` and the tools menu are paginated:** both texts sat ~100 chars
+  under Telegram's 4096 hard limit (3998/3960), so any catalog growth
+  would break them silently. They now render 3 pages per view
+  (≤1490 chars/page) with «◀ قبلی / بعدی ▶» pager buttons, Persian-digit
+  page counters and «(ادامه)» continuation headers; callbacks edit in
+  place and clamp. Owner/guest filtering is unchanged per page.
+- **The agent's `/term` allowlist status is visible:** the heartbeat
+  carries `{on, count}` only (never the command prefixes); the Worker
+  normalizer drops anything else, so a hostile agent payload cannot
+  smuggle command strings into KV. `/doctor` shows the status and warns
+  by name (`SYLVIE_AGENT_TERM_ALLOWLIST`) when the agent is unrestricted.
+- **`detect-object-injection` triage closed:** a real
+  eslint-plugin-security scan (414 findings, 21 files) — all 98 write
+  sites reviewed. The four user-keyed copy loops now skip `__proto__`
+  keys, and the plan-shorthand kind lookup reads own keys only.
+
 ### Cognitive layer enabled for all users (Cycle 125)
 - `SYLVIE_COGNITION` in `worker/wrangler.toml` changed from `"0"` to `"1"` (owner decision). The cognitive layer now
   recalls similar past experiences per turn (advisory text), records feedback, and runs the reward-modulated readout
