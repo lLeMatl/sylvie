@@ -352,9 +352,31 @@ def _relay_connection_class():
                     _where97 = _up97(url).netloc or "?"
                 except Exception:
                     _where97 = "?"
+                # Cycle 126: surface the Worker relay's failure
+                # stage (X-Relay-Stage header, else error body)
+                # when the handshake is rejected — a bare HTTP
+                # 500 in /ubstatus lastLog diagnosed nothing.
+                # Best-effort getattr chain; logging must never
+                # break the raise.
+                _stage126 = ""
                 try:
-                    self._log.warning("relay ws open to %s failed: %s: %s",
-                                      _where97, type(_exc97).__name__, str(_exc97)[:120])
+                    _resp126 = getattr(_exc97, "response", None)
+                    if _resp126 is not None:
+                        _hdrs126 = getattr(_resp126, "headers", None) or {}
+                        try:
+                            _stage126 = _hdrs126.get("X-Relay-Stage") or _hdrs126.get("x-relay-stage") or ""
+                        except Exception:
+                            _stage126 = ""
+                        if not _stage126:
+                            _body126 = getattr(_resp126, "body", None)
+                            if _body126:
+                                _stage126 = str(_body126)[:60]
+                except Exception:
+                    _stage126 = ""
+                try:
+                    self._log.warning("relay ws open to %s failed: %s: %s%s",
+                                      _where97, type(_exc97).__name__, str(_exc97)[:120],
+                                      (" [relay stage: %s]" % _stage126) if _stage126 else "")
                 except Exception:
                     pass
                 raise
