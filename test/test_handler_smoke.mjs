@@ -924,6 +924,23 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
     const seen114 = await agentKv.get("sylvie:diag:ub_events_seen");
     assert.ok(Number(seen114) >= 1, "awaited diag bump must persist ub_events_seen to KV (Cycle 114)");
   }
+  // Cycle 115: catch-up counter renders; owner/userbot id lines
+  // are distinct; heartbeat meId beats a wrong SYLVIE_USERBOT_ID
+  // env in the self-chat gate (owner is bot-facing, userbot is
+  // its own account — 8987218679 vs 9230279480 in production).
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.46.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480, connAlive: true, eventsSeen: 8, eventsQueued: 7, eventsDrained: 7, updatesSeen: 9, serializeDropped: 2, serializeDropReason: "no-chat-or-msg", lockTimeouts: 1, catchUps: 4, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
+  calls.length = 0;
+  await sendAgent("/ubstatus");
+  const ubText115 = telegramTexts().join("\n");
+  assert.ok(ubText115.includes("همگام‌سازی آپدیت 4"), "/ubstatus must show catch-up resyncs (Cycle 115)");
+  assert.ok(ubText115.includes("حساب جدا از یوزربات است (چت بات)"), "/ubstatus must distinguish owner id from the userbot account (Cycle 115)");
+  {
+    const wrongEnv115 = { ...agentEnv, SYLVIE_USERBOT_ID: "999999999" };
+    await agentPost(wrongEnv115, "/agent/poll", "smoke-agent-token", { version: "1.46.0", userbot: { available: true, configured: true, loggedIn: true, meId: 9230279480, stage: "connected", transport: "relay" } });
+    await agentPost(wrongEnv115, "/agent/poll", "smoke-agent-token", { version: "1.46.0", userbotEvents: [{ chatId: 9230279480, chatType: "private", fromId: 9230279480, text: "/help", outgoing: true, msgId: 115, ts: 115 }] });
+    const jobs115 = await drainUb80();
+    assert.ok(jobs115.some((j) => j.kind === "userbot_send" && String(j.chatId) === "9230279480"), "heartbeat meId must beat wrong SYLVIE_USERBOT_ID env in self-chat gate (Cycle 115)");
+  }
   }
   // Cycle 88: /agent/status must surface kvPutError/touchError keys
   // (null when storage is healthy) — the frozen-heartbeat postmortem.
