@@ -48,8 +48,9 @@ No LLM weights are updated. Only the small readout (`~1.4k` synapses, ~16 KB in 
 
 ## Live wiring (Cycle 113, opt-in)
 
-- Flag: `SYLVIE_COGNITION` (`worker/wrangler.toml` `[vars]`, default `"0"` = off, zero behavior change).
-  Set to `"1"` to enable. Implementation: `worker/sylvie/cognitive/runtime.js`.
+- Flag: `SYLVIE_COGNITION` (`worker/wrangler.toml` `[vars]`). It shipped default `"0"` (off, zero behavior change);
+  the owner decision in Cycle 125 (main PR #348) set it to `"1"`, so the layer is live in production — set `"0"` to disable.
+  Implementation: `worker/sylvie/cognitive/runtime.js`.
 - Each turn (`worker/index.js`, preflight next to memory recall): `observeTurn` scores the message,
   and similar past experiences are injected as `PAST_EXPERIENCE` framed **as untrusted data**
   (not instructions). Failures are silent and never break the turn.
