@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Plain-Persian commands without slash (Cycle 125, steps 0–26)
+- **Persian phrases reach the handlers:** colloquial asks that used to miss
+  every command and fall through to the LLM — which then invented memory
+  contents, VPS status, bot version and member counts — now rewrite to the
+  same deterministic handlers as their slash forms: `/help`, `/skills`,
+  `/memory`, `/knowledge`, `/cogstats`, `/doctor` (version/health),
+  `/status` (active model), `/info` (member count, «مال کیه»), `/learn`
+  (inline body only; bare «یاد بگیر» stays learn-by-reply), `/prompt`,
+  `/sql`, `/table`, `/sentiment`, `/diff`, `/password`, `/time`, `/quote`,
+  `/selfheal`, `/term`, owner self-rules/proposals, recipes by Persian
+  name, and the VPS family (`/vpsstatus`, `/vpstools`, `/vpsls` before the
+  generic runner, `/vpsplan`, `/vpsfeeds`, `/vpspdf`, `/vpswrite` with
+  path+content, `/vpsresult` with a real job id, interactive
+  `/vpsbrowser`, `/redevalpack`). Web search accepts «تو وب جستجو کن X»,
+  «X رو سرچ کن» and «آخرین اخبار رو بگو». Userbot-private natural commands
+  dispatch like slash forms (was /id-family only).
+- **Cross-word fabrication in the matcher fixed:** space-stripped substring
+  matching invented the needle «کرون» across «مالک رو نشون» and routed
+  «قوانین مالک رو نشون بده» to the scheduler. Compact matches now require a
+  token-boundary touch. Scheduler list asks return a clean list instead of
+  leftover words as a bogus schedule.
+- **Same-family holes closed:** «آیدی عددی تو چنده؟» now means the bot
+  (عددی may intervene); bare `/learn` no longer aliases to self-heal (its
+  usage reply was dead code); bot version is grounded in the AI prompt and
+  the doctrine generalized (local numbers only from block/tool results);
+  guest `/forget*` rewrites are pre-refused like their slash forms.
+- Tests: `test/test_persian_commands.mjs` (mutation-verified), registered in
+  `worker/package.json`. Full chain green; see
+  `docs/review-roleplay-cycle125.md`.
+
 ### Bot-self ID grounding + fly-brain facts (Cycle 124, steps 0–26)
 - **Fabricated bot ID fixed:** asked for its own numeric ID in chat, Sylvie
   invented a number because nothing grounded the bot's identity and no

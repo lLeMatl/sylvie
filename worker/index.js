@@ -1199,7 +1199,10 @@ function buildNowGroundingBlock102(nowMs, { speakerId = null, speakerName = null
   if (/(مگس|کانکتوم|نورون|نورومورفیک|fly\s*brain|flybrain|hemibrain|flywire|connectome|neuromorphic|spinnaker|loihi|spiking)/i.test(String(turnText || ""))) {
     lines.push("[حقایق مغز مگس (از منابع بررسی‌شده، همین‌ها را نقل کن و عدد دیگری نساز): کل مغز بالغ مگس میوه FlyWire برابر ۱۳۹٬۲۵۵ نورون و حدود ۵۴٫۵ میلیون سیناپس شیمیایی است (Dorkenwald و همکاران، Nature 2024). همی‌برین (hemibrain) کل مغز نیست: بخش ناقصی از مغز مرکزی است و نباید به کل مغز مقیاس شود. لایهٔ شناختی خود سیلوی در همین پروژه هست: worker/sylvie/cognitive/neural-core.js — شبکهٔ LIF پراکندهٔ CSR با leak=0.95 ،threshold=1.0 ،refractory=3 و تأخیر یک تیک سیناپسی؛ بازپیاده‌سازی مستقل با الهام از پارامترهای snedea/flybrain (MIT). سخت‌افزارهایی مثل Loihi و SpiNNaker در این پروژه وصل نیستند؛ ادعا نکن که استفاده شده‌اند.]");
   }
-  lines.push("[برای هر پرسش دربارهٔ تاریخ/ساعت/روز/سال: فقط همین بلوک را نقل کن. برای هر پرسش دربارهٔ شناسهٔ عددی: فقط شناسه‌های واقعیِ همین بلوک را نقل کن؛ اگر شناسهٔ کسی (از جمله شناسهٔ خودِ ربات) اینجا نیست صادقانه بگو الان برایم قابل‌مشاهده نیست (بگو روی پیامش ریپلای بزنند یا پیامش را فوروارد کنند یا /id بزنند)، هرگز عدد نساز.]");
+  // Cycle 125: the bot's own version is a local fact the model used to
+  // invent («نسخهٔ سیلوی چنده؟»). Ground it like the clock and ids.
+  lines.push(`[نسخهٔ ربات: ${RELEASE_VERSION} — اگر دربارهٔ نسخهٔ سیلوی/ربات پرسیدند فقط همین را نقل کن.]`);
+  lines.push("[برای هر پرسش دربارهٔ تاریخ/ساعت/روز/سال: فقط همین بلوک را نقل کن. برای هر پرسش دربارهٔ شناسهٔ عددی: فقط شناسه‌های واقعیِ همین بلوک را نقل کن؛ اگر شناسهٔ کسی (از جمله شناسهٔ خودِ ربات) اینجا نیست صادقانه بگو الان برایم قابل‌مشاهده نیست (بگو روی پیامش ریپلای بزنند یا پیامش را فوروارد کنند یا /id بزنند)، هرگز عدد نساز. قاعدهٔ کلی: هر عدد یا واقعی دربارهٔ همین بات/چت/پروژه (نسخه، شمارش، شناسه، وضعیت) فقط از همین بلوک یا از نتیجهٔ ابزاری که همین نوبت اجرا شده نقل می‌شود؛ اگر اینجا نیست، صادقانه بگو قابل‌تأیید نیست و عدد نساز.]");
   return lines.join("\n");
 }
 
@@ -3383,7 +3386,11 @@ async function handleUserbotEvent80(env, ev, trace80) {
       return __done113(true, "accepted-command");
     }
     const ubNaturalPv = detectNaturalCommandIntent(text);
-    if (ubNaturalPv && (ubNaturalPv.command === "/id" || ubNaturalPv.command === "/info" || ubNaturalPv.command === "/idcheck" || ubNaturalPv.command === "/free")) {
+    // Cycle 125: plain-Persian commands on the userbot private surface
+    // dispatch exactly like their slash forms (the synthetic webhook
+    // re-applies every role/owner gate). Previously only /id-family
+    // phrases were honoured here and the rest fell through to the LLM.
+    if (ubNaturalPv && ubNaturalPv.rewritten) {
       await ubDispatchCommand(env, chatId, effectiveSelfId, ev, ubNaturalPv.rewritten);
       return __done113(true, "accepted-natid");
     }
@@ -4290,8 +4297,10 @@ async function handleUserbotEvent80(env, ev, trace80) {
           return okResponse();
         }
 
-        // Cycle 80: self-heal status / manual trigger (owner-gated)
-        if (text === "/selfheal" || text === "خودترمیمی" || text === "/learn" || text === "/selfheal run") {
+        // Cycle 80: self-heal status / manual trigger (owner-gated).
+        // Cycle 125: bare "/learn" was aliased here by mistake, which
+        // made the /learn usage reply below unreachable — removed.
+        if (text === "/selfheal" || text === "خودترمیمی" || text === "/selfheal run") {
           const gateMsg = senderGateMsg;
           if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
           ctx.waitUntil(sendSelfHealReport78(token, chatId, env, text === "/selfheal run"));
