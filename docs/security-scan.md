@@ -99,7 +99,7 @@ cd worker && npm audit --audit-level=high
 | `$constructor` در پیام کاربر → تزریق `function Object()` در system prompt | رفع شد | تست `test_skill_catalog_proto` (روی کد قبلی شکست می‌خورد) |
 | `constructor` در متن فارسی → TTS | رفع شد | تست `test_persian_proto` (روی کد قبلی شکست می‌خورد) |
 | `guardtoggle_<proto>` callback | رفع شد (با catalog) | کاتالوگ null-prototype |
-| ReDoS: regex تگ HTML با `[^>]*` (۳ جا) | رفع شد | ۶۵ KB: ۱۱ ثانیه → کمتر از ۲ میلی‌ثانیه (۲۶۲ KB) |
+| ReDoS: regex تگ HTML با `[^>]*` (۳ جا) | رفع شد | ۱۶ KB: ۴۷ ms → ۱ ms؛ ۶۵ KB: ۱۷۹ ms → ۱ ms (`splitTelegramHtml`) |
 | ReDoS: `NOISE_YEAR_RE` | کاهش‌یافته (cap 256) | ورودی ۴ KB و ۸ KB: زیر ۵۰ ms |
 | ReDoS: `FA` whitespace regex | غیرقابل‌دسترس | فاصله‌های طولانی قبل از regex حذف می‌شوند |
 | Object-injection (۳۲۳ هشدار ESLint) | بازبینی دستی؛ کلیدهای عددی (chatId/acct/idx) و کاتالوگ‌ها رفع شد | کلیدهای رشته‌ای کاربر: `persian.js`، کاتالوگ‌ها، term counts |
