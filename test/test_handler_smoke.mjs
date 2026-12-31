@@ -941,6 +941,18 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
     const jobs115 = await drainUb80();
     assert.ok(jobs115.some((j) => j.kind === "userbot_send" && String(j.chatId) === "9230279480"), "heartbeat meId must beat wrong SYLVIE_USERBOT_ID env in self-chat gate (Cycle 115)");
   }
+  // Cycle 116: sender/loop/pts telemetry renders in /ubstatus.
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.47.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", meId: 9230279480, connAlive: true, eventsSeen: 8, eventsQueued: 7, eventsDrained: 7, updatesSeen: 0, senderUpdates: 6, senderLastUpdate: "Updates", updateLoopAlive: true, localPts: 150, serverPts: 100, ptsVerdict: "ahead+50", catchUps: 2, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
+  calls.length = 0;
+  await sendAgent("/ubstatus");
+  const ubText116 = telegramTexts().join("\n");
+  assert.ok(ubText116.includes("بستهٔ آپدیت از سرور 6"), "/ubstatus must show sender update packets (Cycle 116)");
+  assert.ok(ubText116.includes("pts 150/100 (جلوتر از سرور)"), "/ubstatus must show pts drift verdict (Cycle 116)");
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.47.0", userbot: { available: true, configured: true, loggedIn: true, stage: "disconnected", transport: "relay", meId: 9230279480, updatesSeen: 0, updateLoopAlive: false, updateLoopError: "RuntimeError: db locked", framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
+  calls.length = 0;
+  await sendAgent("/ubstatus");
+  const ubText116b = telegramTexts().join("\n");
+  assert.ok(ubText116b.includes("حلقهٔ آپدیت مرده است"), "/ubstatus must flag a dead update loop (Cycle 116)");
   }
   // Cycle 88: /agent/status must surface kvPutError/touchError keys
   // (null when storage is healthy) — the frozen-heartbeat postmortem.

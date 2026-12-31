@@ -506,6 +506,13 @@ class UserbotManager:
         self._serialize_dropped = 0
         self._serialize_drop_reason = None
         self._lock_timeouts = 0
+        # Cycle 116: sender/loop/pts telemetry (where updates die).
+        self._sender_updates = 0
+        self._sender_last_update = None
+        self._local_pts = None
+        self._server_pts = None
+        self._pts_verdict = None
+        self._update_loop_error = None
         # Cycle 113: VPS->Telegram tunnel endpoint, parsed
         # once; credentials never leave this process.
         self._tunnel_error = None  # before spec parse (it may set a reason)
@@ -692,6 +699,14 @@ class UserbotManager:
 
     def status(self):
         snap = _relay_stats_snapshot()
+        # Cycle 116: update-loop liveness (sync-safe read).
+        _lh116s = getattr(getattr(self, "client", None), "_updates_handle", None)
+        _loop_alive116 = None
+        if _lh116s is not None:
+            try:
+                _loop_alive116 = not _lh116s.done()
+            except Exception:
+                _loop_alive116 = None
         return {
             "available": self.available,
             "configured": self.configured,
@@ -742,6 +757,14 @@ class UserbotManager:
             "serializeDropReason": getattr(self, "_serialize_drop_reason", None),
             "lockTimeouts": int(getattr(self, "_lock_timeouts", 0) or 0),
             "catchUps": int(getattr(self, "_catch_ups", 0) or 0),
+            # Cycle 116: sender/loop/pts telemetry.
+            "senderUpdates": int(getattr(self, "_sender_updates", 0) or 0),
+            "senderLastUpdate": getattr(self, "_sender_last_update", None),
+            "updateLoopAlive": _loop_alive116,
+            "updateLoopError": getattr(self, "_update_loop_error", None),
+            "localPts": getattr(self, "_local_pts", None),
+            "serverPts": getattr(self, "_server_pts", None),
+            "ptsVerdict": getattr(self, "_pts_verdict", None),
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -916,8 +939,34 @@ class UserbotManager:
             client.add_event_handler(self._on_event, _events.NewMessage())
         except Exception:
             pass
+        self._wrap_sender_updates(client)  # Cycle 116 telemetry
         self.client = client
         return client
+
+    def _wrap_sender_updates(self, client):
+        # Cycle 116: count update packets the Telethon SENDER
+        # parses (before MessageBox). senderUpdates==0 with
+        # frames flowing => packets never become updates
+        # (transport/sender layer); >0 with updatesSeen==0 =>
+        # MessageBox/update-loop is eating them.
+        try:
+            sender = getattr(client, "_sender", None)
+            if sender is None or getattr(sender, "_sylvie116_wrapped", False):
+                return
+            orig = getattr(sender, "_handle_update", None)
+            if not callable(orig):
+                return
+            async def _wrapped(message, _orig=orig, _self=self):
+                _self._sender_updates = getattr(_self, "_sender_updates", 0) + 1
+                try:
+                    _self._sender_last_update = type(getattr(message, "obj", None)).__name__
+                except Exception:
+                    pass
+                return await _orig(message)
+            sender._handle_update = _wrapped
+            sender._sylvie116_wrapped = True
+        except Exception:
+            pass
 
     async def _catch_up_quiet(self, client):
         # Cycle 115: forced pts resync — catch_up() enqueues
@@ -934,6 +983,56 @@ class UserbotManager:
             return True
         except Exception:
             return False
+
+    async def _pts_resync_quiet(self, client):
+        # Cycle 116: decisive pts healing + telemetry. Read the
+        # server GetState, compare with MessageBox local pts;
+        # if local is AHEAD, pushed updates are silently ignored
+        # (apply_pts_info drop) — force set_state to the server
+        # state (queued backlog then applies), then catch_up()
+        # to pull anything missed. Never raises.
+        verdict = "unknown"
+        try:
+            funcs = _telethon_tl()[0]
+            st = await asyncio.wait_for(client(funcs.updates.GetStateRequest()), timeout=10)
+            server_pts = int(getattr(st, "pts", 0) or 0)
+            self._server_pts = server_pts
+            mb = getattr(client, "_message_box", None)
+            local_pts = None
+            if mb is not None:
+                acct_state = None
+                try:
+                    from telethon._updates.messagebox import ENTRY_ACCOUNT as _EA116
+                    acct_state = (getattr(mb, "map", None) or {}).get(_EA116)
+                except Exception:
+                    acct_state = None
+                if acct_state is None:
+                    for _k, _v in (getattr(mb, "map", None) or {}).items():
+                        if not isinstance(_k, int):
+                            acct_state = _v
+                            break
+                if acct_state is not None:
+                    local_pts = int(getattr(acct_state, "pts", 0) or 0)
+            self._local_pts = local_pts
+            if local_pts is None:
+                verdict = "no-local-state"
+            elif local_pts > server_pts:
+                verdict = "ahead+%d" % (local_pts - server_pts)
+                try:
+                    set_state = getattr(mb, "set_state", None)
+                    if callable(set_state):
+                        set_state(st)
+                except Exception:
+                    pass
+            elif local_pts == server_pts:
+                verdict = "equal"
+            else:
+                verdict = "behind-%d" % (server_pts - local_pts)
+            self._pts_verdict = verdict
+        except Exception:
+            pass
+        await self._catch_up_quiet(client)
+        return verdict
 
     async def _ping(self, client, timeout=8):
         # A REAL round trip. is_user_authorized() is cached by Telethon
@@ -1241,10 +1340,25 @@ class UserbotManager:
                             self._relay_failures = 0  # Cycle 106: round trip proven
                             if self.state.get("transport") == "tunnel":
                                 self._tunnel_failures = 0  # Cycle 113: tunnel ping proven
-                            # Cycle 115: periodic forced pts resync
+                            # Cycle 115/116: periodic pts resync+heal
                             # (push can be silently dead while RPCs
-                            # flow — see _catch_up_quiet).
-                            await self._catch_up_quiet(client)
+                            # flow — see _pts_resync_quiet; it also
+                            # force-heals an ahead-drifted local pts).
+                            await self._pts_resync_quiet(client)
+                            # Cycle 116: a DONE Telethon update loop
+                            # means permanent silence even while the
+                            # sender still answers RPCs — rebuild.
+                            _lh116 = getattr(client, "_updates_handle", None)
+                            if _lh116 is not None and not _lh116.done():
+                                self._update_loop_error = None
+                            elif _lh116 is not None and not _lh116.cancelled():
+                                try:
+                                    _exc116 = _lh116.exception()
+                                except Exception:
+                                    _exc116 = None
+                                self._update_loop_error = ("%s: %s" % (type(_exc116).__name__, str(_exc116)[:120])) if _exc116 is not None else "done"
+                                died = True
+                                break
                         except asyncio.CancelledError:
                             if _task_is_cancelling():
                                 raise
