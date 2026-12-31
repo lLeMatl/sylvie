@@ -3268,8 +3268,14 @@ def _parse_feed(text):
     """[(guid, title, link)] from RSS/Atom via ElementTree; [] on failure."""
     import xml.etree.ElementTree as ET
     out = []
+    raw = str(text or "")
+    # Defence in depth (Cycle 117): RSS/Atom never needs a DTD. Refuse any
+    # DOCTYPE/ENTITY declaration before parsing, so entity-expansion ("billion
+    # laughs") cannot depend on the expat version of the host.
+    if re.search(r"<!\s*(DOCTYPE|ENTITY)", raw, re.IGNORECASE):
+        return out
     try:
-        root = ET.fromstring(str(text or ""))
+        root = ET.fromstring(raw)
     except Exception:
         return out
 
