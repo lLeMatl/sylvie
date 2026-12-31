@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cognitive Architecture — `/learn` ingestion into experience store (Cycle 115)
+- `/learn`, taught replies, websites, and documents write bounded, redacted, injection-safe knowledge notes into the
+  cognitive experience store when `SYLVIE_COGNITION=1`; they are recalled as reference data and removed by
+  `/forgetknowledge`. Experiences and weights are untouched. E2E and unit tests added.
+
 ### Cognitive Architecture — live wiring, one-tap feedback, rollback & CI hardening (Cycle 113)
 - **Opt-in cognitive layer (`worker/sylvie/cognitive/`, flag `SYLVIE_COGNITION`, default `"0"`)**: experience recall
   into the prompt (framed as untrusted data), `/cogstats`, `/cogfeedback`, `/cogrollback`, and one-tap 👍/👎 buttons

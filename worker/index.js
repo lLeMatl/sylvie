@@ -2,7 +2,7 @@ import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSk
 import { getOrderedProviders, recordStats, providerRegistry, providerTimeoutProfile, getCircuitStatus, buildProviders, createThinkStripper, stripThinkingTokens, isFreeTierProvider, FREE_KEYLESS_PROVIDER_IDS } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors, resetLocalMemory } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers, resetLocalKnowledge } from "./sylvie/knowledge.js";
-import { observeTurn, formatRecalled, recordFeedback, cogStats, cognitionEnabled, clearCognitionCache, forgetCognition, rollbackCognition } from "./sylvie/cognitive/runtime.js";
+import { observeTurn, formatRecalled, recordFeedback, cogStats, cognitionEnabled, clearCognitionCache, forgetCognition, rollbackCognition, recordKnowledge, forgetCognitionKnowledge } from "./sylvie/cognitive/runtime.js";
 import { ensureUserDataPolicy, purgeUserData, userDataFootprint, USER_DATA_EPOCH, EPOCH_KEY } from "./sylvie/userdata.js";
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
@@ -5660,6 +5660,8 @@ async function handleUserbotEvent80(env, ev, trace80) {
             }
             const result = await knowledgeStore.ingest(acctKey, ingestInput)
               .catch(() => ({ added: 0, duplicates: 0, chunks: 0, total: 0 }));
+            // Cycle 115: new knowledge becomes reference notes in the cognitive experience store.
+            if (result.added) await recordKnowledge(env, acctKey, ingestInput.text, ingestInput.source);
             if (result.added) {
               await sendMessageWithKeyboard(token, chatId, `📚 <b>یاد گرفتم!</b>\nبخش‌های تازه: ${result.added}\nمجموع بخش‌های دانسته‌شده: ${result.total}`, {
                 inline_keyboard: [[{ text: "📚 مشاهدهٔ دانش", callback_data: "know_view" }]],
@@ -6088,6 +6090,7 @@ async function handleUserbotEvent80(env, ev, trace80) {
             const result = await createKnowledgeStore(env).ingest(acctKey, {
               text: replyText.slice(0, MAX_KNOWLEDGE_TEXT_BYTES), source: "reply", title: (text || replyText).slice(0, 80),
             }).catch(() => ({ added: 0, duplicates: 0, chunks: 0, total: 0 }));
+            if (result.added) await recordKnowledge(env, acctKey, replyText, "reply");
             if (result.added) {
               await sendMessageWithKeyboard(token, chatId, `📚 <b>یاد گرفتم!</b>\nبخش‌های تازه: ${result.added}\nمجموع بخش‌های دانسته‌شده: ${result.total}`, {
                 inline_keyboard: [[{ text: "📚 مشاهدهٔ دانش", callback_data: "know_view" }]],
@@ -6854,6 +6857,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "know_forget_yes" || data === "know_forget_no") {
     if (data === "know_forget_yes") {
       await createKnowledgeStore(env).clear(acctKeyCb).catch(() => {});
+      await forgetCognitionKnowledge(env, acctKeyCb);
     }
     const text = data === "know_forget_yes"
       ? "🧹 دانش یادگرفته‌شده پاک شد. حافظهٔ /remember دست نخورده ماند."
@@ -7811,6 +7815,7 @@ async function executeFetchCommand104(token, chatId, fetchUrl, env, acctKey) {
     const learnResult = await createKnowledgeStore(env).ingest(acctKey, {
       text: readable, source: "website", title: fetchUrl.slice(0, 160),
     }).catch(() => ({ added: 0, duplicates: 0, chunks: 0, total: 0 }));
+    if (learnResult.added) await recordKnowledge(env, acctKey, readable, "website");
     const learnedNote = learnResult.added
       ? `\n📚 یاد گرفتم: ${learnResult.added} بخش تازه (مجموع ${learnResult.total})؛ بعداً می‌توانید از من بپرسید.`
       : learnResult.chunks ? "\n📚 این صفحه قبلاً یاد گرفته شده بود." : "";
@@ -8732,6 +8737,7 @@ async function handleDocumentPipeline(token, chatId, fileId, fileName, caption, 
       const learnResult = await createKnowledgeStore(env).ingest(acctDoc75, {
         text: documentText, source: "document", title: fileName.slice(0, 160),
       }).catch(() => ({ added: 0, duplicates: 0, chunks: 0, total: 0 }));
+      if (learnResult.added) await recordKnowledge(env, acctDoc75, documentText, "document");
       const note = learnResult.added
         ? `📚 یاد گرفتم: ${learnResult.added} بخش تازه از این فایل ذخیره شد (مجموع ${learnResult.total}).`
         : learnResult.chunks ? "📚 این فایل قبلاً یاد گرفته شده بود." : "";

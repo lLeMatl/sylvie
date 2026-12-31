@@ -168,5 +168,25 @@ assert.ok(texts().some((t) => t.includes("روشن نیست")), "/cogrollback is
 }
 console.log("✓ E2E rollback: /cogrollback reports applied / nothing-to-roll-back / disabled honestly!");
 
+// 8. /learn → recalled as reference → /forgetknowledge removes it (Cycle 115).
+sent.length = 0;
+await msg("/learn رنگ مورد علاقهٔ کاربر سبز زمردی است و این موضوع در پروندهٔ او ثبت شده است", ON);
+assert.ok(texts().some((t) => t.includes("یاد گرفتم")), "/learn must confirm the new knowledge");
+providerBodies.length = 0;
+await msg("رنگ مورد علاقهٔ کاربر چیست؟", ON);
+assert.ok(providerBodies.length >= 1, "provider called for the recall turn");
+assert.ok(providerBodies[0].includes("[دانش یادگرفته‌شده]"), "learned knowledge must be recalled as a reference note");
+assert.ok(providerBodies[0].includes("سبز زمردی"), "the learned fact itself must be in the recalled note");
+console.log("✓ E2E learn: /learn knowledge is recalled as a reference note in the next prompt!");
+
+sent.length = 0;
+await msg("/forgetknowledge", ON);
+await cb("know_forget_yes", ON);
+providerBodies.length = 0;
+await msg("رنگ مورد علاقهٔ کاربر چیست؟", ON);
+assert.ok(!providerBodies[0].includes("[دانش یادگرفته‌شده]"), "/forgetknowledge must remove the learned-knowledge notes");
+assert.ok(!providerBodies[0].includes("سبز زمردی"), "the learned fact must be gone from the prompt");
+console.log("✓ E2E forgetknowledge: learned notes removed from storage and from the next prompt!");
+
 globalThis.fetch = realFetch;
 console.log("🎉 COGNITIVE END-TO-END TESTS PASSED!");
