@@ -4,6 +4,7 @@
  */
 import { SKILL_REGISTRY } from "./skill-registry.js";
 import { detectVoiceReplyIntent, extractLeakedTtsCommandEnhanced } from "./sylvie/voice.js";
+import { isBotSelfIdQuery, BOT_SELF_QUERY_SENTINEL } from "./sylvie/identity.js";
 
 export const SKILL_PRESETS = {
   // General QA & Quick Knowledge Query
@@ -403,7 +404,7 @@ export function buildCapabilitiesPrompt() {
 ${skillLines}
 - Tools (${TOOL_CATALOG.length} available in this bot, invoke-by-user-text; results are computed for real):
 ${toolLines}
-- Runtime Telegram IDs (/id, /idcheck): You observe real numeric Telegram IDs from the grounding block (current speaker, replied-to sender, forward origin, mentions, and observed participants of the current chat), and users can invoke /id [name|@username|pick] or /idcheck [target] for multi-source surface-web leak/breach exposure audits + remediation/hardening advice. Only ever quote real IDs from the grounding block; never fabricate IDs.
+- Runtime Telegram IDs (/id, /idcheck): You observe real numeric Telegram IDs from the grounding block (current speaker, replied-to sender, forward origin, mentions, observed participants of the current chat, and the bot's own id from Bot API getMe when present), and users can invoke /id [name|@username|pick|bot] or /idcheck [target] for multi-source surface-web leak/breach exposure audits + remediation/hardening advice. Only ever quote real IDs from the grounding block; never fabricate IDs.
 - Skill registry (${SKILL_REGISTRY.length} full-body skills; Sylvie auto-applies the matching skill's body when relevant — or the user invokes one by $name or from the skills panel): ${SKILL_REGISTRY.map((e) => e.name).join(", ")}
 - Always reply in exactly the user's language (Persian message -> Persian reply, English message -> English reply). Never switch languages mid-conversation.]`;
   capabilitiesCacheDate = today;
@@ -456,13 +457,13 @@ export function buildHelpText(opts = {}) {
   const media = TOOL_CATALOG.filter((t) => t.group === "media" && visible(t)).map(line).join("\n");
   const tools = TOOL_CATALOG.filter((t) => t.group !== "media" && visible(t)).map(line).join("\n");
   const trailer = ownerView
-    ? `▫️<code>/free · /vpsupdate</code>:حالت رایگان و آپدیت ایجنت`
+    ? `▫️<code>/free · /vpsupdate</code>:رایگان/آپدیت ایجنت`
     : `▫️<code>/free</code>:حالت رایگان`;
   helpCacheByView[viewKey] = `📖 <b>راهنمای دستورات</b>\n` +
-    `━━━━━━━━━━\n\n` +
+    `━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای:</b>\n${media}\n\n` +
     `🔹 <b>ابزارها:</b>\n${tools}\n` +
-    `▫️<code>/id · /info · /idcheck [هدف]</code>:آیدی و افشا\n` +
+    `▫️<code>/id · /info · /idcheck [هدف]</code>:آیدی و افشا، سیلوی <code>/id bot</code>\n` +
     trailer;
   return helpCacheByView[viewKey];
 }
@@ -3702,7 +3703,7 @@ export function detectNaturalCommandIntent(raw) {
     const hasLeakIntent = /(لو\s*رفت|افشا\s*شد|افشا\s*یافت|نشت\s*(?:داده|اطلاعات)|دیتابیس\s*(?:نشت|لو|افشا)|تطابق\s*(?:داره|داشته|یافت|ببین)|در\s*(?:سطح\s*)?(?:اینترنت|وب)\s*(?:لو|پخش|افشا|هست|موجود)|هک\s*شد|لیک\s*شد|اسکن\s*عمیق|بررسی\s*(?:افشا|لیک|نشت|امنیت\s*(?:آیدی|ایمیل|دامنه|شماره))|تحقیق\s*(?:کن|امنیتی)?[\s\S]{0,30}(?:آیدی|ایدی|اکانت|ایمیل|دامنه|شماره)|exposure|leak|breach|pwned|stealer|osint)/i.test(expStripped);
     const hasEntityHint = /(?:آیدی|ایدی|آی‌دی|ای‌دی|شناسه(?:\s*عددی)?|اکانت|پروفایل|ایمیل|شماره(?:\s*(?:تلفن|موبایل))?|دامنه|سایت|این\s*(?:فرد|شخص|نفر|کاربر|طرف)|خودم|تلگرام|@([A-Za-z][A-Za-z0-9_]{2,63})|\b\d{5,20}\b|(?:\+|00)\d[\d\s\-()]{7,16}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\b[a-z0-9-]{1,63}\.[a-z]{2,12}\b|telegram\s*id|user\s*id|numeric\s*id|\bid\b)/i.test(expStripped);
     const expConceptBlock = /(یعنی\s*چی|چیه|چیست|چرا\s*(?:آیدی|اکانت)\s*لو|چطور\s*(?:بسازم|امنیت\s*سایت)|memory\s*leak|نشت\s*حافظه|سورس\s*کد|what\s+is\s+(?:a\s+)?(?:leak|breach|osint))/i.test(expStripped);
-    if (hasLeakIntent && hasEntityHint && !expConceptBlock && expStripped.length <= 220) {
+    if (hasLeakIntent && hasEntityHint && !expConceptBlock && !isBotSelfIdQuery(expStripped) && expStripped.length <= 220) {
       const deepSuffix = /(?:اسکن\s*عمیق|عمیق|deep\s*scan|--deep)/i.test(expStripped) ? " deep" : "";
       const emailHit = text.match(/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}/);
       if (emailHit) return hit("/idcheck", `${emailHit[0]}${deepSuffix}`);
@@ -3751,9 +3752,23 @@ export function detectNaturalCommandIntent(raw) {
         return hit(cmdChoice, uniq.join(" "));
       }
       const isAskAction = wantsFullInfo
-        || /(?:چنده|چیه|چی\s*هست|چیست|بده|بگو|بفرست|پیدا\s*کن|نشون\s*بده|دربیار|ببین|می\s*خوام|لازمه|what\s*(?:is|'s)|get|show|find|give|check|tell)/i.test(idStripped)
+        || /(?:چنده|چیه|چی\s*هست|چیست|بده|بگو|بفرست|پیدا\s*کن|نشون\s*بده|دربیار|ببین|اسکن\s*کن|می\s*خوام|لازمه|what\s*(?:is|'s)|get|show|find|give|check|tell|scan)/i.test(idStripped)
         || /^(?:آیدی|ایدی|شناسه)(?:\s*عددی)?(?:م|من|خودم|ش|ایشون|این|گروه|چت)?$/i.test(idStripped);
       if (isAskAction) {
+        // Cycle 124: «آیدی سیلوی/ربات» is the BOT's own id — route to the
+        // deterministic getMe-backed branch, never to the LLM (which
+        // used to fabricate a number) and never to the speaker branch.
+        if (isBotSelfIdQuery(idStripped)) {
+          return hit(cmdChoice, BOT_SELF_QUERY_SENTINEL);
+        }
+        // Vocative form: the bot name was stripped as address
+        // («سیلوی آیدی عددیش رو اسکن کن») — possessive + scan verb
+        // after a Sylvie vocative still means the bot itself.
+        if (/^(?:سلام\s+)?(?:سیلوی+|sylvie|sylvi|sylvia)\s*[،,:؛!؟\-]?\s*/i.test(m)
+          && /(عددیش|آیدیش|ایدیش|شناسه.?اش)/.test(idStripped)
+          && /(اسکن|scan)/.test(idStripped)) {
+          return hit(cmdChoice, BOT_SELF_QUERY_SENTINEL);
+        }
         if (/(?:گروه|چت|کانال|group|chat|channel)/i.test(idStripped) && !/(?:من|خودم|شخص|کاربر|فرد|عضو)/i.test(idStripped)) {
           return hit(cmdChoice, "گروه");
         }

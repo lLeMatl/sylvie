@@ -23,6 +23,8 @@ const DIR_FLUSH_DEBOUNCE_MS = 45 * 1000;
 const ADMIN_PROBE_TTL_MS = 2 * 60 * 1000;
 const CHAT_INFO_TTL_MS = 90 * 1000;
 const MAX_LOCAL_ADMIN_CHATS = 200;
+const BOT_SELF_TTL_MS = 10 * 60 * 1000;
+const BOT_SELF_FAIL_TTL_MS = 60 * 1000;
 const UTF8_ENCODER = new TextEncoder();
 const TELEGRAM_PROXY_SENDER_IDS = new Set(["1087968824", "136817688", "777000"]);
 
@@ -31,6 +33,7 @@ const localDirectories = new Map(); // chatId -> Map<idStr, entry>
 const dirDirtyMeta = new Map(); // chatId -> { dirty: boolean, lastSaveMs: number, loaded: boolean }
 const adminCacheByChat = new Map(); // chatId -> { ts: number, admins: entry[] }
 const chatInfoCache = new Map(); // chatId -> { ts: number, info: object }
+const botSelfCacheByToken = new Map(); // token -> { ts: number, rec: object|null }
 
 // ── Sanitizers & normalizers ────────────────────────────────────────
 export function validTelegramId(val) {
@@ -944,6 +947,72 @@ export async function resolveUsernameViaBotApi(token, usernameOrId) {
   return enrichChatInfoViaBotApi(token, usernameOrId);
 }
 
+// ── Bot self-identity (Bot API getMe) ───────────────────────────────
+// The bot's own numeric id is knowable ONLY from getMe (or from the
+// token prefix — never guess it). Cycle 124: the LLM fabricated a
+// bot id because no grounded line carried it. We resolve it once via
+// getMe, cache it per-isolate (keyed by token, never logged), and
+// feed it to both /id rendering and AI grounding. On any failure we
+// return null and callers must say so honestly instead of inventing
+// a number.
+export const BOT_SELF_QUERY_SENTINEL = "__bot_self__";
+
+export function isBotSelfIdQuery(raw) {
+  const q = normalizeLookupText(raw);
+  if (!q) return false;
+  if (q === BOT_SELF_QUERY_SENTINEL) return true;
+  if (q.startsWith("@")) return false; // explicit @username lookup wins
+  if (/^(bot|sylvie|robot|بات|سیلوی|ربات)$/.test(q)) return true;
+  const hasIdRef = /(آیدی|ایدی|شناسه|numeric|telegram\s*id|\bid\b)/.test(q);
+  if (!hasIdRef) return false;
+  const hasBotRef =
+    /(سیلوی|ربات|بات)/.test(q) ||
+    /(^|\s)(خودت|sylvie|yourself|your|bot|robot)(\s|$)/.test(q) ||
+    /\b(bot|robot|sylvie)\b/.test(q) ||
+    /(آیدی|ایدی|شناسه)\s+(تو|خودت)\b/.test(q);
+  if (!hasBotRef) return false;
+  // «آیدی خودم/من» is the SPEAKER, not the bot — never hijack it.
+  if (/(آیدی|ایدی|شناسه)\s*(?:عددیم|من|خودم)\b/.test(q) && !/(سیلوی|ربات|بات|sylvie|bot|robot)/.test(q)) return false;
+  return true;
+}
+
+export async function resolveBotSelfIdentity(token) {
+  const tok = typeof token === "string" ? token.trim() : "";
+  if (!tok) return null;
+  const cached = botSelfCacheByToken.get(tok);
+  if (cached) {
+    const age = Date.now() - cached.ts;
+    if (cached.rec && age < BOT_SELF_TTL_MS) return cached.rec;
+    if (!cached.rec && age < BOT_SELF_FAIL_TTL_MS) return null;
+  }
+  let rec = null;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${tok}/getMe`, {
+      method: "POST",
+      signal: AbortSignal.timeout(4500),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data && data.ok && data.result && typeof data.result === "object") {
+      const r = data.result;
+      const candidate = {
+        ...r,
+        username: r.username || (Array.isArray(r.active_usernames) ? r.active_usernames[0] : null),
+      };
+      rec = userRecordFromTgUser(candidate, "bot_self_getme");
+      if (rec) rec.isBot = true;
+    }
+  } catch {
+    rec = null;
+  }
+  botSelfCacheByToken.set(tok, { ts: Date.now(), rec });
+  while (botSelfCacheByToken.size > 4) {
+    botSelfCacheByToken.delete(botSelfCacheByToken.keys().next().value);
+  }
+  return rec;
+}
+
 // Public t.me/<username> HTML existence check (strictly disabled in Privacy Mode)
 export async function probePublicTmeUsername(username, env = null) {
   if (env && isPrivacyMode(env)) return null;
@@ -1584,6 +1653,29 @@ export async function resolveTargetIdentity({
     };
   }
 
+  // Case 1b: The bot itself («آیدی سیلوی/ربات», /id bot). Resolved ONLY
+  // via Bot API getMe — never guessed, never the speaker's id.
+  if (isBotSelfIdQuery(q)) {
+    const botRec = token ? await resolveBotSelfIdentity(token).catch(() => null) : null;
+    if (botRec) {
+      return {
+        action: "resolved",
+        matches: [botRec],
+        html: truncateTelegramHtmlSafe(formatRecordHtml("🤖 <b>شناسهٔ عددی خود سیلوی (ربات)</b>", botRec, detailed)),
+        inlineKeyboard: !isUserbotSurface ? buildIdActionKeyboard([botRec], {
+          detailed,
+          includePicker: isPrivate,
+          surface: isPrivate ? "private" : "group",
+        }) : null,
+      };
+    }
+    return {
+      action: "not_found",
+      matches: [],
+      html: "🤖 <b>شناسهٔ عددی خود سیلوی (ربات)</b>\n<blockquote>⚠️ در این لحظه از Bot API (getMe) قابل‌بازیابی نیست؛ بنابراین عددی را حدس نمی‌زنم. چند لحظهٔ دیگر <code>/id bot</code> را دوباره بزنید.</blockquote>",
+    };
+  }
+
   // Case 2: Bare /id, /info, or self/context query
   const asksSelf = !q || /^(me|my|self|من|خودم|آیدی خودم|شناسه خودم)$/i.test(qNorm);
   const asksCurrentChat = /^(chat|group|channel|گروه|کانال|این گروه|چت)$/i.test(qNorm);
@@ -1651,6 +1743,13 @@ export async function resolveTargetIdentity({
         if (enriched) sRec = { ...sRec, ...enriched };
       }
       addSection("🆔 <b>شناسهٔ شما</b>", sRec);
+    }
+
+    // Cycle 124: bare /id also shows the bot's OWN id (from getMe),
+    // clearly labelled, so it can never be confused with the speaker.
+    if (!asksCurrentChat && token && !isUserbotSurface) {
+      const botRec = await resolveBotSelfIdentity(token).catch(() => null);
+      if (botRec) addSection("🤖 <b>شناسهٔ عددی خود سیلوی (ربات)</b>", botRec);
     }
 
     const sameAnonAsChat = Boolean(
@@ -1836,8 +1935,19 @@ export async function buildIdentityGroundingLines({
   identities,
   turnText = "",
   isPrivate = false,
+  botSelf = null,
+  token = null,
 }) {
   const lines = [];
+  // Cycle 124: the bot's own id (getMe) is a first-class grounded fact,
+  // so a «آیدی سیلوی چنده؟» turn quotes a real number or none at all.
+  let effBotSelf = botSelf;
+  if (!effBotSelf && token) {
+    effBotSelf = await resolveBotSelfIdentity(token).catch(() => null);
+  }
+  if (effBotSelf?.id) {
+    lines.push(`[شناسهٔ عددی ربات (خود سیلوی، منبع: Bot API getMe): ${formatInlineTag(effBotSelf)} — اگر از آیدی عددی سیلوی/ربات پرسیدند فقط همین عدد را نقل کن؛ هرگز عدد دیگری نساز.]`);
+  }
   if (identities?.chat) {
     const cLabel = identities.chat.kind === "private" ? "گفتگوی خصوصی" : identities.chat.kind === "channel" ? "کانال" : "گروه";
     const cTitle = identities.chat.name ? ` «${sanitizeDisplayLabel(identities.chat.name, 48)}»` : "";
@@ -1917,6 +2027,7 @@ export function __resetIdentityStoresForTests() {
   dirDirtyMeta.clear();
   adminCacheByChat.clear();
   chatInfoCache.clear();
+  botSelfCacheByToken.clear();
 }
 
 // Cycle 108: drop every in-isolate participant directory (used by the
@@ -1927,4 +2038,5 @@ export function resetLocalDirectory() {
   dirDirtyMeta.clear();
   adminCacheByChat.clear();
   chatInfoCache.clear();
+  botSelfCacheByToken.clear();
 }
