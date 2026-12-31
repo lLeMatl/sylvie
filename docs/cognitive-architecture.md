@@ -59,17 +59,39 @@ No LLM weights are updated. Only the small readout (`~1.4k` synapses, ~16 KB in 
 
 - `test/test_cognitive.mjs`: modules, learning, rollback, persistence, purge, runtime adapter.
 - `test/test_cognitive_handler.mjs`: real Worker entry, `/cogstats` and `/cogfeedback` ON/OFF.
+- `test/test_cognitive_e2e.mjs`: full chat turn through the real Worker and a stubbed provider.
+  Checks OFF (prompt unchanged, nothing stored), ON (feedback changes the next prompt, framed as
+  untrusted data), and `/forget` (storage and in-isolate state erased; no leak afterwards).
+  A mutation check was run: removing the `/forget` erase makes this test fail.
+
+## Security audit (Cycle 113, targeted)
+
+Findings and fixes:
+1. **Fixed — privacy leak.** The user-data wipe and `/forget` cleared memory caches but not the cognitive
+   controller cache. A wiped controller could be written back on the next feedback. Now
+   `clearCognitionCache()` runs in the wipe path, and `/forget` also calls `forgetCognition()`
+   (in-isolate and stored state).
+2. **Fixed — prompt injection.** Recalled experiences entered the prompt without an injection-marker check.
+   Now text matching `hasInjectionMarkers` is never learned (`reason: quarantined`) and never injected.
+3. **Open — dev tooling.** `npm audit` reports 0 vulnerabilities for production dependencies. It reports
+   3 high in the devDependency `wrangler` (`miniflare` → `ws` DoS advisories). The only fix is a breaking
+   major downgrade to wrangler 3, which the deploy workflow does not use. Not applied without owner approval.
+4. Checked: no new dependencies; no `eval`/`new Function`/`innerHTML` in the new code; experience text is
+   secret-redacted before storage; state is gzip-packed; command output escapes user-derived labels.
 
 ## Not yet (honest list)
 
 - **The feedback loop is user-driven only.** The LLM reply is not automatically scored.
+- UX review (steps 20–21) was text-level only: the new messages were checked for clarity, Persian digits,
+  and honest wording (two were fixed). No rendered-screen or touch review was possible in this sandbox.
+  Known UX gap: feedback needs typing `/cogfeedback good|bad`; inline buttons were not added.
 - The suggested action does not change the reply path. It only adds recalled experiences to context.
-- **Not tested with the flag ON through the full LLM pipeline** (the smoke suite runs with the flag off).
 - No learning from user files (`/learn`) into the experience store.
 - No background or scheduled learning; no generalization beyond term-level patterns.
 - Full FlyWire connectome: **not used** (dataset license and size; see THIRD_PARTY_NOTICES).
 - Only the design constants and the LIF scheme were re-implemented from the reference repos. No code was copied.
 - Not yet measured inside Cloudflare Workers (only local Node numbers below).
+- Not yet measured against a real provider or a live Telegram chat.
 
 ## Local performance (Node 22, this sandbox, not Workers)
 

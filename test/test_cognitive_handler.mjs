@@ -63,7 +63,7 @@ await send("/cogfeedback", onEnv);
 assert.ok(texts().some((t) => t.includes("استفاده")), "bare /cogfeedback must show usage");
 sent.length = 0;
 await send("/cogstats", onEnv);
-assert.ok(texts().some((t) => t.includes("وضعیت لایهٔ شناختی") && t.includes("تجربه‌ها: 0")), "/cogstats renders the self-evaluation");
+assert.ok(texts().some((t) => t.includes("وضعیت لایهٔ شناختی") && t.includes("تجربه‌ها: ۰")), "/cogstats renders the self-evaluation");
 console.log("✓ Commands ON: honest refusal without a turn, usage text, and stats rendering!");
 
 globalThis.fetch = realFetch;

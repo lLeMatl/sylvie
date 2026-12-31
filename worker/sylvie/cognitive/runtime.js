@@ -6,7 +6,8 @@
 // (recalled past experiences, framed as untrusted data) and records feedback.
 // It never replaces the LLM or any existing skill.
 
-import { createCognitiveController, saveCognition, loadCognition } from "./controller.js";
+import { createCognitiveController, saveCognition, loadCognition, COG_PREFIX } from "./controller.js";
+import { hasInjectionMarkers } from "../knowledge.js";
 
 // The routing categories the readout chooses between. They are advisory labels
 // for experience matching and are not used to change the reply path.
@@ -74,6 +75,7 @@ export async function observeTurn(env, scope, text) {
 export function formatRecalled(turn) {
   if (!turn || !turn.recalled || !turn.recalled.length) return "";
   return turn.recalled
+    .filter((r) => !hasInjectionMarkers(r.text))
     .map((r) => `- [${r.reward > 0 ? "موفق" : "ناموفق"}، ${r.action}] ${r.text}`)
     .join("\n");
 }
@@ -85,6 +87,10 @@ export async function recordFeedback(env, scope, reward) {
     const entry = entryFor(env, scope);
     await entry.loaded;
     if (!entry.last) return { ok: false, reason: "no-turn" };
+    if (hasInjectionMarkers(entry.last.text)) {
+      entry.last = null;
+      return { ok: false, reason: "quarantined" };
+    }
     const r = reward > 0 ? 1 : -1;
     const res = entry.controller.feedback({ text: entry.last.text, action: entry.last.action, reward: r });
     entry.last = null;
@@ -104,6 +110,25 @@ export async function cogStats(env, scope) {
     return { replayAccuracy: ev.replayAccuracy, experiences: ev.experiences, weaknesses: ev.weaknesses, health: entry.controller.health() };
   } catch {
     return null;
+  }
+}
+
+// Drops every in-isolate cognitive controller. Called by the user-data wipe
+// paths so a wiped controller can never be written back to storage.
+export function clearCognitionCache() {
+  cache.clear();
+}
+
+// /forget for one scope: drops its in-isolate controller AND its stored state.
+export async function forgetCognition(env, scope) {
+  cache.delete(scope);
+  const kv = kvOf(env);
+  if (!kv) return false;
+  try {
+    await kv.delete(COG_PREFIX + scope);
+    return true;
+  } catch {
+    return false;
   }
 }
 
