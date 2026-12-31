@@ -1780,6 +1780,199 @@ finally:
     else:
         os.environ["SYLVIE_MT_RELAY"] = _relay_env106
 
+# Cycle 113: VPS->Telegram tunnel spec parsing + priority
+def _bare_mgr113(**kw):
+    m = object.__new__(_ub80mod.UserbotManager)
+    m._proxy = kw.get("proxy")
+    m._proxy_provider = kw.get("provider")
+    m._relay_failures = kw.get("failures", 0)
+    m._tunnel = kw.get("tunnel")
+    m._tunnel_failures = kw.get("tunnel_failures", 0)
+    m._tunnel_error = kw.get("tunnel_error")
+    return m
+
+
+_TSOCKS113 = {"kind": "socks5", "host": "203.0.113.7", "port": 1080, "username": "u1", "password": "p1"}
+_spec113 = _bare_mgr113()
+check("tunnel spec socks5 with creds",
+      _spec113._tunnel_spec("socks5://u1:p1@203.0.113.7:1080") == _TSOCKS113)
+check("tunnel spec bare host:port is socks5",
+      _spec113._tunnel_spec("198.51.100.2:1080") == {"kind": "socks5", "host": "198.51.100.2", "port": 1080, "username": None, "password": None})
+check("tunnel spec mtproto dd",
+      _spec113._tunnel_spec("mtproto://198.51.100.3:443?secret=dd0123456789abcdef0123456789abcdef") == {"kind": "mtproto-dd", "host": "198.51.100.3", "port": 443, "secret": "dd0123456789abcdef0123456789abcdef"})
+_spec113._tunnel_error = None
+check("tunnel spec ee fakeTLS rejected with reason",
+      _spec113._tunnel_spec("mtproto://198.51.100.3:443?secret=ee0123456789abcdef0123456789abcdef646f6f676c652e636f6d") is None
+      and "ee" in str(_spec113._tunnel_error))
+check("tunnel spec tg socks link",
+      _spec113._tunnel_spec("tg://socks?server=198.51.100.4&port=1080&user=u2&pass=p2") == {"kind": "socks5", "host": "198.51.100.4", "port": 1080, "username": "u2", "password": "p2"})
+check("tunnel spec tg proxy link",
+      _spec113._tunnel_spec("tg://proxy?server=198.51.100.5&port=443&secret=dd0123456789abcdef0123456789abcdef")["kind"] == "mtproto-dd")
+_spec113._tunnel_error = None
+check("tunnel spec bad scheme rejected",
+      _spec113._tunnel_spec("ftp://198.51.100.6:21") is None and "scheme" in str(_spec113._tunnel_error))
+check("tunnel spec empty env is None",
+      _bare_mgr113()._tunnel_spec("") is None)
+
+_old_wslib113 = _ub80mod._ws_lib_ok
+_ub80mod._ws_lib_ok = lambda: True
+_relay_env113 = os.environ.get("SYLVIE_MT_RELAY")
+_tunnel_env113 = os.environ.get("SYLVIE_TELEGRAM_TUNNEL")
+try:
+    os.environ["SYLVIE_MT_RELAY"] = "wss://relay.test/telegram/mtproto-relay"
+    os.environ.pop("SYLVIE_TELEGRAM_TUNNEL", None)
+    check("healthy tunnel beats relay",
+          _bare_mgr113(tunnel=_TSOCKS113)._transport_kind() == "tunnel")
+    check("tunnel down at 3 failures falls back to relay",
+          _bare_mgr113(tunnel=_TSOCKS113, tunnel_failures=3)._transport_kind() == "relay")
+    check("tunnel down + relay down falls to proxy",
+          _bare_mgr113(tunnel=_TSOCKS113, tunnel_failures=3, failures=3, proxy=("socks5", "127.0.0.1", 1080))._transport_kind() == "proxy")
+    check("active tunnel None when down",
+          _bare_mgr113(tunnel=_TSOCKS113, tunnel_failures=3)._active_tunnel() is None)
+    # factory client receives the tunnel proxy tuple
+    _cap113 = {}
+    def _factory113(_p, _i, _h, proxy=None):
+        _cap113["proxy"] = proxy
+        return object()
+    _fm113 = _bare_mgr113(tunnel=_TSOCKS113)
+    _fm113._client_factory = _factory113
+    _fm113.state = {}
+    _fm113.session_path = "/tmp/sylvie113sess"
+    _fm113.api_id = 1
+    _fm113.api_hash = "h"
+    _fm113._make_client()
+    check("factory gets tunnel proxy tuple",
+          _cap113.get("proxy") == ("socks5", "203.0.113.7", 1080) and _fm113.state.get("transport") == "tunnel")
+    # status surface: counters + tunnel (no credentials)
+    _sm113 = _bare_mgr113(tunnel=_TSOCKS113)
+    _sm113._client_factory = None
+    _sm113.enabled = True
+    _sm113.api_id = 1
+    _sm113.api_hash = "h"
+    _sm113.client = None
+    _sm113.state = {"started": True, "loggedIn": True, "meId": 9230279480, "meUsername": "u", "error": None, "stage": "connected", "transport": "tunnel"}
+    _sm113._events_seen = 5
+    _sm113._events_queued = 4
+    _sm113._events_drained = 3
+    _sm113._last_event_at = _ub80mod.time.time() - 10
+    _sm113._last_event_chatId = 555
+    _sm113._last_job_error = "boom113"
+    _sm113._last_job_ok_at = _ub80mod.time.time() - 20
+    _sm113._jobs_unseal_dropped = 2
+    _st113 = _sm113.status()
+    check("status tunnel configured + host only",
+          _st113["tunnelConfigured"] is True and _st113["tunnelHost"] == "203.0.113.7:1080"
+          and _st113["tunnelDown"] is False and "u1" not in str(_st113) and "p1" not in str(_st113))
+    check("status event counters",
+          _st113["eventsSeen"] == 5 and _st113["eventsQueued"] == 4 and _st113["eventsDrained"] == 3
+          and _st113["lastJobError"] == "boom113" and _st113["jobsUnsealDropped"] == 2
+          and _st113["proxyFallback"] is True)
+    os.environ["SYLVIE_TELEGRAM_TUNNEL"] = "socks5://203.0.113.9:1080"
+    _sm113b = _bare_mgr113(tunnel=None, tunnel_error="bad tunnel")
+    _sm113b._client_factory = None
+    _sm113b.enabled = True
+    _sm113b.api_id = 1
+    _sm113b.api_hash = "h"
+    _sm113b.client = None
+    _sm113b.state = {"started": False, "loggedIn": False, "meId": None, "meUsername": None, "error": None, "stage": "idle", "transport": None}
+    _st113b = _sm113b.status()
+    check("status env-set but unparseable tunnel is configured=False with error",
+          _st113b["tunnelConfigured"] is False and _st113b["tunnelError"] == "bad tunnel")
+    os.environ.pop("SYLVIE_TELEGRAM_TUNNEL", None)
+    check("status no tunnel env is configured=None",
+          _sm113b.status()["tunnelConfigured"] is None)
+    # job outcome + unseal drop notes
+    _nm113 = _bare_mgr113()
+    _nm113._note_job_result({"ok": True})
+    _nm113._note_job_result({"ok": False, "error": "kaput113"})
+    _nm113._note_unseal_drop()
+    _nm113._note_unseal_drop()
+    check("job notes track last error + unseal drops",
+          _nm113._last_job_error == "kaput113" and _nm113._jobs_unseal_dropped == 2
+          and _nm113._last_job_ok_at is not None)
+    # drain counter
+    _dm113 = _bare_mgr113()
+    _dm113.events = _ub80mod.queue.Queue()
+    _dm113.events.put({"chatId": 1})
+    _dm113.events.put({"chatId": 2})
+    _drained113 = _dm113.drain_events()
+    check("drain counts delivered events",
+          len(_drained113) == 2 and _dm113._events_drained == 2)
+finally:
+    _ub80mod._ws_lib_ok = _old_wslib113
+    if _relay_env113 is None:
+        os.environ.pop("SYLVIE_MT_RELAY", None)
+    else:
+        os.environ["SYLVIE_MT_RELAY"] = _relay_env113
+    if _tunnel_env113 is None:
+        os.environ.pop("SYLVIE_TELEGRAM_TUNNEL", None)
+    else:
+        os.environ["SYLVIE_TELEGRAM_TUNNEL"] = _tunnel_env113
+
+# Cycle 114: _on_event diagnostics + bounded send-lock wait.
+import asyncio as _aio114
+import threading as _th114
+# Root-cause regression: a zombie send holding _sending()
+# stalled Telethon sequential dispatch; every outgoing
+# (Saved Messages) event froze before serialize, invisible.
+_loop114 = _aio114.new_event_loop()
+_t114 = _th114.Thread(target=_loop114.run_forever, daemon=True)
+_t114.start()
+_m114 = type(_mgr80)(_mgr80.workspace, client_factory=lambda *a: None)
+_m114.loop = _loop114
+_m114.state["meUsername"] = "sylvieowner"
+_ev114out = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=True,
+    chat=_types80.SimpleNamespace(id=9230279480, title="", username=None),
+    sender=_types80.SimpleNamespace(id=9230279480, first_name="Owner", last_name="", username="sylvieowner", bot=False),
+    sender_id=9230279480,
+    message=_types80.SimpleNamespace(id=777001, message="/help", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=None),
+)
+_lock114 = []
+async def _hold114():
+    _lk = _m114._sending()
+    await _lk.acquire()
+    _lock114.append(_lk)
+    await _aio114.sleep(60)
+_hold114_task = _aio114.run_coroutine_threadsafe(_hold114(), _loop114)
+for _ in range(100):
+    if _lock114:
+        break
+    _ub80mod.time.sleep(0.05)
+check("cycle114 lock holder acquired", len(_lock114) == 1)
+_t0_114 = _ub80mod.time.time()
+_aio114.run_coroutine_threadsafe(_m114._on_event(_ev114out), _loop114).result(20)
+_el114 = _ub80mod.time.time() - _t0_114
+_d114 = _m114.drain_events()
+check("outgoing event survives held send-lock (bounded wait)",
+      _el114 < 15 and len(_d114) == 1 and _d114[0].get("outgoing") is True
+      and _d114[0].get("chatId") == 9230279480, str(_d114))
+check("lock timeout + updates counters recorded",
+      getattr(_m114, "_lock_timeouts", 0) == 1 and getattr(_m114, "_updates_seen", 0) == 1
+      and getattr(_m114, "_events_seen", 0) == 1)
+_hold114_task.cancel()
+try:
+    _lock114[0].release()
+except Exception:
+    pass
+_ev114drop = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=False,
+    chat=None, sender=None, sender_id=None,
+    message=_types80.SimpleNamespace(id=777002, message="x", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=None),
+)
+_aio114.run_coroutine_threadsafe(_m114._on_event(_ev114drop), _loop114).result(10)
+check("serialize drop counted with reason",
+      getattr(_m114, "_serialize_dropped", 0) == 1
+      and getattr(_m114, "_serialize_drop_reason", "") == "no-chat-or-msg"
+      and getattr(_m114, "_updates_seen", 0) == 2
+      and getattr(_m114, "_events_seen", 0) == 1)
+_st114 = _m114.status()
+check("status carries Cycle 114 diagnostics",
+      _st114["updatesSeen"] == 2 and _st114["serializeDropped"] == 1
+      and _st114["serializeDropReason"] == "no-chat-or-msg" and _st114["lockTimeouts"] == 1)
+_loop114.call_soon_threadsafe(_loop114.stop)
+_t114.join(timeout=5)
+
 
 # pump stall: a silent peer must EOF the reader within the bound
 class _FakeReader106:

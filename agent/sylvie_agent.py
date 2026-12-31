@@ -59,7 +59,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.41.0"
+VERSION = "1.45.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -4843,6 +4843,14 @@ def poll_once():
         if sealed_job:
             job = unseal_json(E2E_KEY, sealed_job)
             if not isinstance(job, dict):
+                # Cycle 109 restored: count the drop on the
+                # manager so /ubstatus shows sealed-job losses.
+                try:
+                    _m113 = _userbot_manager()
+                    if _m113 is not None:
+                        _m113._note_unseal_drop()
+                except Exception:
+                    pass
                 log("sealed job failed to unseal - dropping it")
                 return None
             return job

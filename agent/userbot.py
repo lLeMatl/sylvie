@@ -491,6 +491,26 @@ class UserbotManager:
         self._action_tasks = {}
         self._send_lock = None  # created on the userbot loop
         self._relay_failures = 0
+        # Cycle 108/109 restored: inbound-event observability +
+        # last job outcome (heartbeat -> /ubstatus).
+        self._events_seen = 0
+        self._events_queued = 0
+        self._events_drained = 0
+        self._last_event_at = None
+        self._last_event_chatId = None
+        self._last_job_error = None
+        self._last_job_ok_at = None
+        self._jobs_unseal_dropped = 0
+        # Cycle 114: handler-level diagnostics — where events die.
+        self._updates_seen = 0
+        self._serialize_dropped = 0
+        self._serialize_drop_reason = None
+        self._lock_timeouts = 0
+        # Cycle 113: VPS->Telegram tunnel endpoint, parsed
+        # once; credentials never leave this process.
+        self._tunnel_error = None  # before spec parse (it may set a reason)
+        self._tunnel = self._tunnel_spec()
+        self._tunnel_failures = 0
         self._login_reconnecting = False
         # >0 while a login step owns the client: the monitor must not
         # replace or disconnect it (e.g. during Telethon's DC switch,
@@ -565,6 +585,96 @@ class UserbotManager:
             return got
         return self._proxy_tuple(str(got))
 
+    def _tunnel_spec(self, raw=None):
+        # Cycle 113: parse the VPS->Telegram tunnel endpoint.
+        # Accepted: socks5/socks4/http(s)://[user:pass@]host:port,
+        # tg://socks?server=&port=&user=&pass= and
+        # tg://proxy?server=&port=&secret= links,
+        # mtproto://host:port?secret=dd<32hex> (Telethon-native
+        # randomized-intermediate), and bare host:port (socks5).
+        # An "ee" fakeTLS secret is rejected with a reason:
+        # Telethon strips ee/dd and speaks plain obfuscated
+        # MTProto, which ee-only proxies (mtg) refuse — a silent
+        # downgrade would look configured yet never connect.
+        # Credentials stay in this dict only (never in status).
+        if raw is None:
+            raw = _env("SYLVIE_TELEGRAM_TUNNEL") or _env("SYLVIE_USERBOT_TUNNEL")
+        if not raw:
+            return None
+        try:
+            from urllib.parse import urlparse, parse_qs, unquote
+            raw = str(raw).strip()
+            if raw.startswith("tg://"):
+                q = parse_qs(urlparse(raw).query)
+                def _g(k):
+                    v = q.get(k) or [""]
+                    return unquote(v[0])
+                host, port = _g("server"), _g("port")
+                if not host or not port:
+                    raise ValueError("tg link missing server/port")
+                if _g("secret"):
+                    sec = _g("secret")
+                    if sec[:2].lower() == "ee":
+                        self._tunnel_error = "ee fakeTLS secret unsupported by Telethon (use dd secret or socks5:// tunnel)"
+                        return None
+                    return {"kind": "mtproto-dd", "host": host, "port": int(port), "secret": sec}
+                return {"kind": "socks5", "host": host, "port": int(port),
+                        "username": _g("user") or None, "password": _g("pass") or None}
+            u = urlparse(raw if "://" in raw else "socks5://" + raw)
+            scheme = (u.scheme or "socks5").lower()
+            if scheme == "mtproto":
+                if not u.hostname or not u.port:
+                    raise ValueError("mtproto tunnel missing host/port")
+                secret = (parse_qs(u.query).get("secret") or [""])[0].strip()
+                if not secret:
+                    raise ValueError("mtproto tunnel missing secret")
+                if secret[:2].lower() == "ee":
+                    self._tunnel_error = "ee fakeTLS secret unsupported by Telethon (use dd secret or socks5:// tunnel)"
+                    return None
+                kind = "mtproto-dd" if secret[:2].lower() == "dd" else "mtproto-plain"
+                return {"kind": kind, "host": u.hostname, "port": int(u.port), "secret": secret}
+            if scheme == "https":
+                scheme = "http"
+            if scheme not in ("http", "socks5", "socks4"):
+                self._tunnel_error = "unsupported tunnel scheme: %s" % scheme
+                return None
+            if not u.hostname or not u.port:
+                raise ValueError("tunnel missing host/port")
+            return {"kind": scheme, "host": u.hostname, "port": int(u.port),
+                    "username": unquote(u.username) if u.username else None,
+                    "password": unquote(u.password) if u.password else None}
+        except Exception as exc:
+            self._tunnel_error = "%s: %s" % (type(exc).__name__, str(exc)[:100])
+            return None
+
+    def _active_tunnel(self):
+        # Cycle 113: parsed tunnel spec while healthy. Three
+        # consecutive connect failures mark it down and the
+        # relay/proxy chain takes over (same discipline as the
+        # relay-failure counter); a proven round trip resets it.
+        spec = getattr(self, "_tunnel", None)
+        if not spec:
+            return None
+        if int(getattr(self, "_tunnel_failures", 0) or 0) >= 3:
+            return None
+        return spec
+
+    def _note_unseal_drop(self):
+        # Cycle 109 restored: sealed jobs dropped at unseal
+        # (key mismatch) — counted so /ubstatus proves the loss.
+        self._jobs_unseal_dropped = int(getattr(self, "_jobs_unseal_dropped", 0) or 0) + 1
+
+    def _note_job_result(self, res):
+        # Cycle 109 restored: last userbot job outcome.
+        try:
+            if isinstance(res, dict):
+                if res.get("ok"):
+                    self._last_job_ok_at = time.time()
+                elif res.get("error"):
+                    self._last_job_error = str(res.get("error"))[:160]
+        except Exception:
+            pass
+
     # -- capability probes -------------------------------------------------
     @property
     def configured(self):
@@ -601,7 +711,7 @@ class UserbotManager:
             # Cycle 106: fallback state — relay declared down (3+
             # straight failures) and whether a proxy bypass exists.
             "relayDown": int(getattr(self, "_relay_failures", 0) or 0) >= 3,
-            "proxyFallback": bool(getattr(self, "_proxy", None) or getattr(self, "_proxy_provider", None)),
+            "proxyFallback": bool(getattr(self, "_proxy", None) or getattr(self, "_proxy_provider", None) or getattr(self, "_tunnel", None)),
             "stallSec": _RELAY_STALL_SEC,
             # Cycle 95: pipe vital signs (is the relay actually
             # flowing? is the stage honest? what did Telethon say?)
@@ -612,6 +722,25 @@ class UserbotManager:
             "lastFrameAgeSec": snap["lastFrameAgeSec"],
             "lastClose": snap.get("lastClose") or "",
             "lastLog": _recent_logs(3),
+            # Cycle 108/109 restored: inbound vital signs.
+            "eventsSeen": int(getattr(self, "_events_seen", 0) or 0),
+            "eventsQueued": int(getattr(self, "_events_queued", 0) or 0),
+            "eventsDrained": int(getattr(self, "_events_drained", 0) or 0),
+            "lastEventAgeSec": (int(time.time() - self._last_event_at) if getattr(self, "_last_event_at", None) else None),
+            "lastEventChatId": getattr(self, "_last_event_chatId", None),
+            "lastJobError": getattr(self, "_last_job_error", None),
+            "lastJobOkAgeSec": (int(time.time() - self._last_job_ok_at) if getattr(self, "_last_job_ok_at", None) else None),
+            "jobsUnsealDropped": int(getattr(self, "_jobs_unseal_dropped", 0) or 0),
+            # Cycle 113: tunnel state (host:port only, never credentials).
+            "tunnelConfigured": (True if getattr(self, "_tunnel", None) else (False if (_env("SYLVIE_TELEGRAM_TUNNEL") or _env("SYLVIE_USERBOT_TUNNEL")) else None)),
+            "tunnelDown": (bool(getattr(self, "_tunnel", None)) and int(getattr(self, "_tunnel_failures", 0) or 0) >= 3),
+            "tunnelHost": ("%s:%s" % (self._tunnel.get("host"), self._tunnel.get("port"))) if getattr(self, "_tunnel", None) else None,
+            "tunnelError": getattr(self, "_tunnel_error", None),
+            # Cycle 114: handler diagnostics (where events die).
+            "updatesSeen": int(getattr(self, "_updates_seen", 0) or 0),
+            "serializeDropped": int(getattr(self, "_serialize_dropped", 0) or 0),
+            "serializeDropReason": getattr(self, "_serialize_drop_reason", None),
+            "lockTimeouts": int(getattr(self, "_lock_timeouts", 0) or 0),
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -640,6 +769,11 @@ class UserbotManager:
         # _run resets the counter and the relay gets a fresh chance:
         # the two paths alternate under backoff instead of one
         # corpse owning the userbot forever.
+        # Cycle 113: an operator-configured tunnel
+        # (SYLVIE_TELEGRAM_TUNNEL) is primary while healthy;
+        # relay/proxy remain automatic fallbacks when down.
+        if self._active_tunnel():
+            return "tunnel"
         relay_ok = bool(_env("SYLVIE_MT_RELAY")) and _ws_lib_ok()
         if relay_ok and int(getattr(self, "_relay_failures", 0) or 0) < 3:
             return "relay"
@@ -662,6 +796,18 @@ class UserbotManager:
         kind = self._transport_kind()
         self.state["transport"] = kind
         if self._client_factory is not None:
+            if kind == "tunnel":
+                spec = self._active_tunnel() or {}
+                if spec.get("kind") in ("mtproto-dd", "mtproto-plain"):
+                    _fx = (spec.get("host"), int(spec.get("port")), spec.get("secret"))
+                elif spec.get("kind"):
+                    _fx = (spec["kind"], spec["host"], int(spec["port"]))
+                else:
+                    _fx = self._active_proxy()
+                try:
+                    return self._client_factory(self.session_path, self.api_id, self.api_hash, _fx)
+                except TypeError:
+                    return self._client_factory(self.session_path, self.api_id, self.api_hash)
             try:
                 return self._client_factory(self.session_path, self.api_id, self.api_hash, self._active_proxy())
             except TypeError:
@@ -703,7 +849,23 @@ class UserbotManager:
         kwargs = dict(device_model="Sylvie Agent", system_version="1",
                       flood_sleep_threshold=30, connection_retries=0, retry_delay=2,
                       auto_reconnect=False)
-        if kind == "relay":
+        if kind == "tunnel":
+            spec = self._active_tunnel() or {}
+            if spec.get("kind") in ("mtproto-dd", "mtproto-plain"):
+                try:
+                    from telethon.network.connection import (ConnectionTcpMTProxyRandomizedIntermediate as _MTDD,
+                                                             ConnectionTcpMTProxyAbridged as _MTAB)
+                    kwargs["connection"] = _MTDD if spec.get("kind") == "mtproto-dd" else _MTAB
+                    kwargs["proxy"] = (spec.get("host"), int(spec.get("port")), spec.get("secret"))
+                except Exception as exc:
+                    self._tunnel_error = "mtproto tunnel unavailable: %s: %s" % (type(exc).__name__, str(exc)[:100])
+            elif spec.get("kind"):
+                _scheme = "http" if spec["kind"] == "http" else spec["kind"]
+                if spec.get("username"):
+                    kwargs["proxy"] = (_scheme, spec["host"], int(spec["port"]), True, spec.get("username") or "", spec.get("password") or "")
+                else:
+                    kwargs["proxy"] = (_scheme, spec["host"], int(spec["port"]), True)
+        elif kind == "relay":
             kwargs["connection"] = _relay_connection_class()
         elif kind == "proxy":
             _px106 = self._active_proxy()
@@ -1031,6 +1193,8 @@ class UserbotManager:
                         self.state["meId"] = None
                         self.state["meUsername"] = None
                     self._relay_failures = 0  # Cycle 106: probe round trips landed — pipe proven
+                    if self.state.get("transport") == "tunnel":
+                        self._tunnel_failures = 0  # Cycle 113: tunnel round trip proven
                     self.state["error"] = None
                 except Exception as exc:
                     self.state["error"] = "%s: %s" % (type(exc).__name__, str(exc)[:160])
@@ -1052,6 +1216,8 @@ class UserbotManager:
                         try:
                             await self._ping(client, 10)
                             self._relay_failures = 0  # Cycle 106: round trip proven
+                            if self.state.get("transport") == "tunnel":
+                                self._tunnel_failures = 0  # Cycle 113: tunnel ping proven
                         except asyncio.CancelledError:
                             if _task_is_cancelling():
                                 raise
@@ -1076,8 +1242,11 @@ class UserbotManager:
                 self.state["stage"] = "connect_failed"
                 if self.state.get("transport") == "relay":
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
+                elif self.state.get("transport") == "tunnel":
+                    self._tunnel_failures = getattr(self, "_tunnel_failures", 0) + 1  # Cycle 113
                 elif self.state.get("transport") == "proxy":
                     self._relay_failures = 0
+                    self._tunnel_failures = 0  # Cycle 113: fresh chance for every path
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
             except Exception as exc:
@@ -1088,10 +1257,13 @@ class UserbotManager:
                     # threshold (3 straight failures; resets only on
                     # a proven round trip — see _transport_kind).
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
+                elif self.state.get("transport") == "tunnel":
+                    self._tunnel_failures = getattr(self, "_tunnel_failures", 0) + 1  # Cycle 113
                 elif self.state.get("transport") == "proxy":
                     # the fallback died too — fresh relay chance next
                     # round; the backoff below paces the alternation.
                     self._relay_failures = 0
+                    self._tunnel_failures = 0  # Cycle 113: fresh chance for every path
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
             if died:
@@ -1100,8 +1272,11 @@ class UserbotManager:
                     self.state["error"] = "connection lost (watchdog); reconnecting"
                 if self.state.get("transport") == "relay":
                     self._relay_failures = getattr(self, "_relay_failures", 0) + 1
+                elif self.state.get("transport") == "tunnel":
+                    self._tunnel_failures = getattr(self, "_tunnel_failures", 0) + 1  # Cycle 113
                 elif self.state.get("transport") == "proxy":
                     self._relay_failures = 0
+                    self._tunnel_failures = 0  # Cycle 113: fresh chance for every path
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
             if client is not None:
@@ -1129,10 +1304,48 @@ class UserbotManager:
             self.state["error"] = None
 
     # -- inbound serialization ---------------------------------------------
+    def _serialize_drop_reason_for(self, event):
+        # Cycle 114: why serialize_event returned None.
+        try:
+            if getattr(event, "chat", None) is None or getattr(event, "message", None) is None:
+                return "no-chat-or-msg"
+            chat = getattr(event, "chat", None)
+            msg = getattr(event, "message", None)
+            try:
+                from telethon.utils import get_peer_id
+                pid = get_peer_id(chat)
+            except Exception:
+                pid = getattr(chat, "id", None)
+            if pid is None:
+                return "no-peer-id"
+            if (pid, getattr(msg, "id", None)) in self._sent_ids:
+                return "echo-sent"
+        except Exception:
+            pass
+        return "unknown"
+
     async def _on_event(self, event):
+        # Cycle 114: count EVERY handler invocation first — the
+        # gap vs eventsSeen isolates where events die.
+        self._updates_seen = getattr(self, "_updates_seen", 0) + 1
         try:
             if getattr(event, "out", False):
-                async with self._sending():
+                # Cycle 114: BOUNDED wait for the send lock. A send
+                # RPC that swallowed cancellation (Telethon zombie,
+                # Cycles 98/111) can hold _sending() forever; the
+                # old unbounded acquire then stalled Telethon's
+                # SEQUENTIAL update dispatch — every outgoing
+                # (Saved Messages) event froze before serialize,
+                # invisible to all counters, while frames kept
+                # flowing. On timeout proceed anyway: the Worker's
+                # echo gate is the backstop.
+                _lk114 = self._sending()
+                try:
+                    await asyncio.wait_for(_lk114.acquire(), timeout=4)
+                    _lk114.release()
+                except (asyncio.TimeoutError, TimeoutError):
+                    self._lock_timeouts = getattr(self, "_lock_timeouts", 0) + 1
+                except Exception:
                     pass
             for attr, getter in (("chat", "get_chat"), ("sender", "get_sender")):
                 fetch = getattr(event, getter, None)
@@ -1143,19 +1356,33 @@ class UserbotManager:
                         pass
             ev = self.serialize_event(event)
             if ev is None:
+                # Cycle 114: serialize drops counted + reasoned.
+                self._serialize_dropped = getattr(self, "_serialize_dropped", 0) + 1
+                self._serialize_drop_reason = self._serialize_drop_reason_for(event)
                 return
+            # Cycle 108 restored: inbound-event counters.
+            self._events_seen = getattr(self, "_events_seen", 0) + 1
+            self._last_event_at = time.time()
             try:
-                await self._enrich_event_identities(event, ev)
+                self._last_event_chatId = ev.get("chatId")
             except Exception:
                 pass
             try:
-                media = await self._fetch_media(event)
+                # Cycle 114: bound the whole handler — Telethon
+                # dispatches updates sequentially, so one hung
+                # enrich/media fetch stalls every later update.
+                await asyncio.wait_for(self._enrich_event_identities(event, ev), timeout=8)
+            except Exception:
+                pass
+            try:
+                media = await asyncio.wait_for(self._fetch_media(event), timeout=30)
                 if media:
                     ev.update(media)
             except Exception:
                 pass
             try:
                 self.events.put_nowait(ev)
+                self._events_queued = getattr(self, "_events_queued", 0) + 1
                 if callable(self._wake_callback):
                     try:
                         self._wake_callback()
@@ -1165,6 +1392,7 @@ class UserbotManager:
                 try:
                     self.events.get_nowait()
                     self.events.put_nowait(ev)
+                    self._events_queued = getattr(self, "_events_queued", 0) + 1
                     if callable(self._wake_callback):
                         try:
                             self._wake_callback()
@@ -1414,6 +1642,9 @@ class UserbotManager:
                 out.append(self.events.get_nowait())
             except queue.Empty:
                 break
+        if out:
+            # Cycle 108 restored: delivered-event counter.
+            self._events_drained = getattr(self, "_events_drained", 0) + len(out)
         return out
 
     def requeue_events(self, events):
@@ -1431,7 +1662,9 @@ class UserbotManager:
     # -- blocking job wrappers (called from the agent poll thread) ----------
     def _call(self, factory, timeout=35):
         if self.loop is None or self.client is None:
-            return {"ok": False, "error": "userbot not running"}
+            _r113 = {"ok": False, "error": "userbot not running"}
+            self._note_job_result(_r113)
+            return _r113
 
         async def _guarded():
             self._active_rpc = getattr(self, "_active_rpc", 0) + 1
@@ -1446,10 +1679,14 @@ class UserbotManager:
 
         fut = asyncio.run_coroutine_threadsafe(_guarded(), self.loop)
         try:
-            return fut.result(timeout=timeout)
+            _res113 = fut.result(timeout=timeout)
+            self._note_job_result(_res113)
+            return _res113
         except (concurrent.futures.CancelledError, asyncio.CancelledError):
             fut.cancel()
-            return {"ok": False, "error": "ConnectionError: userbot RPC cancelled (%s)" % self._login_diag()}
+            _r113 = {"ok": False, "error": "ConnectionError: userbot RPC cancelled (%s)" % self._login_diag()}
+            self._note_job_result(_r113)
+            return _r113
         except Exception as exc:
             fut.cancel()  # do not let an abandoned job act later
             # Cycle 98: a phase-tagged TimeoutError raised inside
@@ -1458,11 +1695,17 @@ class UserbotManager:
             # empty) gets the generic snapshot text.
             if type(exc).__name__ == "TimeoutError" and not str(exc):
                 _snap = _relay_stats_snapshot()
-                return {"ok": False, "error": "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])}
+                _r113 = {"ok": False, "error": "timeout after %ss (stage=%s framesIn=%s framesOut=%s lastFrameAge=%ss)" % (timeout, self.state.get("stage") or "?", _snap["framesIn"], _snap["framesOut"], _snap["lastFrameAgeSec"])}
+                self._note_job_result(_r113)
+                return _r113
             msg = str(exc)[:160]
             if not msg and type(exc).__name__ == "CancelledError":
-                return {"ok": False, "error": "ConnectionError: userbot RPC cancelled (%s)" % self._login_diag()}
-            return {"ok": False, "error": "%s: %s" % (type(exc).__name__, msg)}
+                _r113 = {"ok": False, "error": "ConnectionError: userbot RPC cancelled (%s)" % self._login_diag()}
+                self._note_job_result(_r113)
+                return _r113
+            _r113 = {"ok": False, "error": "%s: %s" % (type(exc).__name__, msg)}
+            self._note_job_result(_r113)
+            return _r113
 
     def _can_reconnect_client(self):
         return (self.state.get("stage") != "idle"

@@ -551,7 +551,7 @@ function normalizeAgentUserbotHb(u) {
       error: u.error ? String(u.error).slice(0, 160) : null,
       stage: u.stage ? String(u.stage).slice(0, 32) : null,
       proxyUsed: Boolean(u.proxyUsed),
-      transport: ["relay", "proxy", "direct"].includes(u.transport) ? u.transport : null,
+      transport: ["relay", "proxy", "direct", "tunnel"].includes(u.transport) ? u.transport : null,  // Cycle 113: tunnel
       // Cycle 87 relay diagnostics (null = old agent, field absent).
       relayEnv: u.relayEnv === undefined ? null : Boolean(u.relayEnv),
       wsLib: u.wsLib === undefined ? null : Boolean(u.wsLib),
@@ -564,6 +564,26 @@ function normalizeAgentUserbotHb(u) {
       framesOut: u.framesOut == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.framesOut)) || 0)),
       lastFrameAgeSec: u.lastFrameAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastFrameAgeSec)) || 0)),
       connAlive: u.connAlive === undefined ? null : Boolean(u.connAlive),
+      // Cycle 108/109 (restored on union tree): inbound-event
+      // observability + last job outcome (null = old agent).
+      eventsSeen: u.eventsSeen == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.eventsSeen)) || 0)),
+      eventsQueued: u.eventsQueued == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.eventsQueued)) || 0)),
+      eventsDrained: u.eventsDrained == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.eventsDrained)) || 0)),
+      lastEventAgeSec: u.lastEventAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastEventAgeSec)) || 0)),
+      lastEventChatId: u.lastEventChatId == null ? null : String(u.lastEventChatId).slice(0, 24),
+      lastJobError: u.lastJobError == null ? null : String(u.lastJobError).slice(0, 160),
+      lastJobOkAgeSec: u.lastJobOkAgeSec == null ? null : Math.min(86400, Math.max(0, Math.floor(Number(u.lastJobOkAgeSec)) || 0)),
+      jobsUnsealDropped: u.jobsUnsealDropped == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.jobsUnsealDropped)) || 0)),
+      // Cycle 113: VPS->Telegram tunnel state (host only, never credentials).
+      tunnelConfigured: u.tunnelConfigured == null ? null : Boolean(u.tunnelConfigured),
+      tunnelDown: u.tunnelDown == null ? null : Boolean(u.tunnelDown),
+      tunnelHost: u.tunnelHost == null ? null : String(u.tunnelHost).slice(0, 80),
+      tunnelError: u.tunnelError == null ? null : String(u.tunnelError).slice(0, 120),
+      // Cycle 114: handler diagnostics (where events die).
+      updatesSeen: u.updatesSeen == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.updatesSeen)) || 0)),
+      serializeDropped: u.serializeDropped == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.serializeDropped)) || 0)),
+      serializeDropReason: u.serializeDropReason == null ? null : String(u.serializeDropReason).slice(0, 40),
+      lockTimeouts: u.lockTimeouts == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.lockTimeouts)) || 0)),
       lastClose: u.lastClose ? String(u.lastClose).slice(0, 80) : null,
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
@@ -571,7 +591,7 @@ function normalizeAgentUserbotHb(u) {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, lastClose: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, eventsDrained: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, tunnelConfigured: null, tunnelDown: null, tunnelHost: null, tunnelError: null, updatesSeen: null, serializeDropped: null, serializeDropReason: null, lockTimeouts: null, lastClose: null, lastLog: null };
   }
 }
 
@@ -1079,7 +1099,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.100.0";
+const RELEASE_VERSION = "1.104.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2899,6 +2919,14 @@ async function ubStatusText80(env) {
   const hb = await agentHeartbeat(env).catch(() => null);
   const u = hb?.userbot || null;
   if (!u) return "🤖 <b>یوزربات</b>\nاطلاعاتی از ایجنت نرسیده است.";
+  // Cycle 108/109 restored: Worker-side event counters + last-event trace.
+  let ubSeen109 = 0, ubDropped109 = 0, ubLast109 = null;
+  try { ubSeen109 = await readDiagCounter(env, "ub_events_seen"); } catch {}
+  try { ubDropped109 = await readDiagCounter(env, "ub_event_dropped"); } catch {}
+  try {
+    const kv109 = env?.SYLVIE_KV || null;
+    if (kv109) { const raw109 = await kv109.get("sylvie:diag:ub_last_event"); if (raw109) ubLast109 = JSON.parse(raw109); }
+  } catch {}
   const yn = (b) => (b ? "✅" : "❌");
   let t = "🤖 <b>وضعیت یوزربات</b>\n";
   t += `موتور یوزربات نصب است: ${yn(u.available)}\n`;
@@ -2907,7 +2935,7 @@ async function ubStatusText80(env) {
   const stageFa84 = { connecting: "در حال اتصال به تلگرام…", connected: "متصل به تلگرام", connect_failed: "اتصال ناموفق — تلاش مجدد خودکار ادامه دارد", disconnected: "اتصال قطع شده — اتصال مجدد خودکار ادامه دارد", reconnecting: "در حال اتصال مجدد…" }[u.stage || ""] || "";
   if (stageFa84) t += `\nوضعیت اتصال: ${stageFa84}`;
   t += `\nاتصال از طریق پروکسی VPS: ${yn(u.proxyUsed)}`;
-  const trFa86 = u.transport === "relay" ? "رلهٔ کلودفلر ✅" : u.transport === "proxy" ? "پروکسی VPS" : u.transport === "direct" ? "مستقیم (بدون واسطه)" : "";
+  const trFa86 = u.transport === "tunnel" ? (u.tunnelDown ? "تونل VPS به تلگرام ❌" : "تونل VPS به تلگرام ✅") : u.transport === "relay" ? "رلهٔ کلودفلر ✅" : u.transport === "proxy" ? "پروکسی VPS" : u.transport === "direct" ? "مستقیم (بدون واسطه)" : "";
   if (trFa86) t += `\nترانسپورت یوزربات: ${trFa86}`;
   // Cycle 87: when the relay is NOT the live transport, say exactly
   // why (missing env / missing websockets lib / repeated failures) —
@@ -2931,6 +2959,44 @@ async function ubStatusText80(env) {
     if (u.lastClose) bits95.push(`آخرین بسته‌شدن رله: <code>${escapeHtml(String(u.lastClose).slice(0, 80))}</code>`);
     if (bits95.length) t += `\nتردد رله: ${bits95.join(" · ")}`;
   }
+  // Cycle 108/109 restored: inbound-event vital signs.
+  if (u.eventsSeen !== null && u.eventsSeen !== undefined) {
+    const bits108 = [`دریافتی ${u.eventsSeen}`];
+    if (u.eventsQueued !== null && u.eventsQueued !== undefined) bits108.push(`در صف ${u.eventsQueued}`);
+    if (u.lastEventAgeSec !== null && u.lastEventAgeSec !== undefined) bits108.push(`آخرین رویداد ${u.lastEventAgeSec} ثانیه پیش`);
+    t += `\nرویدادهای یوزربات: ${bits108.join(" · ")}`;
+  }
+  if (u.eventsDrained !== null && u.eventsDrained !== undefined) t += `\nرویدادهای تحویل‌شده به ورکر: ${u.eventsDrained}`;
+  if (u.lastJobOkAgeSec !== null && u.lastJobOkAgeSec !== undefined) t += `\nآخرین کار موفق یوزربات: ${u.lastJobOkAgeSec} ثانیه پیش`;
+  if (u.jobsUnsealDropped) t += `\nجاب‌های دورریخته‌شده در ایجنت (سیل): ${u.jobsUnsealDropped}`;
+  if (ubSeen109 || ubDropped109) t += `\nرویدادهای ورودی ورکر: رسیده ${ubSeen109} · ردشده توسط گیت ${ubDropped109}`;
+  if (ubLast109 && ubLast109.at) {
+    const stFa109 = { "owner-mismatch": "رد شد: ناهم‌خوانی شناسهٔ مالک", "echo": "رد شد: اکو", "empty-text": "رد شد: متن خالی", "group-unaddressed": "رد شد: گروه بدون خطاب", "group-outgoing": "رد شد: پیام خروجی گروه", "channel-silent": "رد شد: کانال", "bad-chatid": "رد شد: شناسهٔ نامعتبر", "media-empty": "رد شد: رسانه بدون متن", "invalid-ev": "رد شد: رویداد نامعتبر", "accepted-pipeline": "پذیرفته و پردازش شد", "accepted-command": "پذیرفته: دستور", "accepted-login": "پذیرفته: ورود", "accepted-natid": "پذیرفته: دستور طبیعی", "accepted-groupid": "پذیرفته: /id گروه", "accepted-sensitive": "پذیرفته: اعلان دسترسی", "accepted-media": "پذیرفته: رسانه", "accepted-toolarge": "پذیرفته: اعلان حجم فایل" }[String(ubLast109.stage || "")] || String(ubLast109.stage || "?");
+    t += `\nآخرین رویداد یوزربات: ${escapeHtml(stFa109)} · ${Math.max(0, Math.round((Date.now() - Number(ubLast109.at)) / 1000))} ثانیه پیش`;
+  }
+  {
+    const ownerCfg109 = String(env?.SYLVIE_OWNER_CHAT_ID || "");
+    const ubCfg110 = String(env?.SYLVIE_USERBOT_ID || env?.SYLVIE_USERBOT_ME_ID || env?.USERBOT_ID || "");
+    const cfgMatch110 = Boolean(u.meId) && ((ownerCfg109 !== "" && ownerCfg109 === String(u.meId)) || (ubCfg110 !== "" && ubCfg110 === String(u.meId)));
+    const cfgShown110 = (ubCfg110 !== "" && ubCfg110 === String(u.meId)) ? ubCfg110 : (ownerCfg109 || ubCfg110);
+    if (cfgShown110 && u.meId) t += `\nشناسهٔ مالک (…${escapeHtml(cfgShown110.slice(-4))}): ${cfgMatch110 ? "هم‌خوان با حساب یوزربات ✅" : "ناهم‌خوان با حساب یوزربات ❌"}`;
+  }
+  // Cycle 113: VPS->Telegram tunnel state.
+  if (u.tunnelConfigured !== null && u.tunnelConfigured !== undefined) {
+    const tBits113 = [`پیکربندی شده ${u.tunnelConfigured ? "✅" : "❌"}`];
+    if (u.tunnelHost) tBits113.push(escapeHtml(String(u.tunnelHost)));
+    if (u.tunnelConfigured) tBits113.push(u.tunnelDown ? "پایین است؛ مسیر جایگزین فعال" : "فعال است ✅");
+    if (u.tunnelError) tBits113.push(escapeHtml(String(u.tunnelError)));
+    t += `\nتونل VPS به تلگرام: ${tBits113.join(" · ")}`;
+  }
+  // Cycle 114: handler diagnostics — updates vs serialized vs lock stalls.
+  if (u.updatesSeen !== null && u.updatesSeen !== undefined) {
+    const hBits114 = [`آپدیت ${u.updatesSeen}`];
+    if (u.serializeDropped) hBits114.push(`حذف در ایجنت ${u.serializeDropped} (${escapeHtml(u.serializeDropReason || "?")})`);
+    if (u.lockTimeouts) hBits114.push(`بلاک قفل ${u.lockTimeouts}`);
+    t += `\nهندلر یوزربات: ${hBits114.join(" · ")}`;
+  }
+  if (u.lastJobError) t += `\nآخرین خطای کار یوزربات: ${escapeHtml(u.lastJobError)}`;
   if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(String(u.lastLog[u.lastLog.length - 1] || "").slice(0, 160))}`;
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
   if (u.meId) t += `\nشناسهٔ عددی حساب: ${escapeHtml(u.meId)}`;
@@ -3143,19 +3209,20 @@ async function ubDispatchCommand(env, chatId, ownerId, ev, text) {
   await Promise.allSettled(tasks);
 }
 
-async function handleUserbotEvent80(env, ev) {
-  if (!ev || typeof ev !== "object") return false;
+async function handleUserbotEvent80(env, ev, trace80) {
+  const __done113 = (v, s) => { try { if (trace80) trace80.stage = s; } catch {} return v; };  // Cycle 109 restored: gate-stage trace
+  if (!ev || typeof ev !== "object") return __done113(false, "invalid-ev");
   const chatId = String(ev.chatId || "");
-  if (!/^-?\d{1,20}$/.test(chatId) || chatId === "0") return false;
+  if (!/^-?\d{1,20}$/.test(chatId) || chatId === "0") return __done113(false, "bad-chatid");
   const chatType = ["private", "group", "channel"].includes(ev.chatType) ? ev.chatType : "group";
   const text = String(ev.text || "").slice(0, 4000);
   const hasMedia80 = typeof ev.mediaB64 === "string" && ev.mediaB64.length > 0;
   const ubIdentities = extractUserbotEventIdentities(ev);
   if (!text.trim() && !hasMedia80) {
     if (ubIdentities && chatType !== "private") observeChatIdentitiesMem(chatId, ubIdentities);
-    return false;
+    return __done113(false, "empty-text");
   }
-  if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return false;
+  if (ev.outgoing && text.trim() && ubIsEcho80(chatId, text)) return __done113(false, "echo");
   const ownerId = String(env.SYLVIE_OWNER_CHAT_ID || "");
   const ubAccountId = String(env.SYLVIE_USERBOT_ID || env.USERBOT_ID || localAgentHeartbeat?.userbot?.meId || "");
   const fromId = String(ev.fromId || "");
@@ -3166,42 +3233,42 @@ async function handleUserbotEvent80(env, ev) {
     const selfChat =
       (Boolean(ownerId) && chatId === ownerId && (fromId === ownerId || !fromId)) ||
       (Boolean(ubAccountId) && chatId === ubAccountId && (fromId === ubAccountId || !fromId));
-    if (!selfChat) return false;
+    if (!selfChat) return __done113(false, "owner-mismatch");
   } else if (chatType === "channel" && !(ownerId && fromId === ownerId)) {
     // Same policy as the bot surface: channels are silent for non-owners.
-    return false;
+    return __done113(false, "channel-silent");
   } else {
     // Loop prevention + addressed-only: passively keep RAM directory up
     // to date for observed non-self speakers (0 KV, 0 API, 0 AI calls).
-    if (ev.outgoing) return false;
+    if (ev.outgoing) return __done113(false, "group-outgoing");
     if (ubIdentities) observeChatIdentitiesMem(chatId, ubIdentities);
-    if (!ev.mentionsOwner && !ev.replyToOwner && !isSylvieAddressed(text)) return false;
+    if (!ev.mentionsOwner && !ev.replyToOwner && !isSylvieAddressed(text)) return __done113(false, "group-unaddressed");
   }
   ubMark80(chatId);
   if (ubIdentities) await persistChatIdentities(env, chatId, ubIdentities).catch(() => {});
   if (!hasMedia80 && ev.hasMedia && chatType === "private" && !text.trim()) {
     await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, "📎 این فایل برای ارسال از راه یوزربات بزرگ است (بیش از ۶ مگابایت). از راه بات بفرستید تا کامل بررسی کنم.").catch(() => {});
-    return true;
+    return __done113(true, "accepted-toolarge");
   }
   if (hasMedia80) {
     if (chatType === "private") {
       await handleUserbotMedia80(env, chatId, ev).catch(() => {});
-      return true;
+      return __done113(true, "accepted-media");
     }
-    if (!text.trim()) return false;
+    if (!text.trim()) return __done113(false, "media-empty");
   }
   // A forwarded message is someone else's text: never run it as a command.
   const effectiveSelfId = fromId || ubAccountId || chatId || ownerId;
   if (chatType === "private" && !ev.forwarded) {
-    if (await handleUbLoginText80(env, chatId, text)) return true;
+    if (await handleUbLoginText80(env, chatId, text)) return __done113(true, "accepted-login");
     if (text.trim().startsWith("/")) {
       await ubDispatchCommand(env, chatId, effectiveSelfId, ev, text.trim());
-      return true;
+      return __done113(true, "accepted-command");
     }
     const ubNaturalPv = detectNaturalCommandIntent(text);
     if (ubNaturalPv && (ubNaturalPv.command === "/id" || ubNaturalPv.command === "/info" || ubNaturalPv.command === "/idcheck" || ubNaturalPv.command === "/free")) {
       await ubDispatchCommand(env, chatId, effectiveSelfId, ev, ubNaturalPv.rewritten);
-      return true;
+      return __done113(true, "accepted-natid");
     }
   }
   // In a group the speaker is the real sender, never the owner by default.
@@ -3216,7 +3283,7 @@ async function handleUserbotEvent80(env, ev) {
       if (noticeAllowed(`sensitive:${chatId}:${speakerId}`)) {
         await sendMessage(env.TELEGRAM_BOT_TOKEN, chatId, SENSITIVE_OWNER_ONLY_NOTICE, { replyToMessageId: ev.msgId || null });
       }
-      return true;
+      return __done113(true, "accepted-sensitive");
     }
   }
   // Deterministic /id, /info, or /idcheck (slash or natural intent) on Userbot groups too
@@ -3238,7 +3305,7 @@ async function handleUserbotEvent80(env, ev) {
         isUserbotSurface: true,
         replyExtra: ev.msgId ? { replyToMessageId: ev.msgId, disableNotification: true } : { disableNotification: true },
       });
-      return true;
+      return __done113(true, "accepted-groupid");
     }
     const grpNatHit = natGrp && (natGrp.command === "/id" || natGrp.command === "/info");
     const grpIdQuery = idParsed.isCommand ? idParsed.query : (grpNatHit ? natGrp.args : null);
@@ -3257,7 +3324,7 @@ async function handleUserbotEvent80(env, ev) {
         isUserbotSurface: true,
         replyExtra: ev.msgId ? { replyToMessageId: ev.msgId, disableNotification: true } : { disableNotification: true },
       });
-      return true;
+      return __done113(true, "accepted-groupid");
     }
   }
   await handleUnifiedAiPipeline(env.TELEGRAM_BOT_TOKEN, chatId, text, env, null, {
@@ -3274,7 +3341,7 @@ async function handleUserbotEvent80(env, ev) {
       speakerName: String(ev.fromName || ev.username || "") || null,
     } : {}),
   });
-  return true;
+  return __done113(true, "accepted-pipeline");
 }
 
     if (pathname === "/telegram/mtproto-relay") {
@@ -3308,7 +3375,7 @@ async function handleUserbotEvent80(env, ev) {
       }
       if (!events80) return jsonResponse({ error: "events required" }, 400);
       const accepted80 = events80.slice(0, 20);
-      for (const ev80 of accepted80) ctx.waitUntil(handleUserbotEvent80(env, ev80).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
+      for (const ev80 of accepted80) { const trace113 = {}; ctx.waitUntil(handleUserbotEvent80(env, ev80, trace113).then(async (ok80) => { try { const kv113 = env?.SYLVIE_KV || null; if (kv113) await kv113.put("sylvie:diag:ub_last_event", JSON.stringify({ at: Date.now(), chatId: String(ev80.chatId || ""), accepted: Boolean(ok80), stage: String(trace113.stage || "?") })); } catch {} }).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80)))); }
       return jsonResponse({ ok: true, accepted: accepted80.length });
     }
     if (pathname === "/agent/poll" || pathname === "/agent/result") {
@@ -3353,7 +3420,18 @@ async function handleUserbotEvent80(env, ev) {
         }
         if (Array.isArray(info.userbotEvents) && info.userbotEvents.length) {
           for (const ev80 of info.userbotEvents.slice(0, 20)) {
-            ctx.waitUntil(handleUserbotEvent80(env, ev80).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
+            const trace113 = {};
+            ctx.waitUntil(handleUserbotEvent80(env, ev80, trace113).then(async (ok80) => {
+              // Cycle 108/109 restored: seen-vs-dropped counters + gate trace.
+              // Cycle 114: AWAIT the bumps — fire-and-forget puts were
+              // lost with the isolate, so KV counters read 0 while
+              // the gate trace (awaited) persisted fine.
+              await Promise.allSettled([bumpDiagCounter(env, "ub_events_seen"), ...(ok80 ? [] : [bumpDiagCounter(env, "ub_event_dropped")])]);
+              try {
+                const kv113 = env?.SYLVIE_KV || null;
+                if (kv113) await kv113.put("sylvie:diag:ub_last_event", JSON.stringify({ at: Date.now(), chatId: String(ev80.chatId || ""), accepted: Boolean(ok80), stage: String(trace113.stage || "?") }));
+              } catch {}
+            }).catch((e80) => bugReportToUserbot80(env, "userbot_event", String(e80?.message || e80))));
           }
         }
         const queue = await loadAgentQueue(env);
@@ -9373,7 +9451,7 @@ async function bugReportToUserbot80(env, source, errText, jobId = "", originChat
     if (/^agent:userbot_(send|edit|delete|action|file|lookup)$/i.test(srcStr)) {
       return false;
     }
-    const reportChat = String(env.SYLVIE_USERBOT_REPORT_CHAT_ID || "9230279480");
+    const reportChat = String(env.SYLVIE_USERBOT_REPORT_CHAT_ID || env.SYLVIE_USERBOT_ID || env.SYLVIE_USERBOT_ME_ID || env.USERBOT_ID || "9230279480");  // Cycle 110 restored
     if (String(originChatId) === reportChat && srcStr.includes("userbot")) return false;
     const err = String(errText || "").slice(0, 800);
     if (!err.trim()) return false;
@@ -9531,6 +9609,8 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
         let lastId = 0;
         let anyQueued = false;
         let anyFailed = false;
+        let anyOk113 = false;
+        let failedErr113 = "";
         for (let i = 0; i < chunks.length; i++) {
           const waitMs = i === chunks.length - 1 ? 9000 : 4000;
           const jobId = await enqueueAgentJob(CURRENT_ENV80, {
@@ -9546,18 +9626,21 @@ async function sendHtmlSafe(token, chatId, html, extra = null) {
           ubRememberEcho80(chatId, chunks[i]);
           const rec = await ubWaitResult80(CURRENT_ENV80, jobId, waitMs);
           if (rec && rec.ok) {
+            anyOk113 = true;
             const mid = Number(rec.meta?.messageId ?? rec.output ?? 0);
             if (Number.isFinite(mid) && mid > 0) lastId = mid;
           } else if (rec && !rec.ok) {
             anyFailed = true;
+            failedErr113 = String(rec.error || "userbot_send failed").slice(0, 200);
           }
         }
-        if (anyQueued && (!anyFailed || !isPrivateFallback)) {
+        if (!anyFailed && (anyOk113 || anyQueued)) {
           return ubPseudoRes80(true, lastId);
         }
-        if (!isPrivateFallback) {
-          return ubPseudoRes80(false);
-        }
+        // Cycle 109/113: a job that ran and FAILED is not a success
+        // on any surface — report it, then fall through to the Bot
+        // API send below instead of faking delivery (groups too).
+        if (failedErr113) await bugReportToUserbot80(CURRENT_ENV80, "userbot_send", failedErr113).catch(() => {});
         logEvent("warn", "userbot_send_fallback_bot", { reason: anyQueued ? "agent_send_failed" : "queue_unavailable" });
       }
     } catch {}
