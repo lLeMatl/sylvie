@@ -2,6 +2,13 @@
 
 This project incorporates/adapts material from the following open-source project, under the terms below.
 
+## Cognitive Architecture — fly-brain-inspired core (MIT / BSD-3-Clause references, Cycle 113, 2026-12-31)
+
+- **snedea/flybrain** (MIT License, Copyright (c) 2017 Seth Miller; fork of heyseth/worm-sim) — the leaky integrate-and-fire scheme and default constants (leak 0.95, threshold 1.0, refractory 3 ticks, one-tick synaptic delay, weight clamping) from `js/sim-worker.js` were re-implemented independently in `worker/sylvie/cognitive/neural-core.js`. No file is copied verbatim. The FlyWire-derived connectome data and the 68 MB bundle are NOT vendored or used.
+- **jppaquet/flybrain** (MIT License, Copyright (c) 2026 jppaquet) — reference only: synapse-only action / downstream-observation discipline (`flyenv.py`) and the `Stepper` delay/weight semantics (`engine.py`). No code vendored.
+- **FlyBrainLab/FlyBrainLab** (BSD-3-Clause, Copyright (c) 2018 FlyBrainLab) — scientific reference only (eLife 2021, doi:10.7554/eLife.62362). No code vendored; the org's NOASSERTION repositories were not used.
+- **Dorkenwald et al., 2024** (FlyWire, *Nature* 634:124–138, doi:10.1038/s41586-024-07558-y) — cited as the source of the biological architecture; no dataset is bundled.
+
 ## Cycle 112 Full-Project Hardening, Telegram HTML/Splitting & SSRF/Agent Security (2026-12-30)
 
 - **qaweem321/no-ssrf** (MIT License, Copyright (c) 2026 Qaweem Ahmad, `vendor/no-ssrf/`) —

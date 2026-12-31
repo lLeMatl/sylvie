@@ -43,6 +43,8 @@ SYLVIE_GODMODE = "1"
 # identical. Set to "1" ONLY after a live round trip against your bot —
 # see docs/cycle84-draft-preview.md. This is a non-secret flag.
 SYLVIE_DRAFT_PREVIEW = "0"
+# Cycle 113: cognitive layer (experience recall + feedback learning). Opt-in; "0" = off.
+SYLVIE_COGNITION = "0"
 
 # Cycle 108 data policy: ALL user information (long-term memory, learned
 # knowledge, participant directories) lives in this store and is written

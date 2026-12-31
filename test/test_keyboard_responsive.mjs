@@ -274,9 +274,10 @@ console.log("--- Running Responsive Telegram Keyboard Suite ---");
       const rep = auditKeyboardResponsive(item.markup, { surface: item.surface });
       assert.ok(rep.ok, `[${item.label}] failed responsive audit (${item.surface}): ${rep.errors.join("; ")}`);
 
+      const pyValidator = new URL("../vendor/telegram-bot-ui/skills/telegram-bot-ui/scripts/validate_keyboard.py", import.meta.url);
       const pyOut = execFileSync(
         "python3",
-        ["vendor/telegram-bot-ui/skills/telegram-bot-ui/scripts/validate_keyboard.py", "--context", item.surface === "group" ? "group" : "private"],
+        [pyValidator.pathname, "--context", item.surface === "group" ? "group" : "private"],
         { input: JSON.stringify(item.markup), encoding: "utf8" },
       );
       pyValidated++;

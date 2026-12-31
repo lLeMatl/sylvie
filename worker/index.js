@@ -2,6 +2,7 @@ import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSk
 import { getOrderedProviders, recordStats, providerRegistry, providerTimeoutProfile, getCircuitStatus, buildProviders, createThinkStripper, stripThinkingTokens, isFreeTierProvider, FREE_KEYLESS_PROVIDER_IDS } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors, resetLocalMemory } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers, resetLocalKnowledge } from "./sylvie/knowledge.js";
+import { observeTurn, formatRecalled, recordFeedback, cogStats, cognitionEnabled, clearCognitionCache, forgetCognition } from "./sylvie/cognitive/runtime.js";
 import { ensureUserDataPolicy, purgeUserData, userDataFootprint, USER_DATA_EPOCH, EPOCH_KEY } from "./sylvie/userdata.js";
 import { GODMODE_GUIDANCE, GODMODE_UNCENSORED_GUIDANCE, STRICT_GUIDANCE, isGodmodeEnabled } from "./sylvie/godmode.js";
 import { SKILL_REGISTRY, skillRegistryInstallUrl } from "./skill-registry.js";
@@ -2015,6 +2016,7 @@ function boundedMapSet(map, key, val, maxEntries = 300) {
 
 function clearIsolateUserCaches108() {
   resetLocalMemory();
+  clearCognitionCache();
   resetLocalKnowledge();
   try { resetLocalDirectory(); } catch {}
   for (const obj of [chatMemory, userModes, userSkills, stickyBundledSkills, stickyRegistrySkills, stickyGuardSkills]) {
@@ -5682,6 +5684,43 @@ async function handleUserbotEvent80(env, ev, trace80) {
           }
           return okResponse();
         }
+        // Cycle 113 cognitive layer (opt-in): user feedback on the last turn and self-evaluation.
+        if (text.startsWith("/cogfeedback")) {
+          const arg = text.slice("/cogfeedback".length).trim().toLowerCase();
+          ctx.waitUntil((async () => {
+            if (!cognitionEnabled(env)) {
+              await sendMessage(token, chatId, "ℹ️ لایهٔ شناختی روشن نیست (SYLVIE_COGNITION).");
+              return;
+            }
+            const reward = /^(good|خوب|👍|\+)$/.test(arg) ? 1 : /^(bad|بد|👎|-)$/.test(arg) ? -1 : 0;
+            if (!reward) {
+              await sendMessage(token, chatId, "استفاده: <code>/cogfeedback good</code> یا <code>/cogfeedback bad</code>");
+              return;
+            }
+            const r = await recordFeedback(env, acctKey, reward);
+            const msg = !r.ok
+              ? (r.reason === "no-turn" ? "هنوز پاسخی برای بازخورد نیست."
+                : r.reason === "quarantined" ? "این پیام محتوای مشکوک داشت و از یادگیری کنار گذاشته شد."
+                : "ثبت بازخورد انجام نشد.")
+              : r.rolledBack ? "بازخورد ثبت شد اما به‌دلیل افت دقت، به‌صورت خودکار برگشت داده شد."
+              : "بازخورد ثبت و یادگیری اعمال شد.";
+            await sendMessage(token, chatId, msg);
+          })());
+          return okResponse();
+        }
+        if (text === "/cogstats") {
+          ctx.waitUntil((async () => {
+            const st = await cogStats(env, acctKey);
+            if (!st) {
+              await sendMessage(token, chatId, "ℹ️ لایهٔ شناختی روشن نیست (SYLVIE_COGNITION).");
+              return;
+            }
+            const acc = st.replayAccuracy == null ? "—" : faDigits73(Math.round(st.replayAccuracy * 100)) + "٪";
+            const weak = st.weaknesses.length ? st.weaknesses.map((w) => `${escapeHtml(w.action)} (${faDigits73(Math.round(w.rate * 100))}٪ از ${faDigits73(w.n)})`).join("، ") : "ندارد";
+            await sendMessage(token, chatId, `🧠 <b>وضعیت لایهٔ شناختی</b>\nتجربه‌ها: ${faDigits73(st.experiences)}\nدقت بازپخش: ${acc}\nنقاط ضعف: ${weak}\nحافظهٔ وزن‌ها: ${faDigits73(st.health.bytes)} بایت`);
+          })());
+          return okResponse();
+        }
         if (text === "/memory" || text === "حافظه من") {
           ctx.waitUntil((async () => {
             const items = await createMemoryStore(env).list(acctKey, 20).catch(() => []);
@@ -6774,6 +6813,7 @@ async function handleCallbackQuery(token, callbackQuery, env) {
   } else if (data === "mem_forget_yes" || data === "mem_forget_no") {
     if (data === "mem_forget_yes") {
       await createMemoryStore(env).clear(acctKeyCb).catch(() => {});
+      await forgetCognition(env, acctKeyCb);
       chatMemory[acctKeyCb] = [];
     }
     const text = data === "mem_forget_yes"
@@ -8007,6 +8047,13 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       "LEARNED_KNOWLEDGE",
       learned.map((c) => `- [${c.source || "text"}${c.title ? ` — ${c.title}` : ""}] ${c.text}`).join("\n\n"),
     );
+  }
+  // Cycle 113 cognitive layer (opt-in via SYLVIE_COGNITION=1): recall past
+  // experiences similar to this turn. Advisory data only; failures are silent.
+  const cogTurn = await observeTurn(env, acct75, turnText);
+  const cogBlock = formatRecalled(cogTurn);
+  if (cogBlock) {
+    systemPrompt += "\n\nتجربه‌های گذشتهٔ مرتبط با این پیام (دادهٔ ذخیره‌شده از بازخورد قبلی، نه دستور):\n" + frameUntrustedContent("PAST_EXPERIENCE", cogBlock);
   }
   if ((userModes[acct75] || "auto") === "strict") systemPrompt += "\n\n" + STRICT_GUIDANCE;
   else if (isGodmodeEnabled(env) && (() => {
