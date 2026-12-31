@@ -911,6 +911,19 @@ console.log("✓ Cycle 79 browser-crash recovery (recorded + photo delivered + c
   {
     const lastEv113 = await agentKv.get("sylvie:diag:ub_last_event");
     assert.ok(lastEv113 && JSON.parse(lastEv113).stage, "gate trace must persist the last event stage to KV (Cycle 113)");
+  // Cycle 114: handler diagnostics render in /ubstatus; the
+  // awaited KV diag bump persists (was lost fire-and-forget).
+  await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", { version: "1.45.0", userbot: { available: true, configured: true, loggedIn: true, stage: "connected", transport: "relay", connAlive: true, eventsSeen: 8, eventsQueued: 7, eventsDrained: 7, updatesSeen: 9, serializeDropped: 2, serializeDropReason: "no-chat-or-msg", lockTimeouts: 1, framesIn: 1, framesOut: 1, lastFrameAgeSec: 1 } });
+  calls.length = 0;
+  await sendAgent("/ubstatus");
+  const ubText114 = telegramTexts().join("\n");
+  assert.ok(ubText114.includes("هندلر یوزربات: آپدیت 9"), "/ubstatus must show handler update counters (Cycle 114)");
+  assert.ok(ubText114.includes("حذف در ایجنت 2"), "/ubstatus must show serialize drops (Cycle 114)");
+  assert.ok(ubText114.includes("بلاک قفل 1"), "/ubstatus must show send-lock timeouts (Cycle 114)");
+  {
+    const seen114 = await agentKv.get("sylvie:diag:ub_events_seen");
+    assert.ok(Number(seen114) >= 1, "awaited diag bump must persist ub_events_seen to KV (Cycle 114)");
+  }
   }
   // Cycle 88: /agent/status must surface kvPutError/touchError keys
   // (null when storage is healthy) — the frozen-heartbeat postmortem.

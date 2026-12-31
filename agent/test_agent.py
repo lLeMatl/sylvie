@@ -1909,6 +1909,70 @@ finally:
     else:
         os.environ["SYLVIE_TELEGRAM_TUNNEL"] = _tunnel_env113
 
+# Cycle 114: _on_event diagnostics + bounded send-lock wait.
+import asyncio as _aio114
+import threading as _th114
+# Root-cause regression: a zombie send holding _sending()
+# stalled Telethon sequential dispatch; every outgoing
+# (Saved Messages) event froze before serialize, invisible.
+_loop114 = _aio114.new_event_loop()
+_t114 = _th114.Thread(target=_loop114.run_forever, daemon=True)
+_t114.start()
+_m114 = type(_mgr80)(_mgr80.workspace, client_factory=lambda *a: None)
+_m114.loop = _loop114
+_m114.state["meUsername"] = "sylvieowner"
+_ev114out = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=True,
+    chat=_types80.SimpleNamespace(id=9230279480, title="", username=None),
+    sender=_types80.SimpleNamespace(id=9230279480, first_name="Owner", last_name="", username="sylvieowner", bot=False),
+    sender_id=9230279480,
+    message=_types80.SimpleNamespace(id=777001, message="/help", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=None),
+)
+_lock114 = []
+async def _hold114():
+    _lk = _m114._sending()
+    await _lk.acquire()
+    _lock114.append(_lk)
+    await _aio114.sleep(60)
+_hold114_task = _aio114.run_coroutine_threadsafe(_hold114(), _loop114)
+for _ in range(100):
+    if _lock114:
+        break
+    _ub80mod.time.sleep(0.05)
+check("cycle114 lock holder acquired", len(_lock114) == 1)
+_t0_114 = _ub80mod.time.time()
+_aio114.run_coroutine_threadsafe(_m114._on_event(_ev114out), _loop114).result(20)
+_el114 = _ub80mod.time.time() - _t0_114
+_d114 = _m114.drain_events()
+check("outgoing event survives held send-lock (bounded wait)",
+      _el114 < 15 and len(_d114) == 1 and _d114[0].get("outgoing") is True
+      and _d114[0].get("chatId") == 9230279480, str(_d114))
+check("lock timeout + updates counters recorded",
+      getattr(_m114, "_lock_timeouts", 0) == 1 and getattr(_m114, "_updates_seen", 0) == 1
+      and getattr(_m114, "_events_seen", 0) == 1)
+_hold114_task.cancel()
+try:
+    _lock114[0].release()
+except Exception:
+    pass
+_ev114drop = _types80.SimpleNamespace(
+    is_private=True, is_group=False, is_channel=False, out=False,
+    chat=None, sender=None, sender_id=None,
+    message=_types80.SimpleNamespace(id=777002, message="x", reply_to_msg_id=None, fwd_from=None, entities=None, file=None, photo=None),
+)
+_aio114.run_coroutine_threadsafe(_m114._on_event(_ev114drop), _loop114).result(10)
+check("serialize drop counted with reason",
+      getattr(_m114, "_serialize_dropped", 0) == 1
+      and getattr(_m114, "_serialize_drop_reason", "") == "no-chat-or-msg"
+      and getattr(_m114, "_updates_seen", 0) == 2
+      and getattr(_m114, "_events_seen", 0) == 1)
+_st114 = _m114.status()
+check("status carries Cycle 114 diagnostics",
+      _st114["updatesSeen"] == 2 and _st114["serializeDropped"] == 1
+      and _st114["serializeDropReason"] == "no-chat-or-msg" and _st114["lockTimeouts"] == 1)
+_loop114.call_soon_threadsafe(_loop114.stop)
+_t114.join(timeout=5)
+
 
 # pump stall: a silent peer must EOF the reader within the bound
 class _FakeReader106:
