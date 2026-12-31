@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cognition: turn tiering and visible deep progress (Cycle 129)
+- `worker/sylvie/cognitive/tier.js` `classifyTurn`: skip (commands, greetings, one-word acks), fast (ordinary), deep (long, analytical, decision, correction, or explicit). Pure function, `test/test_cognitive_tier.mjs` (in `npm test`, negative check done).
+- Deep turns show an extra progress stage ("تحلیل عمیق") on the staged think-card, so the user sees the bot working on an important question. The answer path is unchanged.
+- Not yet done: routing deep turns to the fly network (needs a text-to-stimulus mapping and an async result path). The chat still does not use the connectome.
+
 ### Fix: Sylvie answered her own messages in groups (Cycle 129)
 - Bot replies and the userbot account's own messages reach the userbot event stream as non-outgoing group events. The outgoing-only guard let them through, so Sylvie treated her own answers as new questions and answered again (repeated replies, the same topic answered several times).
 - Fix: `worker/sylvie/userbot_guard.js` `isUserbotSelfSpeech` drops events from the bot id or the userbot account id in non-private chats, before any answer path. Private self-chat is unchanged.

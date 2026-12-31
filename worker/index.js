@@ -68,6 +68,7 @@ import {
   surfaceFromChatId,
 } from "./sylvie/keyboard.js";
 import { isUserbotSelfSpeech } from "./sylvie/userbot_guard.js";
+import { classifyTurn } from "./sylvie/cognitive/tier.js";
 
 // Constant-time secret comparison and log scrubbing live in
 // sylvie/security.js (Cycle 59): timingSafeEqualStr is imported
@@ -8229,11 +8230,15 @@ function groupExtras81(opts, { silent = true } = {}) {
 function progressCard81(opts, card) {
   return taskCardHtml73(card);
 }
-function aiThinkingCard73(userText, requesterLabel = null, stage = 0, elapsedSec = null) {
+function aiThinkingCard73(userText, requesterLabel = null, stage = 0, elapsedSec = null, deep = false) {
   // Cycle 102: groups get the same staged think-card as PV (Cycle 80's
   // one-liner flattened the room experience the owner explicitly asked
   // to fix). Delivery stays silent + threaded in groups via the extra.
-  const labels = ["درک درخواست", "بازیابی حافظه و زمینه", "تولید پاسخ"];
+  // Cycle 129: deep turns (classifyTurn === "deep") show one extra stage so the
+  // user sees that the important question is being analysed, not stuck.
+  const labels = deep
+    ? ["درک درخواست", "بازیابی حافظه و زمینه", "تحلیل عمیق", "تولید پاسخ"]
+    : ["درک درخواست", "بازیابی حافظه و زمینه", "تولید پاسخ"];
   const steps = labels.map((label, i) => ({
     label,
     state: i < stage ? "done" : i === stage ? "active" : "todo",
@@ -8249,6 +8254,8 @@ function aiThinkingCard73(userText, requesterLabel = null, stage = 0, elapsedSec
 }
 
 async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMessageId = null, aiOpts = {}) {
+  // Cycle 129: importance tier of this turn (pure; drives the progress card only for now).
+  const turnTier129 = classifyTurn(userText, { feedback: Boolean(aiOpts.feedback), explicitDeep: Boolean(aiOpts.explicitDeep) });
   // Cycle 67/73: speaker identity comes through aiOpts.speakerId —
   // the godmode persona and the sensitive deferral depend on it.
   const speakerId = aiOpts.speakerId ?? aiOpts.requesterId ?? aiOpts.accountKey ?? null;
@@ -8330,7 +8337,7 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   let earlyMessageId = reusableMessageId || null;
   let earlyPlaceholderDataP = null;
   if (!earlyMessageId) {
-    earlyPlaceholderDataP = sendMessageWithKeyboard(token, chatId, aiThinkingCard73(userText, aiOpts.requesterLabel, 0, null), stopMarkup73, groupSendExtra80)
+    earlyPlaceholderDataP = sendMessageWithKeyboard(token, chatId, aiThinkingCard73(userText, aiOpts.requesterLabel, 0, null, turnTier129 === "deep"), stopMarkup73, groupSendExtra80)
       .then((res) => res.json().catch(() => ({})))
       .catch(() => ({}));
   }
@@ -8734,13 +8741,13 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
   // the wait feeling occupied and bounded. Reusable progress
   // messages (search/document callers) keep their own card.
   if (messageId && !reusableMessageId) {
-    await editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000))).catch(() => {});
+    await editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, turnTier129 === "deep" ? 3 : 2, Math.round((Date.now() - pipeStart73) / 1000), turnTier129 === "deep")).catch(() => {});
     let ticks73 = 0;
     thinkingTicker73 = setInterval(() => {
       if (firstTokenSeen73 || aiTask73.cancelled || ticks73 >= 10) { stopThinkingTicker73(); return; }
       ticks73++;
       if (!isEditing) {
-        editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, 2, Math.round((Date.now() - pipeStart73) / 1000))).catch(() => {});
+        editWithStop73(aiThinkingCard73(userText, aiOpts.requesterLabel, turnTier129 === "deep" ? 3 : 2, Math.round((Date.now() - pipeStart73) / 1000), turnTier129 === "deep")).catch(() => {});
       }
     }, 4000);
     try { thinkingTicker73.unref?.(); } catch {}
