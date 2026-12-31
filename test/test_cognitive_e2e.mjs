@@ -8,6 +8,7 @@ import assert from "assert";
 console.log("--- Running Cognitive End-to-End Tests (real Worker, stubbed Telegram + provider) ---");
 
 const providerBodies = [];
+let shortReply = false; // when true the provider answers briefly (no feedback buttons expected)
 const sent = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
@@ -17,7 +18,7 @@ globalThis.fetch = async (url, init = {}) => {
     const enc = new TextEncoder();
     const stream = new ReadableStream({
       start(controller) {
-        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"پاسخ تستی"}}]}\n\ndata: [DONE]\n\n'));
+        controller.enqueue(enc.encode(JSON.stringify({ choices: [{ delta: { content: (shortReply ? "کوتاه" : "پاسخ تستی کامل از مدل برای آزمون لایهٔ شناختی: این متن عمداً طولانی‌تر از صد و بیست نویسه است تا دکمه‌های بازخورد نمایش داده شوند و بتوانیم مسیر واقعی دکمه را آزمایش کنیم، نه فقط دستور متنی را.") } }] }).replace(/^/, "data: ") + "\n\ndata: [DONE]\n\n"));
         controller.close();
       },
     });
@@ -102,6 +103,70 @@ sent.length = 0;
 await msg("/cogstats", ON);
 assert.ok(texts().some((t) => t.includes("تجربه‌ها: ۰")), "after /forget the controller is empty");
 console.log("✓ E2E forget: /forget erases storage and in-isolate state; no experience leaks afterwards!");
+
+// 5. One-tap feedback buttons (Cycle 113d): tagged with the turn id, stale presses refused.
+const lastButtonId = (kind) => {
+  const re = new RegExp(`cog_fb_${kind}:(\\d+)`, "g");
+  let m, id = null;
+  for (const b of sent) { re.lastIndex = 0; while ((m = re.exec(b))) id = m[1]; }
+  return id;
+};
+sent.length = 0;
+await msg(PORT_Q, ON);
+const idA = lastButtonId("good") || lastButtonId("bad");
+assert.ok(idA, "a private-chat reply must carry feedback buttons tagged with the turn id");
+sent.length = 0;
+await cb(`cog_fb_good:${idA}`, ON);
+assert.ok(texts().some((t) => t.includes("ممنون")), "a fresh button press must be recorded");
+
+await msg(PORT_Q2, ON);
+const idB = lastButtonId("good") || lastButtonId("bad");
+assert.notStrictEqual(idB, idA, "each turn gets a new id");
+sent.length = 0;
+await cb(`cog_fb_bad:${idA}`, ON);
+assert.ok(texts().some((t) => t.includes("پاسخ قدیمی‌تر")), "a stale button must be refused, not scored onto the newer turn");
+sent.length = 0;
+await cb(`cog_fb_bad:${idB}`, ON);
+assert.ok(texts().some((t) => t.includes("ممنون") || t.includes("برگشت")), "the current turn's button is applied");
+console.log("✓ E2E buttons: tagged per turn, fresh press recorded, stale press refused!");
+
+// 5b. Short replies get NO feedback buttons (noise control).
+shortReply = true;
+sent.length = 0;
+providerBodies.length = 0;
+await msg("سلام", ON);
+assert.ok(providerBodies.length >= 1, "the short turn must really reach the provider");
+assert.strictEqual(lastButtonId("good") || lastButtonId("bad"), null, "a short reply must not show feedback buttons");
+shortReply = false;
+console.log("✓ E2E noise control: short replies show no feedback buttons!");
+
+// 6. /cogrollback reports honestly.
+sent.length = 0;
+await msg("/cogrollback", ON);
+assert.ok(texts().some((t) => t.includes("برگشت داده شد") || t.includes("چیزی برای برگشت نیست")), "/cogrollback must report the outcome");
+sent.length = 0;
+await msg("/cogrollback", OFF);
+assert.ok(texts().some((t) => t.includes("روشن نیست")), "/cogrollback is off when the flag is off");
+// 7. The feedback keyboard passes the vendored Bot API 10.5 validator.
+{
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  let markup = null;
+  for (const b of sent) {
+    try { const j = JSON.parse(b); if (j.reply_markup && String(JSON.stringify(j.reply_markup)).includes("cog_fb_")) markup = j.reply_markup; } catch {}
+  }
+  sent.length = 0;
+  await msg(PORT_Q, ON);
+  for (const b of sent) {
+    try { const j = JSON.parse(b); if (j.reply_markup && String(JSON.stringify(j.reply_markup)).includes("cog_fb_")) markup = j.reply_markup; } catch {}
+  }
+  assert.ok(markup && markup.inline_keyboard, "feedback keyboard captured");
+  const validator = fileURLToPath(new URL("../vendor/telegram-bot-ui/skills/telegram-bot-ui/scripts/validate_keyboard.py", import.meta.url));
+  const out = execFileSync("python3", [validator, "--context", "private"], { input: JSON.stringify(markup), encoding: "utf8" });
+  assert.ok(!out.split("\n").some((l) => l.startsWith("FAIL") || l.startsWith("ERROR")), `validator must accept the feedback keyboard: ${out}`);
+  console.log("✓ E2E keyboard: feedback buttons pass the Bot API validator!");
+}
+console.log("✓ E2E rollback: /cogrollback reports applied / nothing-to-roll-back / disabled honestly!");
 
 globalThis.fetch = realFetch;
 console.log("🎉 COGNITIVE END-TO-END TESTS PASSED!");

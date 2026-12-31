@@ -48,7 +48,12 @@ No LLM weights are updated. Only the small readout (`~1.4k` synapses, ~16 KB in 
 - Each turn (`worker/index.js`, preflight next to memory recall): `observeTurn` scores the message,
   and similar past experiences are injected as `PAST_EXPERIENCE` framed **as untrusted data**
   (not instructions). Failures are silent and never break the turn.
+- One-tap feedback (Cycle 113d): after a substantive private-chat reply (≥ 120 characters) the bot sends
+  `🧠 این پاسخ به کارتان آمد؟` with 👍/👎 buttons. Each button carries the turn id (`cog_fb_good:<id>`).
+  A press for an older turn is refused as stale, so it can never score a newer answer. Short replies get no buttons.
 - Commands:
+  - `/cogrollback` reverts the last applied automatic update in this isolate. Snapshots are not persisted,
+    so after a cold start it reports that nothing is available.
   - `/cogfeedback good` / `/cogfeedback bad` scores the last suggestion. Feedback triggers replay,
     the reward-modulated update, and the automatic rollback guard. Persisted via `SYLVIE_KV` when bound.
   - `/cogstats` shows experience count, replay accuracy, weak actions, and weight memory.
@@ -59,7 +64,9 @@ No LLM weights are updated. Only the small readout (`~1.4k` synapses, ~16 KB in 
 
 - `test/test_cognitive.mjs`: modules, learning, rollback, persistence, purge, runtime adapter.
 - `test/test_cognitive_handler.mjs`: real Worker entry, `/cogstats` and `/cogfeedback` ON/OFF.
-- `test/test_cognitive_e2e.mjs`: full chat turn through the real Worker and a stubbed provider.
+- `test/test_cognitive_e2e.mjs`: full chat turn through the real Worker and a stubbed provider. It also covers
+  one-tap buttons (fresh press recorded, stale press refused, short replies silent), the keyboard passing the
+  vendored Bot API validator, and `/cogrollback` (ON / OFF).
   Checks OFF (prompt unchanged, nothing stored), ON (feedback changes the next prompt, framed as
   untrusted data), and `/forget` (storage and in-isolate state erased; no leak afterwards).
   A mutation check was run: removing the `/forget` erase makes this test fail.
@@ -81,12 +88,14 @@ Findings and fixes:
 
 ## Not yet (honest list)
 
-- **The feedback loop is user-driven only.** The LLM reply is not automatically scored.
+- **The feedback loop is user-driven only** (typed commands or the buttons). The LLM reply is not scored automatically.
+- No implicit feedback is inferred from follow-up messages (not implemented; false signals would be worse than none).
 - UX review (steps 20–21) was text-level only: the new messages were checked for clarity, Persian digits,
   and honest wording (two were fixed). No rendered-screen or touch review was possible in this sandbox.
-  Known UX gap: feedback needs typing `/cogfeedback good|bad`; inline buttons were not added.
+  Fixed after review: buttons were shown on every reply (now only for replies ≥ 120 characters), and the
+  stats label used internal jargon. The button flow was not checked on a real phone.
 - The suggested action does not change the reply path. It only adds recalled experiences to context.
-- No learning from user files (`/learn`) into the experience store.
+- No learning from user files (`/learn`) into the experience store (`/learn` stores knowledge only).
 - No background or scheduled learning; no generalization beyond term-level patterns.
 - Full FlyWire connectome: **not used** (dataset license and size; see THIRD_PARTY_NOTICES).
 - Only the design constants and the LIF scheme were re-implemented from the reference repos. No code was copied.
