@@ -41,17 +41,38 @@ No LLM weights are updated. Only the small readout (`~1.4k` synapses, ~16 KB in 
 - Resident weight memory 16,295 bytes; compressed persisted state ≈ 2.3 KB for the test workload.
 - Feedback loops are O(experience window × trial) per update: trials are 12 ticks over 387 neurons.
 
-## Not yet (honest list)
+## Live wiring (Cycle 113, opt-in)
 
-- **Not wired into `worker/index.js` live turn flow.** The modules are tested in isolation; the
-  Telegram/AI turn pipeline does not yet call `handleTurn` or `feedback`.
-- No per-chat controller cache or scheduled persistence yet (`saveCognition` must be called by a caller).
-- No learning from user files (`/learn` ingest) into the experience store.
-- No continuous/background learning or pattern generalization beyond term-level patterns.
-- Full FlyWire connectome: **not used** (dataset license and size; see THIRD_PARTY_NOTICES).
-- The three reference repos were analysed; only their design constants and the LIF scheme were
-  re-implemented. No code was copied from them.
+- Flag: `SYLVIE_COGNITION` (`worker/wrangler.toml` `[vars]`, default `"0"` = off, zero behavior change).
+  Set to `"1"` to enable. Implementation: `worker/sylvie/cognitive/runtime.js`.
+- Each turn (`worker/index.js`, preflight next to memory recall): `observeTurn` scores the message,
+  and similar past experiences are injected as `PAST_EXPERIENCE` framed **as untrusted data**
+  (not instructions). Failures are silent and never break the turn.
+- Commands:
+  - `/cogfeedback good` / `/cogfeedback bad` scores the last suggestion. Feedback triggers replay,
+    the reward-modulated update, and the automatic rollback guard. Persisted via `SYLVIE_KV` when bound.
+  - `/cogstats` shows experience count, replay accuracy, weak actions, and weight memory.
+- Scope: keyed by the same `acct75`/`acctKey` used by long-term memory. Per-isolate cache is LRU-bounded at 32 scopes.
+- Without `SYLVIE_KV`, state lives in isolate memory only and is lost on cold start (same as memory).
 
 ## Tests
 
-`npm test` (in `worker/`) runs `test/test_cognitive.mjs` after the existing suites.
+- `test/test_cognitive.mjs`: modules, learning, rollback, persistence, purge, runtime adapter.
+- `test/test_cognitive_handler.mjs`: real Worker entry, `/cogstats` and `/cogfeedback` ON/OFF.
+
+## Not yet (honest list)
+
+- **The feedback loop is user-driven only.** The LLM reply is not automatically scored.
+- The suggested action does not change the reply path. It only adds recalled experiences to context.
+- **Not tested with the flag ON through the full LLM pipeline** (the smoke suite runs with the flag off).
+- No learning from user files (`/learn`) into the experience store.
+- No background or scheduled learning; no generalization beyond term-level patterns.
+- Full FlyWire connectome: **not used** (dataset license and size; see THIRD_PARTY_NOTICES).
+- Only the design constants and the LIF scheme were re-implemented from the reference repos. No code was copied.
+- Not yet measured inside Cloudflare Workers (only local Node numbers below).
+
+## Local performance (Node 22, this sandbox, not Workers)
+
+- Decision: **0.067 ms** per turn (2000 turns, 387 neurons, 12 ticks).
+- Feedback with replay + guard: **0.77 ms** per update.
+- Readout weight memory: **17.3 KB**; heap in use during the benchmark ≈ 5.5 MB for the whole process.

@@ -4,6 +4,7 @@ import { buildLayout, cheapHash32 } from "../worker/sylvie/cognitive/layout.js";
 import { createExperienceStore } from "../worker/sylvie/cognitive/experience.js";
 import { createAttention } from "../worker/sylvie/cognitive/attention.js";
 import { createCognitiveController, saveCognition, loadCognition, COG_PREFIX } from "../worker/sylvie/cognitive/controller.js";
+import { COG_ACTIONS } from "../worker/sylvie/cognitive/runtime.js";
 import { USER_DATA_PREFIXES, purgeUserData, isPackedUserData } from "../worker/sylvie/userdata.js";
 
 console.log("--- Running Cognitive Architecture Tests ---");
@@ -262,4 +263,59 @@ console.log(`✓ Feedback learning on held-out tasks: mean accuracy ${meanBefore
   console.log(`✓ Controller: turn handling, self-evaluation, compressed persistence (${bytes} B), erasure policy, RAM ${h.bytes} B for weights!`);
 }
 
+// ---------------------------------------------------------------------------
+// 7. Live-turn runtime adapter (opt-in SYLVIE_COGNITION)
+// ---------------------------------------------------------------------------
+{
+  const rt = await import("../worker/sylvie/cognitive/runtime.js");
+  rt.resetCognitionRuntimeForTests();
+  const kvMap = new Map();
+  const kv = {
+    async get(k) { return kvMap.has(k) ? kvMap.get(k) : null; },
+    async put(k, v) { kvMap.set(k, v); },
+    async delete(k) { kvMap.delete(k); },
+    async list({ prefix = "" } = {}) { return { keys: [...kvMap.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }; },
+  };
+  const off = { SYLVIE_KV: kv };
+  assert.strictEqual(rt.cognitionEnabled(off), false, "cognition is OFF by default");
+  assert.strictEqual(await rt.observeTurn(off, "u1", "سلام"), null, "disabled: no turn observed");
+  assert.strictEqual(await rt.recordFeedback(off, "u1", 1).then((r) => r.ok), false, "disabled: feedback refused");
+  assert.strictEqual(await rt.cogStats(off, "u1"), null, "disabled: no stats");
+  assert.strictEqual(kvMap.size, 0, "disabled: nothing written to storage");
+
+  const on = { SYLVIE_KV: kv, SYLVIE_COGNITION: "1" };
+  assert.strictEqual(rt.cognitionEnabled({ SYLVIE_COGNITION: "true" }), true);
+  assert.strictEqual((await rt.recordFeedback(on, "u1", 1)).reason, "no-turn", "feedback without a prior turn is refused");
+
+  const t1 = await rt.observeTurn(on, "u1", "پورت باز سرور را اسکن کن");
+  assert.ok(t1 && COG_ACTIONS.includes(t1.action), "enabled: turn observed with a valid action");
+  const fb = await rt.recordFeedback(on, "u1", -1);
+  assert.strictEqual(fb.ok, true, "feedback applied to the last suggestion");
+  assert.ok(kvMap.has("sylvie:cog:u1"), "feedback persisted to storage");
+  assert.ok(isPackedUserData(kvMap.get("sylvie:cog:u1")), "persisted state is compressed");
+
+  // a later turn on a similar message recalls the recorded experience
+  const t2 = await rt.observeTurn(on, "u1", "پورت باز سرور را بررسی کن");
+  assert.ok(t2.recalled.length >= 1 && t2.recalled[0].reward === -1, "similar past experience is recalled");
+  const block = rt.formatRecalled(t2);
+  assert.ok(block.includes("ناموفق"), "recalled block marks the outcome");
+
+  // the block is framed as untrusted data by the caller (live index.js)
+  const stats = await rt.cogStats(on, "u1");
+  assert.strictEqual(stats.experiences, 1);
+
+  // per-scope isolation: another user sees none of u1's experiences
+  const other = await rt.observeTurn(on, "u2", "پورت باز سرور را بررسی کن");
+  assert.strictEqual(other.recalled.length, 0, "scopes are isolated");
+
+  // storage failure never breaks a turn
+  const broken = { SYLVIE_COGNITION: "1", SYLVIE_KV: { async get() { throw new Error("down"); }, async put() { throw new Error("down"); }, async delete() {}, async list() { throw new Error("down"); } } };
+  rt.resetCognitionRuntimeForTests();
+  const bt = await rt.observeTurn(broken, "u9", "سلام");
+  assert.ok(bt && COG_ACTIONS.includes(bt.action), "broken store: turn still gets a suggestion, no throw");
+  assert.strictEqual(rt.formatRecalled(bt), "", "no recalled experience -> no prompt block");
+  assert.strictEqual(rt.formatRecalled(null), "", "null turn -> no prompt block");
+  rt.resetCognitionRuntimeForTests();
+  console.log("✓ Live-turn runtime: off by default, enabled recall + feedback + persistence, scope isolation, failure-safe!");
+}
 console.log("🎉 COGNITIVE ARCHITECTURE TESTS COMPLETED AND FULLY VERIFIED!");
