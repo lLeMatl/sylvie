@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security: deploy refuses an unsigned webhook (Cycle 129)
+- UX (role-play review, `docs/review-roleplay-cycle129.md`): the `/start` status block now explains the 🔘 selected-marker (`test/test_start_legend.mjs`).
 - `deploy.yml` now stops before `wrangler` when `TELEGRAM_WEBHOOK_SECRET` is empty. Previously a production
   deploy without the secret accepted any POST, and a forged update with the owner's `from.id` passed the owner gate.
   The Worker's zero-config default is unchanged for local dev and tests. The secret value is never printed.
