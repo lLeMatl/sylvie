@@ -2043,6 +2043,54 @@ console.log("✓ Cycle 55 TTS fallback + leak interception!");
   }
 }
 console.log("✓ Cycle 104 leaked /fetch executes (no raw command echo)!");
+// 4zv. Cycle 127: model-leaked vps tool JSON / bare /vps lines
+// (owner live-fire: a wall of {"tool":"vps"} blobs in chat,
+// nothing executed) must execute through the owner-gated agent
+// queue and NEVER reach chat raw. Non-owner leaks strip+refuse.
+{
+  stubReply = "حتماً، الان اجرا می‌کنم:\n{\"tool\":\"vps\",\"args\":{\"cmd\":\"uptime\"}}";
+  try {
+    const markV127 = calls.length;
+    await sendAgent("سیلوی لطفاً دستور من را انجام بده");
+    const segV127 = JSON.stringify(calls.slice(markV127));
+    assert.ok(!segV127.includes("\"tool\""), "leaked tool JSON must never reach chat raw (Cycle 127)");
+    assert.ok(segV127.includes("در صف VPS"), "owner leaked vps command must ack as queued (Cycle 127)");
+    let job127 = null;
+    for (let i = 0; i < 12 && !job127; i++) {
+      const d127 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+      job127 = (await d127.json()).job;
+    }
+    assert.ok(job127 && job127.kind === "term" && job127.cmd === "uptime", "leaked vps JSON must queue a real term job for the owner (Cycle 127)");
+  } finally {
+    stubReply = null;
+  }
+  stubReply = "/vps uptime127";
+  try {
+    const markR127 = calls.length;
+    seq += 1;
+    const reqR127 = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        update_id: seq,
+        message: { message_id: seq, chat: { id: -100127, type: "supergroup" }, from: { id: 777, first_name: "Guest" }, text: "سیلوی این کار را انجام بده" },
+      }),
+    });
+    const beforeR127 = pending.length;
+    const resR127 = await worker.fetch(reqR127, agentEnv, ctx);
+    assert.strictEqual(resR127.status, 200, "non-owner group turn must answer 200");
+    await Promise.allSettled(pending.splice(beforeR127));
+    const segR127 = JSON.stringify(calls.slice(markR127));
+    assert.ok(!segR127.includes("/vps uptime127"), "non-owner leaked /vps line must be stripped (Cycle 127)");
+    assert.ok(segR127.includes("فقط برای مالک"), "non-owner leak must refuse cleanly (Cycle 127)");
+    const dNone127 = await agentPost(agentEnv, "/agent/poll", "smoke-agent-token", {});
+    assert.strictEqual((await dNone127.json()).job, null, "non-owner leak must queue nothing (Cycle 127)");
+  } finally {
+    stubReply = null;
+  }
+}
+console.log("✓ Cycle 127 leaked vps tool commands execute owner-gated (no raw JSON in chat)!");
+
 
 // 4zt. Cycle 56: skill activations persist across restarts —
 // toggled on one module instance (fresh isolate), verified on
