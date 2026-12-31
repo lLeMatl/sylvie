@@ -131,7 +131,7 @@ export function isSylvieAddressed(text) {
 // whose message happens to match a privileged trigger («خروجی چت»,
 // «پاک کن» carrying /export//clear) must not end up in a privileged
 // command just because it passed the name gate.
-export const OWNER_ONLY_REWRITE_RE = /^(\/clear\b|\/export\b|\/skill\s+godmode\b)/i;
+export const OWNER_ONLY_REWRITE_RE = /^(\/clear\b|\/export\b|\/forget(knowledge)?\b|\/skill\s+godmode\b)/i;
 
 // ── Telegram member status → presence ───────────────────────────────
 // getChatMember statuses: creator | administrator | member |

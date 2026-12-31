@@ -962,14 +962,15 @@ export function isBotSelfIdQuery(raw) {
   if (!q) return false;
   if (q === BOT_SELF_QUERY_SENTINEL) return true;
   if (q.startsWith("@")) return false; // explicit @username lookup wins
-  if (/^(bot|sylvie|robot|بات|سیلوی|ربات)$/.test(q)) return true;
+  if (/^(bot|sylvie|robot|بات|سیلوی|ربات|تو|خودت)$/.test(q)) return true;
   const hasIdRef = /(آیدی|ایدی|شناسه|numeric|telegram\s*id|\bid\b)/.test(q);
   if (!hasIdRef) return false;
   const hasBotRef =
     /(سیلوی|ربات|بات)/.test(q) ||
     /(^|\s)(خودت|sylvie|yourself|your|bot|robot)(\s|$)/.test(q) ||
     /\b(bot|robot|sylvie)\b/.test(q) ||
-    /(آیدی|ایدی|شناسه)\s+(تو|خودت)\b/.test(q);
+    // «آیدی عددی تو/خودت»: عددی/تلگرام may sit between the ID word and تو.
+    /(آیدی|ایدی|شناسه)(?:\s+(?:عددی|تلگرام))?\s+(تو|خودت)(?=$|\s)/.test(q);
   if (!hasBotRef) return false;
   // «آیدی خودم/من» is the SPEAKER, not the bot — never hijack it.
   if (/(آیدی|ایدی|شناسه)\s*(?:عددیم|من|خودم)\b/.test(q) && !/(سیلوی|ربات|بات|sylvie|bot|robot)/.test(q)) return false;
