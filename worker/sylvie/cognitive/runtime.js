@@ -7,7 +7,7 @@
 // It never replaces the LLM or any existing skill.
 
 import { createCognitiveController, saveCognition, loadCognition, COG_PREFIX } from "./controller.js";
-import { hasInjectionMarkers } from "../knowledge.js";
+import { hasInjectionMarkers, redactSecrets } from "../knowledge.js";
 
 // The routing categories the readout chooses between. They are advisory labels
 // for experience matching and are not used to change the reply path.
@@ -77,7 +77,10 @@ export function formatRecalled(turn) {
   if (!turn || !turn.recalled || !turn.recalled.length) return "";
   return turn.recalled
     .filter((r) => !hasInjectionMarkers(r.text))
-    .map((r) => `- [${r.reward > 0 ? "موفق" : "ناموفق"}، ${r.action}] ${r.text}`)
+    .map((r) => {
+      if (r.action === KNOWLEDGE_ACTION) return `- [دانش یادگرفته‌شده] ${r.text}`;
+      return `- [${r.reward > 0 ? "موفق" : "ناموفق"}، ${r.action}] ${r.text}`;
+    })
     .join("\n");
 }
 
@@ -130,6 +133,52 @@ export async function rollbackCognition(env, scope) {
     return { ok: true, action: r.action, reward: r.reward };
   } catch {
     return { ok: false, reason: "error" };
+  }
+}
+
+// Knowledge the user taught (/learn, pages, documents, replies) is stored as
+// reward-0 notes under this action, so it never counts as success or failure.
+export const KNOWLEDGE_ACTION = "knowledge";
+const MAX_KNOWLEDGE_SNIPPETS = 3;
+const SNIPPET_CHARS = 300;
+
+// Records up to 3 evenly spaced snippets of newly learned text. Snippets with
+// injection markers are skipped; secrets are redacted by the experience store.
+export async function recordKnowledge(env, scope, text, source = "text") {
+  if (!cognitionEnabled(env) || !text) return { recorded: 0 };
+  try {
+    const entry = entryFor(env, scope);
+    await entry.loaded;
+    // Secrets are redacted before anything is persisted (same policy as /learn).
+    const clean = redactSecrets(String(text)).replace(/\s+/g, " ").trim();
+    if (!clean) return { recorded: 0 };
+    const n = Math.min(MAX_KNOWLEDGE_SNIPPETS, Math.max(1, Math.ceil(clean.length / SNIPPET_CHARS)));
+    let recorded = 0;
+    for (let i = 0; i < n; i++) {
+      const start = n === 1 ? 0 : Math.floor(((clean.length - SNIPPET_CHARS) * i) / (n - 1));
+      const snippet = clean.slice(Math.max(0, start), Math.max(0, start) + SNIPPET_CHARS);
+      if (!snippet || hasInjectionMarkers(snippet)) continue;
+      entry.controller.experience.record({ text: snippet, action: KNOWLEDGE_ACTION, reward: 0, note: String(source).slice(0, 40) });
+      recorded++;
+    }
+    if (recorded) await persist(env, scope, entry);
+    return { recorded };
+  } catch {
+    return { recorded: 0 };
+  }
+}
+
+// /forgetknowledge: removes learned-knowledge notes only; experiences stay.
+export async function forgetCognitionKnowledge(env, scope) {
+  if (!cognitionEnabled(env)) return { removed: 0 };
+  try {
+    const entry = entryFor(env, scope);
+    await entry.loaded;
+    const removed = entry.controller.experience.removeWhere((e) => e.action === KNOWLEDGE_ACTION);
+    if (removed) await persist(env, scope, entry);
+    return { removed };
+  } catch {
+    return { removed: 0 };
   }
 }
 

@@ -60,6 +60,18 @@ No LLM weights are updated. Only the small readout (`~1.4k` synapses, ~16 KB in 
 - Scope: keyed by the same `acct75`/`acctKey` used by long-term memory. Per-isolate cache is LRU-bounded at 32 scopes.
 - Without `SYLVIE_KV`, state lives in isolate memory only and is lost on cold start (same as memory).
 
+## Learning from files and `/learn` (Cycle 115, opt-in)
+- When `SYLVIE_COGNITION=1`, text ingested through `/learn`, a reply that is taught, a website, or a document is
+  also written to the experience store as **knowledge notes** (`action: "knowledge"`, `reward: 0`). Each ingest keeps
+  at most 3 snippets of 300 characters. Secrets are redacted (`redactSecrets`, applied before storage and again by the
+  experience store), and snippets with injection markers are refused.
+- Knowledge notes are recalled into the prompt under the label `[دانش یادگرفته‌شده]`, and the prompt frames them as
+  untrusted reference data. They never count toward success or weakness statistics and never enter the replay set.
+- `/forgetknowledge` → confirm removes the knowledge notes only (`removeWhere`); experiences and weights are kept.
+- Tests: `test/test_cognitive.mjs` (bounds, injection refusal, redaction, stats isolation, forget) and
+  `test/test_cognitive_e2e.mjs` (`/learn` → recalled in the next prompt → forgotten). Mutation check: removing the
+  `/learn` hook makes the recall assertion fail.
+
 ## Tests
 
 - `test/test_cognitive.mjs`: modules, learning, rollback, persistence, purge, runtime adapter.

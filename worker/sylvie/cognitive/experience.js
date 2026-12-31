@@ -29,6 +29,13 @@ export function createExperienceStore({ maxEntries = 300 } = {}) {
     return entry.id;
   }
 
+  // Removes every entry matching a predicate; returns how many were removed.
+  function removeWhere(pred) {
+    const before = entries.length;
+    entries = entries.filter((e) => !pred(e));
+    return before - entries.length;
+  }
+
   function remove(id) {
     const before = entries.length;
     entries = entries.filter((e) => e.id !== id);
@@ -122,5 +129,5 @@ export function createExperienceStore({ maxEntries = 300 } = {}) {
     seq = Math.max(seq, ...entries.map((e) => e.id));
   }
 
-  return { record, remove, retrieve, priorFor, patterns, weakness, recent, size, toJSON, fromJSON };
+  return { record, remove, removeWhere, retrieve, priorFor, patterns, weakness, recent, size, toJSON, fromJSON };
 }
