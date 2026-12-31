@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cognitive layer enabled for all users (Cycle 125)
+- `SYLVIE_COGNITION` in `worker/wrangler.toml` changed from `"0"` to `"1"` (owner decision). The cognitive layer now
+  recalls similar past experiences per turn (advisory text), records feedback, and runs the reward-modulated readout
+  update with replay verification and automatic rollback (`worker/sylvie/cognitive/learning.js`).
+- Verified before the change: `test_cognitive`, `test_cognitive_handler`, `test_cognitive_e2e` pass.
+- **Not done:** the FlyWire connectome (snedea/flybrain data, CC BY-NC 4.0) is NOT wired into the Worker. The
+  compressed connectome is too large to bundle in the Worker, and it needs a separate VPS-side design. The learning
+  above runs on the existing LIF core, not on the fly connectome.
+
 ### Bot-self ID grounding + fly-brain facts (Cycle 124, steps 0–26)
 - **Fabricated bot ID fixed:** asked for its own numeric ID in chat, Sylvie
   invented a number because nothing grounded the bot's identity and no
