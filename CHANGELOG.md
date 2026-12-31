@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Mission report (Cycle 117)
+- `docs/mission-report.md`: architecture map (seven components → files), PR history, test evidence, measured
+  per-turn CPU (≈0.14 ms, sandbox Node) and RAM, learning results with limits, security audit scope, license
+  verification of `snedea/flybrain` (independent re-implementation: zero shared token runs ≥6), and an explicit
+  implemented-vs-experimental table. Partial items (line-by-line audit of `worker/index.js`) are marked as such.
+
 ### Cognitive Architecture — honest generalization measurement (Cycle 116)
 - Self-review found that the "0.33 → 1.00" held-out result reused training keywords. A disjoint held-out set
   (no shared content words) measures **0.30 → 0.40**. Docs now state both numbers; a guard test keeps the disjoint
