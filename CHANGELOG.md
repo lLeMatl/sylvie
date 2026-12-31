@@ -7,13 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### UI review and self-check (Cycle 123, steps 14–20)
+- **Button labels** (`worker/sylvie/keyboard.js`): in the 11-row menu, truncation cut words in half ("بررسی اخلاقی پا…"
+  for "پاسخ‌ها"). The cut now backs up to the last space when that keeps at least half the budget. Test:
+  `test/test_button_label_wordcut.mjs` (fails on the pre-fix code with `پا…`).
+- **Telegram limit citation**: the Bot API `sendMessage` text limit is "1-4096 characters after entities parsing" (checked
+  against the live docs, Cycle 123). Telegram requires `<`, `>`, `&` to be escaped in HTML text.
+- **Self-check correction**: the earlier negative run for `test_telegram_visible_length` used a copy that already had the
+  fix, so it proved nothing. Re-run against the real pre-fix tree (`1d81d03`) with a raw-length shim: fails on the
+  behavioral assertion.
+
 ### Security + correctness follow-up (Cycle 122, step 16 audit)
 - **Prototype-key lookups** (`worker/guard-skills.js`, `worker/nano-skills.js`, `worker/sylvie/persian.js`):
   user-written `$constructor` injected `function Object() { [native code] }` into the system prompt, and
   Persian normalization/TTS turned the word `constructor` into the same string. Catalogs and word tables are now
   null-prototype objects. Term counts (`fastpath.js`, `knowledge.js`) read own properties only.
-- **Quadratic HTML tag regexes** (`telegram_html.js`, `id_exposure.js`): `[^>]*` → `[^<>]*`. 65 KB of unclosed `<`
-  took 11 s before; now linear (262 KB < 2 ms). Output identical on sample markdown (differential check).
+- **Quadratic HTML tag regexes** (`telegram_html.js`, `id_exposure.js`): `[^>]*` → `[^<>]*`. Measured on the
+  pre-fix code: `splitTelegramHtml` on 16 KB of unclosed `<` took 47 ms and 65 KB took 179 ms (quadratic). After the
+  fix both take about 1 ms. Output identical on sample markdown (differential check). Telegram requires `<` and `>`
+  inside attribute values to be escaped, so `[^<>]*` matches only valid input.
 - **Telegram length**: the 4096 limit applies after entity parsing; splitting now uses visible length
   (`telegramVisibleLength`), not raw HTML length.
 - Agent feed parser: B314 documented as mitigated (DOCTYPE/ENTITY refused before parse; body size-capped).
