@@ -532,6 +532,7 @@ jobs:
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          TELEGRAM_TUNNEL: ${{ secrets.SYLVIE_TELEGRAM_TUNNEL }}
         run: |
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
@@ -543,6 +544,7 @@ jobs:
             if [ -n "$PROXY" ]; then echo "SYLVIE_AGENT_PROXY=$PROXY"; fi
             if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID=$TELEGRAM_API_ID"; fi
             if [ -n "${TELEGRAM_API_HASH:-}" ]; then echo "TELEGRAM_API_HASH=$TELEGRAM_API_HASH"; fi
+            if [ -n "${TELEGRAM_TUNNEL:-}" ]; then echo "SYLVIE_TELEGRAM_TUNNEL=$TELEGRAM_TUNNEL"; fi
             case "$WORKER_URL" in https://*) echo "SYLVIE_MT_RELAY=${WORKER_URL/https:/wss:}/telegram/mtproto-relay";; http://*) echo "SYLVIE_MT_RELAY=${WORKER_URL/http:/ws:}/telegram/mtproto-relay";; esac
           } > /tmp/agent.env
           if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID secret: present"; else echo "::warning::TELEGRAM_API_ID secret MISSING (userbot login will stay inert)"; fi
