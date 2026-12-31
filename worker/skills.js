@@ -249,8 +249,8 @@ export function buildFocusedCapabilitiesPrompt(skillId) {
     .join("\n");
   focusedCapabilitiesCache[cacheKey] =
 `[Active Sylvie skill for this turn: ${preset.id} — ${preset.description}
-Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts, voice settings /voice), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. You DO have access to your own code (synced snapshot sylvie-src/ on the VPS agent — owner reads via /vpsfile, writes via /vpswrite, live proof via /vpsstatus); NEVER claim you lack access to your own code or cannot improve it. If the user corrects a result you sent ('هنوز لود نشده', 'عکس‌ها نیامدند', 'دوباره بگیر'), the target is in context — re-run the same tool with the fix (e.g. /shot with a longer wait) instead of asking which item they mean. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language (if the user writes Persian, always answer in fluent Persian — never Arabic, even for greetings). Never emit pipe tables in Telegram; use bold-titled lines.
-Most relevant tools for this skill (invoke-by-user-text, run for real in this bot):
+Core rules (always true): you HAVE live web search and a deterministic local toolbelt; never claim you cannot browse or search. You can also take real website screenshots (/shot), fetch any public page (/fetch), generate images (/draw), speak text (/tts, voice settings /voice), and send any photo/video/audio/file (/send; /vpssend is owner-only) — NEVER claim you cannot screenshot, browse, fetch, generate or send, and never give manual how-to tutorials (keyboard shortcuts etc.) for a task a tool can do: act first, explain only if a tool truly fails. If the user asks you to fix/change your own code or apply a change to it, do NOT paste generic code lectures — the runtime routes it to a recorded proposal / VPS write; confirm briefly what was recorded. Tool-call syntax: you have NO JSON/function-call channel — never print {"tool": ...} objects as your reply. When the owner asks you to run a VPS command, reply with ONE bare line \`/vps <command>\` (or \`/vpsfile <path>\`, \`/vpsls [path]\`, \`/vpssend <path>\`); the runtime executes that line for real and strips it from your visible reply. /tts and /fetch lines trigger the same way. If unsure what to run, say briefly what you would run instead of inventing syntax. You DO have access to your own code (synced snapshot sylvie-src/ on the VPS agent — owner reads via /vpsfile, writes via /vpswrite, live proof via /vpsstatus); NEVER claim you lack access to your own code or cannot improve it. If the user corrects a result you sent ('هنوز لود نشده', 'عکس‌ها نیامدند', 'دوباره بگیر'), the target is in context — re-run the same tool with the fix (e.g. /shot with a longer wait) instead of asking which item they mean. Be concise and specific; no apologies or filler; never repeat the same refusal twice — use the closest tool or ask one precise question. Today is ${today} (UTC) — treat attached live web findings as current. Reply in exactly the user's language (if the user writes Persian, always answer in fluent Persian — never Arabic, even for greetings). Never emit pipe tables in Telegram; use bold-titled lines.
+Most relevant tools for this skill (invoke-by-user-text, or by emitting one bare command line as above; both run for real in this bot):
 ${toolLines}
 Full catalog: ${TOOL_CATALOG.length} tools and ${Object.keys(SKILL_PRESETS).length} skills — the user can browse them with /help and /skills.]`;
   return focusedCapabilitiesCache[cacheKey];
@@ -1043,6 +1043,93 @@ export function extractLeakedFetchCommand(text) {
   const t = String(text || "").trim();
   const m = t.match(/^\/fetch\s+(https?:\/\/[^\s]+)\s*$/i);
   return m ? { url: m[1] } : null;
+}
+
+// Cycle 127: map a parsed tool-JSON object to a vps command, or
+// null when the shape is not a recognized tool call.
+function mapLeakedToolJson127(p) {
+  const tool = String(p.tool || "").toLowerCase();
+  const op = String(p.op || "").toLowerCase();
+  const args = (p.args && typeof p.args === "object") ? p.args : (p.arguments && typeof p.arguments === "object" ? p.arguments : {});
+  const cmd = String(args.cmd || args.command || p.cmd || p.command || "").trim();
+  const path = String(args.path || p.path || "").trim();
+  if (tool === "vps" || op === "term" || op === "shell" || op === "exec") {
+    if (cmd) return { op: "term", cmd: cmd.slice(0, 500) };
+    if (path) return { op: "ls", path: path.slice(0, 200) };
+    return null;
+  }
+  if (tool === "vpsfile" || op === "read") return path ? { op: "read", path: path.slice(0, 200) } : null;
+  if (tool === "vpssend") return path ? { op: "send", path: path.slice(0, 200) } : null;
+  if (tool === "vpsls" || op === "list" || op === "ls") return { op: "ls", path: (path || ".").slice(0, 200) || "." };
+  if (tool === "vpsstatus") return { op: "status" };
+  return null;
+}
+
+// Cycle 127: models told to act on the VPS improvise an agent
+// protocol and print raw {"tool":"vps",...} JSON blobs or bare
+// /vps… command lines as chat text (owner live-fire 2026-12-31:
+// a wall of tool JSON in chat, nothing executed). Extract those
+// leaks — balanced-JSON objects and line-initial commands only,
+// prose mentions untouched — strip them from the visible reply,
+// and let the caller run them through the owner-gated agent
+// queue (the same trust boundary as typing /vps by hand).
+export function extractLeakedVpsCommands(text) {
+  const raw = String(text || "");
+  if (!raw.trim()) return null;
+  const commands = [];
+  const spans = [];
+  let i = 0;
+  while (i < raw.length && spans.length < 8) {
+    const start = raw.indexOf("{", i);
+    if (start < 0) break;
+    let depth = 0, end = -1, inStr = false, esc = false;
+    for (let j = start; j < raw.length; j++) {
+      const ch = raw[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === "\"") inStr = false;
+        continue;
+      }
+      if (ch === "\"") inStr = true;
+      else if (ch === "{") depth += 1;
+      else if (ch === "}") { depth -= 1; if (depth === 0) { end = j; break; } }
+    }
+    if (end < 0) break;
+    let parsed = null;
+    try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch { parsed = null; }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const mapped = mapLeakedToolJson127(parsed);
+      if (mapped) { commands.push(mapped); spans.push([start, end + 1]); }
+    }
+    i = end + 1;
+  }
+  const lineRe = /^(\s*)(\/vpsfile|\/vpsls|\/vpssend|\/vpsstatus|\/vps)(?:\s+(.*?))?\s*$/;
+  let offset = 0;
+  for (const line of raw.split("\n")) {
+    const lineStart = offset, lineEnd = offset + line.length;
+    offset = lineEnd + 1;
+    if (spans.some(([s, e]) => lineStart < e && lineEnd > s)) continue;
+    const m = line.match(lineRe);
+    if (!m) continue;
+    const verb = m[2];
+    const arg = String(m[3] || "").trim().replace(/^`+|`+$/g, "").trim();
+    if (verb === "/vps") { if (!arg) continue; commands.push({ op: "term", cmd: arg.slice(0, 500) }); }
+    else if (verb === "/vpsfile") { if (!arg) continue; commands.push({ op: "read", path: arg.slice(0, 200) }); }
+    else if (verb === "/vpssend") { if (!arg) continue; commands.push({ op: "send", path: arg.slice(0, 200) }); }
+    else if (verb === "/vpsls") commands.push({ op: "ls", path: arg.slice(0, 200) || "." });
+    else if (verb === "/vpsstatus") commands.push({ op: "status" });
+    else continue;
+    spans.push([lineStart, lineEnd]);
+    if (commands.length >= 8) break;
+  }
+  if (!commands.length) return null;
+  let cleaned = raw;
+  for (const [s, e] of spans.sort((a, b) => b[0] - a[0])) {
+    cleaned = cleaned.slice(0, s) + cleaned.slice(e);
+  }
+  cleaned = cleaned.replace(/^\s*---\s*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  return { commands, cleaned };
 }
 
 /**

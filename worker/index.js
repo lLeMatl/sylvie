@@ -1,4 +1,4 @@
-import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, extractLeakedFetchCommand, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, analyzeDnsRecords, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildHelpPages, buildToolsMenuPages, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
+import { getSkillPrompt, getSkillName, getSkillPreset, resolveSkill, normalizeSkillId, buildFocusedCapabilitiesPrompt, trySolveCalculation, searchWeb, buildImageGenerationUrl, buildTtsAudioUrl, isMp3AudioBytes, extractLeakedTtsCommand, extractLeakedFetchCommand, extractLeakedVpsCommands, exportChatHistoryAsMarkdown, buildSummarizerPrompt, processJsonFormatting, analyzeSentimentAndTone, buildCodeReviewPrompt, optimizeUserPrompt, explainRegexPattern, generateCommitMessagePrompt, buildSqlOptimizerPrompt, explainCronExpression, processEncodingDecoding, processTimestampConversion, generateSecureUuid, formatOrMinifyCode, generateMarkdownTable, calculateStringHash, generateStrongPassword, parseAndAnalyzeUrl, analyzeTextStatistics, convertUnits, compareTextDiff, analyzeIpAddress, generateQrCodeUrl, convertColorCode, decodeJwtToken, analyzeSecurityHeaders, analyzeCookies, analyzeDnsRecords, auditPassword, identifyHash, scanSecrets, scanDangerousCode, generateLookalikes, mapAttackTechniques, runTermCommand, buildScreenshotUrls, extractStrings, hexDump, analyzeEntropy, identifyMagicBytes, classifyMediaUrl, detectSearchIntent, detectNaturalCommandIntent, buildHelpText, buildToolsMenuText, buildHelpPages, buildToolsMenuPages, buildSkillsText, getSkillButtons, buildBotCommands, SKILL_PRESETS, TOOL_CATALOG } from "./skills.js";
 import { getOrderedProviders, recordStats, providerRegistry, providerTimeoutProfile, getCircuitStatus, buildProviders, createThinkStripper, stripThinkingTokens, isFreeTierProvider, FREE_KEYLESS_PROVIDER_IDS } from "./sylvie/router.js";
 import { createMemoryStore, quarantineValue, readQuarantineCount, getDiagSnapshot, recordDiagError, clearDiagErrors, resetLocalMemory } from "./sylvie/memory.js";
 import { createKnowledgeStore, hasInjectionMarkers, resetLocalKnowledge } from "./sylvie/knowledge.js";
@@ -1202,7 +1202,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.112.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.113.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -8178,6 +8178,41 @@ async function handleImageGenerationPipeline(token, chatId, prompt, env = {}, op
 // SSRF-guarded fetch + knowledge ingest + honest failure reasons
 // (Cycle 102 wording). owner live-fire: «تازه ترین خبرها» was
 // answered with the literal command text and nothing executed.
+// Cycle 127: run model-leaked vps commands (extractLeakedVpsCommands)
+// through the exact queue path typed /vps commands use. Owner-gated
+// by the same agentGateReply; non-owners get a clean refusal and
+// nothing is queued. Returns the ack suffix for the visible reply.
+async function executeLeakedVpsCommands127(commands, env, chatId, speakerId) {
+  const list = (commands || []).slice(0, 3);
+  if (!list.length) return "";
+  const gateMsg = agentGateReply(env, speakerId);
+  if (gateMsg) {
+    await bumpDiagCounter(env, "vps_leak_refused").catch(() => {});
+    return "🔒 دستور ترمینال فقط برای مالک است؛ اجرا نشد.";
+  }
+  const lines = [];
+  for (const c of list) {
+    if (c.op === "status") {
+      lines.push("📊 وضعیت VPS: دستور ‏/vpsstatus را بفرستید تا نمایش داده شود.");
+      continue;
+    }
+    let job = null;
+    if (c.op === "term") job = { kind: "term", cmd: String(c.cmd || "").slice(0, 500), chatId };
+    else if (c.op === "read") job = { kind: "read", path: String(c.path || "").slice(0, 200), chatId };
+    else if (c.op === "ls") job = { kind: "ls", path: String(c.path || ".").slice(0, 200) || ".", chatId };
+    else if (c.op === "send") job = { kind: "read", path: String(c.path || "").slice(0, 200), encoding: "base64", chatId };
+    if (!job) continue;
+    if (job.kind === "term" && !job.cmd) continue;
+    if (job.kind !== "term" && job.kind !== "ls" && !job.path) continue;
+    const jobId = await enqueueAgentJob(env, job).catch(() => null);
+    lines.push(jobId
+      ? `🖥 در صف VPS اجرا می‌شود: <code>${escapeHtml(job.kind === "term" ? job.cmd : job.path)}</code> · job: <code>${escapeHtml(jobId)}</code>`
+      : "⚠️ صف VPS پر است؛ دستور اجرا نشد.");
+  }
+  if (lines.length) await bumpDiagCounter(env, "vps_leak_executed").catch(() => {});
+  return lines.join("\n");
+}
+
 async function executeFetchCommand104(token, chatId, fetchUrl, env, acctKey) {
   try {
     const body = await fetchPublicText(fetchUrl, { maxChars: 60000 });
@@ -8932,11 +8967,21 @@ async function handleUnifiedAiPipeline(token, chatId, userText, env, reusableMes
       return;
     }
     let finalReply55 = leak55 ? leak55.cleaned : cleanedAccumulated;
+    // Cycle 127: leaked vps tool JSON / bare /vps… lines are
+    // stripped from the visible reply and (owner turns only)
+    // executed through the agent queue — never shown raw.
+    let vpsAck127 = "";
+    const leakVps127 = extractLeakedVpsCommands(finalReply55);
+    if (leakVps127) {
+      finalReply55 = leakVps127.cleaned;
+      vpsAck127 = await executeLeakedVpsCommands127(leakVps127.commands, env, chatId, speakerId);
+    }
     // Cycle 77: teach the final Persian reply the polite-colloquial
     // register algorithmically (mirrors the user's own formality:
     // official/formal requests stay formal). Display, memory and
     // the auto TTS voice reply all speak the same natural Persian.
     if (finalReply55) finalReply55 = styleFaReply(finalReply55, userText, env);
+    if (vpsAck127) finalReply55 = finalReply55 ? `${finalReply55}\n\n${vpsAck127}` : vpsAck127;
     if (finalReply55) {
       chatMemory[acct75].push({ role: "assistant", content: finalReply55 });
       memoryStore.remember(acct75, "assistant", finalReply55).catch(() => {});
