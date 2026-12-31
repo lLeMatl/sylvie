@@ -501,6 +501,11 @@ class UserbotManager:
         self._last_job_error = None
         self._last_job_ok_at = None
         self._jobs_unseal_dropped = 0
+        # Cycle 114: handler-level diagnostics — where events die.
+        self._updates_seen = 0
+        self._serialize_dropped = 0
+        self._serialize_drop_reason = None
+        self._lock_timeouts = 0
         # Cycle 113: VPS->Telegram tunnel endpoint, parsed
         # once; credentials never leave this process.
         self._tunnel_error = None  # before spec parse (it may set a reason)
@@ -731,6 +736,11 @@ class UserbotManager:
             "tunnelDown": (bool(getattr(self, "_tunnel", None)) and int(getattr(self, "_tunnel_failures", 0) or 0) >= 3),
             "tunnelHost": ("%s:%s" % (self._tunnel.get("host"), self._tunnel.get("port"))) if getattr(self, "_tunnel", None) else None,
             "tunnelError": getattr(self, "_tunnel_error", None),
+            # Cycle 114: handler diagnostics (where events die).
+            "updatesSeen": int(getattr(self, "_updates_seen", 0) or 0),
+            "serializeDropped": int(getattr(self, "_serialize_dropped", 0) or 0),
+            "serializeDropReason": getattr(self, "_serialize_drop_reason", None),
+            "lockTimeouts": int(getattr(self, "_lock_timeouts", 0) or 0),
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -1294,10 +1304,48 @@ class UserbotManager:
             self.state["error"] = None
 
     # -- inbound serialization ---------------------------------------------
+    def _serialize_drop_reason_for(self, event):
+        # Cycle 114: why serialize_event returned None.
+        try:
+            if getattr(event, "chat", None) is None or getattr(event, "message", None) is None:
+                return "no-chat-or-msg"
+            chat = getattr(event, "chat", None)
+            msg = getattr(event, "message", None)
+            try:
+                from telethon.utils import get_peer_id
+                pid = get_peer_id(chat)
+            except Exception:
+                pid = getattr(chat, "id", None)
+            if pid is None:
+                return "no-peer-id"
+            if (pid, getattr(msg, "id", None)) in self._sent_ids:
+                return "echo-sent"
+        except Exception:
+            pass
+        return "unknown"
+
     async def _on_event(self, event):
+        # Cycle 114: count EVERY handler invocation first — the
+        # gap vs eventsSeen isolates where events die.
+        self._updates_seen = getattr(self, "_updates_seen", 0) + 1
         try:
             if getattr(event, "out", False):
-                async with self._sending():
+                # Cycle 114: BOUNDED wait for the send lock. A send
+                # RPC that swallowed cancellation (Telethon zombie,
+                # Cycles 98/111) can hold _sending() forever; the
+                # old unbounded acquire then stalled Telethon's
+                # SEQUENTIAL update dispatch — every outgoing
+                # (Saved Messages) event froze before serialize,
+                # invisible to all counters, while frames kept
+                # flowing. On timeout proceed anyway: the Worker's
+                # echo gate is the backstop.
+                _lk114 = self._sending()
+                try:
+                    await asyncio.wait_for(_lk114.acquire(), timeout=4)
+                    _lk114.release()
+                except (asyncio.TimeoutError, TimeoutError):
+                    self._lock_timeouts = getattr(self, "_lock_timeouts", 0) + 1
+                except Exception:
                     pass
             for attr, getter in (("chat", "get_chat"), ("sender", "get_sender")):
                 fetch = getattr(event, getter, None)
@@ -1308,6 +1356,9 @@ class UserbotManager:
                         pass
             ev = self.serialize_event(event)
             if ev is None:
+                # Cycle 114: serialize drops counted + reasoned.
+                self._serialize_dropped = getattr(self, "_serialize_dropped", 0) + 1
+                self._serialize_drop_reason = self._serialize_drop_reason_for(event)
                 return
             # Cycle 108 restored: inbound-event counters.
             self._events_seen = getattr(self, "_events_seen", 0) + 1
@@ -1317,11 +1368,14 @@ class UserbotManager:
             except Exception:
                 pass
             try:
-                await self._enrich_event_identities(event, ev)
+                # Cycle 114: bound the whole handler — Telethon
+                # dispatches updates sequentially, so one hung
+                # enrich/media fetch stalls every later update.
+                await asyncio.wait_for(self._enrich_event_identities(event, ev), timeout=8)
             except Exception:
                 pass
             try:
-                media = await self._fetch_media(event)
+                media = await asyncio.wait_for(self._fetch_media(event), timeout=30)
                 if media:
                     ev.update(media)
             except Exception:

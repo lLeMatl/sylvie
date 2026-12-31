@@ -578,6 +578,11 @@ function normalizeAgentUserbotHb(u) {
       tunnelDown: u.tunnelDown == null ? null : Boolean(u.tunnelDown),
       tunnelHost: u.tunnelHost == null ? null : String(u.tunnelHost).slice(0, 80),
       tunnelError: u.tunnelError == null ? null : String(u.tunnelError).slice(0, 120),
+      // Cycle 114: handler diagnostics (where events die).
+      updatesSeen: u.updatesSeen == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.updatesSeen)) || 0)),
+      serializeDropped: u.serializeDropped == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.serializeDropped)) || 0)),
+      serializeDropReason: u.serializeDropReason == null ? null : String(u.serializeDropReason).slice(0, 40),
+      lockTimeouts: u.lockTimeouts == null ? null : Math.min(1e9, Math.max(0, Math.floor(Number(u.lockTimeouts)) || 0)),
       lastClose: u.lastClose ? String(u.lastClose).slice(0, 80) : null,
       lastLog: Array.isArray(u.lastLog) ? u.lastLog.slice(-3).map((x) => String(x).slice(0, 180)) : null,
     };
@@ -585,7 +590,7 @@ function normalizeAgentUserbotHb(u) {
     // Cycle 88: NEVER let normalization break heartbeat writes — a
     // throw here silently froze the KV heartbeat record (Cycle 87
     // live-fire root-cause hunt). Fail soft to a minimal shape.
-    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, eventsDrained: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, tunnelConfigured: null, tunnelDown: null, tunnelHost: null, tunnelError: null, lastClose: null, lastLog: null };
+    return { available: false, configured: false, loggedIn: false, meId: null, meUsername: null, error: "normalize failed", stage: null, proxyUsed: false, transport: null, relayEnv: null, wsLib: null, relayFailures: null, relayDown: null, proxyFallback: null, framesIn: null, framesOut: null, lastFrameAgeSec: null, connAlive: null, eventsSeen: null, eventsQueued: null, eventsDrained: null, lastEventAgeSec: null, lastEventChatId: null, lastJobError: null, lastJobOkAgeSec: null, jobsUnsealDropped: null, tunnelConfigured: null, tunnelDown: null, tunnelHost: null, tunnelError: null, updatesSeen: null, serializeDropped: null, serializeDropReason: null, lockTimeouts: null, lastClose: null, lastLog: null };
   }
 }
 
@@ -1093,7 +1098,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.103.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.104.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -2982,6 +2987,13 @@ async function ubStatusText80(env) {
     if (u.tunnelError) tBits113.push(escapeHtml(String(u.tunnelError)));
     t += `\nتونل VPS به تلگرام: ${tBits113.join(" · ")}`;
   }
+  // Cycle 114: handler diagnostics — updates vs serialized vs lock stalls.
+  if (u.updatesSeen !== null && u.updatesSeen !== undefined) {
+    const hBits114 = [`آپدیت ${u.updatesSeen}`];
+    if (u.serializeDropped) hBits114.push(`حذف در ایجنت ${u.serializeDropped} (${escapeHtml(u.serializeDropReason || "?")})`);
+    if (u.lockTimeouts) hBits114.push(`بلاک قفل ${u.lockTimeouts}`);
+    t += `\nهندلر یوزربات: ${hBits114.join(" · ")}`;
+  }
   if (u.lastJobError) t += `\nآخرین خطای کار یوزربات: ${escapeHtml(u.lastJobError)}`;
   if (Array.isArray(u.lastLog) && u.lastLog.length) t += `\nآخرین گزارش موتور: ${escapeHtml(String(u.lastLog[u.lastLog.length - 1] || "").slice(0, 160))}`;
   if (u.meUsername) t += `\nحساب: @${escapeHtml(u.meUsername)}`;
@@ -3409,8 +3421,10 @@ async function handleUserbotEvent80(env, ev, trace80) {
             const trace113 = {};
             ctx.waitUntil(handleUserbotEvent80(env, ev80, trace113).then(async (ok80) => {
               // Cycle 108/109 restored: seen-vs-dropped counters + gate trace.
-              bumpDiagCounter(env, "ub_events_seen").catch(() => {});
-              if (!ok80) bumpDiagCounter(env, "ub_event_dropped").catch(() => {});
+              // Cycle 114: AWAIT the bumps — fire-and-forget puts were
+              // lost with the isolate, so KV counters read 0 while
+              // the gate trace (awaited) persisted fine.
+              await Promise.allSettled([bumpDiagCounter(env, "ub_events_seen"), ...(ok80 ? [] : [bumpDiagCounter(env, "ub_event_dropped")])]);
               try {
                 const kv113 = env?.SYLVIE_KV || null;
                 if (kv113) await kv113.put("sylvie:diag:ub_last_event", JSON.stringify({ at: Date.now(), chatId: String(ev80.chatId || ""), accepted: Boolean(ok80), stage: String(trace113.stage || "?") }));
