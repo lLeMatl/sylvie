@@ -585,6 +585,36 @@ jobs:
           else
             echo "::warning title=warp-deb-stage::no cloudflare-warp deb for $ARCH/$CODENAME (Packages http $DEBCODE); VPS apt-repo fallback will be attempted"
           fi
+          # Cycle 142: register WARP on the (unfiltered) runner and transplant
+          # the registration state to the VPS (VPS drops the registration API).
+          if [ -f /tmp/cloudflare-warp.deb ]; then
+            ( DEBIAN_FRONTEND=noninteractive sudo -n dpkg -i /tmp/cloudflare-warp.deb >/tmp/warp-runner-install.log 2>&1 || DEBIAN_FRONTEND=noninteractive sudo -n apt-get install -yf >>/tmp/warp-runner-install.log 2>&1 ) || true
+            if command -v warp-cli >/dev/null 2>&1; then
+              sudo -n systemctl stop warp-svc >/dev/null 2>&1 || true
+              sudo -n rm -rf /var/lib/cloudflare-warp
+              sudo -n nohup warp-svc >/tmp/warp-svc-runner.log 2>&1 &
+              for i in $(seq 1 15); do warp-cli --accept-tos status >/dev/null 2>&1 && break; sleep 2; done
+              REGOK=""
+              for i in 1 2 3; do
+                if warp-cli --accept-tos registration new >>/tmp/warp-reg-runner.log 2>&1; then REGOK=1; break; fi
+                sleep 3
+              done
+              REGSHOW=$(warp-cli --accept-tos registration show 2>&1 | head -2 | tr '\n' ';' || true)
+              sudo -n pkill -f warp-svc || true
+              sleep 1
+              if [ -n "$REGOK" ] && sudo -n test -d /var/lib/cloudflare-warp; then
+                if sudo -n timeout 30 tar czf /tmp/warp-state.tgz --ignore-failed-read -C /var/lib/cloudflare-warp . 2>/dev/null && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/warp-state.tgz "$VPS_USER@$VPS_HOST:/tmp/warp-state.tgz"; then
+                  echo "warp registration transplanted from runner: $(printf '%s' "$REGSHOW" | head -c 120)"
+                else
+                  echo "::warning title=warp-reg-stage::registration state tar/scp failed; VPS-side registration will be attempted"
+                fi
+              else
+                echo "::warning title=warp-reg-stage::runner registration failed: $(printf '%s' "$REGSHOW" | head -c 150); svc log tail: $(tail -5 /tmp/warp-svc-runner.log 2>/dev/null | tr '\n' ';' | head -c 300)"
+              fi
+            else
+              echo "::warning title=warp-reg-stage::warp-cli unavailable on runner after dpkg; install log tail: $(tail -3 /tmp/warp-runner-install.log 2>/dev/null | tr '\n' ';' | head -c 200)"
+            fi
+          fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
           set +e
           DIAG=/tmp/sylvie-warp-diag.txt
@@ -609,6 +639,13 @@ jobs:
           fi
           if ! command -v warp-cli >/dev/null 2>&1; then log "warp-cli unavailable"; exit 1; fi
           log "warp-cli: $(warp-cli --version 2>&1 | head -1)"
+          if [ -f /tmp/warp-state.tgz ]; then
+            log "installing transplanted warp registration state (Cycle 142)"
+            systemctl stop warp-svc >>"$DIAG" 2>&1 || true
+            mkdir -p /var/lib/cloudflare-warp
+            tar xzf /tmp/warp-state.tgz -C /var/lib/cloudflare-warp >>"$DIAG" 2>&1 || log "state extract FAILED"
+            log "state files: $(ls /var/lib/cloudflare-warp 2>/dev/null | tr '\n' ' ')"
+          fi
           systemctl enable --now warp-svc >>"$DIAG" 2>&1 || true
           sleep 2
           log "warp-svc: $(systemctl is-active warp-svc 2>&1)"
