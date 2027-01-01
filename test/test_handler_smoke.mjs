@@ -12,6 +12,7 @@ console.log("--- Running Handler Smoke Tests (mocked Telegram + providers) ---")
 const calls = [];
 const providerBodies = [];
 let stubReply = null;
+let botMemberMode130 = null; // Cycle 130: getChatMember mode for the bot id
 let floodOnce = false;
 let mediaUrlFail51 = false; // Cycle 51: URL-media sends fail, uploads succeed
 let ttsUrlFail55 = false; // Cycle 55: sendAudio-by-URL fails, forcing the byte fallback
@@ -24,6 +25,15 @@ globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   calls.push({ url: u, init });
   if (u.includes("/getChatMember") || u.includes("/getChatAdministrators")) {
+    // Cycle 130: bot-membership probe modes (bot id 777000111).
+    try {
+      const uid130 = JSON.parse(init.body || "{}").user_id;
+      if (String(uid130) === "777000111" && botMemberMode130) {
+        if (botMemberMode130 === "absent") return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: chat not found" }), { status: 400, headers: { "Content-Type": "application/json" } });
+        if (botMemberMode130 === "admin") return new Response(JSON.stringify({ ok: true, result: { status: "administrator", is_member: true } }), { headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ ok: true, result: { status: "member", is_member: true } }), { headers: { "Content-Type": "application/json" } });
+      }
+    } catch {}
     // Cycle 67/73: presence probe — the father is a member in these smoke tests.
     return new Response(JSON.stringify({ ok: true, result: { status: "member", is_member: true } }), {
       headers: { "Content-Type": "application/json" },
@@ -2161,6 +2171,70 @@ console.log("✓ Cycle 127 leaked vps tool commands execute owner-gated (no raw 
   }
 }
 console.log("✓ Cycle 128 bridge persistence on fused store + view leaks + memory hygiene!");
+// 4zx. Cycle 130: group answer priority = BOT. The userbot stays
+// silent in groups whenever the bot can answer (member + claim
+// within the deferral window); it answers only when the bot
+// cannot (absent, or its webhook never claims the message).
+{
+  const env130 = { ...agentEnv, SYLVIE_BOT_ID: "777000111" };
+  const drain130 = async () => {
+    const got = [];
+    for (let round = 0; round < 60; round++) {
+      const d = await agentPost(env130, "/agent/poll", "smoke-agent-token", { version: "1.52.0" });
+      const dj = (await d.json()).job;
+      if (!dj) break;
+      got.push(dj);
+      await agentPost(env130, "/agent/result", "smoke-agent-token", { jobId: dj.id, ok: true, output: "781", meta: { messageId: 781 } });
+      await Promise.allSettled(pending.splice(0));
+    }
+    return got;
+  };
+  const ubGroup130 = async (chatId, msgId, text) => {
+    await agentPost(env130, "/agent/poll", "smoke-agent-token", {
+      version: "1.52.0",
+      userbotEvents: [{ chatId, chatType: "group", fromId: 4248, fromName: "Guest130", text, outgoing: false, mentionsOwner: false, msgId, ts: 31 }],
+    });
+    await Promise.allSettled(pending.splice(0));
+  };
+  const botGroup130 = async (chatId, msgId, text) => {
+    seq += 1;
+    const req = new Request("http://worker.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: seq, message: { message_id: msgId, chat: { id: chatId, type: "supergroup" }, from: { id: 4248, first_name: "Guest130" }, text } }),
+    });
+    const before = pending.length;
+    const res = await worker.fetch(req, env130, ctx);
+    assert.strictEqual(res.status, 200, "bot group turn must answer 200 (Cycle 130)");
+    await Promise.allSettled(pending.splice(before));
+  };
+  try {
+    // A) bot is a member and already claimed -> userbot silent
+    botMemberMode130 = "member";
+    calls.length = 0; providerBodies.length = 0;
+    await botGroup130(-1001300, 13001, "سیلوی یک سوال اول");
+    const provAfterBot130 = providerBodies.length;
+    assert.ok(provAfterBot130 >= 1, "bot surface must answer its group message (Cycle 130 setup)");
+    await ubGroup130(-1001300, 13001, "سیلوی یک سوال اول");
+    const jobsA130 = await drain130();
+    assert.ok(!jobsA130.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-1001300"), "userbot must stay silent when the bot already answered (Cycle 130)");
+    assert.strictEqual(providerBodies.length, provAfterBot130, "userbot duplicate must not reach the provider (Cycle 130)");
+    // B) bot is a member but its webhook never claims (e.g.
+    // privacy-on userbot-addressed) -> userbot answers after window
+    await ubGroup130(-1001300, 13002, "سیلوی سوال دوم");
+    const jobsB130 = await drain130();
+    assert.ok(jobsB130.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-1001300"), "userbot must answer when the bot never claims (Cycle 130)");
+    // C) bot absent from the group -> userbot answers immediately
+    botMemberMode130 = "absent";
+    await ubGroup130(-1001303, 13003, "سیلوی سوال سوم");
+    const jobsC130 = await drain130();
+    assert.ok(jobsC130.some((j) => j.kind === "userbot_send" && String(j.chatId) === "-1001303"), "userbot must answer when the bot is absent (Cycle 130)");
+  } finally {
+    botMemberMode130 = null;
+  }
+}
+console.log("✓ Cycle 130 group answer priority: bot first, userbot only when bot cannot!");
+
 
 
 
