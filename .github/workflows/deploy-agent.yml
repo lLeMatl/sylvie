@@ -553,12 +553,28 @@ jobs:
           HEALTH="${WORKER_URL%/}/health/live"
           SUDO=""
           if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
+          ARCH=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "dpkg --print-architecture 2>/dev/null" | tail -1 | tr -d '\r' || true)
+          if [ -z "$ARCH" ]; then ARCH=amd64; fi
+          DEB=$(curl -fsSL --max-time 60 "https://pkg.cloudflareclient.com/pool/main/c/cloudflare-warp/" | grep -oE "cloudflare-warp_[^\"]*_${ARCH}\.deb" | sort -V | tail -1 || true)
+          if [ -n "$DEB" ]; then
+            if curl -fsSL --max-time 180 "https://pkg.cloudflareclient.com/pool/main/c/cloudflare-warp/$DEB" -o /tmp/cloudflare-warp.deb && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/cloudflare-warp.deb "$VPS_USER@$VPS_HOST:/tmp/cloudflare-warp.deb"; then
+              echo "warp deb $DEB staged for VPS ($ARCH)"
+            else
+              echo "::warning::warp deb fetch/stage failed; VPS-side apt repo fallback will be attempted"
+            fi
+          else
+            echo "::warning::no cloudflare-warp deb for arch $ARCH in pool listing; VPS-side apt repo fallback will be attempted"
+          fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
           set +e
           DIAG=/tmp/sylvie-warp-diag.txt
           : > "$DIAG" || true
           rm -f /tmp/sylvie-warp-ok
           log() { echo "$*" >> "$DIAG"; }
+          if ! command -v warp-cli >/dev/null 2>&1 && [ -f /tmp/cloudflare-warp.deb ]; then
+            log "installing runner-fetched deb: $(dpkg-deb -f /tmp/cloudflare-warp.deb Package Version Architecture 2>/dev/null | tr '\n' ' ')"
+            dpkg -i /tmp/cloudflare-warp.deb >>"$DIAG" 2>&1 || apt-get install -yf >>"$DIAG" 2>&1 || true
+          fi
           if ! command -v warp-cli >/dev/null 2>&1; then
             codename="$(lsb_release -cs 2>/dev/null || true)"
             if [ -z "$codename" ]; then . /etc/os-release; codename="${VERSION_CODENAME:-bookworm}"; fi
