@@ -315,25 +315,46 @@ jobs:
           HEALTH="${WORKER_URL%/}/health/live"
           if [ -n "${PROXY_INPUT:-}" ]; then
             echo "proxy=$PROXY_INPUT" >> "$GITHUB_OUTPUT"
+            case "$PROXY_INPUT" in http://*|https://*) echo "http_proxy=$PROXY_INPUT" >> "$GITHUB_OUTPUT" ;; *) echo "http_proxy=" >> "$GITHUB_OUTPUT" ;; esac
             echo "Explicit proxy input set; skipping probe."
             exit 0
           fi
-          OUT=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "HEALTH='$HEALTH' bash -s" <<'EOS' 2>/dev/null || true
+          OUT=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "HEALTH='$HEALTH' bash -s" <<'EOS' || true
           set +e
+          HH=$(printf '%s' "$HEALTH" | sed -E 's#^[a-z]+://([^/]+)/.*#\1#')
           code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "$HEALTH" || true)
+          echo "probe: direct $HEALTH -> $code" >&2
           if [ "$code" = "200" ]; then echo direct; exit 0; fi
-          for p in 7890 8118 1080 8080 8888 20171; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -x "http://127.0.0.1:$p" "$HEALTH" || true)
-            if [ "$code" = "200" ]; then echo "http://127.0.0.1:$p"; exit 0; fi
+          PORTS=$(ss -tln 2>/dev/null | grep -oE '127\.0\.0\.1:[0-9]+' | cut -d: -f2 | sort -un | head -12 | tr '\n' ' ')
+          for p in 7890 8118 1080 8080 8888 20171 10808 2080 10809; do
+            case " $PORTS " in *" $p "*) ;; *) PORTS="$PORTS$p ";; esac
           done
+          echo "probe: candidate localhost ports: $PORTS" >&2
+          for p in $PORTS; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 -x "http://127.0.0.1:$p" "$HEALTH" || true)
+            echo "probe: http://127.0.0.1:$p -> $code" >&2
+            if [ "$code" = "200" ]; then echo "http://127.0.0.1:$p"; exit 0; fi
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 --socks5-hostname "127.0.0.1:$p" "$HEALTH" || true)
+            echo "probe: socks5://127.0.0.1:$p -> $code" >&2
+            if [ "$code" = "200" ]; then echo "socks5://127.0.0.1:$p"; exit 0; fi
+          done
+          ANS=$(curl -s --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$HH&type=A" || true)
+          for ip in $(printf '%s' "$ANS" | grep -oE '"data":"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -2); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 --resolve "$HH:443:$ip" "$HEALTH" || true)
+            echo "probe: pinned:$ip -> $code" >&2
+            if [ "$code" = "200" ]; then echo "pinned:$ip"; exit 0; fi
+          done
+          echo "probe: getent $HH -> $(getent hosts "$HH" 2>/dev/null | head -1 || echo FAIL)" >&2
           echo none
           EOS
           )
           OUT=$(printf '%s' "$OUT" | tail -1 | tr -d '\r')
           case "$OUT" in
-            http://127.0.0.1:*) echo "proxy=$OUT" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker via local proxy $OUT" ;;
-            direct) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker directly." ;;
-            *) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "::warning::VPS could not reach the Worker health endpoint directly or via common local proxy ports (7890/8118/1080/8080/8888/20171); agent will start direct and the smoke-check below reports the truth." ;;
+            http://127.0.0.1:*) echo "proxy=$OUT" >> "$GITHUB_OUTPUT"; echo "http_proxy=$OUT" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker via local HTTP proxy $OUT" ;;
+            socks5://*) echo "proxy=$OUT" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker via local SOCKS5 proxy $OUT" ;;
+            pinned:*) echo "proxy=$OUT" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker via pinned IP $OUT (resolver bypass)" ;;
+            direct) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker directly." ;;
+            *) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "::warning::VPS could not reach the Worker health endpoint directly or via any discovered local proxy (see probe diagnostics above); agent will start direct with Cycle-132 auto-discovery and the smoke-check below reports the truth." ;;
           esac
 
       - name: Install self-hosted Speech Stack on VPS (Piper TTS + whisper.cpp + ffmpeg, best-effort)
@@ -343,7 +364,7 @@ jobs:
           VPS_USER: ${{ steps.cfg.outputs.user }}
           VPS_PORT: ${{ inputs.vps_port }}
           WORKSPACE: ${{ inputs.workspace }}
-          PROXY: ${{ inputs.proxy || steps.probe.outputs.proxy }}
+          PROXY: ${{ inputs.proxy || steps.probe.outputs.http_proxy }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
         run: |
           set -uo pipefail
@@ -351,10 +372,13 @@ jobs:
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
             "WORKSPACE='$WORKSPACE' VOICE_PROXY='$PROXY' bash -s" <<'EOS' || echo "::warning::self-hosted voice stack setup partially skipped (cloud fallback stays active)"
           set +e
-          if [ -n "${VOICE_PROXY:-}" ]; then
-            export http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY"
-            export HTTP_PROXY="$VOICE_PROXY" HTTPS_PROXY="$VOICE_PROXY" ALL_PROXY="$VOICE_PROXY"
-          fi
+          case "${VOICE_PROXY:-}" in
+            http://*|https://*)
+              export http_proxy="$VOICE_PROXY" https_proxy="$VOICE_PROXY" all_proxy="$VOICE_PROXY"
+              export HTTP_PROXY="$VOICE_PROXY" HTTPS_PROXY="$VOICE_PROXY" ALL_PROXY="$VOICE_PROXY"
+              ;;
+            *) if [ -n "${VOICE_PROXY:-}" ]; then echo "voice stack: non-HTTP proxy ($VOICE_PROXY) not used for pip/apt"; fi ;;
+          esac
           SUDO=""
           sudo -n true 2>/dev/null && SUDO="sudo -n"
           if command -v apt-get >/dev/null 2>&1 && [ -n "$SUDO" ]; then
@@ -547,7 +571,10 @@ jobs:
             echo "SYLVIE_AGENT_TOKEN=$(cat /tmp/agent-token.txt)"
             echo "SYLVIE_E2E_KEY=$(cat /tmp/agent-e2e-key.txt)"
             echo "SYLVIE_AGENT_WORKSPACE=$WORKSPACE"
-            if [ -n "$PROXY" ]; then echo "SYLVIE_AGENT_PROXY=$PROXY"; fi
+            case "$PROXY" in
+              pinned:*) echo "SYLVIE_WORKER_IP=${PROXY#pinned:}" ;;
+              *) if [ -n "$PROXY" ]; then echo "SYLVIE_AGENT_PROXY=$PROXY"; fi ;;
+            esac
             if [ -n "${TELEGRAM_API_ID:-}" ]; then echo "TELEGRAM_API_ID=$TELEGRAM_API_ID"; fi
             if [ -n "${TELEGRAM_API_HASH:-}" ]; then echo "TELEGRAM_API_HASH=$TELEGRAM_API_HASH"; fi
             if [ -n "${TELEGRAM_TUNNEL:-}" ]; then echo "SYLVIE_TELEGRAM_TUNNEL=$TELEGRAM_TUNNEL"; fi
@@ -583,7 +610,7 @@ jobs:
           if printf '%s' "$SINCE_RESTART" | grep -qE 'poll ok|poll recovered'; then
             echo "Agent poll confirmed OK from the VPS."
           elif printf '%s' "$SINCE_RESTART" | grep -qiE 'HTTPError|poll failed'; then
-            echo "::error::Agent could not reach the Worker from the VPS (journal above). Direct egress to *.workers.dev appears blocked: re-run with the proxy input pointing at a working local bypass client on the VPS, or check VPS egress rules."
+            echo "::error::Agent could not reach the Worker from the VPS (journal above). Cycle-132 auto-discovery found no working route (direct/local listeners/DoH-pinned): check VPS egress rules or start the local bypass client, then re-dispatch."
             exit 1
           else
             echo "::error::No successful agent poll in the journal yet (journal above). The agent needs ~30s after start when the first poll hangs; treat this dispatch as not-connected."

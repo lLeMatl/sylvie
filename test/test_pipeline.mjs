@@ -1434,7 +1434,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle62 of ['kind: "skillinstall"', 'payload = { type: "prompt"', 'kind: "plan", action: "run"', "planId: String(spec.planId", "n.prompt", 'buildRecipePrompt(rawRecipe)']) {
     assert.ok(idx62.includes(needle62), `worker wiring missing: ${needle62}`);
   }
-  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.53.0"']) {
+  for (const needle62 of ["def run_skillinstall", "_skill_url_problem", "SKILL.toml", "def run_plan", "# checkpoint after every step", 'VERSION = "1.54.0"']) {
     assert.ok(agentSrc62.includes(needle62), `agent wiring missing: ${needle62}`);
   }
   console.log("✓ Cycle 38 multi-repo parity + recipes + new job kinds!");
@@ -1500,7 +1500,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle63 of ['kind: "tools"', 'kind: "feedwatch"', 'kind: "pdf"', 'payload = { type: "job"', "fetchOpenPrRiskText(wantRepo", 'text === "/vpstools"', 'text === "/vpsfeeds"']) {
     assert.ok(idx63.includes(needle63), `worker wiring missing: ${needle63}`);
   }
-  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.53.0"']) {
+  for (const needle63 of ["def run_feedwatch", "_feed_url_problem", "RECIPE_SEED_FILES", '"feedwatch": lambda', "def run_pdf", '"pdf": lambda', "PDF_MAX_BYTES", "recipes/README.md", 'VERSION = "1.54.0"']) {
     assert.ok(agentSrc63.includes(needle63), `agent wiring missing: ${needle63}`);
   }
   console.log("✓ Cycle 39 reference integrity + release-risk activation!");
@@ -1564,7 +1564,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle65 of ["isLocalTarget", "dynskill:", "---SYLVIE-SKILL-BODY---", "installed via /vpsskills install", 'RELEASE_VERSION = "1.116.0"']) {
     assert.ok(idx65.includes(needle65), `worker wiring missing: ${needle65}`);
   }
-  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.53.0"']) {
+  for (const needle65 of ["def _page_url_or_local", "--allow-file-access-from-files", "---SYLVIE-SKILL-BODY---", 'VERSION = "1.54.0"']) {
     assert.ok(agentSrc65.includes(needle65), `agent wiring missing: ${needle65}`);
   }
   // normalizeShotTarget is internal; pin its host-like guard by source shape
@@ -1580,7 +1580,7 @@ console.log("✓ JWT decoder and security inspector passed!");
   for (const needle66 of ['kind: "browser"', "/vpsbrowser", 'job.encoding = "base64"', 'RELEASE_VERSION = "1.116.0"']) {
     assert.ok(idx66text.includes(needle66), `worker wiring missing: ${needle66}`);
   }
-  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.53.0"']) {
+  for (const needle66 of ["def run_browser", "def _ws_send_frame", "def _cdp_call", "def _browser_ensure", '"browser": lambda', 'VERSION = "1.54.0"']) {
     assert.ok(agentSrc66.includes(needle66), `agent wiring missing: ${needle66}`);
   }
   const nano66 = await import("../worker/nano-skills.js");
@@ -2783,7 +2783,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   assert.ok(w80.includes("ubIsEcho80"), "self-chat echo suppression recorded outbound userbot texts");
 
   const a80 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  assert.ok(a80.includes('VERSION = "1.53.0"'), "agent version bumped for Cycle 80");
+  assert.ok(a80.includes('VERSION = "1.54.0"'), "agent version bumped for Cycle 80");
   assert.ok(a80.includes("run_userbot_send"), "agent executes userbot_send jobs");
   assert.ok(a80.includes('"userbot_login": lambda'), "agent executes userbot_login jobs");
   assert.ok(a80.includes("userbotEvents"), "agent piggybacks events on the poll");
@@ -2820,7 +2820,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   assert.ok(w81.includes("stub-"), "MTProto voice lands in the blob store for VPS STT");
 
   const a81 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  assert.ok(a81.includes('VERSION = "1.53.0"'), "agent version bumped for Cycle 81");
+  assert.ok(a81.includes('VERSION = "1.54.0"'), "agent version bumped for Cycle 81");
   assert.ok(a81.includes("run_userbot_action"), "agent executes typing action jobs");
   assert.ok(a81.includes('"userbot_action": lambda'), "userbot_action registered");
 
@@ -2840,7 +2840,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   assert.ok(w82.includes("isOwnerUserId(env, message.from?.id ?? chatId)"), "bot-surface ub commands are owner-only");
   assert.ok(w82.includes("receives NO dialog events"), "bootstrap rationale documented at the gate");
   const a82 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  assert.ok(a82.includes('VERSION = "1.53.0"'), "agent version bumped for Cycle 82");
+  assert.ok(a82.includes('VERSION = "1.54.0"'), "agent version bumped for Cycle 82");
   assert.ok(a82.includes("_maybe_reexec_venv"), "agent re-execs into the venv interpreter");
   assert.ok(a82.includes("SYLVIE_AGENT_REEXEC"), "re-exec loop guarded");
   const dep82 = await readFile(new URL("../.github/workflows/deploy-agent.yml", import.meta.url), "utf8");
@@ -2855,7 +2855,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   assert.ok(w83.includes('RELEASE_VERSION = "1.116.0"'), "worker version bumped for Cycle 83");
   assert.ok(w83.includes("ماژول یوزربات روی ایجنت نیست"), "missing-module error mapped to Persian guidance");
   const a83 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  assert.ok(a83.includes('VERSION = "1.53.0"'), "agent version bumped for Cycle 83");
+  assert.ok(a83.includes('VERSION = "1.54.0"'), "agent version bumped for Cycle 83");
   assert.ok(a83.includes("_USERBOT_LAST_TRY"), "manager import retries are throttled, not cached forever");
   assert.ok(a83.includes("_userbot_err"), "handlers surface the import diagnostic");
   const dep83 = await readFile(new URL("../.github/workflows/deploy-agent.yml", import.meta.url), "utf8");
@@ -3335,7 +3335,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   assert.ok(ub106.includes("def _active_proxy") && ub106.includes("proxy_provider"), "proxy fallback wiring present");
   assert.ok(ub106.includes("relay_ok") && ub106.includes("< 3"), "3-failure fallback threshold present");
   const ag106 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
-  assert.ok(ag106.includes('VERSION = "1.53.0"'), "agent version bumped for Cycle 106");
+  assert.ok(ag106.includes('VERSION = "1.54.0"'), "agent version bumped for Cycle 106");
   assert.ok(ag106.includes("proxy_provider=_ub_proxy_provider"), "manager wired with egress proxy provider");
   console.log("✓ Cycle 106 relay stall watchdog + proxy fallback!");
 }
@@ -3347,7 +3347,7 @@ function styleFaReplySafe77(mod, text, userText) { return mod.styleFaReply(text,
   const sk107 = await readFile(new URL("../worker/skills.js", import.meta.url), "utf8");
   const ag107 = await readFile(new URL("../agent/sylvie_agent.py", import.meta.url), "utf8");
   assert.ok(w107.includes('RELEASE_VERSION = "1.116.0"'), "worker version bumped for Cycle 107");
-  assert.ok(ag107.includes('VERSION = "1.53.0"'), "agent version bumped for Cycle 107");
+  assert.ok(ag107.includes('VERSION = "1.54.0"'), "agent version bumped for Cycle 107");
   assert.ok(w107.includes("tool_id_card") && w107.includes("editHtmlSafe") && w107.includes("is_personal: true"), "worker wires pro ID UI callbacks, safe HTML edit & personal inline query");
   assert.ok(id107.includes("buildIdActionKeyboard") && id107.includes("probeGroupMemberById") && id107.includes("extractMediaMeta") && id107.includes("splitMultiIdQueries"), "identity module exposes pro UI cards, group member probe, media meta & batch lookup");
   assert.ok(sk107.includes('command: "info"') && sk107.includes("/id · /info"), "skills catalog registers /info runtime command & help entry");
