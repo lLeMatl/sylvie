@@ -383,18 +383,19 @@ jobs:
           EOS
               )
               printf 'probe found no route. %s' "$DIAG" | python3 -c '
-              import sys, urllib.parse
-              data = sys.stdin.read()
-              chunks, cur = [], ""
-              for line in data.split("\n"):
-                  if len(cur) + len(line) + 1 > 1200 and cur:
-                      chunks.append(cur); cur = ""
-                  cur += line + "\n"
-              if cur.strip():
-                  chunks.append(cur)
-              for i, c in enumerate(chunks, 1):
-                  print(f"::warning title=VPS-egress-diagnostics-{i}::{urllib.parse.quote(c)}")
-              '
+          # chunked diagnostics emitter (Cycle 138/140): url-quoted payload in <=1200-char annotations
+          import sys, urllib.parse
+          data = sys.stdin.read()
+          chunks, cur = [], ""
+          for line in data.split("\n"):
+              if len(cur) + len(line) + 1 > 1200 and cur:
+                  chunks.append(cur); cur = ""
+              cur += line + "\n"
+          if cur.strip():
+              chunks.append(cur)
+          for i, c in enumerate(chunks, 1):
+              print(f"::warning title=VPS-egress-diagnostics-{i}::{urllib.parse.quote(c)}")
+              ' || true
               ;;
           esac
 
@@ -662,18 +663,19 @@ jobs:
             DIAG=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "tail -c 20000 /tmp/sylvie-warp-diag.txt 2>/dev/null" || true)
             if [ -n "$DIAG" ]; then
               printf '%s' "$DIAG" | python3 -c '
-              import sys, urllib.parse
-              data = sys.stdin.read()
-              chunks, cur = [], ""
-              for line in data.split("\n"):
-                  if len(cur) + len(line) + 1 > 1200 and cur:
-                      chunks.append(cur); cur = ""
-                  cur += line + "\n"
-              if cur.strip():
-                  chunks.append(cur)
-              for i, c in enumerate(chunks, 1):
-                  print(f"::warning title=WARP-diagnostics-{i}::{urllib.parse.quote(c)}")
-              '
+          # chunked diagnostics emitter (Cycle 138/140): url-quoted payload in <=1200-char annotations
+          import sys, urllib.parse
+          data = sys.stdin.read()
+          chunks, cur = [], ""
+          for line in data.split("\n"):
+              if len(cur) + len(line) + 1 > 1200 and cur:
+                  chunks.append(cur); cur = ""
+              cur += line + "\n"
+          if cur.strip():
+              chunks.append(cur)
+          for i, c in enumerate(chunks, 1):
+              print(f"::warning title=WARP-diagnostics-{i}::{urllib.parse.quote(c)}")
+              ' || true
             fi
           fi
 
@@ -743,18 +745,19 @@ jobs:
             DIAG=$(printf '%s\n' "$SINCE_RESTART" | grep -iE 'bridge|poll|fatal|traceback|exception|error' | tail -30 | head -c 5000 || true)
             if [ -n "$DIAG" ]; then
               printf '%s' "$DIAG" | python3 -c '
-              import sys, urllib.parse
-              data = sys.stdin.read()
-              chunks, cur = [], ""
-              for line in data.split("\n"):
-                  if len(cur) + len(line) + 1 > 1200 and cur:
-                      chunks.append(cur); cur = ""
-                  cur += line + "\n"
-              if cur.strip():
-                  chunks.append(cur)
-              for i, c in enumerate(chunks, 1):
-                  print(f"::warning title=Agent-journal-since-restart-{i}::{urllib.parse.quote(c)}")
-              '
+          # chunked diagnostics emitter (Cycle 138/140): url-quoted payload in <=1200-char annotations
+          import sys, urllib.parse
+          data = sys.stdin.read()
+          chunks, cur = [], ""
+          for line in data.split("\n"):
+              if len(cur) + len(line) + 1 > 1200 and cur:
+                  chunks.append(cur); cur = ""
+              cur += line + "\n"
+          if cur.strip():
+              chunks.append(cur)
+          for i, c in enumerate(chunks, 1):
+              print(f"::warning title=Agent-journal-since-restart-{i}::{urllib.parse.quote(c)}")
+              ' || true
             fi
             if [ "$FAILHARD" = "1" ]; then
               echo "::error::Agent could not reach the Worker from the VPS (journal above). Cycle-132 auto-discovery found no working route (direct/local listeners/DoH-pinned): check VPS egress rules or start the local bypass client, then re-dispatch."
