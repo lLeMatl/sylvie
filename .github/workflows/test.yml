@@ -28,6 +28,30 @@ jobs:
         run: npm --prefix worker test
       - name: Syntax check (Worker entry and Sylvie modules)
         run: for f in $(find worker -name "*.js" -not -path "*/node_modules/*" | sort); do node --check "$f"; done
+      - name: Syntax-check deploy workflow shell scripts (bash -n on every run block)
+        run: |
+          python3 - <<'PY'
+          import subprocess, sys
+          try:
+              import yaml
+          except ImportError:
+              subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pyyaml"], check=True)
+              import yaml
+          doc = yaml.safe_load(open(".github/workflows/deploy-agent.yml"))
+          bad = 0
+          for job in (doc.get("jobs") or {}).values():
+              for step in job.get("steps") or []:
+                  script = step.get("run")
+                  if not script:
+                      continue
+                  with open("/tmp/wfstep.sh", "w") as fh:
+                      fh.write(script)
+                  r = subprocess.run(["bash", "-n", "/tmp/wfstep.sh"], capture_output=True, text=True)
+                  if r.returncode != 0:
+                      bad += 1
+                      print("FAIL", step.get("name"), r.stderr.strip()[:200])
+          sys.exit(1 if bad else 0)
+          PY
       - name: VPS agent unit tests (stdlib python, no network)
         run: python3 agent/test_agent.py
       - name: Fruit-fly connectome tests (LIF core, readout learning, rollback, real bundled data)
