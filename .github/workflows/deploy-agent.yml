@@ -658,7 +658,7 @@ jobs:
           wcli mode proxy >>"$DIAG" 2>&1 || wcli set-mode proxy >>"$DIAG" 2>&1 || true
           wcli proxy port 40000 >>"$DIAG" 2>&1 || wcli listen-port 40000 >>"$DIAG" 2>&1 || true
           wcli connect >>"$DIAG" 2>&1 || true
-          for i in $(seq 1 15); do
+          for i in $(seq 1 25); do
             case "$(wcli status 2>&1 | head -3)" in *Connected*) break;; esac
             sleep 2
           done
@@ -673,23 +673,26 @@ jobs:
           done
           if [ -z "$WIN" ]; then
             log "tunnel-help: $(wcli tunnel --help 2>&1 | head -12 | tr '\n' ';')"
-            wcli tunnel protocol set MASQUE >>"$DIAG" 2>&1 || wcli set-tunnel-protocol MASQUE >>"$DIAG" 2>&1 || true
+            log "tunnel-protocol-help: $(wcli tunnel protocol --help 2>&1 | head -8 | tr '\n' ';')"
+            wcli tunnel protocol set WireGuard >>"$DIAG" 2>&1 || true
             wcli disconnect >>"$DIAG" 2>&1 || true
             sleep 2
             wcli connect >>"$DIAG" 2>&1 || true
-            for i in $(seq 1 15); do
+            for i in $(seq 1 30); do
               case "$(wcli status 2>&1 | head -3)" in *Connected*) break;; esac
               sleep 2
             done
-            log "status#2(MASQUE): $(wcli status 2>&1 | head -5 | tr '\n' ';')"
+            log "status#2(WireGuard): $(wcli status 2>&1 | head -5 | tr '\n' ';')"
+            log "settings#2: $(wcli settings 2>&1 | grep -iE 'mode|port|protocol' | head -6 | tr '\n' ';')"
+            log "listen40000#2: $(ss -tln 2>/dev/null | grep 40000 || echo NONE)"
             for cand in "socks5h://127.0.0.1:40000" "http://127.0.0.1:40000"; do
               code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 -x "$cand" "$HEALTH" 2>/dev/null || true)
-              log "MASQUE via $cand -> $code"
+              log "WireGuard via $cand -> $code"
               if [ "$code" = "200" ]; then WIN="$cand"; break; fi
             done
           fi
           log "regcheck: $(wcli registration show 2>&1 | head -4 | tr '\n' ';')"
-          { echo '--- warp-svc journal tail ---'; journalctl -u warp-svc --no-pager -n 25 2>&1; } >>"$DIAG" || true
+          { echo '--- warp-svc journal tail ---'; journalctl -u warp-svc --no-pager -n 50 2>&1; } >>"$DIAG" || true
           if [ -n "$WIN" ]; then
             case "$WIN" in socks5h://*) WIN="socks5://${WIN#socks5h://}";; esac
             printf '%s' "$WIN" > /tmp/sylvie-warp-ok
