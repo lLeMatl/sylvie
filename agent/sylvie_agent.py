@@ -67,7 +67,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.54.0"
+VERSION = "1.55.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -943,7 +943,7 @@ def _bridge_install(opener, proxy_desc, via):
     log("bridge transport ->", proxy_desc or "direct", "(%s)" % via)
 
 
-def _bridge_scan(deadline_sec=45):
+def _bridge_scan(deadline_sec=40):
     # Probe candidates in order; install the first answering route.
     current = _BRIDGE_ROUTE.get("proxy")
     deadline = time.time() + deadline_sec
@@ -957,7 +957,7 @@ def _bridge_scan(deadline_sec=45):
         opener = _bridge_opener_for(cand)
         if opener is None:
             continue
-        if _bridge_probe_opener(opener, timeout=4):
+        if _bridge_probe_opener(opener, timeout=3.5):
             return opener, cand
     return None, None
 
@@ -978,13 +978,13 @@ def _bridge_rediscover(reason=""):
 def _bridge_initial_opener():
     _BRIDGE_MANAGED[0] = True
     base = make_opener()
-    if WORKER_URL and _bridge_probe_opener(base, timeout=6):
+    if WORKER_URL and _bridge_probe_opener(base, timeout=4):
         _BRIDGE_ROUTE.update({"proxy": PROXY or None, "via": "initial-env",
                               "at": time.time()})
         return base
     log("bridge transport: initial route failed health probe; scanning local proxies")
     _BRIDGE_LAST_SCAN[0] = time.time()
-    opener, cand = _bridge_scan()
+    opener, cand = _bridge_scan(deadline_sec=25)
     if opener is not None:
         _BRIDGE_ROUTE.update({"proxy": cand, "via": "initial-scan",
                               "at": time.time()})
