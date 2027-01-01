@@ -382,8 +382,19 @@ jobs:
               echo "route: $(ip route 2>/dev/null | head -2 | tr '\n' '; ')"
           EOS
               )
-              DIAG_ENC=$(printf '%s' "$DIAG" | head -c 6000 | python3 -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.quote(sys.stdin.read()))')
-              echo "::warning title=VPS-egress-diagnostics::probe found no route. ${DIAG_ENC}"
+              printf 'probe found no route. %s' "$DIAG" | python3 -c '
+              import sys, urllib.parse
+              data = sys.stdin.read()
+              chunks, cur = [], ""
+              for line in data.split("\n"):
+                  if len(cur) + len(line) + 1 > 1200 and cur:
+                      chunks.append(cur); cur = ""
+                  cur += line + "\n"
+              if cur.strip():
+                  chunks.append(cur)
+              for i, c in enumerate(chunks, 1):
+                  print(f"::warning title=VPS-egress-diagnostics-{i}::{urllib.parse.quote(c)}")
+              '
               ;;
           esac
 
@@ -581,7 +592,10 @@ jobs:
           log() { echo "$*" >> "$DIAG"; }
           if ! command -v warp-cli >/dev/null 2>&1 && [ -f /tmp/cloudflare-warp.deb ]; then
             log "installing runner-fetched deb: $(dpkg-deb -f /tmp/cloudflare-warp.deb Package Version Architecture 2>/dev/null | tr '\n' ' ')"
-            dpkg -i /tmp/cloudflare-warp.deb >>"$DIAG" 2>&1 || apt-get install -yf >>"$DIAG" 2>&1 || true
+            dpkg -i /tmp/cloudflare-warp.deb >>"$DIAG" 2>&1 || true
+            apt-get install -yf >/tmp/sylvie-apt.log 2>&1; arc=$?
+            log "apt -yf rc=$arc (tail follows only on failure)"
+            if [ "$arc" != "0" ]; then tail -25 /tmp/sylvie-apt.log >>"$DIAG" 2>&1 || true; fi
           fi
           if ! command -v warp-cli >/dev/null 2>&1; then
             codename="$(lsb_release -cs 2>/dev/null || true)"
@@ -645,10 +659,21 @@ jobs:
             echo "Cloudflare WARP proxy ready: $WARPPROXY (verified against Worker health)"
           else
             echo "::warning::Cloudflare WARP proxy not verified on this VPS (see WARP-diagnostics annotation)"
-            DIAG=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "tail -c 8000 /tmp/sylvie-warp-diag.txt 2>/dev/null" || true)
+            DIAG=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "tail -c 20000 /tmp/sylvie-warp-diag.txt 2>/dev/null" || true)
             if [ -n "$DIAG" ]; then
-              DIAG_ENC=$(printf '%s' "$DIAG" | python3 -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.quote(sys.stdin.read()))')
-              echo "::warning title=WARP-diagnostics::${DIAG_ENC}"
+              printf '%s' "$DIAG" | python3 -c '
+              import sys, urllib.parse
+              data = sys.stdin.read()
+              chunks, cur = [], ""
+              for line in data.split("\n"):
+                  if len(cur) + len(line) + 1 > 1200 and cur:
+                      chunks.append(cur); cur = ""
+                  cur += line + "\n"
+              if cur.strip():
+                  chunks.append(cur)
+              for i, c in enumerate(chunks, 1):
+                  print(f"::warning title=WARP-diagnostics-{i}::{urllib.parse.quote(c)}")
+              '
             fi
           fi
 
@@ -716,8 +741,21 @@ jobs:
             echo "Agent poll confirmed OK from the VPS."
           else
             DIAG=$(printf '%s\n' "$SINCE_RESTART" | grep -iE 'bridge|poll|fatal|traceback|exception|error' | tail -30 | head -c 5000 || true)
-            DIAG_ENC=$(printf '%s' "$DIAG" | python3 -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.quote(sys.stdin.read()))')
-            if [ -n "$DIAG_ENC" ]; then echo "::warning title=Agent-journal-since-restart::${DIAG_ENC}"; fi
+            if [ -n "$DIAG" ]; then
+              printf '%s' "$DIAG" | python3 -c '
+              import sys, urllib.parse
+              data = sys.stdin.read()
+              chunks, cur = [], ""
+              for line in data.split("\n"):
+                  if len(cur) + len(line) + 1 > 1200 and cur:
+                      chunks.append(cur); cur = ""
+                  cur += line + "\n"
+              if cur.strip():
+                  chunks.append(cur)
+              for i, c in enumerate(chunks, 1):
+                  print(f"::warning title=Agent-journal-since-restart-{i}::{urllib.parse.quote(c)}")
+              '
+            fi
             if [ "$FAILHARD" = "1" ]; then
               echo "::error::Agent could not reach the Worker from the VPS (journal above). Cycle-132 auto-discovery found no working route (direct/local listeners/DoH-pinned): check VPS egress rules or start the local bypass client, then re-dispatch."
             else
