@@ -553,17 +553,25 @@ jobs:
           HEALTH="${WORKER_URL%/}/health/live"
           SUDO=""
           if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
-          ARCH=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "dpkg --print-architecture 2>/dev/null" | tail -1 | tr -d '\r' || true)
-          if [ -z "$ARCH" ]; then ARCH=amd64; fi
-          DEB=$(curl -fsSL --max-time 60 "https://pkg.cloudflareclient.com/pool/main/c/cloudflare-warp/" | grep -oE "cloudflare-warp_[^\"]*_${ARCH}\.deb" | sort -V | tail -1 || true)
+          ARCHCODENAME=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "dpkg --print-architecture 2>/dev/null; lsb_release -cs 2>/dev/null || grep '^VERSION_CODENAME=' /etc/os-release | cut -d= -f2" || true)
+          ARCH=$(printf '%s' "$ARCHCODENAME" | sed -n '1p' | tr -d '\r'); if [ -z "$ARCH" ]; then ARCH=amd64; fi
+          CODENAME=$(printf '%s' "$ARCHCODENAME" | sed -n '2p' | tr -d '\r'); if [ -z "$CODENAME" ]; then CODENAME=noble; fi
+          DEB=""; DEBCODE=""
+          PKGS=$(curl -s -w '\n%{http_code}' --max-time 60 -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' "https://pkg.cloudflareclient.com/dists/${CODENAME}/main/binary-${ARCH}/Packages" || true)
+          DEBCODE=$(printf '%s' "$PKGS" | tail -1)
+          DEB=$(printf '%s' "$PKGS" | awk '/^Package: cloudflare-warp$/{p=1; v=""; f=""} /^$/{if(p&&f!="") print v, f; p=0} p&&/^Version:/{v=$2} p&&/^Filename:/{f=$2} END{if(p&&f!="") print v, f}' | sort -V | tail -1 | awk '{print $2}')
+          if [ -z "$DEB" ]; then
+            DEB=$(curl -fsSL --max-time 60 -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' "https://pkg.cloudflareclient.com/pool/main/c/cloudflare-warp/" | grep -oE "cloudflare-warp_[^\"]*_${ARCH}\.deb" | sort -V | tail -1 || true)
+          fi
           if [ -n "$DEB" ]; then
-            if curl -fsSL --max-time 180 "https://pkg.cloudflareclient.com/pool/main/c/cloudflare-warp/$DEB" -o /tmp/cloudflare-warp.deb && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/cloudflare-warp.deb "$VPS_USER@$VPS_HOST:/tmp/cloudflare-warp.deb"; then
-              echo "warp deb $DEB staged for VPS ($ARCH)"
+            case "$DEB" in *://*|pool/*) DEBPATH="$DEB";; *) DEBPATH="pool/main/c/cloudflare-warp/$DEB";; esac
+            if curl -fsSL --max-time 180 -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' "https://pkg.cloudflareclient.com/$DEBPATH" -o /tmp/cloudflare-warp.deb && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/cloudflare-warp.deb "$VPS_USER@$VPS_HOST:/tmp/cloudflare-warp.deb"; then
+              echo "warp deb $DEBPATH staged for VPS ($ARCH/$CODENAME, Packages http $DEBCODE)"
             else
-              echo "::warning::warp deb fetch/stage failed; VPS-side apt repo fallback will be attempted"
+              echo "::warning title=warp-deb-stage::fetch/scp failed for $DEBPATH (Packages http $DEBCODE); VPS apt-repo fallback will be attempted"
             fi
           else
-            echo "::warning::no cloudflare-warp deb for arch $ARCH in pool listing; VPS-side apt repo fallback will be attempted"
+            echo "::warning title=warp-deb-stage::no cloudflare-warp deb for $ARCH/$CODENAME (Packages http $DEBCODE); VPS apt-repo fallback will be attempted"
           fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
           set +e
