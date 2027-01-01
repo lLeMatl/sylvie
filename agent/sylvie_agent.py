@@ -38,6 +38,10 @@ import io
 import py_compile
 import random
 import datetime
+import platform
+import socket
+import uuid
+import zipfile
 import json
 import re
 import shutil
@@ -59,7 +63,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.52.0"
+VERSION = "1.53.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -708,7 +712,7 @@ def http_json(method, path, payload=None, timeout=10):
 _EGRESS_ROTATE_MIN = 60
 _EGRESS_ROTATE_MAX = 3600
 _EGRESS_TG_FAIL_TRIGGER = 3
-_EGRESS_CLASS_KINDS = {"browse", "shot", "browser", "term", "feedwatch", "pdf", "cron"}
+_EGRESS_CLASS_KINDS = {"browse", "shot", "browser", "term", "feedwatch", "pdf", "cron", "proxy_setup"}
 _EGRESS_TELEGRAM_HOSTS = ("telegram.org", "telegram.me", "t.me", "telegra.ph")
 _EGRESS_NAME_MARKERS = {"tor", "vpn", "proxy", "abuse", "exit", "relay", "anonym"}
 _EGRESS = {
@@ -4005,6 +4009,297 @@ def run_browser(job):
 
 # Tool specifications mirroring nanobot's Tool contract
 # (name / description / JSON-schema parameters per job kind).
+# --- Cycle 131: user-space Xray VLESS+REALITY provisioning -------
+# The agent runs as user `sylvie` under systemd hardening
+# (ProtectSystem=full, NoNewPrivileges): it cannot write /etc,
+# install root units, or rely on privileged ports. So the proxy
+# lives entirely in the workspace: binary + config under proxy/
+# (0700 by service umask), Xray spawned detached, and
+# _ensure_proxy_running() relaunches it after agent restarts.
+# The private key never leaves config.json (0600); job output is
+# scrubbed of it. The client URI goes only to the asking chat.
+PROXY_DIR = WORKSPACE / "proxy"
+XRAY_BIN = PROXY_DIR / "xray"
+XRAY_CFG = PROXY_DIR / "config.json"
+XRAY_STATE = PROXY_DIR / "enabled.json"
+XRAY_LOG = PROXY_DIR / "xray.log"
+_XRAY_DESTS = ["www.google.com", "www.microsoft.com", "www.amazon.com"]
+_XRAY_PORTS = [443, 8443, 9443, 2053]
+_XRAY_TEST_SOCKS = 10808
+_XRAY_LAST_ENSURE = [0.0]
+
+
+def _proxy_run(cmd, timeout=120):
+    proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                          timeout=timeout, env=_scrubbed_env())
+    return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def _proxy_spawn(argv):
+    log = open(XRAY_LOG, "ab")
+    proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, cwd=str(PROXY_DIR),
+                            start_new_session=True, close_fds=True)
+    return proc.pid
+
+
+def _proxy_scrub(text, secret_vals):
+    out = str(text or "")
+    for s in secret_vals or []:
+        if s:
+            out = out.replace(s, "***")
+    return out
+
+
+def _xray_arch_asset(machine):
+    m = str(machine or "").lower()
+    if m in ("x86_64", "amd64"):
+        return "Xray-linux-64.zip"
+    if m in ("aarch64", "arm64"):
+        return "Xray-linux-arm64-v8a.zip"
+    return None
+
+
+def _parse_x25519(text):
+    priv = pub = None
+    for line in str(text or "").splitlines():
+        if ":" not in line:
+            continue
+        key, _, val = line.partition(":")
+        low = key.strip().lower()
+        if "private" in low:
+            priv = val.strip()
+        elif "public" in low:
+            pub = val.strip()
+    return priv, pub
+
+
+def _xray_server_config(uuid_str, privkey, shortid, dest, port, include_test=False):
+    inbounds = [{
+        "listen": "0.0.0.0", "port": port, "protocol": "vless",
+        "settings": {"clients": [{"id": uuid_str, "flow": "xtls-rprx-vision"}],
+                     "decryption": "none"},
+        "streamSettings": {"network": "tcp", "security": "reality",
+                           "realitySettings": {"show": False, "dest": "%s:443" % dest,
+                                                "xver": 0, "serverNames": [dest],
+                                                "privateKey": privkey,
+                                                "shortIds": [shortid]}},
+    }]
+    if include_test:
+        inbounds.append({"listen": "127.0.0.1", "port": _XRAY_TEST_SOCKS,
+                         "protocol": "socks", "settings": {"udp": False}})
+    return {"log": {"loglevel": "warning"}, "inbounds": inbounds,
+            "outbounds": [{"protocol": "freedom", "settings": {}}]}
+
+
+def _xray_client_uri(uuid_str, ip, port, pubkey, shortid, dest):
+    return ("vless://%s@%s:%d?encryption=none&flow=xtls-rprx-vision"
+            "&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=tcp"
+            "#Sylvie-REALITY" % (uuid_str, ip, port, dest, pubkey, shortid))
+
+
+def _port_free(port):
+    s = socket.socket()
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("0.0.0.0", int(port)))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _tcp_ok(host, port, timeout=3):
+    try:
+        c = socket.create_connection((host, int(port)), timeout=timeout)
+        c.close()
+        return True
+    except OSError:
+        return False
+
+
+def _proxy_kill(pid):
+    try:
+        if pid:
+            os.kill(int(pid), 15)
+    except OSError:
+        pass
+
+
+def _ensure_proxy_running():
+    try:
+        if not (XRAY_STATE.exists() and XRAY_BIN.exists() and XRAY_CFG.exists()):
+            return
+        now = time.time()
+        if now - _XRAY_LAST_ENSURE[0] < 20:
+            return
+        _XRAY_LAST_ENSURE[0] = now
+        state = json.loads(XRAY_STATE.read_text(encoding="utf-8"))
+        pid = int(state.get("pid") or 0)
+        alive = False
+        if pid:
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except OSError:
+                alive = False
+        if not alive:
+            state["pid"] = _proxy_spawn([str(XRAY_BIN), "run", "-c", str(XRAY_CFG)])
+            state["respawnedAt"] = int(now)
+            XRAY_STATE.write_text(json.dumps(state), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def run_proxy_setup(job):
+    secret_vals = []
+
+    def fail(stage, detail=""):
+        body = _proxy_scrub(detail, secret_vals)[:1500]
+        return _err("proxy setup failed at %s" % stage, output=body)
+
+    def tail_log(n=800):
+        try:
+            return XRAY_LOG.read_text(encoding="utf-8", errors="replace")[-n:]
+        except OSError:
+            return ""
+
+    try:
+        PROXY_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        return fail("mkdir", str(e))
+    backup = None
+    try:
+        if XRAY_CFG.exists():
+            backup = XRAY_CFG.read_bytes()
+    except OSError:
+        backup = None
+
+    def rollback(pid):
+        _proxy_kill(pid)
+        if backup is not None:
+            try:
+                XRAY_CFG.write_bytes(backup)
+            except OSError:
+                pass
+
+    recon = ["arch=%s" % platform.machine(), "os=%s" % platform.system()]
+    dest = next((d for d in _XRAY_DESTS if _tcp_ok(d, 443, timeout=5)), None)
+    if not dest:
+        return fail("recon-dest", "no reachable REALITY dest on :443 (%s)" % ", ".join(_XRAY_DESTS))
+    recon.append("dest=%s:443 reachable" % dest)
+
+    if not (XRAY_BIN.exists() and os.access(XRAY_BIN, os.X_OK)):
+        asset = _xray_arch_asset(platform.machine())
+        if not asset:
+            return fail("download", "unsupported arch: %s" % platform.machine())
+        url = "https://github.com/XTLS/Xray-core/releases/latest/download/" + asset
+        tmpzip = PROXY_DIR / "xray-dl.zip"
+        try:
+            rc, _o, e = _proxy_run(["curl", "-fsSL", "--max-time", "180", "-o", str(tmpzip), url], timeout=210)
+            if rc != 0:
+                return fail("download", "curl rc=%s %s" % (rc, (e or "")[:250]))
+            try:
+                with zipfile.ZipFile(tmpzip) as zf:
+                    member = next((n for n in zf.namelist() if n.rsplit("/", 1)[-1] == "xray"), None)
+                    if not member:
+                        return fail("unzip", "xray binary not in archive")
+                    data = zf.read(member)
+            except Exception as ex:
+                return fail("unzip", str(ex)[:250])
+            tmpbin = PROXY_DIR / "xray.tmp"
+            tmpbin.write_bytes(data)
+            os.chmod(tmpbin, 0o755)
+            tmpbin.replace(XRAY_BIN)
+        finally:
+            try:
+                tmpzip.unlink()
+            except OSError:
+                pass
+    rc, out, errtxt = _proxy_run([str(XRAY_BIN), "version"], timeout=15)
+    version_line = ((out or errtxt).strip().splitlines() or ["?"])[0]
+    rc, out, errtxt = _proxy_run([str(XRAY_BIN), "x25519"], timeout=15)
+    priv, pub = _parse_x25519(out + "\n" + errtxt)
+    if not priv or not pub:
+        return fail("keys", "x25519 output unparsed")
+    client_uuid = str(uuid.uuid4())
+    shortid = uuid.uuid4().hex[:8]
+    secret_vals = [priv, client_uuid]
+    port = next((p for p in _XRAY_PORTS if _port_free(p)), None)
+    if not port:
+        return fail("port", "no free port among %s" % (_XRAY_PORTS,))
+    pub_ip = ""
+    for u in ("https://api.ipify.org", "https://ifconfig.me/ip"):
+        try:
+            rc2, out2, _e2 = _proxy_run(["curl", "-fsS", "--max-time", "10", u], timeout=15)
+        except Exception:
+            continue
+        cand = (out2 or "").strip().split()
+        if rc2 == 0 and cand:
+            pub_ip = cand[0]
+            break
+    if not pub_ip:
+        return fail("recon-ip", "public IP discovery failed")
+
+    def write_cfg(cfg):
+        XRAY_CFG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        try:
+            os.chmod(XRAY_CFG, 0o600)
+        except OSError:
+            pass
+
+    # Phase 1: config WITH localhost test socks -> validate -> spawn -> self-test.
+    write_cfg(_xray_server_config(client_uuid, priv, shortid, dest, port, include_test=True))
+    rc, out, errtxt = _proxy_run([str(XRAY_BIN), "run", "-test", "-c", str(XRAY_CFG)], timeout=30)
+    if rc != 0:
+        return fail("config-test", (errtxt or out or "")[:300])
+    pid = _proxy_spawn([str(XRAY_BIN), "run", "-c", str(XRAY_CFG)])
+    try:
+        time.sleep(1.5)
+        code = ""
+        try:
+            rc3, out3, _e3 = _proxy_run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+                                         "--max-time", "20", "--socks5-hostname",
+                                         "127.0.0.1:%d" % _XRAY_TEST_SOCKS,
+                                         "https://www.google.com/generate_204"], timeout=30)
+            code = (out3 or "").strip()
+        except Exception:
+            code = ""
+        if code != "204":
+            rollback(pid)
+            return fail("selftest", "local socks curl -> %s (log tail: %s)" % (code or "?", tail_log()))
+    except Exception as ex:
+        rollback(pid)
+        return fail("selftest", str(ex)[:250])
+    # Phase 2: final config WITHOUT the test inbound.
+    write_cfg(_xray_server_config(client_uuid, priv, shortid, dest, port, include_test=False))
+    rc, out, errtxt = _proxy_run([str(XRAY_BIN), "run", "-test", "-c", str(XRAY_CFG)], timeout=30)
+    if rc != 0:
+        rollback(pid)
+        return fail("config-test-final", (errtxt or out or "")[:300])
+    _proxy_kill(pid)
+    time.sleep(0.5)
+    pid = _proxy_spawn([str(XRAY_BIN), "run", "-c", str(XRAY_CFG)])
+    time.sleep(1.2)
+    if not _tcp_ok("127.0.0.1", port, timeout=3):
+        rollback(pid)
+        return fail("listen", "final Xray not listening on %s (log tail: %s)" % (port, tail_log()))
+    state = {"pid": pid, "port": port, "dest": dest, "version": version_line[:80], "ts": int(time.time())}
+    XRAY_STATE.write_text(json.dumps(state), encoding="utf-8")
+    uri = _xray_client_uri(client_uuid, pub_ip, port, pub, shortid, dest)
+    lines = [
+        "Xray: %s" % version_line,
+        "recon: %s | egress=%s | port=%d (user-space, no root)" % ("; ".join(recon), pub_ip, port),
+        "self-test OK: server->internet via local socks returned HTTP 204.",
+        "NOTE: client->server path depends on ISP routing/firewall. If the client cannot connect, allow tcp/%d on this VPS firewall (e.g. ufw allow %d/tcp) — no firewall was changed by this setup." % (port, port),
+        "client config (import into v2rayNG/Streisand/Nekoray):",
+        uri,
+        "persistence: the agent relaunches Xray after restarts; server config at proxy/config.json (0600, holds the private key — never share).",
+    ]
+    return _ok(_proxy_scrub("\n".join(lines), [priv]))
+
+
 JOB_SPECS = {
     "term": {"name": "term", "description": "Run a shell command in the workspace (allowlist-gated).",
              "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}, "required": ["cmd"]}},
@@ -4040,6 +4335,8 @@ JOB_SPECS = {
             "parameters": {"type": "object", "properties": {"action": {"type": "string"}, "path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}}}},
     "browser": {"name": "browser", "description": "Drive the VPS Chromium over CDP: open/snapshot/click/fill/text/shot/close (one persistent session).",
                 "parameters": {"type": "object", "properties": {"action": {"type": "string"}, "url": {"type": "string"}, "selector": {"type": "string"}, "text": {"type": "string"}}}},
+    "proxy_setup": {"name": "proxy_setup", "description": "Build a working user-space Xray VLESS+REALITY proxy on this VPS (recon, keygen, config validate, spawn, localhost-socks self-test, final config without test inbound); returns the client URI. Owner-invoked only.",
+                    "parameters": {"type": "object", "properties": {"dest": {"type": "string"}, "port": {"type": "integer"}}}},
 }
 
 
@@ -4550,6 +4847,7 @@ JOB_HANDLERS = {
     "voice": lambda j: run_voice_job(j),
     "idcheck_deep": lambda j: run_idcheck_deep(j),
     "self_update": lambda j: run_self_update(j),
+    "proxy_setup": lambda j: run_proxy_setup(j),
 }
 
 
@@ -4849,6 +5147,7 @@ def poll_once():
     # /doctor can surface an empty-allowlist (unrestricted) agent.
     payload["termAllowlist"] = {"on": bool(TERM_ALLOWLIST),
                                 "count": len(TERM_ALLOWLIST)}
+    _ensure_proxy_running()
     payload.update(snapshot_stats())
     try:
         vs = _voice_status_cached()

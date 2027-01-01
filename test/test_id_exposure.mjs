@@ -115,7 +115,7 @@ function withMockFetch(osintResponder, fn) {
 }
 
 // 1. Command Parsing, Catalog Invariants & Help Limits
-assert.strictEqual(TOOL_CATALOG.length, 82, "TOOL_CATALOG must remain at 82 to preserve pipeline invariant");
+assert.strictEqual(TOOL_CATALOG.length, 83, "TOOL_CATALOG must remain at 83 (/makecfg added Cycle 131) to preserve pipeline invariant");
 const cmdsFa = buildBotCommands("fa");
 assert.ok(cmdsFa.some((c) => c.command === "idcheck"), "RUNTIME_BOT_COMMANDS must include /idcheck");
 assert.ok(cmdsFa.length <= 100, `Bot commands count (${cmdsFa.length}) must stay <= 100`);

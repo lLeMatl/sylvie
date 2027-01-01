@@ -1214,7 +1214,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.115.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.116.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -4817,6 +4817,22 @@ async function handleUserbotEvent80(env, ev, trace80) {
           // Cycle 87: login waits (bounded 55s now) must not hold the
           // Telegram webhook response hostage — run off-clock.
           ctx.waitUntil(handleUbLoginText80(env, chatId, text).catch(() => {}));
+          return okResponse();
+        }
+
+        if (text === "/makecfg") {
+          // Cycle 131: build a real working proxy config on the VPS
+          // (agent job kind proxy_setup: user-space Xray VLESS+
+          // REALITY, validated + self-tested server-side; the
+          // client URI is relayed back to this chat). Owner-only —
+          // the client link is a credential.
+          const gateMsg = agentGateReply(env, fromId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const jobId = await enqueueAgentJob(env, { kind: "proxy_setup", chatId }).catch(() => null);
+          const ack = jobId
+            ? `🖥 ساخت کانفیگ اتصال (VLESS+REALITY روی همین VPS) در صف اجرا قرار گرفت · job: <code>${escapeHtml(jobId)}</code>\nدانلود، ساخت کلید و تست اتصال چند دقیقه طول می‌کشد؛ لینک کلاینت همین‌جا می‌آید.`
+            : "⚠️ ثبت درخواست در صف VPS ناموفق بود؛ کمی بعد دوباره تلاش کنید.";
+          ctx.waitUntil(sendMessage(token, chatId, ack));
           return okResponse();
         }
 
