@@ -373,7 +373,7 @@ jobs:
               echo "route: $(ip route 2>/dev/null | head -2 | tr '\n' '; ')"
           EOS
               )
-              DIAG_ENC=$(printf '%s' "$DIAG" | head -c 6000 | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')
+              DIAG_ENC=$(printf '%s' "$DIAG" | head -c 6000 | python3 -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.quote(sys.stdin.read()))')
               echo "::warning title=VPS-egress-diagnostics::probe found no route. ${DIAG_ENC}"
               ;;
           esac
@@ -634,7 +634,7 @@ jobs:
             echo "Agent poll confirmed OK from the VPS."
           else
             DIAG=$(printf '%s\n' "$SINCE_RESTART" | grep -iE 'bridge|poll|fatal|traceback|exception|error' | tail -30 | head -c 5000 || true)
-            DIAG_ENC=$(printf '%s' "$DIAG" | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')
+            DIAG_ENC=$(printf '%s' "$DIAG" | python3 -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.quote(sys.stdin.read()))')
             if [ -n "$DIAG_ENC" ]; then echo "::warning title=Agent-journal-since-restart::${DIAG_ENC}"; fi
             if [ "$FAILHARD" = "1" ]; then
               echo "::error::Agent could not reach the Worker from the VPS (journal above). Cycle-132 auto-discovery found no working route (direct/local listeners/DoH-pinned): check VPS egress rules or start the local bypass client, then re-dispatch."
