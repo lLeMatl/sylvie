@@ -678,7 +678,7 @@ jobs:
             if [ -x /usr/local/bin/psiphon-tunnel-core ]; then
               mkdir -p /opt/psiphon
               printf '{"LocalSocksPort":9051,"LocalHttpProxyPort":0}\n' > /opt/psiphon/config.json
-              printf '[Unit]\nDescription=Sylvie Psiphon egress relay\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart=/usr/local/bin/psiphon-tunnel-core /opt/psiphon/config.json\nRestart=always\nRestartSec=5\nWorkingDirectory=/opt/psiphon\n\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/sylvie-psiphon.service
+              printf '[Unit]\nDescription=Sylvie Psiphon egress relay\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart=/usr/local/bin/psiphon-tunnel-core -config /opt/psiphon/config.json -dataRootDirectory /opt/psiphon\nRestart=always\nRestartSec=5\nWorkingDirectory=/opt/psiphon\n\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/sylvie-psiphon.service
               systemctl daemon-reload >>"$DIAG" 2>&1 || true
               systemctl enable --now sylvie-psiphon >>"$DIAG" 2>&1 || systemctl restart sylvie-psiphon >>"$DIAG" 2>&1 || true
               code=""
@@ -690,7 +690,7 @@ jobs:
               log "psiphon via socks5h://127.0.0.1:9051 -> $code active: $(systemctl is-active sylvie-psiphon 2>&1)"
               if [ "$code" != "200" ]; then
                 systemctl stop sylvie-psiphon >>"$DIAG" 2>&1 || true
-                { echo '--- psiphon direct run (5s) ---'; timeout 5 /usr/local/bin/psiphon-tunnel-core /opt/psiphon/config.json 2>&1 | head -20; } >>"$DIAG" || true
+                { echo '--- psiphon direct run (5s) ---'; timeout 5 /usr/local/bin/psiphon-tunnel-core -config /opt/psiphon/config.json -dataRootDirectory /opt/psiphon 2>&1 | head -20; } >>"$DIAG" || true
                 log "psiphon ldd: $(ldd /usr/local/bin/psiphon-tunnel-core 2>&1 | head -4 | tr '\n' ';')"
                 systemctl start sylvie-psiphon >>"$DIAG" 2>&1 || true
               fi
