@@ -616,23 +616,16 @@ jobs:
             fi
           fi
           # Cycle 149: stage Psiphon tunnel core from GitHub releases.
-          TAG=$(gh api "repos/Psiphon-Inc/psiphon/releases?per_page=10" --jq '.[0].tag_name' 2>/dev/null || true)
-          if [ -z "$TAG" ]; then TAG=$(curl -sI --max-time 30 https://github.com/Psiphon-Inc/psiphon/releases/latest 2>/dev/null | grep -i '^location:' | sed -E 's#.*/tag/([^/[:space:]]+).*#\1#' | tr -d '\r' || true); fi
-          ASSET=""
-          if [ -n "$TAG" ]; then
-            for A in psiphon-tunnel-core-x86_64 psiphon-tunnel-core-amd64 psiphon-tunnel-core-linux-amd64; do
-              if curl -fsSL --max-time 180 -L "https://github.com/Psiphon-Inc/psiphon/releases/download/${TAG}/${A}" -o /tmp/psiphon-tunnel-core 2>/dev/null && [ "$(stat -c%s /tmp/psiphon-tunnel-core 2>/dev/null || echo 0)" -gt 1000000 ]; then ASSET=$A; break; fi
-            done
-          fi
-          if [ -n "$ASSET" ]; then
+          # Cycle 152: direct raw download from the official Psiphon-Labs binaries repo.
+          if curl -fsSL --max-time 180 -L "https://raw.githubusercontent.com/Psiphon-Labs/psiphon-tunnel-core-binaries/master/linux/psiphon-tunnel-core-x86_64" -o /tmp/psiphon-tunnel-core 2>/dev/null && [ "$(stat -c%s /tmp/psiphon-tunnel-core 2>/dev/null || echo 0)" -gt 1000000 ]; then
             chmod +x /tmp/psiphon-tunnel-core || true
             if scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/psiphon-tunnel-core "$VPS_USER@$VPS_HOST:/tmp/psiphon-tunnel-core"; then
-              echo "psiphon tunnel core staged ($TAG/$ASSET, $(stat -c%s /tmp/psiphon-tunnel-core 2>/dev/null || echo '?') bytes)"
+              echo "psiphon tunnel core staged (Psiphon-Labs binaries master, $(stat -c%s /tmp/psiphon-tunnel-core 2>/dev/null || echo '?') bytes)"
             else
               echo "::warning title=psiphon-stage::scp of psiphon tunnel core failed"
             fi
           else
-            echo "::warning title=psiphon-stage::psiphon download failed tag=${TAG:-none} assets: $(gh api "repos/Psiphon-Inc/psiphon/releases/tags/$TAG" --jq '.assets[].name' 2>/dev/null | head -16 | tr '\n' ';' | head -c 400)"
+            echo "::warning title=psiphon-stage::psiphon raw download failed (Psiphon-Labs binaries master linux/psiphon-tunnel-core-x86_64)"
           fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
           set +e
