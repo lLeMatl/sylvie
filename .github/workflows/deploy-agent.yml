@@ -551,7 +551,7 @@ jobs:
           echo "::error::Worker did not accept the agent token after retries (see bodies above)"
           exit 1
 
-      - name: Bypass proxy for MTProto egress (WARP, then Tor fallback; Cycles 85/135/146)
+      - name: Bypass proxy for MTProto egress (Psiphon/Tor/WARP fallbacks; Cycles 85/135/146/149)
         id: warp
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -615,6 +615,18 @@ jobs:
               echo "::warning title=warp-reg-stage::warp-cli unavailable on runner after dpkg; install log tail: $(tail -3 /tmp/warp-runner-install.log 2>/dev/null | tr '\n' ';' | head -c 200)"
             fi
           fi
+          # Cycle 149: stage Psiphon tunnel core from GitHub releases.
+          TAG=$(curl -fsSL --max-time 30 https://api.github.com/repos/Psiphon-Inc/psiphon/releases/latest 2>/dev/null | grep -m1 '"tag_name"' | cut -d'"' -f4 || true)
+          if [ -n "$TAG" ] && curl -fsSL --max-time 180 -L "https://github.com/Psiphon-Inc/psiphon/releases/download/${TAG}/psiphon-tunnel-core-x86_64" -o /tmp/psiphon-tunnel-core 2>/dev/null && [ -s /tmp/psiphon-tunnel-core ]; then
+            chmod +x /tmp/psiphon-tunnel-core || true
+            if scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/psiphon-tunnel-core "$VPS_USER@$VPS_HOST:/tmp/psiphon-tunnel-core"; then
+              echo "psiphon tunnel core staged ($TAG, $(stat -c%s /tmp/psiphon-tunnel-core 2>/dev/null || echo '?') bytes)"
+            else
+              echo "::warning title=psiphon-stage::scp of psiphon tunnel core failed"
+            fi
+          else
+            echo "::warning title=psiphon-stage::psiphon download failed tag=${TAG:-none} assets: $(curl -fsSL --max-time 30 "https://api.github.com/repos/Psiphon-Inc/psiphon/releases/tags/$TAG" 2>/dev/null | grep -o '"name": "[^"]*"' | head -16 | tr '\n' ';' | head -c 400)"
+          fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
           set +e
           DIAG=/tmp/sylvie-warp-diag.txt
@@ -658,6 +670,30 @@ jobs:
           wcli mode proxy >>"$DIAG" 2>&1 || wcli set-mode proxy >>"$DIAG" 2>&1 || true
           wcli proxy port 40000 >>"$DIAG" 2>&1 || wcli listen-port 40000 >>"$DIAG" 2>&1 || true
           WIN=""
+          if [ -z "$WIN" ]; then
+            log "psiphon: relay install (Cycle 149)"
+            if [ -f /tmp/psiphon-tunnel-core ]; then
+              install -m 0755 /tmp/psiphon-tunnel-core /usr/local/bin/psiphon-tunnel-core || log "psiphon install FAILED"
+            fi
+            if [ -x /usr/local/bin/psiphon-tunnel-core ]; then
+              mkdir -p /opt/psiphon
+              printf '{"LocalSocksPort":9051,"LocalHttpProxyPort":0}\n' > /opt/psiphon/config.json
+              printf '[Unit]\nDescription=Sylvie Psiphon egress relay\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart=/usr/local/bin/psiphon-tunnel-core /opt/psiphon/config.json\nRestart=always\nRestartSec=5\nWorkingDirectory=/opt/psiphon\n\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/sylvie-psiphon.service
+              systemctl daemon-reload >>"$DIAG" 2>&1 || true
+              systemctl enable --now sylvie-psiphon >>"$DIAG" 2>&1 || systemctl restart sylvie-psiphon >>"$DIAG" 2>&1 || true
+              code=""
+              for i in $(seq 1 12); do
+                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 --socks5-hostname 127.0.0.1:9051 "$HEALTH" 2>/dev/null || true)
+                [ "$code" = "200" ] && break
+                sleep 5
+              done
+              log "psiphon via socks5h://127.0.0.1:9051 -> $code active: $(systemctl is-active sylvie-psiphon 2>&1)"
+              { echo '--- psiphon journal tail ---'; journalctl -u sylvie-psiphon --no-pager -n 15 2>&1; } >>"$DIAG" || true
+              if [ "$code" = "200" ]; then WIN="socks5h://127.0.0.1:9051"; systemctl stop "tor@default" >>"$DIAG" 2>&1 || true; fi
+            else
+              log "psiphon binary unavailable"
+            fi
+          fi
           if [ -z "$WIN" ]; then
             log "tor: relay install (tried first, Cycle 147)"
             if ! command -v tor >/dev/null 2>&1; then
