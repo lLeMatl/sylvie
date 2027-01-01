@@ -551,7 +551,7 @@ jobs:
           echo "::error::Worker did not accept the agent token after retries (see bodies above)"
           exit 1
 
-      - name: Bypass proxy for MTProto egress (Psiphon/Tor/WARP fallbacks; Cycles 85/135/146/149)
+      - name: Bypass proxy for MTProto egress (Tor bridges/WARP fallbacks; Cycles 85/135/146/156)
         id: warp
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -615,18 +615,25 @@ jobs:
               echo "::warning title=warp-reg-stage::warp-cli unavailable on runner after dpkg; install log tail: $(tail -3 /tmp/warp-runner-install.log 2>/dev/null | tr '\n' ';' | head -c 200)"
             fi
           fi
-          # Cycle 149: stage Psiphon tunnel core from GitHub releases.
-          # Cycle 152: direct raw download from the official Psiphon-Labs binaries repo.
-          if curl -fsSL --max-time 180 -L "https://raw.githubusercontent.com/Psiphon-Labs/psiphon-tunnel-core-binaries/master/linux/psiphon-tunnel-core-x86_64" -o /tmp/psiphon-tunnel-core 2>/dev/null && [ "$(stat -c%s /tmp/psiphon-tunnel-core 2>/dev/null || echo 0)" -gt 1000000 ]; then
-            chmod +x /tmp/psiphon-tunnel-core || true
-            if scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/psiphon-tunnel-core "$VPS_USER@$VPS_HOST:/tmp/psiphon-tunnel-core"; then
-              echo "psiphon tunnel core staged (Psiphon-Labs binaries master, $(stat -c%s /tmp/psiphon-tunnel-core 2>/dev/null || echo '?') bytes)"
-            else
-              echo "::warning title=psiphon-stage::scp of psiphon tunnel core failed"
+          # Cycle 156: stage Tor Browser obfs4 bridges + obfs4proxy from dist.torproject.org.
+          TBURL=$(curl -fsSL --max-time 30 https://aus1.torproject.org/torbrowser/update_3/release/downloads.json 2>/dev/null | jq -r '.downloads["linux-x86_64"].ALL.binary // empty' || true)
+          TBOK=""
+          if [ -n "$TBURL" ] && curl -fsSL --max-time 600 -o /tmp/tb.tar.xz "$TBURL" 2>/dev/null; then
+            rm -rf /tmp/tb-extract; mkdir -p /tmp/tb-extract
+            if tar -xJf /tmp/tb.tar.xz -C /tmp/tb-extract --wildcards '*/Browser/TorBrowser/Tor/pluggable_transports/obfs4proxy' '*/Browser/TorBrowser/defaults/torrc' 2>/dev/null; then
+              OBFS=$(find /tmp/tb-extract -name obfs4proxy -type f 2>/dev/null | head -1 || true)
+              BRIDGES=$(grep -rh '^Bridge obfs4 ' /tmp/tb-extract 2>/dev/null | sort -u | head -50 || true)
+              if [ -n "$OBFS" ] && [ -n "$BRIDGES" ]; then
+                printf '%s\n' "$BRIDGES" > /tmp/tb-bridges.txt
+                if scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 "$OBFS" "$VPS_USER@$VPS_HOST:/tmp/obfs4proxy" && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/tb-bridges.txt "$VPS_USER@$VPS_HOST:/tmp/tb-bridges.txt"; then
+                  TBOK=1
+                  echo "tor browser bridges staged: $(grep -c '^Bridge obfs4' /tmp/tb-bridges.txt || true) obfs4 bridges from $TBURL"
+                fi
+              fi
             fi
-          else
-            echo "::warning title=psiphon-stage::psiphon raw download failed (Psiphon-Labs binaries master linux/psiphon-tunnel-core-x86_64)"
           fi
+          rm -f /tmp/tb.tar.xz
+          if [ -z "$TBOK" ]; then echo "::warning title=torbridge-stage::Tor Browser bridge staging failed (url=${TBURL:-none})"; fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
           set +e
           DIAG=/tmp/sylvie-warp-diag.txt
@@ -671,35 +678,6 @@ jobs:
           wcli proxy port 40000 >>"$DIAG" 2>&1 || wcli listen-port 40000 >>"$DIAG" 2>&1 || true
           WIN=""
           if [ -z "$WIN" ]; then
-            log "psiphon: relay install (Cycle 149)"
-            if [ -f /tmp/psiphon-tunnel-core ]; then
-              install -m 0755 /tmp/psiphon-tunnel-core /usr/local/bin/psiphon-tunnel-core || log "psiphon install FAILED"
-            fi
-            if [ -x /usr/local/bin/psiphon-tunnel-core ]; then
-              mkdir -p /opt/psiphon
-              printf '{"LocalSocksPort":9051,"LocalHttpProxyPort":0}\n' > /opt/psiphon/config.json
-              printf '[Unit]\nDescription=Sylvie Psiphon egress relay\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart=/usr/local/bin/psiphon-tunnel-core -config /opt/psiphon/config.json -dataRootDirectory /opt/psiphon\nRestart=always\nRestartSec=5\nWorkingDirectory=/opt/psiphon\n\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/sylvie-psiphon.service
-              systemctl daemon-reload >>"$DIAG" 2>&1 || true
-              systemctl enable --now sylvie-psiphon >>"$DIAG" 2>&1 || systemctl restart sylvie-psiphon >>"$DIAG" 2>&1 || true
-              code=""
-              for i in $(seq 1 12); do
-                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 --socks5-hostname 127.0.0.1:9051 "$HEALTH" 2>/dev/null || true)
-                [ "$code" = "200" ] && break
-                sleep 5
-              done
-              log "psiphon via socks5h://127.0.0.1:9051 -> $code active: $(systemctl is-active sylvie-psiphon 2>&1)"
-              if [ "$code" != "200" ]; then
-                systemctl stop sylvie-psiphon >>"$DIAG" 2>&1 || true
-                { echo '--- psiphon direct run (5s) ---'; timeout 5 /usr/local/bin/psiphon-tunnel-core -config /opt/psiphon/config.json -dataRootDirectory /opt/psiphon 2>&1 | head -20; } >>"$DIAG" || true
-                log "psiphon ldd: $(ldd /usr/local/bin/psiphon-tunnel-core 2>&1 | head -4 | tr '\n' ';')"
-                systemctl start sylvie-psiphon >>"$DIAG" 2>&1 || true
-              fi
-              if [ "$code" = "200" ]; then WIN="socks5h://127.0.0.1:9051"; systemctl stop "tor@default" >>"$DIAG" 2>&1 || true; fi
-            else
-              log "psiphon binary unavailable"
-            fi
-          fi
-          if [ -z "$WIN" ]; then
             log "tor: relay install (tried first, Cycle 147)"
             if ! command -v tor >/dev/null 2>&1; then
               apt-get update -qq >>"$DIAG" 2>&1 || log "apt update (tor) FAILED"
@@ -707,6 +685,17 @@ jobs:
             fi
             if command -v tor >/dev/null 2>&1; then
               grep -q '^SocksPort 127.0.0.1:9050' /etc/tor/torrc 2>/dev/null || echo 'SocksPort 127.0.0.1:9050' >> /etc/tor/torrc
+              systemctl disable --now sylvie-psiphon >>"$DIAG" 2>&1 || true
+              if [ -f /tmp/obfs4proxy ] && [ -s /tmp/tb-bridges.txt ]; then
+                install -m 0755 /tmp/obfs4proxy /usr/local/bin/obfs4proxy || log "obfs4proxy install FAILED"
+                if ! grep -q '# Cycle156 bridges' /etc/tor/torrc 2>/dev/null; then
+                  { echo '# Cycle156 bridges'; echo 'ClientTransportPlugin obfs4 exec /usr/local/bin/obfs4proxy'; echo 'UseBridges 1'; cat /tmp/tb-bridges.txt; } >> /etc/tor/torrc
+                  log "tor bridges configured: $(grep -c '^Bridge obfs4' /tmp/tb-bridges.txt 2>/dev/null) lines"
+                else
+                  log "tor bridges already configured"
+                fi
+                systemctl restart "tor@default" >>"$DIAG" 2>&1 || true
+              fi
               systemctl enable --now "tor@default" >>"$DIAG" 2>&1 || systemctl enable --now tor >>"$DIAG" 2>&1 || true
               for i in $(seq 1 45); do
                 journalctl -u "tor@default" --no-pager -n 40 2>/dev/null | grep -q 'Bootstrapped 100%' && break
@@ -819,10 +808,6 @@ jobs:
                 if [ "$code" = "200" ]; then WIN="$cand"; break; fi
               done
             fi
-          fi
-          if [ -x /usr/local/bin/psiphon-tunnel-core ]; then
-            log "psiphon late: active=$(systemctl is-active sylvie-psiphon 2>&1) listen9051: $(ss -tln 2>/dev/null | grep 9051 || echo NONE)"
-            { echo '--- psiphon journal tail (late) ---'; journalctl -u sylvie-psiphon --no-pager -n 25 2>&1; } >>"$DIAG" || true
           fi
           log "regcheck: $(wcli registration show 2>&1 | head -4 | tr '\n' ';')"
           { echo '--- warp-svc journal tail ---'; journalctl -u warp-svc --no-pager -n 50 2>&1; } >>"$DIAG" || true
