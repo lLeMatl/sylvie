@@ -666,14 +666,14 @@ jobs:
             fi
             if command -v tor >/dev/null 2>&1; then
               grep -q '^SocksPort 127.0.0.1:9050' /etc/tor/torrc 2>/dev/null || echo 'SocksPort 127.0.0.1:9050' >> /etc/tor/torrc
-              systemctl enable --now tor >>"$DIAG" 2>&1 || systemctl restart tor >>"$DIAG" 2>&1 || true
+              systemctl enable --now "tor@default" >>"$DIAG" 2>&1 || systemctl enable --now tor >>"$DIAG" 2>&1 || true
               for i in $(seq 1 45); do
-                journalctl -u tor --no-pager -n 40 2>/dev/null | grep -q 'Bootstrapped 100%' && break
+                journalctl -u "tor@default" --no-pager -n 40 2>/dev/null | grep -q 'Bootstrapped 100%' && break
                 sleep 2
               done
-              log "tor bootstrap: $(journalctl -u tor --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1)"
-              log "tor active: $(systemctl is-active tor 2>&1) listen9050: $(ss -tln 2>/dev/null | grep 9050 || echo NONE)"
-              { echo '--- tor journal tail ---'; journalctl -u tor --no-pager -n 20 2>&1; } >>"$DIAG" || true
+              log "tor bootstrap: $(journalctl -u "tor@default" --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1)"
+              log "tor active: $(systemctl is-active "tor@default" 2>&1) listen9050: $(ss -tln 2>/dev/null | grep 9050 || echo NONE) peers: $(ss -tnp state established 2>/dev/null | grep -c 'tor')"
+              { echo '--- tor journal tail ---'; journalctl -u "tor@default" --no-pager -n 20 2>&1; } >>"$DIAG" || true
               code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 --socks5-hostname 127.0.0.1:9050 "$HEALTH" 2>/dev/null || true)
               log "tor via socks5h://127.0.0.1:9050 -> $code"
               if [ "$code" = "200" ]; then WIN="socks5h://127.0.0.1:9050"; fi
