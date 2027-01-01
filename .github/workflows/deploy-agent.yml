@@ -551,7 +551,7 @@ jobs:
           echo "::error::Worker did not accept the agent token after retries (see bodies above)"
           exit 1
 
-      - name: Cloudflare WARP proxy for MTProto egress (best-effort, Cycle 85; diagnosable, Cycle 135)
+      - name: Bypass proxy for MTProto egress (WARP, then Tor fallback; Cycles 85/135/146)
         id: warp
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -750,6 +750,27 @@ jobs:
                 log "WG-pinned via $cand -> $code"
                 if [ "$code" = "200" ]; then WIN="$cand"; break; fi
               done
+            fi
+          fi
+          if [ -z "$WIN" ]; then
+            log "tor: fallback relay install"
+            if ! command -v tor >/dev/null 2>&1; then
+              apt-get update -qq >>"$DIAG" 2>&1 || log "apt update (tor) FAILED"
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tor >>"$DIAG" 2>&1 || log "tor install FAILED"
+            fi
+            if command -v tor >/dev/null 2>&1; then
+              grep -q '^SocksPort 127.0.0.1:9050' /etc/tor/torrc 2>/dev/null || echo 'SocksPort 127.0.0.1:9050' >> /etc/tor/torrc
+              systemctl enable --now tor >>"$DIAG" 2>&1 || systemctl restart tor >>"$DIAG" 2>&1 || true
+              for i in $(seq 1 45); do
+                journalctl -u tor --no-pager -n 40 2>/dev/null | grep -q 'Bootstrapped 100%' && break
+                sleep 2
+              done
+              log "tor bootstrap: $(journalctl -u tor --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1)"
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 --socks5-hostname 127.0.0.1:9050 "$HEALTH" 2>/dev/null || true)
+              log "tor via socks5h://127.0.0.1:9050 -> $code"
+              if [ "$code" = "200" ]; then WIN="socks5h://127.0.0.1:9050"; fi
+            else
+              log "tor unavailable"
             fi
           fi
           log "regcheck: $(wcli registration show 2>&1 | head -4 | tr '\n' ';')"
