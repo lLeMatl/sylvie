@@ -657,6 +657,45 @@ jobs:
           wcli disconnect >>"$DIAG" 2>&1 || true
           wcli mode proxy >>"$DIAG" 2>&1 || wcli set-mode proxy >>"$DIAG" 2>&1 || true
           wcli proxy port 40000 >>"$DIAG" 2>&1 || wcli listen-port 40000 >>"$DIAG" 2>&1 || true
+          log "edgeprobe tls-sni-to-162.159.198.2:443 -> $(curl -sk --max-time 8 --resolve www.cloudflare.com:443:162.159.198.2 -o /dev/null -w '%{http_code}' https://www.cloudflare.com/ 2>/dev/null || echo FAIL)"
+          python3 - <<'PYEOF' >>"$DIAG" 2>&1 || true
+          import socket
+          def tcptest(ip, port):
+              s = socket.socket()
+              s.settimeout(3)
+              try:
+                  s.connect((ip, port)); return 'open'
+              except socket.timeout:
+                  return 'timeout'
+              except ConnectionRefusedError:
+                  return 'refused'
+              except OSError as e:
+                  return 'err:%s' % e.errno
+              finally:
+                  s.close()
+          def udptest(ip, port, payload):
+              s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+              s.settimeout(3)
+              try:
+                  s.connect((ip, port))
+                  s.send(payload)
+                  try:
+                      d = s.recv(64)
+                      return 'response:%dB' % len(d)
+                  except ConnectionRefusedError:
+                      return 'icmp-refused'
+                  except socket.timeout:
+                      return 'timeout'
+              except OSError as e:
+                  return 'err:%s' % e.errno
+              finally:
+                  s.close()
+          dnsq = bytes([0x12,0x34,0x01,0x00,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x07])+b'example'+bytes([3])+b'com'+bytes([0,0,1,0,1])
+          for ip, port in [('162.159.198.2',443),('162.159.198.2',8095),('162.159.193.10',443)]:
+              print('edgeprobe tcp %s:%d -> %s' % (ip, port, tcptest(ip, port)))
+          for ip, port, pl in [('162.159.198.2',500,b'\x00'*32),('162.159.193.10',2408,b'\x00'*32),('1.1.1.1',53,dnsq),('8.8.8.8',53,dnsq)]:
+              print('edgeprobe udp %s:%d -> %s' % (ip, port, udptest(ip, port, pl)))
+          PYEOF
           wcli connect >>"$DIAG" 2>&1 || true
           for i in $(seq 1 25); do
             case "$(wcli status 2>&1 | head -3)" in *Connected*) break;; esac
@@ -690,6 +729,28 @@ jobs:
               log "WireGuard via $cand -> $code"
               if [ "$code" = "200" ]; then WIN="$cand"; break; fi
             done
+          fi
+          if [ -z "$WIN" ]; then
+            log "endpoint-help: $(wcli tunnel endpoint --help 2>&1 | head -8 | tr '\n' ';')"
+            ENGIP=$(getent ahostsv4 engage.cloudflareclient.com 2>/dev/null | awk '{print $1}' | grep -E '^[0-9.]+$' | head -1)
+            log "engage ip: ${ENGIP:-none}"
+            if [ -n "$ENGIP" ]; then
+              wcli tunnel protocol set WireGuard >>"$DIAG" 2>&1 || true
+              wcli tunnel endpoint set "$ENGIP:2408" >>"$DIAG" 2>&1 || true
+              wcli disconnect >>"$DIAG" 2>&1 || true
+              sleep 2
+              wcli connect >>"$DIAG" 2>&1 || true
+              for i in $(seq 1 30); do
+                case "$(wcli status 2>&1 | head -3)" in *Connected*) break;; esac
+                sleep 2
+              done
+              log "status#3(WG-pinned): $(wcli status 2>&1 | head -5 | tr '\n' ';')"
+              for cand in "socks5h://127.0.0.1:40000" "http://127.0.0.1:40000"; do
+                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 -x "$cand" "$HEALTH" 2>/dev/null || true)
+                log "WG-pinned via $cand -> $code"
+                if [ "$code" = "200" ]; then WIN="$cand"; break; fi
+              done
+            fi
           fi
           log "regcheck: $(wcli registration show 2>&1 | head -4 | tr '\n' ';')"
           { echo '--- warp-svc journal tail ---'; journalctl -u warp-svc --no-pager -n 50 2>&1; } >>"$DIAG" || true
