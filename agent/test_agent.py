@@ -3397,5 +3397,229 @@ try:
 except Exception as _ex131:
     check("cycle131 proxy block crashed", False, "%s: %s" % (type(_ex131).__name__, _ex131))
 
+
+# ── Cycle 132: bridge transport resilience ──
+import urllib.request as _ureq132
+import urllib.error as _uerr132
+try:
+    _orig_opener132 = agent._OPENER
+    _orig_probe132 = agent._bridge_probe_opener
+    _orig_ss132 = agent._bridge_ss_ports
+    _orig_doh132 = agent._bridge_doh_ips
+    _orig_factory132 = agent._bridge_opener_for
+    _orig_redisc132 = agent._bridge_rediscover
+    _orig_managed132 = agent._BRIDGE_MANAGED[0]
+    _orig_route132 = dict(agent._BRIDGE_ROUTE)
+    _orig_scan132 = agent._BRIDGE_LAST_SCAN[0]
+    agent._BRIDGE_MANAGED[0] = False
+
+    agent._bridge_ss_ports = lambda: [10808, 8118]
+    agent._bridge_doh_ips = lambda: ["203.0.113.7"]
+    _cands132 = agent._bridge_candidates()
+    check("132 candidates include ss http+socks and pinned doh",
+          "http://127.0.0.1:10808" in _cands132
+          and "socks5://127.0.0.1:8118" in _cands132
+          and "pinned:203.0.113.7" in _cands132)
+    check("132 candidates deduped", len(_cands132) == len(set(_cands132)))
+    check("132 ss-port http precedes its socks5",
+          _cands132.index("http://127.0.0.1:10808")
+          < _cands132.index("socks5://127.0.0.1:10808"))
+
+    check("132 opener_for http/socks/pinned shapes",
+          agent._bridge_opener_for("http://127.0.0.1:8118") is not None
+          and isinstance(agent._bridge_opener_for("socks5://127.0.0.1:10808"),
+                         agent._TunnelOpener)
+          and isinstance(agent._bridge_opener_for("pinned:203.0.113.7"),
+                         agent._TunnelOpener))
+
+    class _FakeOpener132:
+        def __init__(self, good=False):
+            self.good = good
+
+        def open(self, req, timeout=4):
+            if not self.good:
+                raise _uerr132.URLError("no route")
+
+            class _R:
+                status = 200
+
+                def read(self, n=-1):
+                    return b'{"ok":true}'
+
+                def geturl(self):
+                    return req.full_url
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+            return _R()
+
+    _good132 = _FakeOpener132(good=True)
+    _by_cand132 = {"socks5://127.0.0.1:10808": _good132}
+    agent._bridge_opener_for = lambda c: _by_cand132.get(c) or _FakeOpener132()
+    agent._bridge_probe_opener = lambda op, timeout=4: bool(getattr(op, "good", False))
+    agent._BRIDGE_LAST_SCAN[0] = 0.0
+    agent._BRIDGE_ROUTE.update({"proxy": "http://127.0.0.1:8118", "via": "test", "at": 0})
+    _switched132 = agent._bridge_rediscover("test")
+    check("132 rediscover switches to the working socks route",
+          _switched132 and agent._OPENER is _good132
+          and agent._BRIDGE_ROUTE.get("proxy") == "socks5://127.0.0.1:10808")
+
+    agent._BRIDGE_MANAGED[0] = True
+    agent._OPENER = _FakeOpener132()
+    _resp132 = _FakeOpener132(good=True)
+
+    def _fake_redisc132(reason=""):
+        agent._OPENER = _resp132
+        return True
+
+    agent._bridge_rediscover = _fake_redisc132
+    _out132 = agent.http_json("POST", "/agent/poll", {"x": 1})
+    check("132 http_json retries via rediscovered route", _out132.get("ok") is True)
+
+    class _HttpErrOpener132:
+        def open(self, req, timeout=4):
+            raise _uerr132.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+
+    agent._OPENER = _HttpErrOpener132()
+    agent._bridge_rediscover = lambda reason="": (_ for _ in ()).throw(
+        AssertionError("must not rediscover on HTTPError"))
+    try:
+        agent.http_json("GET", "/agent/poll")
+        check("132 HTTPError propagates (no rotation)", False)
+    except _uerr132.HTTPError:
+        check("132 HTTPError propagates (no rotation)", True)
+
+    agent._BRIDGE_MANAGED[0] = False
+    agent._OPENER = _FakeOpener132()
+    agent._bridge_rediscover = lambda reason="": (_ for _ in ()).throw(
+        AssertionError("must not scan when unmanaged"))
+    try:
+        agent.http_json("POST", "/agent/poll", {})
+        check("132 unmanaged URLError propagates (no scan)", False)
+    except _uerr132.URLError:
+        check("132 unmanaged URLError propagates (no scan)", True)
+
+    # Pinned-IP tunnel opener against a real local HTTP stub.
+    import http.server as _hs132
+    import threading as _th132
+
+    class _Stub132(_hs132.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/health/live"):
+                body = b'{"status":"pass","version":"test"}'
+                self.send_response(200)
+            else:
+                body = b"nope"
+                self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    _srv132 = _hs132.ThreadingHTTPServer(("127.0.0.1", 0), _Stub132)
+    _port132 = _srv132.server_address[1]
+    _th132.Thread(target=_srv132.serve_forever, daemon=True).start()
+    try:
+        _pinned132 = agent._TunnelOpener(pinned_ip="127.0.0.1")
+        _req132 = _ureq132.Request(
+            "http://worker.example.invalid:%d/health/live" % _port132)
+        with _pinned132.open(_req132, timeout=5) as _r132:
+            check("132 pinned tunnel serves body",
+                  _r132.status == 200 and b'"pass"' in _r132.read())
+        try:
+            _pinned132.open(_ureq132.Request(
+                "http://worker.example.invalid:%d/nope" % _port132), timeout=5)
+            check("132 pinned tunnel HTTPError mimic", False)
+        except _uerr132.HTTPError as _he132:
+            check("132 pinned tunnel HTTPError mimic", _he132.code == 404)
+
+        # SOCKS5 handshake + tunnel through a scripted local socks stub.
+        _canned132 = {}
+
+        def _recvn132(c, n):
+            buf = b""
+            while len(buf) < n:
+                chunk = c.recv(n - len(buf))
+                if not chunk:
+                    raise OSError("eof")
+                buf += chunk
+            return buf
+
+        def _socks_stub132():
+            import socket as _sk132
+            ls = _sk132.socket()
+            ls.setsockopt(_sk132.SOL_SOCKET, _sk132.SO_REUSEADDR, 1)
+            ls.bind(("127.0.0.1", 0))
+            ls.listen(1)
+            ls.settimeout(15)
+            _canned132["port"] = ls.getsockname()[1]
+            try:
+                c, _ = ls.accept()
+                c.settimeout(15)
+                g = _recvn132(c, 3)
+                assert g == b"\x05\x01\x00", g
+                c.sendall(b"\x05\x00")
+                hdr = _recvn132(c, 4)
+                assert hdr[:3] == b"\x05\x01\x00" and hdr[3] == 3, hdr
+                ln = _recvn132(c, 1)[0]
+                host_b = _recvn132(c, ln)
+                _recvn132(c, 2)
+                _canned132["host"] = host_b.decode()
+                c.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x50")
+                req_b = b""
+                while b"\r\n\r\n" not in req_b:
+                    chunk = c.recv(4096)
+                    if not chunk:
+                        break
+                    req_b += chunk
+                _canned132["req"] = req_b.decode("utf-8", "replace")
+                body = b'{"status":"pass"}'
+                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                          b"Content-Length: %d\r\nConnection: close\r\n\r\n"
+                          % len(body) + body)
+                c.close()
+            except Exception as _e132:
+                _canned132["err"] = str(_e132)
+            finally:
+                ls.close()
+
+        _t132 = _th132.Thread(target=_socks_stub132, daemon=True)
+        _t132.start()
+        import time as _time132
+        for _ in range(50):
+            if "port" in _canned132:
+                break
+            _time132.sleep(0.1)
+        _socks_op132 = agent._TunnelOpener(socks=("127.0.0.1", _canned132["port"]))
+        _sreq132 = _ureq132.Request(
+            "http://worker.example.invalid:%d/health/live" % _port132)
+        with _socks_op132.open(_sreq132, timeout=5) as _sr132:
+            check("132 socks5 tunnel serves body",
+                  _sr132.status == 200 and b'"pass"' in _sr132.read())
+        _t132.join(timeout=10)
+        check("132 socks5 CONNECT used domain form",
+              _canned132.get("host") == "worker.example.invalid"
+              and "err" not in _canned132,
+              str(_canned132.get("err") or ""))
+    finally:
+        _srv132.shutdown()
+finally:
+    agent._bridge_probe_opener = _orig_probe132
+    agent._bridge_ss_ports = _orig_ss132
+    agent._bridge_doh_ips = _orig_doh132
+    agent._bridge_opener_for = _orig_factory132
+    agent._bridge_rediscover = _orig_redisc132
+    agent._BRIDGE_MANAGED[0] = _orig_managed132
+    agent._BRIDGE_ROUTE.update(_orig_route132)
+    agent._BRIDGE_LAST_SCAN[0] = _orig_scan132
+    agent._OPENER = _orig_opener132
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)

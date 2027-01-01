@@ -11,7 +11,11 @@ outbound-only shape works behind filtered networks: if the VPS
 needs a filter-bypass to reach Cloudflare, point
 `SYLVIE_AGENT_PROXY` at the local HTTP proxy of your bypass client
 (e.g. `http://127.0.0.1:8118`); with no proxy set, urllib honors the
-standard `http_proxy`/`https_proxy` environment variables.
+standard `http_proxy`/`https_proxy` environment variables. Cycle 132:
+if every configured route fails, the bridge auto-discovers local
+bypass proxies (localhost listeners from `ss`, tried as HTTP and
+SOCKS5, plus DoH-pinned direct IPs via `SYLVIE_WORKER_IP` candidates),
+probes them against /health/live, and caches the first working route.
 
 Security model (read agent/README.md before exposing this):
   * Bearer-token auth against the Worker (shared secret, constant-
@@ -63,7 +67,7 @@ import http.client
 import ssl
 from pathlib import Path
 
-VERSION = "1.53.0"
+VERSION = "1.54.0"
 STARTED = time.time()
 OUTPUT_CAP = 8000
 
@@ -673,9 +677,324 @@ def http_json(method, path, payload=None, timeout=10):
             "User-Agent": "sylvie-agent/" + VERSION,
         },
     )
-    with _OPENER.open(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", "replace")
-        return json.loads(raw) if raw else {}
+
+    def _once():
+        with _OPENER.open(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            return json.loads(raw) if raw else {}
+
+    try:
+        return _once()
+    except urllib.error.HTTPError:
+        raise  # server answered: the route works, never rotate on HTTP errors
+    except Exception as exc:
+        # Transport-level failure (DNS/TCP/TLS/timeout): another route
+        # may work now. Rediscover once and retry the same request.
+        if _BRIDGE_MANAGED[0] and _bridge_rediscover(
+                "http_json %s %s" % (type(exc).__name__, path)):
+            return _once()
+        raise
+
+
+# ── Bridge transport resilience (Cycle 132) ─────────────────────
+# The poll/result bridge must survive a VPS whose direct egress to
+# *.workers.dev is filtered or broken (observed 2027-01-01: worked at
+# 04:19 UTC, dead by 14:38 UTC; file installs over SSH still landed).
+# _OPENER is managed: startup probes the configured route, else
+# scans candidates — env proxy, localhost listeners from `ss` and
+# common bypass ports (each as HTTP and SOCKS5), DoH-pinned direct
+# IPs — against GET /health/live and installs the first route that
+# answers with the pass marker. http_json retries once through a
+# rediscovered route on transport failure; HTTP errors never rotate.
+_BRIDGE_ROUTE = {"proxy": None, "via": "init", "at": 0.0}
+_BRIDGE_MANAGED = [False]
+_BRIDGE_LAST_SCAN = [0.0]
+_BRIDGE_COMMON_PORTS = [7890, 8118, 1080, 8080, 8888, 20171, 10808, 2080, 10809, 28080]
+
+
+def _bridge_ss_ports():
+    ports = []
+    try:
+        out = subprocess.run(["ss", "-tln"], capture_output=True, text=True,
+                             timeout=5).stdout or ""
+    except Exception:
+        return ports
+    for line in out.splitlines():
+        m = re.search(r"(?:127\.0\.0\.1|0\.0\.0\.0|\*|\[::\]):(\d+)\s", line)
+        if m:
+            p = int(m.group(1))
+            if 0 < p < 65536 and p not in ports:
+                ports.append(p)
+    return ports
+
+
+def _bridge_doh_ips():
+    # Direct-IP candidates via DNS-over-HTTPS (bypasses a broken or
+    # poisoned local resolver). Best-effort, short timeout.
+    host = (urllib.parse.urlsplit(WORKER_URL).hostname or "") if WORKER_URL else ""
+    if not host:
+        return []
+    url = ("https://cloudflare-dns.com/dns-query?name=%s&type=A"
+           % urllib.parse.quote(host, safe=""))
+    try:
+        req = urllib.request.Request(
+            url, headers={"Accept": "application/dns-json",
+                          "User-Agent": "sylvie-agent/" + VERSION})
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        ips = []
+        for ans in data.get("Answer") or []:
+            v = str(ans.get("data") or "")
+            if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", v) and v not in ips:
+                ips.append(v)
+        return ips[:2]
+    except Exception:
+        return []
+
+
+def _bridge_candidates():
+    cands = []
+
+    def add(c):
+        if c and c not in cands:
+            cands.append(c)
+
+    if PROXY:
+        add(PROXY)
+    pinned_env = _env("SYLVIE_WORKER_IP")
+    if pinned_env:
+        add("pinned:%s" % pinned_env.strip())
+    for p in _bridge_ss_ports()[:10]:
+        add("http://127.0.0.1:%d" % p)
+        add("socks5://127.0.0.1:%d" % p)
+    for p in _BRIDGE_COMMON_PORTS:
+        add("http://127.0.0.1:%d" % p)
+        add("socks5://127.0.0.1:%d" % p)
+    for ip in _bridge_doh_ips():
+        add("pinned:%s" % ip)
+    return cands
+
+
+def _recvn(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise OSError("connection closed mid-read")
+        buf += chunk
+    return buf
+
+
+def _bridge_socks5_connect(sock, host, port, timeout):
+    # RFC 1928 no-auth CONNECT with domain-form target (no local DNS).
+    sock.settimeout(timeout)
+    sock.sendall(b"\x05\x01\x00")
+    r = _recvn(sock, 2)
+    if r != b"\x05\x00":
+        raise OSError("socks5 greeting refused")
+    hb = host.encode("utf-8", "idna")
+    if len(hb) > 255:
+        raise OSError("socks5 host too long")
+    sock.sendall(b"\x05\x01\x00\x03" + bytes([len(hb)]) + hb
+                 + struct.pack("!H", int(port)))
+    head = _recvn(sock, 4)
+    if head[0] != 5:
+        raise OSError("socks5 reply malformed")
+    if head[1] != 0:
+        raise OSError("socks5 connect failed rep=%d" % head[1])
+    atyp = head[3]
+    if atyp == 1:
+        _recvn(sock, 6)
+    elif atyp == 4:
+        _recvn(sock, 18)
+    elif atyp == 3:
+        ln = _recvn(sock, 1)[0]
+        _recvn(sock, ln + 2)
+    else:
+        raise OSError("socks5 atyp unsupported")
+    return sock
+
+
+class _TunnelResp:
+    # Minimal opener-response shim (status/read/geturl/context manager).
+    def __init__(self, status, reason, headers, body, url):
+        self.status = status
+        self.reason = reason
+        self.headers = headers
+        self._body = body
+        self._url = url
+        self._pos = 0
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            out = self._body[self._pos:]
+            self._pos = len(self._body)
+            return out
+        out = self._body[self._pos:self._pos + n]
+        self._pos += len(out)
+        return out
+
+    def geturl(self):
+        return self._url
+
+    def info(self):
+        return self.headers
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class _TunnelOpener:
+    # Opener-compatible transport over a SOCKS5 tunnel or a pinned
+    # direct IP. TLS SNI/cert verification still use the request's
+    # own host, so pinned IPs never weaken authentication.
+    def __init__(self, socks=None, pinned_ip=None):
+        self._socks = socks
+        self._pinned_ip = pinned_ip
+
+    def open(self, req, timeout=10):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname or ""
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        path = parts.path or "/"
+        if parts.query:
+            path += "?" + parts.query
+        if self._socks:
+            raw = socket.create_connection(self._socks, timeout=timeout)
+            raw = _bridge_socks5_connect(raw, host, port, timeout)
+        elif self._pinned_ip:
+            raw = socket.create_connection((self._pinned_ip, port), timeout=timeout)
+        else:
+            raw = socket.create_connection((host, port), timeout=timeout)
+        if parts.scheme == "https":
+            raw = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        conn.sock = raw
+        headers = {}
+        try:
+            for k, v in req.header_items():
+                headers[k] = v
+        except Exception:
+            pass
+        headers.setdefault("Host", host if port in (80, 443) else "%s:%d" % (host, port))
+        headers.setdefault("Connection", "close")
+        body = req.data if hasattr(req, "data") else None
+        conn.request(req.get_method(), path, body=body, headers=headers)
+        resp = conn.getresponse()
+        data = resp.read()
+        status = resp.status
+        reason = resp.reason
+        hdrs = resp.msg
+        try:
+            conn.close()
+        except Exception:
+            pass
+        if status >= 400:
+            raise urllib.error.HTTPError(url, status, reason, hdrs, io.BytesIO(data))
+        return _TunnelResp(status, reason, hdrs, data, url)
+
+
+def _bridge_opener_for(proxy_url):
+    if not proxy_url:
+        return make_opener()
+    p = urllib.parse.urlsplit(proxy_url)
+    scheme = (p.scheme or "").lower()
+    if scheme in ("http", "https"):
+        return urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+    if scheme in ("socks5", "socks5h", "socks4", "socks4a", "socks"):
+        return _TunnelOpener(socks=(p.hostname or "127.0.0.1", p.port or 1080))
+    if scheme == "pinned":
+        ip = (p.hostname or p.path or "").strip()
+        return _TunnelOpener(pinned_ip=ip) if ip else None
+    return None
+
+
+def _bridge_probe_opener(opener, timeout=4):
+    if opener is None or not WORKER_URL:
+        return False
+    req = urllib.request.Request(
+        WORKER_URL + "/health/live",
+        headers={"User-Agent": "sylvie-agent/" + VERSION})
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", "replace")
+            return '"pass"' in body
+    except Exception:
+        return False
+
+
+def _bridge_install(opener, proxy_desc, via):
+    global _OPENER
+    _OPENER = opener
+    _BRIDGE_ROUTE.update({"proxy": proxy_desc, "via": via, "at": time.time()})
+    if _VOICE_ENGINE is not None:
+        try:
+            _VOICE_ENGINE.opener = opener
+        except Exception:
+            pass
+    log("bridge transport ->", proxy_desc or "direct", "(%s)" % via)
+
+
+def _bridge_scan(deadline_sec=45):
+    # Probe candidates in order; install the first answering route.
+    current = _BRIDGE_ROUTE.get("proxy")
+    deadline = time.time() + deadline_sec
+    probed = 0
+    for cand in _bridge_candidates():
+        if probed >= 18 or time.time() > deadline:
+            break
+        if cand == current:
+            continue
+        probed += 1
+        opener = _bridge_opener_for(cand)
+        if opener is None:
+            continue
+        if _bridge_probe_opener(opener, timeout=4):
+            return opener, cand
+    return None, None
+
+
+def _bridge_rediscover(reason=""):
+    now = time.time()
+    if now - _BRIDGE_LAST_SCAN[0] < 45:
+        return False
+    _BRIDGE_LAST_SCAN[0] = now
+    opener, cand = _bridge_scan()
+    if opener is not None:
+        _bridge_install(opener, cand, "rediscovered")
+        return True
+    log("bridge transport: no working route found (reason=%s)" % (reason or "unknown"))
+    return False
+
+
+def _bridge_initial_opener():
+    _BRIDGE_MANAGED[0] = True
+    base = make_opener()
+    if WORKER_URL and _bridge_probe_opener(base, timeout=6):
+        _BRIDGE_ROUTE.update({"proxy": PROXY or None, "via": "initial-env",
+                              "at": time.time()})
+        return base
+    log("bridge transport: initial route failed health probe; scanning local proxies")
+    _BRIDGE_LAST_SCAN[0] = time.time()
+    opener, cand = _bridge_scan()
+    if opener is not None:
+        _BRIDGE_ROUTE.update({"proxy": cand, "via": "initial-scan",
+                              "at": time.time()})
+        log("bridge transport ->", cand, "(initial-scan)")
+        return opener
+    log("bridge transport: no route at startup; starting direct "
+        "(poll loop will keep rediscovering)")
+    _BRIDGE_ROUTE.update({"proxy": PROXY or None, "via": "initial-fallback",
+                          "at": time.time()})
+    return base
 
 
 # ── Egress manager (Cycle 64): rotating outbound identity ─────────
@@ -5253,7 +5572,7 @@ def setup():
     purge_user_data_workspace()
     log("user-data policy v%s (training-only workspace)" % USER_DATA_POLICY_VERSION)
     log("bridge e2e sealed:", bool(E2E_KEY), "state encryption:", bool(_state_secret()))
-    _OPENER = make_opener()
+    _OPENER = _bridge_initial_opener()  # Cycle 132: probed/self-healing transport
     if _VOICE_ENGINE is not None:
         _VOICE_ENGINE.opener = _OPENER
     try:

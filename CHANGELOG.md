@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Bridge transport resilience: self-healing Worker route (Cycle 132)
+- Agent (`agent/sylvie_agent.py` 1.54.0): the poll/result bridge no longer depends on one static egress route. `_OPENER` is now managed — startup probes the configured route (/health/live pass marker), else scans candidates (env `SYLVIE_AGENT_PROXY`, localhost listeners from `ss -tln` and common bypass ports each as HTTP and SOCKS5, DoH-pinned direct IPs) and caches the first working route; `http_json` retries once through a rediscovered route on transport failure while HTTP errors never rotate. SOCKS5/pinned transports are hand-rolled (stdlib only, TLS SNI/cert still bound to the request host). Trigger: on 2027-01-01 the VPS egress to *.workers.dev died between the 04:19 UTC deploy (healthy) and 14:38 UTC — agent files still installed over SSH but heartbeat verification failed twice.
+- deploy-agent probe now discovers the VPS's actual listening ports, tries HTTP + SOCKS5 per port plus DoH-pinned IPs, and prints layer diagnostics; the voice step only consumes http(s) proxies; a pinned winner lands in `SYLVIE_WORKER_IP`.
+- Tests: `agent/test_agent.py` Cycle-132 block (candidates/dedupe/order, rediscovery switch, http_json retry vs no-rotate, unmanaged no-scan, pinned-IP and SOCKS5 tunnels against local stubs).
+
 ### Cognition: turn tiering and visible deep progress (Cycle 129)
 - `worker/sylvie/cognitive/tier.js` `classifyTurn`: skip (commands, greetings, one-word acks), fast (ordinary), deep (long, analytical, decision, correction, or explicit). Pure function, `test/test_cognitive_tier.mjs` (in `npm test`, negative check done).
 - Deep turns show an extra progress stage ("تحلیل عمیق") on the staged think-card, so the user sees the bot working on an important question. The answer path is unchanged.
