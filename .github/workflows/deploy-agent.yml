@@ -615,25 +615,28 @@ jobs:
               echo "::warning title=warp-reg-stage::warp-cli unavailable on runner after dpkg; install log tail: $(tail -3 /tmp/warp-runner-install.log 2>/dev/null | tr '\n' ';' | head -c 200)"
             fi
           fi
-          # Cycle 156: stage Tor Browser obfs4 bridges + obfs4proxy from dist.torproject.org.
+          # Cycle 156/157: stage Tor Browser obfs4 bridges + obfs4proxy from dist.torproject.org.
           TBURL=$(curl -fsSL --max-time 30 https://aus1.torproject.org/torbrowser/update_3/release/downloads.json 2>/dev/null | jq -r '.downloads["linux-x86_64"].ALL.binary // empty' || true)
-          TBOK=""
+          TBOK=""; TBINFO="dl=skip"
           if [ -n "$TBURL" ] && curl -fsSL --max-time 600 -o /tmp/tb.tar.xz "$TBURL" 2>/dev/null; then
+            TBINFO="dl=$(stat -c%s /tmp/tb.tar.xz 2>/dev/null || echo 0)"
             rm -rf /tmp/tb-extract; mkdir -p /tmp/tb-extract
-            if tar -xJf /tmp/tb.tar.xz -C /tmp/tb-extract --wildcards '*/Browser/TorBrowser/Tor/pluggable_transports/obfs4proxy' '*/Browser/TorBrowser/defaults/torrc' 2>/dev/null; then
-              OBFS=$(find /tmp/tb-extract -name obfs4proxy -type f 2>/dev/null | head -1 || true)
-              BRIDGES=$(grep -rh '^Bridge obfs4 ' /tmp/tb-extract 2>/dev/null | sort -u | head -50 || true)
-              if [ -n "$OBFS" ] && [ -n "$BRIDGES" ]; then
-                printf '%s\n' "$BRIDGES" > /tmp/tb-bridges.txt
-                if scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 "$OBFS" "$VPS_USER@$VPS_HOST:/tmp/obfs4proxy" && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/tb-bridges.txt "$VPS_USER@$VPS_HOST:/tmp/tb-bridges.txt"; then
-                  TBOK=1
-                  echo "tor browser bridges staged: $(grep -c '^Bridge obfs4' /tmp/tb-bridges.txt || true) obfs4 bridges from $TBURL"
-                fi
+            tar -xJf /tmp/tb.tar.xz -C /tmp/tb-extract --wildcards '*/pluggable_transports/obfs4proxy*' '*/defaults/*' 2>/dev/null && TBINFO="$TBINFO tar=ok" || TBINFO="$TBINFO tar=FAIL"
+            OBFS=$(find /tmp/tb-extract -name 'obfs4proxy*' -type f 2>/dev/null | head -1 || true)
+            BRIDGES=$(grep -rh '^Bridge obfs4 ' /tmp/tb-extract 2>/dev/null | sort -u | head -50 || true)
+            TBINFO="$TBINFO obfs=$([ -n "$OBFS" ] && echo yes || echo no) bridges=$(printf '%s' "$BRIDGES" | grep -c '^Bridge' || true) tree=$(find /tmp/tb-extract -maxdepth 4 2>/dev/null | head -8 | tr '\n' ';')"
+            if [ -n "$OBFS" ] && [ -n "$BRIDGES" ]; then
+              printf '%s\n' "$BRIDGES" > /tmp/tb-bridges.txt
+              if scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 "$OBFS" "$VPS_USER@$VPS_HOST:/tmp/obfs4proxy" && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/tb-bridges.txt "$VPS_USER@$VPS_HOST:/tmp/tb-bridges.txt"; then
+                TBOK=1
+                echo "tor browser bridges staged: $(grep -c '^Bridge obfs4' /tmp/tb-bridges.txt || true) obfs4 bridges from $TBURL"
+              else
+                TBINFO="$TBINFO scp=FAILED"
               fi
             fi
           fi
           rm -f /tmp/tb.tar.xz
-          if [ -z "$TBOK" ]; then echo "::warning title=torbridge-stage::Tor Browser bridge staging failed (url=${TBURL:-none})"; fi
+          if [ -z "$TBOK" ]; then echo "::warning title=torbridge-stage::Tor Browser bridge staging failed ($TBINFO) url=${TBURL:-none}"; fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
           set +e
           DIAG=/tmp/sylvie-warp-diag.txt
