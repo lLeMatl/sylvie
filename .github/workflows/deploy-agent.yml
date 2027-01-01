@@ -691,6 +691,9 @@ jobs:
               if [ -n "${TB_BRIDGES:-}" ]; then printf '%s\n' "$TB_BRIDGES" > /tmp/tb-bridges.txt; fi
               if [ -f /tmp/ptproxy ] && [ -s /tmp/tb-bridges.txt ]; then
                 install -m 0755 /tmp/ptproxy /usr/local/bin/ptproxy || log "ptproxy install FAILED"
+                { echo '--- ptproxy direct (3s) ---'; timeout 3 /usr/local/bin/ptproxy 2>&1 | head -15; } >>"$DIAG" || true
+                { echo '--- ptproxy managed-mode (3s) ---'; TOR_PT_MANAGED=1 TOR_PT_CLIENT_TRANSPORTS=obfs4 timeout 3 /usr/local/bin/ptproxy 2>&1 | head -15; } >>"$DIAG" || true
+                log "ptproxy file: $(file /usr/local/bin/ptproxy 2>/dev/null | cut -c1-160) ldd: $(ldd /usr/local/bin/ptproxy 2>&1 | head -4 | tr '\n' ';')"
                 PTNAME=$(awk '/^Bridge /{print $2; exit}' /tmp/tb-bridges.txt)
                 if [ -n "$PTNAME" ] && ! grep -q '# Cycle156 bridges' /etc/tor/torrc 2>/dev/null; then
                   { echo '# Cycle156 bridges'; echo "ClientTransportPlugin $PTNAME exec /usr/local/bin/ptproxy"; echo 'UseBridges 1'; cat /tmp/tb-bridges.txt; } >> /etc/tor/torrc
@@ -707,7 +710,7 @@ jobs:
               done
               log "tor bootstrap: $(journalctl -u "tor@default" --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1)"
               log "tor active: $(systemctl is-active "tor@default" 2>&1) listen9050: $(ss -tln 2>/dev/null | grep 9050 || echo NONE) peers: $(ss -tnp state established 2>/dev/null | grep -c 'tor')"
-              { echo '--- tor journal tail ---'; journalctl -u "tor@default" --no-pager -n 20 2>&1; } >>"$DIAG" || true
+              { echo '--- tor journal (proxy/bridge/bootstrap lines) ---'; journalctl -u "tor@default" --no-pager -n 300 2>/dev/null | grep -iE 'proxy|bridge|bootstrap' | tail -25; } >>"$DIAG" || true
               code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 --socks5-hostname 127.0.0.1:9050 "$HEALTH" 2>/dev/null || true)
               log "tor via socks5h://127.0.0.1:9050 -> $code"
               if [ "$code" = "200" ]; then WIN="socks5h://127.0.0.1:9050"; fi
