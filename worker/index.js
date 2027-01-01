@@ -1214,7 +1214,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.114.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.115.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -3083,17 +3083,79 @@ function isBotMentioned121(message, info) {
 // within the TTL. Synthetic command dispatches are exempt
 // (they already passed gate #1).
 const answerClaims121 = new Map();
-function claimAnswer121(chatId, msgId) {
-  if (msgId === undefined || msgId === null || msgId === "") return true; // unkeyable: never dedupe
+// Cycle 130: claims also persist cross-isolate (fused KV, TTL
+// 600s) — the RAM map alone missed when the bot webhook and the
+// userbot poll landed on different isolates.
+async function groupClaimed130(env, chatId, msgId) {
+  if (msgId === undefined || msgId === null || msgId === "") return false;
   const key = `${chatId}:${msgId}`;
   const now = Date.now();
-  const prev = answerClaims121.get(key);
-  if (prev && now - prev < 600000) return false;
+  const ram = answerClaims121.get(key);
+  if (ram !== undefined && now - ram < 600000) return true;
+  try {
+    const kv = agentBridgeKv(env);
+    if (kv) {
+      const prev = await kv.get(`sylvie:grpclaim:${key}`);
+      if (prev) { answerClaims121.set(key, now); return true; }
+    }
+  } catch {}
+  return false;
+}
+async function claimAnswer130(env, chatId, msgId, surface) {
+  if (msgId === undefined || msgId === null || msgId === "") return true; // unkeyable: never dedupe
+  if (await groupClaimed130(env, chatId, msgId)) return false;
+  const key = `${chatId}:${msgId}`;
+  const now = Date.now();
   answerClaims121.set(key, now);
   if (answerClaims121.size > 5000) {
     for (const [k, v] of answerClaims121) if (now - v >= 600000) answerClaims121.delete(k);
   }
+  try {
+    const kv = agentBridgeKv(env);
+    if (kv) await kv.put(`sylvie:grpclaim:${key}`, String(surface || "ub"), { expirationTtl: 600 });
+  } catch {}
   return true;
+}
+
+// Cycle 130 (owner directive): in groups the BOT has answer
+// priority — the userbot speaks only when the bot cannot.
+// botCanAnswerGroup130 answers "is the bot a sending-capable
+// member of this chat right now?" via getChatMember (10-min RAM
+// cache, in-flight dedupe, fail-open on any probe trouble).
+const botGroupCache130 = new Map(); // chatId -> { can, expires }
+const botGroupInFlight130 = new Map();
+async function botCanAnswerGroup130(env, chatId) {
+  const key = String(chatId);
+  const hit = botGroupCache130.get(key);
+  if (hit && hit.expires > Date.now()) return hit.can;
+  if (botGroupInFlight130.has(key)) return botGroupInFlight130.get(key);
+  const probe = (async () => {
+    let can = false;
+    try {
+      const token = String(env?.TELEGRAM_BOT_TOKEN || "");
+      const botId = token ? await sylvieBotId120(env) : null;
+      if (token && botId) {
+        const res = await fetch(`https://api.telegram.org/bot${token}/getChatMember`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chat_id: chatId, user_id: botId }),
+          signal: AbortSignal.timeout(4000),
+        });
+        const data = await res.json().catch(() => null);
+        const st = String(data?.result?.status || "");
+        if (data?.ok && /^(creator|administrator|member)$/.test(st)) can = true;
+        else if (data?.ok && st === "restricted") can = data.result.can_send_messages === true;
+      }
+    } catch { can = false; }
+    botGroupCache130.set(key, { can, expires: Date.now() + 600000 });
+    if (botGroupCache130.size > 500) {
+      let n = 0;
+      for (const k of botGroupCache130.keys()) { n += 1; if (n > 250) break; botGroupCache130.delete(k); }
+    }
+    return can;
+  })();
+  botGroupInFlight130.set(key, probe);
+  try { return await probe; } finally { botGroupInFlight130.delete(key); }
 }
 
 
@@ -3610,9 +3672,27 @@ async function handleUserbotEvent80(env, ev, trace80) {
       replyToSylvie120 = isReplyToSylvie120(rtFrom120, await sylvieBotId120(env));
     }
     if (!ev.mentionsOwner && !replyToSylvie120 && !isSylvieAddressed(text)) return __done113(false, "group-unaddressed");
+    // Cycle 130 (owner directive): the BOT has group answer
+    // priority. When the bot can answer in this chat, give its
+    // webhook a brief window to claim this (chat,msg) first —
+    // if it does, stay silent. If the bot is absent/kicked/
+    // restricted (or the webhook never claims, e.g. a
+    // userbot-addressed message under bot privacy mode), the
+    // userbot answers. Probe failures fail open (answer).
+    if (await botCanAnswerGroup130(env, chatId)) {
+      if (await groupClaimed130(env, chatId, ev.msgId)) {
+        await bumpDiagCounter(env, "ub_group_bot_priority_skip").catch(() => {});
+        return __done113(false, "bot-priority");
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+      if (await groupClaimed130(env, chatId, ev.msgId)) {
+        await bumpDiagCounter(env, "ub_group_bot_priority_skip").catch(() => {});
+        return __done113(false, "bot-priority");
+      }
+    }
     // Cycle 121: cross-surface dedupe — if the bot surface
     // already claimed this exact group message, stay silent.
-    if (!claimAnswer121(chatId, ev.msgId)) return __done113(false, "dup-surface");
+    if (!(await claimAnswer130(env, chatId, ev.msgId, "ub"))) return __done113(false, "dup-surface");
   }
   ubMark80(chatId);
   if (ubIdentities) await persistChatIdentities(env, chatId, ubIdentities).catch(() => {});
@@ -4343,10 +4423,11 @@ async function handleUserbotEvent80(env, ev, trace80) {
                 return okResponse();
               }
             }
-            // Cycle 121: first surface to claim answers (see
-            // claimAnswer121); synthetic command dispatches
-            // (already gated at the userbot surface) exempt.
-            if (!isUbSynth73 && !claimAnswer121(chatId, message.message_id)) {
+            // Cycle 121/130: first surface to claim answers (see
+            // claimAnswer130 — RAM + fused-KV cross-isolate);
+            // synthetic command dispatches (already gated at the
+            // userbot surface) exempt.
+            if (!isUbSynth73 && !(await claimAnswer130(env, chatId, message.message_id, "bot"))) {
               return okResponse();
             }
           } else if (isChannelChatType(chatType)) {
