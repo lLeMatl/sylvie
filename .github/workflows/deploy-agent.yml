@@ -354,23 +354,28 @@ jobs:
             socks5://*) echo "proxy=$OUT" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker via local SOCKS5 proxy $OUT" ;;
             pinned:*) echo "proxy=$OUT" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker via pinned IP $OUT (resolver bypass)" ;;
             direct) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker directly." ;;
-            *) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "::warning::VPS could not reach the Worker health endpoint directly or via any discovered local proxy (see probe diagnostics above); agent will start direct with Cycle-132 auto-discovery and the smoke-check below reports the truth." ;;
-            DIAG=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "HEALTH='$HEALTH' bash -s" <<'EOS' 2>/dev/null || true
-            set +e
-            HH=$(printf '%s' "$HEALTH" | sed -E 's#^[a-z]+://([^/]+)/.*#\1#')
-            echo "direct curl -sv (tail):"
-            curl -sv --max-time 10 "$HEALTH" -o /dev/null 2>&1 | tail -18
-            echo "ss -tln LISTEN:"
-            ss -tln 2>/dev/null | head -22
-            echo "getent $HH: $(getent hosts "$HH" 2>/dev/null | head -1 || echo FAIL)"
-            echo "nameservers: $(grep -E '^nameserver' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
-            echo "DoH code: $(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$HH&type=A" || echo FAIL)"
-            echo "github code: $(curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://github.com || echo FAIL)"
-            echo "route: $(ip route 2>/dev/null | head -2 | tr '\n' '; ')"
+            *) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "::warning::VPS could not reach the Worker health endpoint directly or via any discovered local proxy (see VPS-egress-diagnostics annotation below); agent will start direct with Cycle-132 auto-discovery and the smoke-check below reports the truth." ;;
+          esac
+          case "$OUT" in
+            http://*|socks5://*|pinned:*|direct) ;;
+            *)
+              DIAG=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "HEALTH='$HEALTH' bash -s" <<'EOS' 2>/dev/null || true
+              set +e
+              HH=$(printf '%s' "$HEALTH" | sed -E 's#^[a-z]+://([^/]+)/.*#\1#')
+              echo "direct curl -sv (tail):"
+              curl -sv --max-time 10 "$HEALTH" -o /dev/null 2>&1 | tail -18
+              echo "ss -tln LISTEN:"
+              ss -tln 2>/dev/null | head -22
+              echo "getent $HH: $(getent hosts "$HH" 2>/dev/null | head -1 || echo FAIL)"
+              echo "nameservers: $(grep -E '^nameserver' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
+              echo "DoH code: $(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$HH&type=A" || echo FAIL)"
+              echo "github code: $(curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://github.com || echo FAIL)"
+              echo "route: $(ip route 2>/dev/null | head -2 | tr '\n' '; ')"
           EOS
-            )
-            DIAG_ENC=$(printf '%s' "$DIAG" | head -c 6000 | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')
-            echo "::warning title=VPS-egress-diagnostics::probe found no route. ${DIAG_ENC}"
+              )
+              DIAG_ENC=$(printf '%s' "$DIAG" | head -c 6000 | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')
+              echo "::warning title=VPS-egress-diagnostics::probe found no route. ${DIAG_ENC}"
+              ;;
           esac
 
       - name: Install self-hosted Speech Stack on VPS (Piper TTS + whisper.cpp + ffmpeg, best-effort)
