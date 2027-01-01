@@ -84,7 +84,7 @@ Approach every query with structured analytical rigor:
     aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "امنیت", "سایبری", "گری‌هت", "بلک‌هت"],
     keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "کوکی", "cookie", "cookies", "dns", "دی‌ان‌اس", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده", "رمز لو رفته", "حساب دزدیده شده"],
     examples: ["این کد را از نظر امنیتی ممیزی کن"],
-    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/headers", "/cookies", "/dnscheck", "/fetch", "/term", "/vps", "/vpsls", "/vpsfile", "/vpssend", "/vpsstatus", "generateSecureUuid", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
+    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/headers", "/cookies", "/dnscheck", "/fetch", "/term", "/vps", "/vpsls", "/vpsfile", "/vpssend", "/makecfg", "/vpsstatus", "generateSecureUuid", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
 When assessing systems, architectures, or code:
 1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
@@ -346,6 +346,7 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/dice", triggers: ["تاس بنداز"], group: "tools", title: "تاس متحرک در چت", emoji: "🎲", usage: "", blurb: "animated dice/slot/ball throw in chat" },
   { fn: null, command: "/poll", triggers: ["نظرسنجی"], group: "tools", title: "نظرسنجی در چت", emoji: "📊", usage: "<سوال>|<گزینه‌ها>", blurb: "native Telegram poll from chat text" },
   { fn: null, command: "/vpssend", triggers: [], group: "tools", title: "ارسال فایل از VPS", emoji: "🖥", usage: "<مسیر فایل>", blurb: "owner-only: send a workspace file from the VPS as a real Telegram attachment (base64 relay, 1MB cap)" },
+  { fn: null, command: "/makecfg", triggers: ["کانفیگ بده"], group: "tools", title: "ساخت کانفیگ اتصال", emoji: "🔑", usage: "", blurb: "owner-only: build a working VLESS+REALITY config here" },
   { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", emoji: "🟢", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
   { fn: null, command: "/doctor", triggers: ["تشخیص بات", "سلامت بات"], group: "tools", title: "سلامت و آمادگی بات", emoji: "🩺", usage: "", blurb: "self-diagnostics: capability matrix, state health, quarantine count, remediation hints" },
   { fn: "runTermCommand", command: "/term", triggers: ["ترمینال"], group: "tools", title: "ترمینال سندباکسی مالک", emoji: "⌨️", usage: "<دستور>", blurb: "owner-only sandboxed utility terminal (echo/hash/base64/json/uuid; no network, no filesystem)" },
@@ -439,7 +440,7 @@ const helpCacheByView = { owner: null, guest: null };
 // Commands that the owner gate refuses for non-owners (probe in Cycle 121:
 // each replies "فقط با اجازهٔ پدرم"). Guests should not be shown them.
 const OWNER_ONLY_HELP_COMMANDS = new Set([
-  "/term", "/vpsupdate", "/vpswrite", "/vpsfile", "/vpsresult", "/redevalpack",
+  "/term", "/vpsupdate", "/vpswrite", "/vpsfile", "/vpsresult", "/redevalpack", "/makecfg",
   "/export", "/clear", "/selfrules", "/clearselfrules",
 ]);
 
@@ -486,14 +487,14 @@ export function buildHelpPages(opts = {}) {
   const viewKey = ownerView ? "owner" : "guest";
   if (helpPagesCacheByView[viewKey]) return helpPagesCacheByView[viewKey];
   const visible = (t) => ownerView || !OWNER_ONLY_HELP_COMMANDS.has(String(catalogCommandLabel(t)).split(/\s/)[0]);
-  const line = (t) => `▫️<code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code>:${t.title}`;
+  const line = (t) => `▫<code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code>:${t.title}`;
   const trailer = ownerView
-    ? `▫️<code>/free · /vpsupdate</code>:رایگان/آپدیت ایجنت`
-    : `▫️<code>/free</code>:حالت رایگان`;
+    ? `▫<code>/free · /vpsupdate</code>:رایگان/آپدیت ایجنت`
+    : `▫<code>/free</code>:حالت رایگان`;
   const packed = packSections126([
     { header: "🔹 <b>چندرسانه‌ای:</b>", lines: TOOL_CATALOG.filter((t) => t.group === "media" && visible(t)).map(line) },
     { header: "🔹 <b>ابزارها:</b>", lines: TOOL_CATALOG.filter((t) => t.group !== "media" && visible(t)).map(line) },
-    { header: "", lines: ["▫️<code>/id · /info · /idcheck [هدف]</code>:آیدی و افشا، سیلوی <code>/id bot</code>", trailer] },
+    { header: "", lines: ["▫<code>/id · /info · /idcheck [هدف]</code>:آیدی و افشا، سیلوی <code>/id bot</code>", trailer] },
   ], 1420);
   const total = packed.length;
   const pages = packed.map((body, i) =>
@@ -509,7 +510,7 @@ export function buildToolsMenuPages(opts = {}) {
   const visible = (t) => ownerView || !OWNER_ONLY_HELP_COMMANDS.has(String(catalogCommandLabel(t)).split(/\s/)[0]);
   const lines = TOOL_CATALOG
     .filter((t) => t.group === "tools" && visible(t))
-    .map((t) => `▫️ <b>${t.title}:</b> <code>${catalogCommandLabel(t)}</code>`);
+    .map((t) => `▫ <b>${t.title}:</b> <code>${catalogCommandLabel(t)}</code>`);
   const packed = packSections126([
     { header: "🔹 <b>ابزارها:</b>", lines: ["برای استفاده سریع، روی هر دستور زیر کلیک کنید یا دکمه‌های شیشه‌ای را بزنید:", ...lines] },
     { header: "", lines: ["<i>💡 مهارت ثابت: <code>/skill &lt;نام&gt;</code> — خودکار: <code>/skill auto</code> — تک‌پیامی: <code>/code &lt;متن&gt;</code></i>"] },
@@ -536,17 +537,19 @@ export function buildHelpText(opts = {}) {
   // 82 lines × 2 spaces of wrapper = 164 chars of pure padding; dropping
   // them keeps the whole help under Telegram's 4096 hard limit with real
   // headroom (verified by the cycle-67 drift guard in test_pipeline).
-  const line = (t) => `▫️<code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code>:${t.title}`;
+  // Cycle 131: the small-square bullet lost its U+FE0F variation selector
+  // (one char per line) so the 83-tool catalog stays under that guard.
+  const line = (t) => `▫<code>${catalogCommandLabel(t)}${t.usage ? ` ${t.usage}` : ""}</code>:${t.title}`;
   const media = TOOL_CATALOG.filter((t) => t.group === "media" && visible(t)).map(line).join("\n");
   const tools = TOOL_CATALOG.filter((t) => t.group !== "media" && visible(t)).map(line).join("\n");
   const trailer = ownerView
-    ? `▫️<code>/free · /vpsupdate</code>:رایگان/آپدیت ایجنت`
-    : `▫️<code>/free</code>:حالت رایگان`;
+    ? `▫<code>/free · /vpsupdate</code>:رایگان/آپدیت ایجنت`
+    : `▫<code>/free</code>:حالت رایگان`;
   helpCacheByView[viewKey] = `📖 <b>راهنمای دستورات</b>\n` +
     `━━━━\n\n` +
     `🔹 <b>چندرسانه‌ای:</b>\n${media}\n\n` +
     `🔹 <b>ابزارها:</b>\n${tools}\n` +
-    `▫️<code>/id · /info · /idcheck [هدف]</code>:آیدی و افشا، سیلوی <code>/id bot</code>\n` +
+    `▫<code>/id · /info · /idcheck [هدف]</code>:آیدی و افشا، سیلوی <code>/id bot</code>\n` +
     trailer;
   return helpCacheByView[viewKey];
 }
@@ -565,7 +568,7 @@ export function buildToolsMenuText(opts = {}) {
   const visible = (t) => ownerView || !OWNER_ONLY_HELP_COMMANDS.has(String(catalogCommandLabel(t)).split(/\s/)[0]);
   const lines = TOOL_CATALOG
     .filter((t) => t.group === "tools" && visible(t))
-    .map((t) => `▫️ <b>${t.title}:</b> <code>${catalogCommandLabel(t)}</code>`)
+    .map((t) => `▫ <b>${t.title}:</b> <code>${catalogCommandLabel(t)}</code>`)
     .join("\n");
   toolsMenuCacheByView[viewKey] = `🧰 <b>جعبه‌ابزار تخصصی و کاربردی Sylvie</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -3646,6 +3649,12 @@ export function detectNaturalCommandIntent(raw) {
       pathArg = toks.length ? toks[toks.length - 1] : "";
     }
     if (pathArg && (pathArg.includes(".") || pathArg.includes("/")) && pathArg.length <= 300) return hit("/vpssend", pathArg, "medium");
+  }
+
+  // Cycle 131: «کانفیگ بده» really builds one — deterministic
+  // route to the /makecfg handler (owner-gated), never the LLM.
+  if (/(کانفیگ|config)/i.test(m) && /(بده|بساز|ساخت|درست\s*کن|بفرست|میخوام|تولید\s*کن|give\s*me|make|build|create)/i.test(lower)) {
+    return hit("/makecfg", "", "high");
   }
 
   // VPS work (the /vps handler re-checks the owner gate downstream).

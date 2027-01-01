@@ -3314,5 +3314,88 @@ finally:
     import shutil as _sh120
     _sh120.rmtree(_root120, ignore_errors=True)
 
+
+# Cycle 131: proxy_setup builders + orchestration with fake runner.
+try:
+    _cfg131 = agent._xray_server_config("uuid-131", "PRIV131", "abcd1234", "www.google.com", 8443, include_test=True)
+    check("xray cfg test inbound present", len(_cfg131["inbounds"]) == 2 and _cfg131["inbounds"][1]["protocol"] == "socks", str(_cfg131)[:160])
+    _cfg131f = agent._xray_server_config("uuid-131", "PRIV131", "abcd1234", "www.google.com", 443, include_test=False)
+    _inb131 = _cfg131f["inbounds"][0]
+    check("xray cfg final single inbound", len(_cfg131f["inbounds"]) == 1 and _inb131["port"] == 443, str(_cfg131f)[:160])
+    check("xray cfg reality shape", _inb131["streamSettings"]["security"] == "reality" and _inb131["streamSettings"]["realitySettings"]["serverNames"] == ["www.google.com"] and _inb131["settings"]["clients"][0]["flow"] == "xtls-rprx-vision", str(_inb131)[:200])
+    _uri131 = agent._xray_client_uri("uuid-131", "203.0.113.7", 8443, "PUB131", "abcd1234", "www.google.com")
+    check("client uri carries pbk/sid/flow", "pbk=PUB131" in _uri131 and "sid=abcd1234" in _uri131 and "flow=xtls-rprx-vision" in _uri131 and "security=reality" in _uri131, _uri131)
+    check("client uri has no private key", "PRIV131" not in _uri131)
+    check("scrub removes secrets", agent._proxy_scrub("k=PRIV131 u=uuid-131", ["PRIV131", "uuid-131"]) == "k=*** u=***")
+    check("arch asset map", agent._xray_arch_asset("x86_64") == "Xray-linux-64.zip" and agent._xray_arch_asset("aarch64") == "Xray-linux-arm64-v8a.zip" and agent._xray_arch_asset("mips") is None)
+    _pk131, _pb131 = agent._parse_x25519("PrivateKey: abc\nPublicKey: def\n")
+    check("x25519 parse", (_pk131, _pb131) == ("abc", "def"), str((_pk131, _pb131)))
+
+    _root131 = Path(tempfile.mkdtemp(prefix="sylvie131-"))
+    _pdir131 = _root131 / "proxy"
+    _pdir131.mkdir()
+    (_pdir131 / "xray").write_text("#!/bin/sh\nexit 0\n")
+    os.chmod(_pdir131 / "xray", 0o755)
+    _saved131 = (agent.PROXY_DIR, agent.XRAY_BIN, agent.XRAY_CFG, agent.XRAY_STATE, agent.XRAY_LOG)
+    agent.PROXY_DIR, agent.XRAY_BIN, agent.XRAY_CFG, agent.XRAY_STATE, agent.XRAY_LOG = (
+        _pdir131, _pdir131 / "xray", _pdir131 / "config.json", _pdir131 / "enabled.json", _pdir131 / "xray.log")
+    _spawn131 = []
+    _orig_run131, _orig_spawn131 = agent._proxy_run, agent._proxy_spawn
+    _orig_tcp131, _orig_port131 = agent._tcp_ok, agent._port_free
+    agent._tcp_ok = lambda h, p, timeout=3: True
+    agent._port_free = lambda p: int(p) == 8443
+    def _fake_spawn131(argv):
+        _spawn131.append(list(argv))
+        return 4242
+    agent._proxy_spawn = _fake_spawn131
+    def _fake_run131(cmd, timeout=120):
+        joined = " ".join(str(c) for c in cmd)
+        if "api.ipify.org" in joined:
+            return 0, "203.0.113.7\n", ""
+        if joined.endswith("version"):
+            return 0, "Xray 25.1.1 (Xray, Penetrates Everything.)\n", ""
+        if joined.endswith("x25519"):
+            return 0, "PrivateKey: PRIV131\nPublicKey: PUB131\n", ""
+        if "generate_204" in joined:
+            return 0, "204", ""
+        return 0, "ok", ""
+    agent._proxy_run = _fake_run131
+    try:
+        _res131 = agent.run_proxy_setup({})
+        check("proxy setup ok (fake runner)", _res131["ok"], str(_res131)[:200])
+        check("proxy output has client uri + pbk", "vless://" in _res131["output"] and "pbk=PUB131" in _res131["output"], _res131["output"][:300])
+        check("proxy output never leaks private key", "PRIV131" not in _res131["output"])
+        check("proxy spawned twice (test+final)", len(_spawn131) == 2, str(_spawn131)[:200])
+        _fin131 = json.loads(agent.XRAY_CFG.read_text(encoding="utf-8"))
+        check("final config has no test inbound", len(_fin131["inbounds"]) == 1, str(_fin131)[:160])
+        _state131 = json.loads(agent.XRAY_STATE.read_text(encoding="utf-8"))
+        check("enabled state written (port 8443)", _state131.get("port") == 8443 and _state131.get("pid") == 4242, str(_state131)[:160])
+        # supervision: dead pid -> respawn on next ensure
+        _state131["pid"] = 424242
+        agent.XRAY_STATE.write_text(json.dumps(_state131), encoding="utf-8")
+        agent._XRAY_LAST_ENSURE[0] = 0.0
+        _spawn131.clear()
+        agent._ensure_proxy_running()
+        check("ensure respawns dead proxy", len(_spawn131) == 1, str(_spawn131)[:160])
+        # failure path: self-test curl fails -> err, no fresh enabled state
+        agent.XRAY_STATE.unlink(missing_ok=True)
+        def _fake_run_fail131(cmd, timeout=120):
+            joined = " ".join(str(c) for c in cmd)
+            if "generate_204" in joined:
+                return 0, "000", ""
+            return _fake_run131(cmd, timeout)
+        agent._proxy_run = _fake_run_fail131
+        _resF131 = agent.run_proxy_setup({})
+        check("proxy selftest failure is honest err", (not _res131["ok"]) is False and not _resF131["ok"] and "selftest" in (_resF131.get("error") or ""), str(_resF131)[:200])
+        check("failed setup writes no enabled state", not agent.XRAY_STATE.exists())
+    finally:
+        agent._proxy_run, agent._proxy_spawn = _orig_run131, _orig_spawn131
+        agent._tcp_ok, agent._port_free = _orig_tcp131, _orig_port131
+        agent.PROXY_DIR, agent.XRAY_BIN, agent.XRAY_CFG, agent.XRAY_STATE, agent.XRAY_LOG = _saved131
+    import shutil as _sh131
+    _sh131.rmtree(_root131, ignore_errors=True)
+except Exception as _ex131:
+    check("cycle131 proxy block crashed", False, "%s: %s" % (type(_ex131).__name__, _ex131))
+
 print("RESULT " + ("ALL PASS" if not failures else "%d FAILURES" % len(failures)))
 sys.exit(1 if failures else 0)
