@@ -657,6 +657,31 @@ jobs:
           wcli disconnect >>"$DIAG" 2>&1 || true
           wcli mode proxy >>"$DIAG" 2>&1 || wcli set-mode proxy >>"$DIAG" 2>&1 || true
           wcli proxy port 40000 >>"$DIAG" 2>&1 || wcli listen-port 40000 >>"$DIAG" 2>&1 || true
+          WIN=""
+          if [ -z "$WIN" ]; then
+            log "tor: relay install (tried first, Cycle 147)"
+            if ! command -v tor >/dev/null 2>&1; then
+              apt-get update -qq >>"$DIAG" 2>&1 || log "apt update (tor) FAILED"
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tor >>"$DIAG" 2>&1 || log "tor install FAILED"
+            fi
+            if command -v tor >/dev/null 2>&1; then
+              grep -q '^SocksPort 127.0.0.1:9050' /etc/tor/torrc 2>/dev/null || echo 'SocksPort 127.0.0.1:9050' >> /etc/tor/torrc
+              systemctl enable --now tor >>"$DIAG" 2>&1 || systemctl restart tor >>"$DIAG" 2>&1 || true
+              for i in $(seq 1 45); do
+                journalctl -u tor --no-pager -n 40 2>/dev/null | grep -q 'Bootstrapped 100%' && break
+                sleep 2
+              done
+              log "tor bootstrap: $(journalctl -u tor --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1)"
+              log "tor active: $(systemctl is-active tor 2>&1) listen9050: $(ss -tln 2>/dev/null | grep 9050 || echo NONE)"
+              { echo '--- tor journal tail ---'; journalctl -u tor --no-pager -n 20 2>&1; } >>"$DIAG" || true
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 --socks5-hostname 127.0.0.1:9050 "$HEALTH" 2>/dev/null || true)
+              log "tor via socks5h://127.0.0.1:9050 -> $code"
+              if [ "$code" = "200" ]; then WIN="socks5h://127.0.0.1:9050"; fi
+            else
+              log "tor unavailable"
+            fi
+          fi
+          if [ -z "$WIN" ]; then
           log "edgeprobe tls-sni-to-162.159.198.2:443 -> $(curl -sk --max-time 8 --resolve www.cloudflare.com:443:162.159.198.2 -o /dev/null -w '%{http_code}' https://www.cloudflare.com/ 2>/dev/null || echo FAIL)"
           python3 - <<'PYEOF' >>"$DIAG" 2>&1 || true
           import socket
@@ -696,6 +721,8 @@ jobs:
           for ip, port, pl in [('162.159.198.2',500,b'\x00'*32),('162.159.193.10',2408,b'\x00'*32),('1.1.1.1',53,dnsq),('8.8.8.8',53,dnsq)]:
               print('edgeprobe udp %s:%d -> %s' % (ip, port, udptest(ip, port, pl)))
           PYEOF
+          fi
+          if [ -z "$WIN" ]; then
           wcli connect >>"$DIAG" 2>&1 || true
           for i in $(seq 1 25); do
             case "$(wcli status 2>&1 | head -3)" in *Connected*) break;; esac
@@ -704,12 +731,12 @@ jobs:
           log "status#1: $(wcli status 2>&1 | head -5 | tr '\n' ';')"
           log "settings: $(wcli settings 2>&1 | grep -iE 'mode|port|protocol' | head -6 | tr '\n' ';')"
           log "listen40000: $(ss -tln 2>/dev/null | grep 40000 || echo NONE)"
-          WIN=""
           for cand in "socks5h://127.0.0.1:40000" "http://127.0.0.1:40000"; do
             code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 -x "$cand" "$HEALTH" 2>/dev/null || true)
             log "via $cand -> $code"
             if [ "$code" = "200" ]; then WIN="$cand"; break; fi
           done
+          fi
           if [ -z "$WIN" ]; then
             log "tunnel-help: $(wcli tunnel --help 2>&1 | head -12 | tr '\n' ';')"
             log "tunnel-protocol-help: $(wcli tunnel protocol --help 2>&1 | head -8 | tr '\n' ';')"
@@ -750,27 +777,6 @@ jobs:
                 log "WG-pinned via $cand -> $code"
                 if [ "$code" = "200" ]; then WIN="$cand"; break; fi
               done
-            fi
-          fi
-          if [ -z "$WIN" ]; then
-            log "tor: fallback relay install"
-            if ! command -v tor >/dev/null 2>&1; then
-              apt-get update -qq >>"$DIAG" 2>&1 || log "apt update (tor) FAILED"
-              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tor >>"$DIAG" 2>&1 || log "tor install FAILED"
-            fi
-            if command -v tor >/dev/null 2>&1; then
-              grep -q '^SocksPort 127.0.0.1:9050' /etc/tor/torrc 2>/dev/null || echo 'SocksPort 127.0.0.1:9050' >> /etc/tor/torrc
-              systemctl enable --now tor >>"$DIAG" 2>&1 || systemctl restart tor >>"$DIAG" 2>&1 || true
-              for i in $(seq 1 45); do
-                journalctl -u tor --no-pager -n 40 2>/dev/null | grep -q 'Bootstrapped 100%' && break
-                sleep 2
-              done
-              log "tor bootstrap: $(journalctl -u tor --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1)"
-              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 --socks5-hostname 127.0.0.1:9050 "$HEALTH" 2>/dev/null || true)
-              log "tor via socks5h://127.0.0.1:9050 -> $code"
-              if [ "$code" = "200" ]; then WIN="socks5h://127.0.0.1:9050"; fi
-            else
-              log "tor unavailable"
             fi
           fi
           log "regcheck: $(wcli registration show 2>&1 | head -4 | tr '\n' ';')"
