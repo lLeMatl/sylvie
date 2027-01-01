@@ -559,6 +559,7 @@ jobs:
           VPS_PORT: ${{ inputs.vps_port }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
           WORKER_URL: ${{ steps.prov.outputs.worker_url }}
+          TB_BRIDGES: ${{ secrets.TB_BRIDGES }}
         run: |
           set -uo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
@@ -615,33 +616,27 @@ jobs:
               echo "::warning title=warp-reg-stage::warp-cli unavailable on runner after dpkg; install log tail: $(tail -3 /tmp/warp-runner-install.log 2>/dev/null | tr '\n' ';' | head -c 200)"
             fi
           fi
-          # Cycle 156/157/158: stage Tor Browser bridges + PT binary from dist.torproject.org.
+          # Cycle 161: stage only the PT binary (lyrebird/obfs4proxy) from Tor Browser;
+          # bridge lines come from the TB_BRIDGES repo secret (TB16 ships none in-bundle).
           TBURL=$(curl -fsSL --max-time 30 https://aus1.torproject.org/torbrowser/update_3/release/downloads.json 2>/dev/null | jq -r '.downloads["linux-x86_64"].ALL.binary // empty' || true)
           TBOK=""; TBINFO="dl=skip"
           if [ -n "$TBURL" ] && curl -fsSL --max-time 600 -o /tmp/tb.tar.xz "$TBURL" 2>/dev/null; then
             TBINFO="dl=$(stat -c%s /tmp/tb.tar.xz 2>/dev/null || echo 0)"
             rm -rf /tmp/tb-extract; mkdir -p /tmp/tb-extract
             tar -xJf /tmp/tb.tar.xz -C /tmp/tb-extract 2>/dev/null && TBINFO="$TBINFO tar=ok" || TBINFO="$TBINFO tar=FAIL"
-            OBFS=$(find /tmp/tb-extract \( -name 'obfs4proxy*' -o -name 'lyrebird*' \) -type f 2>/dev/null | head -1 || true)
-            WEBT=$(find /tmp/tb-extract -name 'webtunnel-client*' -type f 2>/dev/null | head -1 || true)
-            B4=$(grep -rhI 'Bridge obfs4 ' /tmp/tb-extract 2>/dev/null | sed 's/^[[:space:]]*//' | sort -u | head -50 || true)
-            BWT=$(grep -rhI 'Bridge webtunnel ' /tmp/tb-extract 2>/dev/null | sed 's/^[[:space:]]*//' | sort -u | head -50 || true)
-            PTBIN=""; BRIDGES=""
-            if [ -n "$OBFS" ] && [ -n "$B4" ]; then PTBIN="$OBFS"; BRIDGES="$B4"; elif [ -n "$WEBT" ] && [ -n "$BWT" ]; then PTBIN="$WEBT"; BRIDGES="$BWT"; fi
-            TBINFO="$TBINFO obfs=$([ -n "$OBFS" ] && echo Y || echo N) webt=$([ -n "$WEBT" ] && echo Y || echo N) b4=$(printf '%s' "$B4" | grep -c '^Bridge' || true) bwt=$(printf '%s' "$BWT" | grep -c '^Bridge' || true) paths=$(find /tmp/tb-extract \( -iname '*pluggable*' -o -iname '*bridge*' \) 2>/dev/null | head -6 | tr '\n' ';' || true) ptls=$(find /tmp/tb-extract -path '*PluggableTransports*' -type f 2>/dev/null | head -10 | tr '\n' ';' || true) braw=$(grep -rhI 'Bridge obfs4 \|Bridge webtunnel ' /tmp/tb-extract 2>/dev/null | head -3 | cut -c1-80 | tr '\n' ';' || true)"
-            if [ -n "$PTBIN" ] && [ -n "$BRIDGES" ]; then
-              printf '%s\n' "$BRIDGES" > /tmp/tb-bridges.txt
-              if scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 "$PTBIN" "$VPS_USER@$VPS_HOST:/tmp/ptproxy" && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/tb-bridges.txt "$VPS_USER@$VPS_HOST:/tmp/tb-bridges.txt"; then
-                TBOK=1
-                echo "tor bridges staged: $(grep -c '^Bridge' /tmp/tb-bridges.txt || true) bridges from $TBURL"
-              else
-                TBINFO="$TBINFO scp=FAILED"
-              fi
+            PTBIN=$(find /tmp/tb-extract -name 'lyrebird*' -type f 2>/dev/null | head -1 || true)
+            if [ -z "$PTBIN" ]; then PTBIN=$(find /tmp/tb-extract -name 'obfs4proxy*' -type f 2>/dev/null | head -1 || true); fi
+            TBINFO="$TBINFO ptbin=$([ -n "$PTBIN" ] && echo yes || echo no) name=$(basename "$PTBIN" 2>/dev/null || true)"
+            if [ -n "$PTBIN" ] && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 "$PTBIN" "$VPS_USER@$VPS_HOST:/tmp/ptproxy"; then
+              TBOK=1
+              echo "tor PT binary staged ($PTBIN)"
+            else
+              TBINFO="$TBINFO scp=FAILED-or-missing"
             fi
           fi
           rm -rf /tmp/tb-extract /tmp/tb.tar.xz
-          if [ -z "$TBOK" ]; then echo "::warning title=torbridge-stage::Tor Browser bridge staging failed ($TBINFO) url=${TBURL:-none}"; fi
-          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
+          if [ -z "$TBOK" ]; then echo "::warning title=torbridge-stage::Tor PT binary staging failed ($TBINFO) url=${TBURL:-none}"; fi
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' TB_BRIDGES='$TB_BRIDGES' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
           set +e
           DIAG=/tmp/sylvie-warp-diag.txt
           : > "$DIAG" || true
@@ -693,6 +688,7 @@ jobs:
             if command -v tor >/dev/null 2>&1; then
               grep -q '^SocksPort 127.0.0.1:9050' /etc/tor/torrc 2>/dev/null || echo 'SocksPort 127.0.0.1:9050' >> /etc/tor/torrc
               systemctl disable --now sylvie-psiphon >>"$DIAG" 2>&1 || true
+              if [ -n "${TB_BRIDGES:-}" ]; then printf '%s\n' "$TB_BRIDGES" > /tmp/tb-bridges.txt; fi
               if [ -f /tmp/ptproxy ] && [ -s /tmp/tb-bridges.txt ]; then
                 install -m 0755 /tmp/ptproxy /usr/local/bin/ptproxy || log "ptproxy install FAILED"
                 PTNAME=$(awk '/^Bridge /{print $2; exit}' /tmp/tb-bridges.txt)
