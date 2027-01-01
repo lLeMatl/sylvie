@@ -688,7 +688,12 @@ jobs:
                 sleep 5
               done
               log "psiphon via socks5h://127.0.0.1:9051 -> $code active: $(systemctl is-active sylvie-psiphon 2>&1)"
-              { echo '--- psiphon journal tail ---'; journalctl -u sylvie-psiphon --no-pager -n 15 2>&1; } >>"$DIAG" || true
+              if [ "$code" != "200" ]; then
+                systemctl stop sylvie-psiphon >>"$DIAG" 2>&1 || true
+                { echo '--- psiphon direct run (5s) ---'; timeout 5 /usr/local/bin/psiphon-tunnel-core /opt/psiphon/config.json 2>&1 | head -20; } >>"$DIAG" || true
+                log "psiphon ldd: $(ldd /usr/local/bin/psiphon-tunnel-core 2>&1 | head -4 | tr '\n' ';')"
+                systemctl start sylvie-psiphon >>"$DIAG" 2>&1 || true
+              fi
               if [ "$code" = "200" ]; then WIN="socks5h://127.0.0.1:9051"; systemctl stop "tor@default" >>"$DIAG" 2>&1 || true; fi
             else
               log "psiphon binary unavailable"
@@ -815,6 +820,10 @@ jobs:
               done
             fi
           fi
+          if [ -x /usr/local/bin/psiphon-tunnel-core ]; then
+            log "psiphon late: active=$(systemctl is-active sylvie-psiphon 2>&1) listen9051: $(ss -tln 2>/dev/null | grep 9051 || echo NONE)"
+            { echo '--- psiphon journal tail (late) ---'; journalctl -u sylvie-psiphon --no-pager -n 25 2>&1; } >>"$DIAG" || true
+          fi
           log "regcheck: $(wcli registration show 2>&1 | head -4 | tr '\n' ';')"
           { echo '--- warp-svc journal tail ---'; journalctl -u warp-svc --no-pager -n 50 2>&1; } >>"$DIAG" || true
           if [ -n "$WIN" ]; then
@@ -831,7 +840,7 @@ jobs:
             echo "Cloudflare WARP proxy ready: $WARPPROXY (verified against Worker health)"
           else
             echo "::warning::Cloudflare WARP proxy not verified on this VPS (see WARP-diagnostics annotation)"
-            DIAG=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "tail -c 20000 /tmp/sylvie-warp-diag.txt 2>/dev/null" || true)
+            DIAG=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "tail -c 30000 /tmp/sylvie-warp-diag.txt 2>/dev/null" || true)
             if [ -n "$DIAG" ]; then
               printf '%s' "$DIAG" | python3 -c '
           # chunked diagnostics emitter (Cycle 138/140): url-quoted payload in <=1200-char annotations
