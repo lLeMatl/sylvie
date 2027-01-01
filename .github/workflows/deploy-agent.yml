@@ -325,6 +325,12 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "$HEALTH" || true)
           echo "probe: direct $HEALTH -> $code" >&2
           if [ "$code" = "200" ]; then echo direct; exit 0; fi
+          code=$(curl -4 -s -o /dev/null -w '%{http_code}' --max-time 8 "$HEALTH" || true)
+          echo "probe: direct -4 -> $code" >&2
+          if [ "$code" = "200" ]; then
+            AIP=$(getent ahostsv4 "$HH" 2>/dev/null | awk '{print $1; exit}')
+            if [ -n "$AIP" ]; then echo "pinned:$AIP"; exit 0; fi
+          fi
           PORTS=$(ss -tln 2>/dev/null | grep -oE '(127\.0\.0\.1|0\.0\.0\.0|\*):[0-9]+' | cut -d: -f2 | sort -un | head -12 | tr '\n' ' ')
           for p in 7890 8118 1080 8080 8888 20171 10808 2080 10809; do
             case " $PORTS " in *" $p "*) ;; *) PORTS="$PORTS$p ";; esac
@@ -370,6 +376,9 @@ jobs:
               echo "nameservers: $(grep -E '^nameserver' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
               echo "DoH code: $(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$HH&type=A" || echo FAIL)"
               echo "github code: $(curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://github.com || echo FAIL)"
+              echo "curl -4 code: $(curl -4 -s -o /dev/null -w '%{http_code}' --max-time 8 "$HEALTH" || echo FAIL)"
+              echo "curl -6 code: $(curl -6 -s -o /dev/null -w '%{http_code}' --max-time 8 "$HEALTH" || echo FAIL)"
+              echo "cloudflare.com code: $(curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://www.cloudflare.com || echo FAIL)"
               echo "route: $(ip route 2>/dev/null | head -2 | tr '\n' '; ')"
           EOS
               )
