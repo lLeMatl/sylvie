@@ -539,47 +539,96 @@ jobs:
           echo "::error::Worker did not accept the agent token after retries (see bodies above)"
           exit 1
 
-      - name: Cloudflare WARP proxy for MTProto egress (best-effort, Cycle 85)
+      - name: Cloudflare WARP proxy for MTProto egress (best-effort, Cycle 85; diagnosable, Cycle 135)
         id: warp
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ steps.cfg.outputs.user }}
           VPS_PORT: ${{ inputs.vps_port }}
           HOST_KEY_MODE: ${{ steps.cfg.outputs.host_key_mode }}
+          WORKER_URL: ${{ steps.prov.outputs.worker_url }}
         run: |
           set -uo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
+          HEALTH="${WORKER_URL%/}/health/live"
           SUDO=""
           if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
-          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
-          set -uo pipefail
+          ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
+          set +e
+          DIAG=/tmp/sylvie-warp-diag.txt
+          : > "$DIAG" || true
+          rm -f /tmp/sylvie-warp-ok
+          log() { echo "$*" >> "$DIAG"; }
           if ! command -v warp-cli >/dev/null 2>&1; then
             codename="$(lsb_release -cs 2>/dev/null || true)"
             if [ -z "$codename" ]; then . /etc/os-release; codename="${VERSION_CODENAME:-bookworm}"; fi
-            curl -fsSL --max-time 60 https://pkg.cloudflareclient.com/pubkey.gpg -o /tmp/cf-warp-pubkey.gpg
-            gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg /tmp/cf-warp-pubkey.gpg
+            curl -fsSL --max-time 60 https://pkg.cloudflareclient.com/pubkey.gpg -o /tmp/cf-warp-pubkey.gpg >>"$DIAG" 2>&1 || log "pubkey fetch FAILED"
+            gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg /tmp/cf-warp-pubkey.gpg >>"$DIAG" 2>&1 || log "gpg dearmor FAILED"
             echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $codename main" > /etc/apt/sources.list.d/cloudflare-client.list
-            apt-get update -qq
-            apt-get install -y -qq cloudflare-warp
+            apt-get update -qq >>"$DIAG" 2>&1 || log "apt update FAILED"
+            apt-get install -y -qq cloudflare-warp >>"$DIAG" 2>&1 || log "apt install FAILED"
           fi
-          command -v warp-cli >/dev/null 2>&1 || { echo "warp-cli unavailable on this VPS"; exit 1; }
-          systemctl enable --now warp-svc >/dev/null 2>&1 || true
+          if ! command -v warp-cli >/dev/null 2>&1; then log "warp-cli unavailable"; exit 1; fi
+          log "warp-cli: $(warp-cli --version 2>&1 | head -1)"
+          systemctl enable --now warp-svc >>"$DIAG" 2>&1 || true
           sleep 2
-          warp-cli --accept-tos registration new >/dev/null 2>&1 || warp-cli registration new >/dev/null 2>&1 || true
-          warp-cli --accept-tos mode proxy >/dev/null 2>&1 || warp-cli mode proxy >/dev/null 2>&1 || warp-cli set-mode proxy >/dev/null 2>&1 || true
-          warp-cli --accept-tos proxy port 40000 >/dev/null 2>&1 || warp-cli proxy port 40000 >/dev/null 2>&1 || warp-cli listen-port 40000 >/dev/null 2>&1 || true
-          warp-cli --accept-tos connect >/dev/null 2>&1 || warp-cli connect >/dev/null 2>&1 || true
-          sleep 3
-          code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -x http://127.0.0.1:40000 https://api.telegram.org/ 2>/dev/null || true)"
-          echo "WARP proxy smoke: telegram via 127.0.0.1:40000 -> HTTP $code"
-          case "$code" in 2*|3*|4*|5*) echo "warp-ok" > /tmp/sylvie-warp-ok ;; *) echo "warp proxy not verified (code=$code)" ;; esac
-          EOS
-          if ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "test -f /tmp/sylvie-warp-ok" 2>/dev/null; then
-            echo "proxy=http://127.0.0.1:40000" >> "$GITHUB_OUTPUT"
-            echo "Cloudflare WARP proxy ready: http://127.0.0.1:40000"
-          else
-            echo "::warning::Cloudflare WARP proxy not verified on this VPS (userbot uses direct/probed proxy)"
+          log "warp-svc: $(systemctl is-active warp-svc 2>&1)"
+          warp-cli registration show >>"$DIAG" 2>&1 || { warp-cli --accept-tos registration new >>"$DIAG" 2>&1 || warp-cli registration new >>"$DIAG" 2>&1 || true; }
+          warp-cli disconnect >>"$DIAG" 2>&1 || true
+          warp-cli mode proxy >>"$DIAG" 2>&1 || warp-cli set-mode proxy >>"$DIAG" 2>&1 || warp-cli --accept-tos mode proxy >>"$DIAG" 2>&1 || true
+          warp-cli proxy port 40000 >>"$DIAG" 2>&1 || warp-cli listen-port 40000 >>"$DIAG" 2>&1 || true
+          warp-cli connect >>"$DIAG" 2>&1 || warp-cli --accept-tos connect >>"$DIAG" 2>&1 || true
+          for i in $(seq 1 15); do
+            case "$(warp-cli status 2>&1 | head -3)" in *Connected*) break;; esac
+            sleep 2
+          done
+          log "status#1: $(warp-cli status 2>&1 | head -5 | tr '\n' ';')"
+          log "settings: $(warp-cli settings 2>&1 | grep -iE 'mode|port|protocol' | head -6 | tr '\n' ';')"
+          log "listen40000: $(ss -tln 2>/dev/null | grep 40000 || echo NONE)"
+          WIN=""
+          for cand in "socks5h://127.0.0.1:40000" "http://127.0.0.1:40000"; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 -x "$cand" "$HEALTH" 2>/dev/null || true)
+            log "via $cand -> $code"
+            if [ "$code" = "200" ]; then WIN="$cand"; break; fi
+          done
+          if [ -z "$WIN" ]; then
+            warp-cli tunnel protocol set MASQUE >>"$DIAG" 2>&1 || true
+            warp-cli disconnect >>"$DIAG" 2>&1 || true
+            sleep 2
+            warp-cli connect >>"$DIAG" 2>&1 || true
+            for i in $(seq 1 15); do
+              case "$(warp-cli status 2>&1 | head -3)" in *Connected*) break;; esac
+              sleep 2
+            done
+            log "status#2(MASQUE): $(warp-cli status 2>&1 | head -5 | tr '\n' ';')"
+            for cand in "socks5h://127.0.0.1:40000" "http://127.0.0.1:40000"; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 -x "$cand" "$HEALTH" 2>/dev/null || true)
+              log "MASQUE via $cand -> $code"
+              if [ "$code" = "200" ]; then WIN="$cand"; break; fi
+            done
           fi
+          if [ -n "$WIN" ]; then
+            case "$WIN" in socks5h://*) WIN="socks5://${WIN#socks5h://}";; esac
+            printf '%s' "$WIN" > /tmp/sylvie-warp-ok
+            log "WARP OK via $WIN"
+          else
+            log "WARP not verified"
+          fi
+          EOS
+          WARPPROXY=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "cat /tmp/sylvie-warp-ok 2>/dev/null" || true)
+          if [ -n "$WARPPROXY" ]; then
+            echo "proxy=$WARPPROXY" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare WARP proxy ready: $WARPPROXY (verified against Worker health)"
+          else
+            echo "::warning::Cloudflare WARP proxy not verified on this VPS (see WARP-diagnostics annotation)"
+            DIAG=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "tail -c 8000 /tmp/sylvie-warp-diag.txt 2>/dev/null" || true)
+            if [ -n "$DIAG" ]; then
+              DIAG_ENC=$(printf '%s' "$DIAG" | python3 -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.quote(sys.stdin.read()))')
+              echo "::warning title=WARP-diagnostics::${DIAG_ENC}"
+            fi
+          fi
+
+
 
       - name: Write agent env, install and start the service
         env:
