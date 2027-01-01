@@ -616,7 +616,8 @@ jobs:
             fi
           fi
           # Cycle 149: stage Psiphon tunnel core from GitHub releases.
-          TAG=$(curl -fsSL --max-time 30 https://api.github.com/repos/Psiphon-Inc/psiphon/releases/latest 2>/dev/null | grep -m1 '"tag_name"' | cut -d'"' -f4 || true)
+          TAG=$(curl -sI --max-time 30 https://github.com/Psiphon-Inc/psiphon/releases/latest 2>/dev/null | grep -i '^location:' | sed -E 's#.*/tag/([^/[:space:]]+).*#\1#' | tr -d '\r' || true)
+          if [ -z "$TAG" ]; then TAG=$(gh api repos/Psiphon-Inc/psiphon/releases/latest --jq '.tag_name' 2>/dev/null || true); fi
           if [ -n "$TAG" ] && curl -fsSL --max-time 180 -L "https://github.com/Psiphon-Inc/psiphon/releases/download/${TAG}/psiphon-tunnel-core-x86_64" -o /tmp/psiphon-tunnel-core 2>/dev/null && [ -s /tmp/psiphon-tunnel-core ]; then
             chmod +x /tmp/psiphon-tunnel-core || true
             if scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/psiphon-tunnel-core "$VPS_USER@$VPS_HOST:/tmp/psiphon-tunnel-core"; then
@@ -625,7 +626,7 @@ jobs:
               echo "::warning title=psiphon-stage::scp of psiphon tunnel core failed"
             fi
           else
-            echo "::warning title=psiphon-stage::psiphon download failed tag=${TAG:-none} assets: $(curl -fsSL --max-time 30 "https://api.github.com/repos/Psiphon-Inc/psiphon/releases/tags/$TAG" 2>/dev/null | grep -o '"name": "[^"]*"' | head -16 | tr '\n' ';' | head -c 400)"
+            echo "::warning title=psiphon-stage::psiphon download failed tag=${TAG:-none} assets: $(gh api "repos/Psiphon-Inc/psiphon/releases/tags/$TAG" --jq '.assets[].name' 2>/dev/null | head -16 | tr '\n' ';' | head -c 400)"
           fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
           set +e
