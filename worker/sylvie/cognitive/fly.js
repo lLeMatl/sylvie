@@ -23,6 +23,25 @@ export function flyEnabled(env) {
   return v === "1" || v === "true" || v === "on";
 }
 
+// Daily budget for fly jobs. Each encode costs several KV puts (queue, pending,
+// turn record, counter) and each learn a few more, so the number of fly jobs per
+// UTC day is capped. The cap is the only thing keeping the feature from
+// exhausting the shared KV put quota again (see CHANGELOG, 2026-12-31).
+export const FLY_DEFAULT_DAILY_CAP = 20;
+export const FLY_MAX_DAILY_CAP = 500;
+export function flyDailyCap(env) {
+  const raw = env && env.SYLVIE_FLY_DAILY_CAP != null ? String(env.SYLVIE_FLY_DAILY_CAP).trim() : "";
+  if (raw === "") return FLY_DEFAULT_DAILY_CAP;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return FLY_DEFAULT_DAILY_CAP;
+  return Math.max(0, Math.min(FLY_MAX_DAILY_CAP, Math.floor(n)));
+}
+export function flyDayKey(nowMs) {
+  return `sylvie:fly:day:${new Date(nowMs).toISOString().slice(0, 10)}`;
+}
+export function flyBudgetAllows(used, cap) {
+  return Number.isFinite(used) && used >= 0 && used < cap;
+}
 export const flyTurnKey = (scope, turnId) => `sylvie:fly:turn:${scope}:${turnId}`;
 export const flyStateKey = (scope) => `sylvie:fly:state:${scope}`;
 export const flyPrevKey = (scope) => `sylvie:fly:prev:${scope}`;

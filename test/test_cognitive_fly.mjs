@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
   flyEnabled, buildEncodeJob, buildLearnJob, evalUpdate, flyTurnKey, flyStateKey, FLY_ACTIONS,
+  flyDailyCap, flyDayKey, flyBudgetAllows, FLY_DEFAULT_DAILY_CAP, FLY_MAX_DAILY_CAP,
 } from "../worker/sylvie/cognitive/fly.js";
 
 // flag gating: needs BOTH cognition and the fly flag
@@ -42,6 +43,25 @@ assert.deepEqual([s.n, s.agree], [2, 1]);
 s = evalUpdate(s, null, "code", 1);                      // no prediction: not counted
 assert.deepEqual([s.n, s.agree], [2, 1]);
 assert.equal(evalUpdate(undefined, "a", "a", 0).n, 0);
+
+// daily budget: default 20, owner override, clamped, garbage -> default
+assert.equal(FLY_DEFAULT_DAILY_CAP, 20);
+assert.equal(flyDailyCap({}), 20);
+assert.equal(flyDailyCap({ SYLVIE_FLY_DAILY_CAP: "" }), 20);
+assert.equal(flyDailyCap({ SYLVIE_FLY_DAILY_CAP: "abc" }), 20);
+assert.equal(flyDailyCap({ SYLVIE_FLY_DAILY_CAP: "7.9" }), 7);
+assert.equal(flyDailyCap({ SYLVIE_FLY_DAILY_CAP: "0" }), 0);
+assert.equal(flyDailyCap({ SYLVIE_FLY_DAILY_CAP: "-5" }), 0);
+assert.equal(flyDailyCap({ SYLVIE_FLY_DAILY_CAP: "99999" }), FLY_MAX_DAILY_CAP);
+// budget boundary: used < cap allows, used == cap refuses, bad counters refuse
+assert.equal(flyBudgetAllows(0, 20), true);
+assert.equal(flyBudgetAllows(19, 20), true);
+assert.equal(flyBudgetAllows(20, 20), false);
+assert.equal(flyBudgetAllows(NaN, 20), false);
+assert.equal(flyBudgetAllows(0, 0), false);
+// day key is the UTC date, so the budget resets at 00:00 UTC
+assert.equal(flyDayKey(Date.UTC(2027, 0, 1, 0, 0, 1)), "sylvie:fly:day:2027-01-01");
+assert.equal(flyDayKey(Date.UTC(2026, 11, 31, 23, 59, 59)), "sylvie:fly:day:2026-12-31");
 
 console.log("✓ cognitive fly helpers: flag gating, keys, job shape, evaluation (shadow mode) match!");
 process.exit(0);

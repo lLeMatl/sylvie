@@ -69,7 +69,7 @@ import {
 } from "./sylvie/keyboard.js";
 import { isUserbotSelfSpeech } from "./sylvie/userbot_guard.js";
 import { classifyTurn } from "./sylvie/cognitive/tier.js";
-import { flyEnabled, buildEncodeJob, buildLearnJob, flyTurnKey, flyStateKey, flyPrevKey, flyEvalKey, evalUpdate, FLY_TURN_TTL_SEC } from "./sylvie/cognitive/fly.js";
+import { flyEnabled, buildEncodeJob, buildLearnJob, flyTurnKey, flyStateKey, flyEvalKey, evalUpdate, flyDailyCap, flyDayKey, flyBudgetAllows, FLY_TURN_TTL_SEC } from "./sylvie/cognitive/fly.js";
 
 // Constant-time secret comparison and log scrubbing live in
 // sylvie/security.js (Cycle 59): timingSafeEqualStr is imported
@@ -332,6 +332,12 @@ async function flyReadJson129(kv, key) {
 }
 async function flyEncodeTurn129(env, scope, turnId, text, action) {
   if (!flyEnabled(env) || !env.SYLVIE_KV) return false;
+  // Daily budget (KV put quota). Approximate under concurrency; the cap is a budget, not a ledger.
+  const kv129 = env.SYLVIE_KV;
+  const dayKey = flyDayKey(Date.now());
+  const used = Number(await kv129.get(dayKey).catch(() => null)) || 0;
+  if (!flyBudgetAllows(used, flyDailyCap(env))) return false;
+  await kv129.put(dayKey, String(used + 1), { expirationTtl: 2 * 86400 }).catch(() => {});
   const state = await flyReadJson129(env.SYLVIE_KV, flyStateKey(scope));
   const jobId = await enqueueAgentJob(env, buildEncodeJob({ text, state, scope, turnId, action })).catch(() => null);
   return Boolean(jobId);
@@ -362,8 +368,8 @@ async function flyHandleResult129(env, output, meta) {
     };
     await kv.put(flyTurnKey(m.scope, m.turnId), JSON.stringify(rec), { expirationTtl: FLY_TURN_TTL_SEC });
   } else if (m.op === "learn") {
-    const prev = await kv.get(flyStateKey(m.scope));
-    if (prev) await kv.put(flyPrevKey(m.scope), prev, { expirationTtl: FLY_TURN_TTL_SEC }); // rollback snapshot
+    // Rollback of a bad step happens inside the readout (fp_learn verifies replay
+    // accuracy and restores the previous weights), so no extra snapshot write here.
     if (output.state) await kv.put(flyStateKey(m.scope), JSON.stringify(output.state));
     const stats = await flyReadJson129(kv, flyEvalKey(m.scope));
     await kv.put(flyEvalKey(m.scope), JSON.stringify(evalUpdate(stats, m.predicted, m.action, m.reward)));
