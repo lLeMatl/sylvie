@@ -48,10 +48,11 @@ SYLVIE_COGNITION = "1"
 
 # Cycle 129: fly-network fingerprints for deep turns, SHADOW MODE (recorded and
 # compared with feedback; never changes a reply). Needs SYLVIE_COGNITION = "1".
-# OFF (2026-12-31): each fly enqueue and result adds several KV puts. The KV daily
-# put quota was exhausted and froze the agent heartbeat (deploy-agent readback
-# failed). Re-enable only after quota headroom is confirmed.
-SYLVIE_FLY = "0"
+# ON with a daily budget. Each fly job costs several KV puts; the KV daily put quota
+# was exhausted once (2026-12-31) and froze the agent heartbeat. SYLVIE_FLY_DAILY_CAP
+# limits fly encodes per UTC day (default 20). Raise it only after checking KV headroom.
+SYLVIE_FLY = "1"
+SYLVIE_FLY_DAILY_CAP = "20"
 # Cycle 108 data policy: ALL user information (long-term memory, learned
 # knowledge, participant directories) lives in this store and is written
 # gzip-packed (`gz1:`), never as readable JSON; the VPS agent keeps
