@@ -325,7 +325,7 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "$HEALTH" || true)
           echo "probe: direct $HEALTH -> $code" >&2
           if [ "$code" = "200" ]; then echo direct; exit 0; fi
-          PORTS=$(ss -tln 2>/dev/null | grep -oE '127\.0\.0\.1:[0-9]+' | cut -d: -f2 | sort -un | head -12 | tr '\n' ' ')
+          PORTS=$(ss -tln 2>/dev/null | grep -oE '(127\.0\.0\.1|0\.0\.0\.0|\*):[0-9]+' | cut -d: -f2 | sort -un | head -12 | tr '\n' ' ')
           for p in 7890 8118 1080 8080 8888 20171 10808 2080 10809; do
             case " $PORTS " in *" $p "*) ;; *) PORTS="$PORTS$p ";; esac
           done
@@ -355,6 +355,22 @@ jobs:
             pinned:*) echo "proxy=$OUT" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker via pinned IP $OUT (resolver bypass)" ;;
             direct) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "VPS reaches Worker directly." ;;
             *) echo "proxy=" >> "$GITHUB_OUTPUT"; echo "http_proxy=" >> "$GITHUB_OUTPUT"; echo "::warning::VPS could not reach the Worker health endpoint directly or via any discovered local proxy (see probe diagnostics above); agent will start direct with Cycle-132 auto-discovery and the smoke-check below reports the truth." ;;
+            DIAG=$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "HEALTH='$HEALTH' bash -s" <<'EOS' 2>/dev/null || true
+            set +e
+            HH=$(printf '%s' "$HEALTH" | sed -E 's#^[a-z]+://([^/]+)/.*#\1#')
+            echo "direct curl -sv (tail):"
+            curl -sv --max-time 10 "$HEALTH" -o /dev/null 2>&1 | tail -18
+            echo "ss -tln LISTEN:"
+            ss -tln 2>/dev/null | head -22
+            echo "getent $HH: $(getent hosts "$HH" 2>/dev/null | head -1 || echo FAIL)"
+            echo "nameservers: $(grep -E '^nameserver' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
+            echo "DoH code: $(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$HH&type=A" || echo FAIL)"
+            echo "github code: $(curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://github.com || echo FAIL)"
+            echo "route: $(ip route 2>/dev/null | head -2 | tr '\n' '; ')"
+          EOS
+            )
+            DIAG_ENC=$(printf '%s' "$DIAG" | head -c 6000 | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')
+            echo "::warning title=VPS-egress-diagnostics::probe found no route. ${DIAG_ENC}"
           esac
 
       - name: Install self-hosted Speech Stack on VPS (Piper TTS + whisper.cpp + ffmpeg, best-effort)
@@ -599,21 +615,27 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
-          sleep 30
-          LOG="$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "journalctl -u sylvie-agent --no-pager -n 60" || true)"
+          PASS=0; FAILHARD=0; SINCE_RESTART=""; LOG=""
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            sleep 15
+            LOG="$(ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "journalctl -u sylvie-agent --no-pager -n 80" || true)"
+            SINCE_RESTART="$(printf '%s\n' "$LOG" | awk '/sylvie-agent [0-9.]+ workspace=/{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}')"
+            if [ -z "$SINCE_RESTART" ]; then SINCE_RESTART="$LOG"; fi
+            if printf '%s' "$SINCE_RESTART" | grep -qE 'poll ok|poll recovered'; then PASS=1; break; fi
+            if [ "$i" -ge 4 ] && printf '%s' "$SINCE_RESTART" | grep -qiE 'HTTPError|poll failed'; then FAILHARD=1; break; fi
+          done
           echo "$LOG"
-          # Only judge lines after the latest agent startup banner:
-          # pre-restart lines may carry poll failures from the
-          # previous token during the rotation window.
-          SINCE_RESTART="$(printf '%s\n' "$LOG" | awk '/sylvie-agent [0-9.]+ workspace=/{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}')"
-          if [ -z "$SINCE_RESTART" ]; then SINCE_RESTART="$LOG"; fi
-          if printf '%s' "$SINCE_RESTART" | grep -qE 'poll ok|poll recovered'; then
+          if [ "$PASS" = "1" ]; then
             echo "Agent poll confirmed OK from the VPS."
-          elif printf '%s' "$SINCE_RESTART" | grep -qiE 'HTTPError|poll failed'; then
-            echo "::error::Agent could not reach the Worker from the VPS (journal above). Cycle-132 auto-discovery found no working route (direct/local listeners/DoH-pinned): check VPS egress rules or start the local bypass client, then re-dispatch."
-            exit 1
           else
-            echo "::error::No successful agent poll in the journal yet (journal above). The agent needs ~30s after start when the first poll hangs; treat this dispatch as not-connected."
+            DIAG=$(printf '%s\n' "$SINCE_RESTART" | grep -iE 'bridge|poll|fatal|traceback|exception|error' | tail -30 | head -c 5000 || true)
+            DIAG_ENC=$(printf '%s' "$DIAG" | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')
+            if [ -n "$DIAG_ENC" ]; then echo "::warning title=Agent-journal-since-restart::${DIAG_ENC}"; fi
+            if [ "$FAILHARD" = "1" ]; then
+              echo "::error::Agent could not reach the Worker from the VPS (journal above). Cycle-132 auto-discovery found no working route (direct/local listeners/DoH-pinned): check VPS egress rules or start the local bypass client, then re-dispatch."
+            else
+              echo "::error::No successful agent poll in the journal yet (journal above; waited up to ~180s incl. startup bridge scan). Treat this dispatch as not-connected."
+            fi
             exit 1
           fi
 

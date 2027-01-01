@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deploy diagnostics + patient smoke-check (Cycle 133)
+- deploy-agent probe: when no route is found, a diagnostics bundle (direct `curl -sv` tail, `ss -tln` listeners, `getent`, nameservers, DoH/github reachability codes, default route) is emitted as a `VPS-egress-diagnostics` annotation so the failure layer (DNS/TCP/TLS/HTTP/filtering) is readable from the run API without log access. Listener discovery now also matches `0.0.0.0`/`*` binds.
+- Smoke-check: polls the post-restart journal for up to ~180s (early-exit on `poll ok`/`poll recovered`, fail-fast on repeated HTTPError evidence) instead of a fixed 30s — the Cycle-132 startup bridge scan legitimately delays the first poll — and surfaces filtered journal lines as an `Agent-journal-since-restart` annotation on failure.
+- Agent 1.55.0: startup bridge budget trimmed (direct probe 4s, initial scan ≤25s, per-probe 3.5s, rediscovery scan ≤40s); the poll loop keeps rediscovering regardless.
+
 ### Bridge transport resilience: self-healing Worker route (Cycle 132)
 - Agent (`agent/sylvie_agent.py` 1.54.0): the poll/result bridge no longer depends on one static egress route. `_OPENER` is now managed — startup probes the configured route (/health/live pass marker), else scans candidates (env `SYLVIE_AGENT_PROXY`, localhost listeners from `ss -tln` and common bypass ports each as HTTP and SOCKS5, DoH-pinned direct IPs) and caches the first working route; `http_json` retries once through a rediscovered route on transport failure while HTTP errors never rotate. SOCKS5/pinned transports are hand-rolled (stdlib only, TLS SNI/cert still bound to the request host). Trigger: on 2027-01-01 the VPS egress to *.workers.dev died between the 04:19 UTC deploy (healthy) and 14:38 UTC — agent files still installed over SSH but heartbeat verification failed twice.
 - deploy-agent probe now discovers the VPS's actual listening ports, tries HTTP + SOCKS5 per port plus DoH-pinned IPs, and prints layer diagnostics; the voice step only consumes http(s) proxies; a pinned winner lands in `SYLVIE_WORKER_IP`.
