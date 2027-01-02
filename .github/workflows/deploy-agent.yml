@@ -701,11 +701,11 @@ jobs:
                 log "tor apparmor exec rules: $(grep -E 'obfs4|ptproxy|exec' /etc/apparmor.d/usr.bin.tor 2>/dev/null | head -8 | tr '\n' ';')"
                 PTNAME=$(awk '/^Bridge /{print $2; exit}' /tmp/tb-all-bridges.txt)
                 if [ -n "$PTNAME" ]; then
-                  if grep -q '# Cycle166 bridges-all' /etc/tor/torrc 2>/dev/null; then
+                  if grep -q '# Cycle167 bridges-all' /etc/tor/torrc 2>/dev/null; then
                     log "tor bridges-all already configured"
                   else
                     sed -i '/^# Cycle[0-9]* bridges/,$d' /etc/tor/torrc 2>/dev/null || true
-                    { echo '# Cycle166 bridges-all'; echo "ClientTransportPlugin $PTNAME exec /usr/bin/obfs4proxy"; echo 'UseBridges 1'; echo 'UseEntryGuards 0'; cat /tmp/tb-all-bridges.txt; } >> /etc/tor/torrc
+                    { echo '# Cycle167 bridges-all'; echo "ClientTransportPlugin $PTNAME exec /usr/bin/obfs4proxy"; echo 'UseBridges 1'; cat /tmp/tb-all-bridges.txt; } >> /etc/tor/torrc
                     log "tor bridges configured ($PTNAME): $(grep -c '^Bridge' /tmp/tb-all-bridges.txt 2>/dev/null) lines"
                   fi
                 else
@@ -713,13 +713,14 @@ jobs:
                 fi
                 systemctl restart "tor@default" >>"$DIAG" 2>&1 || true
               fi
+              systemctl reset-failed "tor@default" >>"$DIAG" 2>&1 || true
               systemctl enable --now "tor@default" >>"$DIAG" 2>&1 || systemctl enable --now tor >>"$DIAG" 2>&1 || true
               lastpct=0; stall=0
               for i in $(seq 1 210); do
                 pct=$(journalctl -u "tor@default" --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1 | grep -oE '[0-9]+' || true)
                 [ "$pct" = "100" ] && break
                 if [ -n "$pct" ] && [ "$pct" != "$lastpct" ]; then lastpct=$pct; stall=0; else stall=$((stall+1)); fi
-                if [ $stall -ge 45 ]; then systemctl restart "tor@default" >>"$DIAG" 2>&1 || true; log "tor restart (stall at ${lastpct}% x90s)"; stall=0; lastpct=0; fi
+                if [ $stall -ge 45 ] && [ -n "$pct" ] && systemctl is-active "tor@default" >/dev/null 2>&1; then systemctl restart "tor@default" >>"$DIAG" 2>&1 || true; log "tor restart (stall at ${lastpct}% x90s)"; stall=0; lastpct=0; fi
                 sleep 2
               done
               log "tor bootstrap: $(journalctl -u "tor@default" --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1)"
