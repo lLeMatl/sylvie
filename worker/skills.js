@@ -3652,6 +3652,12 @@ export function detectNaturalCommandIntent(raw) {
     if (pathArg && (pathArg.includes(".") || pathArg.includes("/")) && pathArg.length <= 300) return hit("/vpssend", pathArg, "medium");
   }
 
+  // Cycle 173: «کانفیگ ترکیبی» = combined multi-path config built from
+  // the stored subscription (owner-gated handler), never the LLM.
+  if (/(کانفیگ|config)/i.test(m) && /(ترکیبی|چندمسیره|combined)/i.test(m)) {
+    return hit("/combocfg", "", "high");
+  }
+
   // Cycle 171: «کانفیگ آماده» = instant ready-config pack from the
   // Worker (owner-gated handler), never the LLM, no VPS round-trip.
   if (/(کانفیگ|config)/i.test(m) && /(آماده|ready)/i.test(m)) {
