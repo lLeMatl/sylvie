@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Instant ready-config pack (Cycle 171)
+- Worker 1.117.0: `/readyconfig` («کانفیگ آماده») returns a curated ready-config pack (Slipnet/VayDNS/SNI-relay entries) straight from the Worker — no VPS/agent round-trip, so it works while the VPS is unreachable. Owner-gated like `/makecfg`; the reply carries links and generic labels only (no chat/user identifiers).
+
 ### Deploy diagnostics + patient smoke-check (Cycle 133)
 - deploy-agent probe: when no route is found, a diagnostics bundle (direct `curl -sv` tail, `ss -tln` listeners, `getent`, nameservers, DoH/github reachability codes, default route) is emitted as a `VPS-egress-diagnostics` annotation so the failure layer (DNS/TCP/TLS/HTTP/filtering) is readable from the run API without log access. Listener discovery now also matches `0.0.0.0`/`*` binds.
 - Smoke-check: polls the post-restart journal for up to ~180s (early-exit on `poll ok`/`poll recovered`, fail-fast on repeated HTTPError evidence) instead of a fixed 30s — the Cycle-132 startup bridge scan legitimately delays the first poll — and surfaces filtered journal lines as an `Agent-journal-since-restart` annotation on failure.
