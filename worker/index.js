@@ -1220,7 +1220,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.118.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.119.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 171: instant ready-config pack (Worker-side, no VPS/agent
 // round-trip — works while the VPS is unreachable). Entries are the
@@ -1247,6 +1247,167 @@ dialmode: Decoy222.auto.chatgpt.com و Decoy222.auto.chess.com
 دانلود مستقیم: <code>https://mmdrlx.ir/downloads/R2vpn-latest.apk</code>
 صفحه دانلود و ریلیزها: <code>https://mmdrlx.ir/downloads/</code>
 بعد از نصب، اسکن مسیرها را در برنامه اجرا کنید و سریع‌ترین نود را انتخاب کنید.`;
+
+// Cycle 173: combined-config builder. The owner's subscription material
+// (URL or raw config text) is stored ONLY in the fused store (sealed when
+// SYLVIE_DATA_KEY is set) — never in git. /combocfg builds one Xray JSON
+// with every parsed node behind a leastPing balancer, so whichever path
+// passes current filtering wins automatically. The delivered file carries
+// generic tags (n01...) only — no remarks, names, chat ids or sub URL.
+const COMBO_SUB_KEY_173 = "sylvie:owner:combosub";
+function comboB64Decode173(s) {
+  try {
+    const t = String(s || "").replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(t + "=".repeat((4 - (t.length % 4)) % 4));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch { return ""; }
+}
+function comboParseLinks173(raw) {
+  const rx = /(?:vless|trojan|ss|vmess):\/\/[^\s"'<>]+/g;
+  const text = String(raw || "");
+  let links = text.match(rx) || [];
+  if (!links.length && text.trim().length > 100) {
+    const dec = comboB64Decode173(text.trim());
+    if (dec) links = dec.match(rx) || [];
+  }
+  return links.slice(0, 40);
+}
+function comboFp173(fp) {
+  const ok = ["chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"];
+  const v = String(fp || "").toLowerCase();
+  return ok.includes(v) ? v : "chrome";
+}
+function comboStream173(p, host) {
+  const type = String(p.get("type") || "tcp").toLowerCase();
+  const security = String(p.get("security") || "none").toLowerCase();
+  const ss = { network: type, security };
+  const sni = p.get("sni") || host;
+  if (security === "tls" || security === "reality") {
+    const fingerprint = comboFp173(p.get("fp"));
+    if (security === "tls") {
+      ss.tlsSettings = { serverName: sni, fingerprint };
+      const alpn = p.get("alpn");
+      if (alpn) ss.tlsSettings.alpn = alpn.split(",").map((x) => x.trim()).filter(Boolean);
+    } else {
+      ss.realitySettings = { serverName: sni, fingerprint, publicKey: p.get("pbk") || "", shortId: p.get("sid") || "", spiderX: p.get("spx") || "" };
+    }
+  }
+  if (type === "ws") {
+    ss.wsSettings = { path: p.get("path") || "/" };
+    if (p.get("host")) ss.wsSettings.headers = { Host: p.get("host") };
+  } else if (type === "xhttp") {
+    const mode = String(p.get("mode") || "auto").toLowerCase();
+    ss.xhttpSettings = { path: p.get("path") || "/", mode: ["auto", "packet-up", "stream-up", "stream-one"].includes(mode) ? mode : "auto" };
+    if (p.get("host")) ss.xhttpSettings.host = p.get("host");
+  } else if (type === "grpc") {
+    ss.grpcSettings = { serviceName: p.get("serviceName") || "", multiMode: String(p.get("mode") || "") === "multi" };
+  } else if (type === "tcp") {
+    const ht = String(p.get("headerType") || "none").toLowerCase();
+    if (ht && ht !== "none") ss.tcpSettings = { header: { type: ht } };
+  }
+  return ss;
+}
+function comboOutbound173(link, tag) {
+  try {
+    const u = new URL(link);
+    const host = u.hostname;
+    if (!host) return null;
+    const port = u.port ? Number(u.port) : (u.protocol === "ss:" ? 8388 : 443);
+    if (u.protocol === "vless:") {
+      const user = { id: decodeURIComponent(u.username), encryption: u.searchParams.get("encryption") || "none" };
+      const flow = u.searchParams.get("flow");
+      if (flow && flow !== "none") user.flow = flow;
+      return { tag, protocol: "vless", settings: { vnext: [{ address: host, port, users: [user] }] }, streamSettings: comboStream173(u.searchParams, host) };
+    }
+    if (u.protocol === "trojan:") {
+      return { tag, protocol: "trojan", settings: { servers: [{ address: host, port, password: decodeURIComponent(u.username) }] }, streamSettings: comboStream173(u.searchParams, host) };
+    }
+    if (u.protocol === "ss:") {
+      let method = "", password = "";
+      if (u.password) { method = decodeURIComponent(u.username); password = decodeURIComponent(u.password); }
+      else {
+        const dec = comboB64Decode173(decodeURIComponent(u.username));
+        const i = dec.indexOf(":");
+        if (i < 1) return null;
+        method = dec.slice(0, i); password = dec.slice(i + 1);
+      }
+      if (!method || !password) return null;
+      return { tag, protocol: "shadowsocks", settings: { servers: [{ address: host, port, method, password }] } };
+    }
+  } catch { return null; }
+  return null;
+}
+function comboBuild173(links) {
+  const nodes = [];
+  links.forEach((link, i) => {
+    const ob = comboOutbound173(link, "n" + String(i + 1).padStart(2, "0"));
+    if (ob) nodes.push(ob);
+  });
+  if (!nodes.length) return null;
+  const tags = nodes.map((n) => n.tag);
+  return {
+    log: { loglevel: "warning" },
+    dns: { servers: ["1.1.1.1", "8.8.8.8"] },
+    inbounds: [
+      { tag: "socks", listen: "127.0.0.1", port: 10808, protocol: "socks", settings: { auth: "noauth", udp: true, userLevel: 8 } },
+      { tag: "http", listen: "127.0.0.1", port: 10809, protocol: "http" },
+    ],
+    outbounds: [...nodes, { tag: "direct", protocol: "freedom" }, { tag: "blocked", protocol: "blackhole" }],
+    observatory: { subjectSelector: tags, probeUrl: "https://www.gstatic.com/generate_204", probeInterval: "30s" },
+    routing: {
+      domainStrategy: "IPIfNonMatch",
+      balancers: [{ tag: "auto", selector: tags, strategy: { type: "leastPing" } }],
+      rules: [
+        { type: "field", ip: ["geoip:private"], outboundTag: "direct" },
+        { type: "field", network: "tcp,udp", balancerTag: "auto" },
+      ],
+    },
+  };
+}
+async function comboLoadSub173(env) {
+  const kv = agentBridgeKv(env);
+  if (!kv) return "";
+  try {
+    const raw = await kv.get(COMBO_SUB_KEY_173);
+    if (!raw) return "";
+    try { const j = JSON.parse(raw); return String(j?.v || ""); } catch { return String(raw); }
+  } catch { return ""; }
+}
+async function handleComboCfg173(env, token, chatId) {
+  const stored = await comboLoadSub173(env);
+  if (!stored) {
+    await sendMessage(token, chatId, "📥 اول اشتراک را یک‌بار ثبت کنید:\n<code>/setsub لینک اشتراک یا متن کانفیگ‌ها</code>\nبعد «کانفیگ ترکیبی» را بفرستید.");
+    return;
+  }
+  let material = stored;
+  if (/^https?:\/\//i.test(stored.trim())) {
+    try {
+      const ac = new AbortController();
+      const tmr = setTimeout(() => ac.abort(), 15000);
+      const resp = await fetch(stored.trim(), { signal: ac.signal, headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" } });
+      clearTimeout(tmr);
+      if (!resp.ok) throw new Error("http " + resp.status);
+      material = await resp.text();
+    } catch {
+      await sendMessage(token, chatId, "⚠️ خواندن لینک اشتراک ناموفق بود؛ چند دقیقه بعد دوباره «کانفیگ ترکیبی» را بفرستید.");
+      return;
+    }
+  }
+  const links = comboParseLinks173(material);
+  const cfg = links.length ? comboBuild173(links) : null;
+  if (!cfg) {
+    await sendMessage(token, chatId, "⚠️ از اشتراک ذخیره‌شده کانفیگ قابل‌استفاده‌ای پیدا نشد. با /setsub دوباره ثبت کنید.");
+    return;
+  }
+  const n = cfg.outbounds.length - 2;
+  const bytes = new TextEncoder().encode(JSON.stringify(cfg, null, 2));
+  const sent = await sendTelegramFileBytes(token, chatId, bytes, "config.json", `📦 کانفیگ ترکیبی · ${n} مسیر · انتخاب خودکار سریع‌ترین مسیر`).catch(() => false);
+  if (!sent) {
+    await sendMessage(token, chatId, "⚠️ ارسال فایل کانفیگ ناموفق بود؛ دوباره «کانفیگ ترکیبی» را بفرستید.");
+  }
+}
+
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -4849,6 +5010,30 @@ async function handleUserbotEvent80(env, ev, trace80) {
           // Cycle 87: login waits (bounded 55s now) must not hold the
           // Telegram webhook response hostage — run off-clock.
           ctx.waitUntil(handleUbLoginText80(env, chatId, text).catch(() => {}));
+          return okResponse();
+        }
+
+        if (text.startsWith("/setsub ") || text.startsWith("/setsub\n") || text === "/setsub") {
+          // Cycle 173: store the owner's subscription material (URL or
+          // raw config text) in the fused store only — never echoed
+          // back, never committed. Owner-gated like /makecfg.
+          const gateMsg = agentGateReply(env, fromId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          const value = text.slice("/setsub".length).trim().slice(0, 100000);
+          if (value.length < 10) { ctx.waitUntil(sendMessage(token, chatId, "⚠️ مقدار کافی نیست. کاربرد: ‏<code>/setsub لینک اشتراک یا متن کانفیگ‌ها</code>")); return okResponse(); }
+          const kv173 = agentBridgeKv(env);
+          let okv173 = false;
+          if (kv173) { try { await kv173.put(COMBO_SUB_KEY_173, JSON.stringify({ v: value, ts: Date.now() })); okv173 = true; } catch {} }
+          ctx.waitUntil(sendMessage(token, chatId, okv173 ? "✅ ثبت شد. حالا «کانفیگ ترکیبی» را بفرستید." : "⚠️ ذخیره‌سازی موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید."));
+          return okResponse();
+        }
+
+        if (text === "/combocfg" || text === "کانفیگ ترکیبی") {
+          // Cycle 173: build the combined multi-path config from the
+          // stored subscription and deliver it as config.json.
+          const gateMsg = agentGateReply(env, fromId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          ctx.waitUntil(handleComboCfg173(env, token, chatId).catch(() => {}));
           return okResponse();
         }
 

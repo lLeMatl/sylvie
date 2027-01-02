@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Combined multi-path config from the owner's subscription (Cycle 173)
+- Worker 1.119.0: `/setsub` stores the owner's subscription material (URL or raw config text) once, only in the fused store (sealed when SYLVIE_DATA_KEY is set) — never echoed, never committed to git. «کانفیگ ترکیبی» / `/combocfg` then fetches/parses it and delivers one Xray `config.json` with every node behind a `leastPing` balancer (observatory probing) plus local SOCKS 10808/HTTP 10809 inbounds, so whichever path survives current filtering is picked automatically. Delivered file uses generic tags (`n01`…) only — no remarks, names, chat ids or subscription URL.
+
 ### R2VPN in the ready-config pack (Cycle 172)
 - Worker 1.118.0: the `/readyconfig` pack gains an R2VPN section (direct APK + downloads page; the app scans/selects nodes itself, no manual config). The R2VPN GitHub repo is release-only — it publishes no config/subscription source — so Sylvie links the official downloads instead of embedding third-party nodes.
 
