@@ -13,3 +13,11 @@ __pycache__/
 agent.env
 id_key
 id_ed25519
+
+# Security audit: subscription and generated client configs contain live credentials
+vless-links.txt
+*-links.txt
+sylvie-combo-config.json
+*-config.json
+sylvie-xray-*.json
+sylvie-vless-*.txt

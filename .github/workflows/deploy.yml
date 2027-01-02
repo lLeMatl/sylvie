@@ -31,6 +31,17 @@ jobs:
       # Cycle 128: the deploy gate is the FULL npm test chain — the same
       # command CI runs. (The previous hand-listed subset skipped 17 of
       # 26 suites, incl. the cognitive suites and every Cycle 125-127 one.)
+      # Security audit (fail-closed): refuse to deploy without the secrets
+      # that make the Worker safe to expose. A missing webhook secret
+      # would accept unauthenticated POSTs on the public URL.
+      - name: Require security secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+        run: |
+          for v in CLOUDFLARE_API_TOKEN TELEGRAM_WEBHOOK_SECRET; do
+            if [ -z "${!v}" ]; then echo "::error::secret $v is empty; refusing to deploy"; exit 1; fi
+          done
       - name: Run test suites (deploy gate)
         run: |
           npm --prefix worker test

@@ -4411,6 +4411,11 @@ async function handleUserbotEvent80(env, ev, trace80) {
     // TELEGRAM_WEBHOOK_SECRET (Worker secret + setWebhook secret_token),
     // only requests carrying the matching X-Telegram-Bot-Api-Secret-Token
     // header are processed. Unset = previous behavior (zero config).
+    if (!env.TELEGRAM_WEBHOOK_SECRET) {
+      // Security audit: unauthenticated webhook. Deploy gate refuses this
+      // state; this log line makes any out-of-band deployment visible.
+      logEvent("warn", "webhook_secret_unset");
+    }
     if (env.TELEGRAM_WEBHOOK_SECRET) {
       const provided = request.headers.get("x-telegram-bot-api-secret-token") || "";
       const valid = await secretTokenMatches(provided, env.TELEGRAM_WEBHOOK_SECRET);
