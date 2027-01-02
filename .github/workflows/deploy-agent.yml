@@ -635,7 +635,9 @@ jobs:
             fi
           fi
           curl -fsSL --max-time 30 https://bridges.torproject.org/moat/circumvention/builtin 2>/dev/null | jq -r '.obfs4[]? | "Bridge \(.)"' > /tmp/tb-builtin.txt || true
+          curl -fsSL --max-time 30 https://bridges.torproject.org/moat/circumvention/builtin 2>/dev/null | jq -r '.snowflake[]? | "Bridge \(.)"' > /tmp/tb-snow.txt || true
           if [ -s /tmp/tb-builtin.txt ] && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/tb-builtin.txt "$VPS_USER@$VPS_HOST:/tmp/tb-builtin.txt"; then echo "builtin bridges staged: $(grep -c '^Bridge' /tmp/tb-builtin.txt 2>/dev/null || true)"; else echo "::warning title=torbridge-stage::builtin bridges fetch/scp failed"; fi
+          if [ -s /tmp/tb-snow.txt ] && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/tb-snow.txt "$VPS_USER@$VPS_HOST:/tmp/tb-snow.txt"; then echo "snowflake bridges staged: $(grep -c '^Bridge' /tmp/tb-snow.txt 2>/dev/null || true)"; else echo "::warning title=torbridge-stage::snowflake fetch/scp failed"; fi
           rm -rf /tmp/tb-extract /tmp/tb.tar.xz
           if [ -z "$TBOK" ]; then echo "::warning title=torbridge-stage::Tor PT binary staging failed ($TBINFO) url=${TBURL:-none}"; fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' TB_BRIDGES='$TB_BRIDGES' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
@@ -691,7 +693,7 @@ jobs:
               grep -q '^SocksPort 127.0.0.1:9050' /etc/tor/torrc 2>/dev/null || echo 'SocksPort 127.0.0.1:9050' >> /etc/tor/torrc
               systemctl disable --now sylvie-psiphon >>"$DIAG" 2>&1 || true
               if [ -n "${TB_BRIDGES:-}" ]; then printf '%s\n' "$TB_BRIDGES" > /tmp/tb-bridges.txt; fi
-              cat /tmp/tb-bridges.txt /tmp/tb-builtin.txt 2>/dev/null | grep '^Bridge ' | grep -v 'Bridge obfs4 [^ ]*:22 ' | sort -u > /tmp/tb-all-bridges.txt || true
+              cat /tmp/tb-bridges.txt /tmp/tb-builtin.txt /tmp/tb-snow.txt 2>/dev/null | grep '^Bridge ' | grep -v 'Bridge obfs4 [^ ]*:22 ' | sort -u > /tmp/tb-all-bridges.txt || true
               if [ -f /tmp/ptproxy ] && [ -s /tmp/tb-all-bridges.txt ]; then
                 install -m 0755 /tmp/ptproxy /usr/bin/obfs4proxy || log "ptproxy install FAILED"
                 sed -i 's|/usr/local/bin/ptproxy|/usr/bin/obfs4proxy|g' /etc/tor/torrc 2>/dev/null || true
@@ -701,12 +703,12 @@ jobs:
                 log "tor apparmor exec rules: $(grep -E 'obfs4|ptproxy|exec' /etc/apparmor.d/usr.bin.tor 2>/dev/null | head -8 | tr '\n' ';')"
                 PTNAME=$(awk '/^Bridge /{print $2; exit}' /tmp/tb-all-bridges.txt)
                 if [ -n "$PTNAME" ]; then
-                  if grep -q '# Cycle167 bridges-all' /etc/tor/torrc 2>/dev/null; then
+                  if grep -q '# Cycle168 bridges-all' /etc/tor/torrc 2>/dev/null; then
                     log "tor bridges-all already configured"
                   else
                     sed -i '/^# Cycle[0-9]* bridges/,$d' /etc/tor/torrc 2>/dev/null || true
-                    { echo '# Cycle167 bridges-all'; echo "ClientTransportPlugin $PTNAME exec /usr/bin/obfs4proxy"; echo 'UseBridges 1'; cat /tmp/tb-all-bridges.txt; } >> /etc/tor/torrc
-                    log "tor bridges configured ($PTNAME): $(grep -c '^Bridge' /tmp/tb-all-bridges.txt 2>/dev/null) lines"
+                    { echo '# Cycle168 bridges-all'; echo "ClientTransportPlugin $PTNAME exec /usr/bin/obfs4proxy"; echo 'UseBridges 1'; grep -q '^Bridge snowflake ' /tmp/tb-all-bridges.txt && echo 'ClientTransportPlugin snowflake exec /usr/bin/obfs4proxy'; cat /tmp/tb-all-bridges.txt; } >> /etc/tor/torrc
+                    log "tor bridges configured ($PTNAME): $(grep -c '^Bridge' /tmp/tb-all-bridges.txt 2>/dev/null) lines snowflake: $(grep -c '^Bridge snowflake' /tmp/tb-all-bridges.txt 2>/dev/null || true)"
                   fi
                 else
                   log "tor bridges PTNAME empty"
@@ -720,12 +722,15 @@ jobs:
                 pct=$(journalctl -u "tor@default" --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1 | grep -oE '[0-9]+' || true)
                 [ "$pct" = "100" ] && break
                 if [ -n "$pct" ] && [ "$pct" != "$lastpct" ]; then lastpct=$pct; stall=0; else stall=$((stall+1)); fi
-                if [ $stall -ge 45 ] && [ -n "$pct" ] && systemctl is-active "tor@default" >/dev/null 2>&1; then systemctl restart "tor@default" >>"$DIAG" 2>&1 || true; log "tor restart (stall at ${lastpct}% x90s)"; stall=0; lastpct=0; fi
+                if [ $stall -ge 75 ] && [ -n "$pct" ] && systemctl is-active "tor@default" >/dev/null 2>&1; then systemctl restart "tor@default" >>"$DIAG" 2>&1 || true; log "tor restart (stall at ${lastpct}% x150s)"; stall=0; lastpct=0; fi
                 sleep 2
               done
               log "tor bootstrap: $(journalctl -u "tor@default" --no-pager -n 40 2>/dev/null | grep -oE 'Bootstrapped [0-9]+%' | tail -1)"
               log "tor active: $(systemctl is-active "tor@default" 2>&1) listen9050: $(ss -tln 2>/dev/null | grep 9050 || echo NONE) peers: $(ss -tnp state established 2>/dev/null | grep -c 'tor')"
-              { echo '--- tor journal (proxy/bridge/bootstrap lines) ---'; journalctl -u "tor@default" --no-pager -n 300 2>/dev/null | grep -iE 'proxy|bridge|bootstrap' | tail -25; } >>"$DIAG" || true
+              log "tor cache files: $(ls -la /var/lib/tor/cached-consensus /var/lib/tor/cached-microdescs* 2>/dev/null | awk '{print $5, $6, $7, $8, $9}' | tr '\n' ';')"
+              log "netstate route: $(ip route show default 2>/dev/null) warp: $(timeout 5 warp-cli status 2>/dev/null | head -3 | tr '\n' ';')"
+              log "dns dig @1.1.1.1: $(timeout 6 dig +short @1.1.1.1 cloudflare.com 2>&1 | head -3 | tr '\n' ';') github: $(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://github.com/ 2>/dev/null || echo FAIL)"
+              { echo '--- tor journal (unfiltered tail) ---'; journalctl -u "tor@default" --no-pager -n 400 2>/dev/null | tail -55; } >>"$DIAG" || true
               { echo '--- kernel apparmor (recent) ---'; journalctl -k --no-pager -n 200 2>/dev/null | grep -i apparmor | tail -8; } >>"$DIAG" || true
               code=""
               for i in 1 2 3; do
