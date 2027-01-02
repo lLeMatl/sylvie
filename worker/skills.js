@@ -84,7 +84,7 @@ Approach every query with structured analytical rigor:
     aliases: ["security", "cyber", "appsec", "devsecops", "greyhat", "blackhat", "امنیت", "سایبری", "گری‌هت", "بلک‌هت"],
     keywords: ["آسیب‌پذیری", "نفوذ", "حمله سایبری", "پسورد امن", "رمز امن", "توکن jwt", "owasp", "xss", "csrf", "sql injection", "امنیت سایبری", "هدر سایت", "بررسی هدر", "کوکی", "cookie", "cookies", "dns", "دی‌ان‌اس", "قدرت رمز", "ممیزی رمز", "شناسایی هش", "فرمت هش", "فیشینگ", "لینک مشکوک", "grey hat", "هک اخلاقی", "نشت راز", "اسکن راز", "الگوی خطرناک", "دامنه مشابه", "تایپ اسکوات", "mitre", "تکنیک حمله", "ذهنیت مهاجم", "black hat", "هک شده", "نشت کرده", "نفوذ شده", "رمز لو رفته", "حساب دزدیده شده"],
     examples: ["این کد را از نظر امنیتی ممیزی کن"],
-    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/headers", "/cookies", "/dnscheck", "/fetch", "/term", "/vps", "/vpsls", "/vpsfile", "/vpssend", "/makecfg", "/vpsstatus", "generateSecureUuid", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
+    tools: ["buildCodeReviewPrompt", "decodeJwtToken", "generateStrongPassword", "analyzeIpAddress", "calculateStringHash", "auditPassword", "identifyHash", "parseAndAnalyzeUrl", "scanSecrets", "scanDangerousCode", "generateLookalikes", "mapAttackTechniques", "/headers", "/cookies", "/dnscheck", "/fetch", "/term", "/vps", "/vpsls", "/vpsfile", "/vpssend", "/makecfg", "/readyconfig", "/vpsstatus", "generateSecureUuid", "extractStrings", "hexDump", "analyzeEntropy", "identifyMagicBytes"],
     systemPrompt: `You are Sylvie acting as a Senior Cybersecurity Engineer and DevSecOps Specialist.
 When assessing systems, architectures, or code:
 1. Evaluate threats through OWASP Top 10, CWE, and principle of least privilege.
@@ -347,6 +347,7 @@ export const TOOL_CATALOG = [
   { fn: null, command: "/poll", triggers: ["نظرسنجی"], group: "tools", title: "نظرسنجی در چت", emoji: "📊", usage: "<سوال>|<گزینه‌ها>", blurb: "native Telegram poll from chat text" },
   { fn: null, command: "/vpssend", triggers: [], group: "tools", title: "ارسال فایل از VPS", emoji: "🖥", usage: "<مسیر فایل>", blurb: "owner-only: send a workspace file from the VPS as a real Telegram attachment (base64 relay, 1MB cap)" },
   { fn: null, command: "/makecfg", triggers: ["کانفیگ بده"], group: "tools", title: "ساخت کانفیگ اتصال", emoji: "🔑", usage: "", blurb: "owner-only: build a working VLESS+REALITY config here" },
+  { fn: null, command: "/readyconfig", triggers: ["کانفیگ آماده"], group: "tools", title: "کانفیگ آماده", emoji: "📦", usage: "", blurb: "owner-only: instant config pack" },
   { fn: null, command: "/status", triggers: ["/status"], group: "tools", title: "داشبورد وضعیت مدل‌ها", emoji: "🟢", usage: "", blurb: "live provider dashboard incl. circuit-breaker state" },
   { fn: null, command: "/doctor", triggers: ["تشخیص بات", "سلامت بات"], group: "tools", title: "سلامت و آمادگی بات", emoji: "🩺", usage: "", blurb: "self-diagnostics: capability matrix, state health, quarantine count, remediation hints" },
   { fn: "runTermCommand", command: "/term", triggers: ["ترمینال"], group: "tools", title: "ترمینال سندباکسی مالک", emoji: "⌨️", usage: "<دستور>", blurb: "owner-only sandboxed utility terminal (echo/hash/base64/json/uuid; no network, no filesystem)" },
@@ -440,7 +441,7 @@ const helpCacheByView = { owner: null, guest: null };
 // Commands that the owner gate refuses for non-owners (probe in Cycle 121:
 // each replies "فقط با اجازهٔ پدرم"). Guests should not be shown them.
 const OWNER_ONLY_HELP_COMMANDS = new Set([
-  "/term", "/vpsupdate", "/vpswrite", "/vpsfile", "/vpsresult", "/redevalpack", "/makecfg",
+  "/term", "/vpsupdate", "/vpswrite", "/vpsfile", "/vpsresult", "/redevalpack", "/makecfg", "/readyconfig",
   "/export", "/clear", "/selfrules", "/clearselfrules",
 ]);
 
@@ -3649,6 +3650,12 @@ export function detectNaturalCommandIntent(raw) {
       pathArg = toks.length ? toks[toks.length - 1] : "";
     }
     if (pathArg && (pathArg.includes(".") || pathArg.includes("/")) && pathArg.length <= 300) return hit("/vpssend", pathArg, "medium");
+  }
+
+  // Cycle 171: «کانفیگ آماده» = instant ready-config pack from the
+  // Worker (owner-gated handler), never the LLM, no VPS round-trip.
+  if (/(کانفیگ|config)/i.test(m) && /(آماده|ready)/i.test(m)) {
+    return hit("/readyconfig", "", "high");
   }
 
   // Cycle 131: «کانفیگ بده» really builds one — deterministic

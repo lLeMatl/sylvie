@@ -1220,7 +1220,28 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.116.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.117.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+
+// Cycle 171: instant ready-config pack (Worker-side, no VPS/agent
+// round-trip — works while the VPS is unreachable). Entries are the
+// public free servers relayed by the owner. Output hygiene: generic
+// labels + links only; no chat/user identifiers in the text.
+const READY_CONFIG_PACK_171 = `📦 کانفیگ آماده — کپی کنید و در برنامه وارد کنید:
+
+۱) Slipnet · VayDNS سرور ۳ — v3.zigol.site
+کاربر/رمز: appxs / appxs
+<code>slipnet://Mjh8dmF5ZG5zfHYzLnppZ29sLnNpdGV8djMuemlnb2wuc2l0ZXwyLjE4OS40NC40NDo1MzowfDB8NTAwMHxiYnJ8MTA4MHwxMjcuMC4wLjF8MHwyNTVjYmM1Y2U5OWM1NjA1ZTFlNWY2N2EwOGYyM2NkMGIyY2Y5MWI3YmUwNjg3OTY2YTQwMDFhYWM5ZWNjYTUyfGFwcHhzfGFwcHhzfDB8fHwyMnwwfDEyNy4wLjAuMXwwfHx1ZHB8cGFzc3dvcmR8fHx8MHw0NDN8fHwwfHwwfDB8fDB8fDB8MTAwfDEwODB8MHx0eHR8MTAxfDAuMHwwfDB8MHwwfDB8MHx8fDgwODB8fDB8L3wxfHx8cm91bmRyb2JpbnwzfHx0bHN8d3N8L3x8NDQzfDF8c25pX3NwbGl0fDMwMHx8MHwwfDB8OHx8MHw=</code>
+
+۲) VayDNS هلسینکی — ورود دستی در Slipnet
+زون: v2.zigol.site
+کلید عمومی: 7d424203e239ed7b044b95f13d966669d008667193b3553b114fc8d265d1e055
+کاربر/رمز: appxs / appxs
+
+۳) SNI-spoof relay (نیازمند کانفیگ ورکر/CDN)
+IP: 185.129.213.244 — پورت‌ها: 443 و 8443
+dialmode: Decoy222.auto.chatgpt.com و Decoy222.auto.chess.com
+
+وارد کردن: در Slipnet یا TheFeed ← افزودن کانفیگ ← لینک را الصاق کنید.`;
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
@@ -4823,6 +4844,17 @@ async function handleUserbotEvent80(env, ev, trace80) {
           // Cycle 87: login waits (bounded 55s now) must not hold the
           // Telegram webhook response hostage — run off-clock.
           ctx.waitUntil(handleUbLoginText80(env, chatId, text).catch(() => {}));
+          return okResponse();
+        }
+
+        if (text === "/readyconfig" || text === "کانفیگ آماده") {
+          // Cycle 171: instant ready-config pack straight from the
+          // Worker (no VPS/agent round-trip). Owner-gated like
+          // /makecfg — the pack contains usable server credentials,
+          // so it must never reach non-owner chats.
+          const gateMsg = agentGateReply(env, fromId);
+          if (gateMsg) { ctx.waitUntil(sendMessage(token, chatId, gateMsg)); return okResponse(); }
+          ctx.waitUntil(sendMessage(token, chatId, READY_CONFIG_PACK_171));
           return okResponse();
         }
 
