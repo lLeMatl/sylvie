@@ -193,7 +193,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$HOST_KEY_MODE" = "checked" ]; then HK="-o StrictHostKeyChecking=yes"; else HK="-o StrictHostKeyChecking=accept-new"; fi
-          SSH="ssh -i ~/.ssh/id_key -p $VPS_PORT $HK -o ConnectTimeout=15"
+          SSH="ssh -i ~/.ssh/id_key -p $VPS_PORT $HK -o ConnectTimeout=30"
           SUDO=""
           if $SSH "$VPS_USER@$VPS_HOST" "sudo -n true 2>/dev/null"; then SUDO="sudo -n"; fi
           ok=""
@@ -201,7 +201,27 @@ jobs:
             if $SSH "$VPS_USER@$VPS_HOST" "$SUDO mkdir -p /opt/sylvie-agent '$WORKSPACE' && (id sylvie >/dev/null 2>&1 || $SUDO useradd --system --no-create-home --shell /usr/sbin/nologin sylvie) && $SUDO chown -R sylvie:sylvie /opt/sylvie-agent '$WORKSPACE' && $SUDO chmod 2775 '$WORKSPACE' && ($SUDO usermod -aG sylvie $VPS_USER || true)"; then ok=1; break; fi
             echo "ssh attempt $attempt failed; retrying"; sleep 5
           done
-          [ -n "$ok" ] || { echo "::error::cannot SSH to the VPS (check VPS_HOST/VPS_USER/VPS_SSH_KEY/VPS_KNOWN_HOSTS)"; exit 1; }
+          if [ -z "$ok" ]; then
+            { echo "tcp-test: $(timeout 10 bash -c "</dev/tcp/$VPS_HOST/$VPS_PORT" 2>&1 && echo OPEN || echo CLOSED-or-filtered)";
+              echo "--- ssh -vvv (tail) ---";
+              ssh -vvv -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=20 -o BatchMode=yes "$VPS_USER@$VPS_HOST" true 2>&1 | tail -35;
+            } > /tmp/sshdiag.txt 2>&1 || true
+            cat /tmp/sshdiag.txt 2>/dev/null | python3 -c '
+          import sys, urllib.parse
+          data = sys.stdin.read()
+          chunks, cur = [], ""
+          for line in data.split("\n"):
+              if len(cur) + len(line) + 1 > 1200 and cur:
+                  chunks.append(cur); cur = ""
+              cur += line + "\n"
+          if cur.strip():
+              chunks.append(cur)
+          for i, c in enumerate(chunks, 1):
+              print(f"::warning title=ssh-diag-{i}::{urllib.parse.quote(c)}")
+              ' || true
+            echo "::error::cannot SSH to the VPS (see ssh-diag annotations)"
+            exit 1
+          fi
           scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 \
             agent/sylvie_agent.py agent/voice_engine.py agent/userbot.py agent/fly_brain.py agent/sylvie-agent.service agent/README.md \
             "$VPS_USER@$VPS_HOST:/opt/sylvie-agent/"
