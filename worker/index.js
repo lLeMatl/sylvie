@@ -1220,7 +1220,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.117.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.118.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 171: instant ready-config pack (Worker-side, no VPS/agent
 // round-trip — works while the VPS is unreachable). Entries are the
@@ -1241,7 +1241,12 @@ const READY_CONFIG_PACK_171 = `📦 کانفیگ آماده — کپی کنید 
 IP: 185.129.213.244 — پورت‌ها: 443 و 8443
 dialmode: Decoy222.auto.chatgpt.com و Decoy222.auto.chess.com
 
-وارد کردن: در Slipnet یا TheFeed ← افزودن کانفیگ ← لینک را الصاق کنید.`;
+وارد کردن: در Slipnet یا TheFeed ← افزودن کانفیگ ← لینک را الصاق کنید.
+
+۴) R2VPN (اندروید ۸ به بالا) — اسکن و اتصال خودکار، بدون کانفیگ دستی
+دانلود مستقیم: <code>https://mmdrlx.ir/downloads/R2vpn-latest.apk</code>
+صفحه دانلود و ریلیزها: <code>https://mmdrlx.ir/downloads/</code>
+بعد از نصب، اسکن مسیرها را در برنامه اجرا کنید و سریع‌ترین نود را انتخاب کنید.`;
 
 // Cycle 70 answer-quality doctrine: appended to every turn's system
 // prompt so speed never costs correctness or readability. Kept
