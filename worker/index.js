@@ -1220,7 +1220,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.120.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.121.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 171: instant ready-config pack (Worker-side, no VPS/agent
 // round-trip — works while the VPS is unreachable). Entries are the
@@ -1371,7 +1371,20 @@ function comboBuild173(links) {
   const nodes = [];
   links.forEach((link, i) => {
     const ob = comboOutbound173(link, "n" + String(i + 1).padStart(2, "0"));
-    if (ob) nodes.push(ob);
+    if (ob) {
+      // Cycle 175: mux.cool multiplexing for stream transports where it
+      // is safe and useful (ws incl. VLESS-Encryption nodes, plain tcp
+      // TLS, shadowsocks): one handshake carries many streams, so page
+      // loads stop paying a fresh connection per request. Deliberately
+      // NOT on xhttp (mux conflicts with XMUX there) and not on vision
+      // flows (XTLS splicing requires an unmultiplexed stream).
+      const obNet = ob.streamSettings?.network || "";
+      const obFlow = String(ob.settings?.vnext?.[0]?.users?.[0]?.flow || "");
+      if (!obFlow.includes("vision") && (ob.protocol === "shadowsocks" || obNet === "ws" || obNet === "tcp" || obNet === "grpc")) {
+        ob.mux = { enabled: true, concurrency: 8 };
+      }
+      nodes.push(ob);
+    }
   });
   if (!nodes.length) return null;
   const tags = nodes.map((n) => n.tag);
