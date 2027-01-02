@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### R2VPN in the ready-config pack (Cycle 172)
+- Worker 1.118.0: the `/readyconfig` pack gains an R2VPN section (direct APK + downloads page; the app scans/selects nodes itself, no manual config). The R2VPN GitHub repo is release-only — it publishes no config/subscription source — so Sylvie links the official downloads instead of embedding third-party nodes.
+
 ### Instant ready-config pack (Cycle 171)
 - Worker 1.117.0: `/readyconfig` («کانفیگ آماده») returns a curated ready-config pack (Slipnet/VayDNS/SNI-relay entries) straight from the Worker — no VPS/agent round-trip, so it works while the VPS is unreachable. Owner-gated like `/makecfg`; the reply carries links and generic labels only (no chat/user identifiers).
 
