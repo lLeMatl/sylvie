@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Combo mux multiplexing on safe transports (Cycle 175)
+- Worker 1.121.0: the combo builder enables mux.cool (concurrency 8) on ws (incl. VLESS-Encryption PQ nodes), plain tcp-TLS and shadowsocks outbounds — one handshake carries many streams — and deliberately not on xhttp (conflicts with XMUX) or vision flows (XTLS splicing needs an unmultiplexed stream). Note: stock sing-box lacks both VLESS Encryption and XHTTP (fork-only), so share links remain the V2Box deliverable; the mux benefit applies to the Xray `config.json` path.
+
 ### Combo builder hardening from Iran-filtering research (Cycle 174)
 - Worker 1.120.0: per-node XHTTP `xPaddingBytes` subranges derived deterministically from the node seed inside the server-valid [100,1000] window (no uniform padding signature, no HTTP-400 risk from out-of-window padding); explicit XMUX (maxConcurrency 8-16, connection reuse 300-600s) so no single H2 connection lives for hours under DPI; `tcpNoDelay` + 25s keepalive-idle sockopt on stream transports; SOCKS inbound sniffing (http/tls) for correct domain routing — known to matter because current Iranian DPI reassembles fragments to extract SNI and kills long/asymmetric flows after the handshake. `/setsub` is now append-based and multi-part (subscription URL + direct links such as the owner's own server are fetched/parsed together, links deduped).
 
