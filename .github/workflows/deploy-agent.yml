@@ -634,6 +634,8 @@ jobs:
               TBINFO="$TBINFO scp=FAILED-or-missing"
             fi
           fi
+          curl -fsSL --max-time 30 https://bridges.torproject.org/moat/circumvention/builtin 2>/dev/null | jq -r '.obfs4[]? | "Bridge \(.)"' > /tmp/tb-builtin.txt || true
+          if [ -s /tmp/tb-builtin.txt ] && scp -i ~/.ssh/id_key -P "$VPS_PORT" $HK -o ConnectTimeout=15 /tmp/tb-builtin.txt "$VPS_USER@$VPS_HOST:/tmp/tb-builtin.txt"; then echo "builtin bridges staged: $(grep -c '^Bridge' /tmp/tb-builtin.txt 2>/dev/null || true)"; else echo "::warning title=torbridge-stage::builtin bridges fetch/scp failed"; fi
           rm -rf /tmp/tb-extract /tmp/tb.tar.xz
           if [ -z "$TBOK" ]; then echo "::warning title=torbridge-stage::Tor PT binary staging failed ($TBINFO) url=${TBURL:-none}"; fi
           ssh -i ~/.ssh/id_key -p "$VPS_PORT" $HK -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" "$SUDO env HEALTH='$HEALTH' TB_BRIDGES='$TB_BRIDGES' bash -s" <<'EOS' || echo "::warning::WARP step failed (direct/probed proxy fallback unaffected)"
@@ -689,24 +691,30 @@ jobs:
               grep -q '^SocksPort 127.0.0.1:9050' /etc/tor/torrc 2>/dev/null || echo 'SocksPort 127.0.0.1:9050' >> /etc/tor/torrc
               systemctl disable --now sylvie-psiphon >>"$DIAG" 2>&1 || true
               if [ -n "${TB_BRIDGES:-}" ]; then printf '%s\n' "$TB_BRIDGES" > /tmp/tb-bridges.txt; fi
-              if [ -f /tmp/ptproxy ] && [ -s /tmp/tb-bridges.txt ]; then
+              cat /tmp/tb-bridges.txt /tmp/tb-builtin.txt 2>/dev/null | grep '^Bridge ' | sort -u > /tmp/tb-all-bridges.txt || true
+              if [ -f /tmp/ptproxy ] && [ -s /tmp/tb-all-bridges.txt ]; then
                 install -m 0755 /tmp/ptproxy /usr/bin/obfs4proxy || log "ptproxy install FAILED"
                 sed -i 's|/usr/local/bin/ptproxy|/usr/bin/obfs4proxy|g' /etc/tor/torrc 2>/dev/null || true
                 { echo '--- ptproxy direct (3s) ---'; timeout 3 /usr/bin/obfs4proxy 2>&1 | head -15; } >>"$DIAG" || true
                 { echo '--- ptproxy managed-mode full-env (3s) ---'; mkdir -p /tmp/ptstate /tmp/ptcache; TOR_PT_MANAGED=1 TOR_PT_CLIENT_TRANSPORTS=obfs4 TOR_PT_STATE_LOCATION=/tmp/ptstate TOR_PT_CACHE_LOCATION=/tmp/ptcache timeout 3 /usr/bin/obfs4proxy 2>&1 | head -15; } >>"$DIAG" || true
                 log "ptproxy file: $(file /usr/bin/obfs4proxy 2>/dev/null | cut -c1-160) ldd: $(ldd /usr/bin/obfs4proxy 2>&1 | head -4 | tr '\n' ';')"
                 log "tor apparmor exec rules: $(grep -E 'obfs4|ptproxy|exec' /etc/apparmor.d/usr.bin.tor 2>/dev/null | head -8 | tr '\n' ';')"
-                PTNAME=$(awk '/^Bridge /{print $2; exit}' /tmp/tb-bridges.txt)
-                if [ -n "$PTNAME" ] && ! grep -q '# Cycle156 bridges' /etc/tor/torrc 2>/dev/null; then
-                  { echo '# Cycle156 bridges'; echo "ClientTransportPlugin $PTNAME exec /usr/bin/obfs4proxy"; echo 'UseBridges 1'; cat /tmp/tb-bridges.txt; } >> /etc/tor/torrc
-                  log "tor bridges configured ($PTNAME): $(grep -c '^Bridge' /tmp/tb-bridges.txt 2>/dev/null) lines"
+                PTNAME=$(awk '/^Bridge /{print $2; exit}' /tmp/tb-all-bridges.txt)
+                if [ -n "$PTNAME" ]; then
+                  if grep -q '# Cycle165 bridges-all' /etc/tor/torrc 2>/dev/null; then
+                    log "tor bridges-all already configured"
+                  else
+                    sed -i '/# Cycle156 bridges/,$d' /etc/tor/torrc 2>/dev/null || true
+                    { echo '# Cycle165 bridges-all'; echo "ClientTransportPlugin $PTNAME exec /usr/bin/obfs4proxy"; echo 'UseBridges 1'; cat /tmp/tb-all-bridges.txt; } >> /etc/tor/torrc
+                    log "tor bridges configured ($PTNAME): $(grep -c '^Bridge' /tmp/tb-all-bridges.txt 2>/dev/null) lines"
+                  fi
                 else
-                  log "tor bridges already configured or PTNAME empty"
+                  log "tor bridges PTNAME empty"
                 fi
                 systemctl restart "tor@default" >>"$DIAG" 2>&1 || true
               fi
               systemctl enable --now "tor@default" >>"$DIAG" 2>&1 || systemctl enable --now tor >>"$DIAG" 2>&1 || true
-              for i in $(seq 1 90); do
+              for i in $(seq 1 150); do
                 journalctl -u "tor@default" --no-pager -n 40 2>/dev/null | grep -q 'Bootstrapped 100%' && break
                 sleep 2
               done
