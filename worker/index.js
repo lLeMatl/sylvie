@@ -1220,7 +1220,7 @@ const CATALOG_HASH = (() => {
 const PROCESS_STARTED_AT = Date.now();
 // Kept in sync with worker/package.json by the handler smoke tests;
 // reported by /health so deploys and rollbacks are identifiable.
-const RELEASE_VERSION = "1.119.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
+const RELEASE_VERSION = "1.120.0";  // Cycle 113 tunnel (union: main 1.100.0 + restored 108/109 + deploy gate parity)
 
 // Cycle 171: instant ready-config pack (Worker-side, no VPS/agent
 // round-trip — works while the VPS is unreachable). Entries are the
@@ -1271,14 +1271,14 @@ function comboParseLinks173(raw) {
     const dec = comboB64Decode173(text.trim());
     if (dec) links = dec.match(rx) || [];
   }
-  return links.slice(0, 40);
+  return [...new Set(links)].slice(0, 40);
 }
 function comboFp173(fp) {
   const ok = ["chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"];
   const v = String(fp || "").toLowerCase();
   return ok.includes(v) ? v : "chrome";
 }
-function comboStream173(p, host) {
+function comboStream173(p, host, seed) {
   const type = String(p.get("type") || "tcp").toLowerCase();
   const security = String(p.get("security") || "none").toLowerCase();
   const ss = { network: type, security };
@@ -1298,7 +1298,32 @@ function comboStream173(p, host) {
     if (p.get("host")) ss.wsSettings.headers = { Host: p.get("host") };
   } else if (type === "xhttp") {
     const mode = String(p.get("mode") || "auto").toLowerCase();
-    ss.xhttpSettings = { path: p.get("path") || "/", mode: ["auto", "packet-up", "stream-up", "stream-one"].includes(mode) ? mode : "auto" };
+    // Cycle 174: per-node xPaddingBytes subrange inside the server-valid
+    // [100,1000] window, derived deterministically from the node seed —
+    // kills the uniform 100-1000 signature without ever risking the
+    // HTTP 400 a padding range outside the server's window would cause.
+    // XMUX is set explicitly and completely (setting any field disables
+    // the automatic defaults for the rest): moderate concurrency plus
+    // connection rotation so no single H2 connection lives for hours.
+    let pad = "100-1000";
+    try {
+      const seedStr = String(seed || "") + "|" + host + "|" + (p.get("path") || "/");
+      let h1 = 2166136261, h2 = 424673111;
+      for (let i = 0; i < seedStr.length; i++) {
+        const c = seedStr.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ (c + i), 2654435761) >>> 0;
+      }
+      const lo = 100 + (h1 % 280);
+      const hi = Math.min(1000, lo + 250 + (h2 % 300));
+      pad = lo + "-" + hi;
+    } catch {}
+    ss.xhttpSettings = {
+      path: p.get("path") || "/",
+      mode: ["auto", "packet-up", "stream-up", "stream-one"].includes(mode) ? mode : "auto",
+      xPaddingBytes: pad,
+      xmux: { maxConcurrency: "8-16", cMaxReuseTimes: "256-512", hMaxRequestTimes: "400-800", hMaxReusableSecs: "300-600" },
+    };
     if (p.get("host")) ss.xhttpSettings.host = p.get("host");
   } else if (type === "grpc") {
     ss.grpcSettings = { serviceName: p.get("serviceName") || "", multiMode: String(p.get("mode") || "") === "multi" };
@@ -1306,6 +1331,10 @@ function comboStream173(p, host) {
     const ht = String(p.get("headerType") || "none").toLowerCase();
     if (ht && ht !== "none") ss.tcpSettings = { header: { type: ht } };
   }
+  // Cycle 174: no-delay + short keepalive idle on stream transports —
+  // less Nagle latency on the small TLS-record bursts DPI sees, and
+  // dead connections are dropped/replaced sooner.
+  if (["tcp", "xhttp", "ws", "grpc"].includes(type)) ss.sockopt = { tcpNoDelay: true, tcpKeepAliveIdle: 25 };
   return ss;
 }
 function comboOutbound173(link, tag) {
@@ -1318,10 +1347,10 @@ function comboOutbound173(link, tag) {
       const user = { id: decodeURIComponent(u.username), encryption: u.searchParams.get("encryption") || "none" };
       const flow = u.searchParams.get("flow");
       if (flow && flow !== "none") user.flow = flow;
-      return { tag, protocol: "vless", settings: { vnext: [{ address: host, port, users: [user] }] }, streamSettings: comboStream173(u.searchParams, host) };
+      return { tag, protocol: "vless", settings: { vnext: [{ address: host, port, users: [user] }] }, streamSettings: comboStream173(u.searchParams, host, user.id) };
     }
     if (u.protocol === "trojan:") {
-      return { tag, protocol: "trojan", settings: { servers: [{ address: host, port, password: decodeURIComponent(u.username) }] }, streamSettings: comboStream173(u.searchParams, host) };
+      return { tag, protocol: "trojan", settings: { servers: [{ address: host, port, password: decodeURIComponent(u.username) }] }, streamSettings: comboStream173(u.searchParams, host, decodeURIComponent(u.username)) };
     }
     if (u.protocol === "ss:") {
       let method = "", password = "";
@@ -1350,7 +1379,7 @@ function comboBuild173(links) {
     log: { loglevel: "warning" },
     dns: { servers: ["1.1.1.1", "8.8.8.8"] },
     inbounds: [
-      { tag: "socks", listen: "127.0.0.1", port: 10808, protocol: "socks", settings: { auth: "noauth", udp: true, userLevel: 8 } },
+      { tag: "socks", listen: "127.0.0.1", port: 10808, protocol: "socks", settings: { auth: "noauth", udp: true, userLevel: 8 }, sniffing: { enabled: true, destOverride: ["http", "tls"] } },
       { tag: "http", listen: "127.0.0.1", port: 10809, protocol: "http" },
     ],
     outbounds: [...nodes, { tag: "direct", protocol: "freedom" }, { tag: "blocked", protocol: "blackhole" }],
@@ -1380,18 +1409,26 @@ async function handleComboCfg173(env, token, chatId) {
     await sendMessage(token, chatId, "📥 اول اشتراک را یک‌بار ثبت کنید:\n<code>/setsub لینک اشتراک یا متن کانفیگ‌ها</code>\nبعد «کانفیگ ترکیبی» را بفرستید.");
     return;
   }
-  let material = stored;
-  if (/^https?:\/\//i.test(stored.trim())) {
+  // Cycle 174: stored material may be multi-part (subscription URL(s)
+  // appended with direct links, e.g. the owner's own server). Fetch the
+  // first URL, keep every direct link, merge both.
+  const parts173 = stored.split("\n").map((s) => s.trim()).filter(Boolean);
+  const urls173 = parts173.filter((s) => /^https?:\/\//i.test(s));
+  const direct173 = parts173.filter((s) => !/^https?:\/\//i.test(s)).join("\n");
+  let material = direct173;
+  if (urls173.length) {
     try {
       const ac = new AbortController();
       const tmr = setTimeout(() => ac.abort(), 15000);
-      const resp = await fetch(stored.trim(), { signal: ac.signal, headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" } });
+      const resp = await fetch(urls173[0], { signal: ac.signal, headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" } });
       clearTimeout(tmr);
       if (!resp.ok) throw new Error("http " + resp.status);
-      material = await resp.text();
+      material = direct173 + "\n" + (await resp.text());
     } catch {
-      await sendMessage(token, chatId, "⚠️ خواندن لینک اشتراک ناموفق بود؛ چند دقیقه بعد دوباره «کانفیگ ترکیبی» را بفرستید.");
-      return;
+      if (!direct173) {
+        await sendMessage(token, chatId, "⚠️ خواندن لینک اشتراک ناموفق بود؛ چند دقیقه بعد دوباره «کانفیگ ترکیبی» را بفرستید.");
+        return;
+      }
     }
   }
   const links = comboParseLinks173(material);
@@ -5023,8 +5060,18 @@ async function handleUserbotEvent80(env, ev, trace80) {
           if (value.length < 10) { ctx.waitUntil(sendMessage(token, chatId, "⚠️ مقدار کافی نیست. کاربرد: ‏<code>/setsub لینک اشتراک یا متن کانفیگ‌ها</code>")); return okResponse(); }
           const kv173 = agentBridgeKv(env);
           let okv173 = false;
-          if (kv173) { try { await kv173.put(COMBO_SUB_KEY_173, JSON.stringify({ v: value, ts: Date.now() })); okv173 = true; } catch {} }
-          ctx.waitUntil(sendMessage(token, chatId, okv173 ? "✅ ثبت شد. حالا «کانفیگ ترکیبی» را بفرستید." : "⚠️ ذخیره‌سازی موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید."));
+          if (kv173) {
+            try {
+              // Cycle 174: append semantics — each /setsub adds material
+              // (subscription URL, then optionally the owner's own
+              // server link), deduped at build time.
+              const prev173 = await comboLoadSub173(env);
+              const merged173 = (prev173 ? prev173.replace(/\s+$/, "") + "\n" + value : value).slice(-100000);
+              await kv173.put(COMBO_SUB_KEY_173, JSON.stringify({ v: merged173, ts: Date.now() }));
+              okv173 = true;
+            } catch {}
+          }
+          ctx.waitUntil(sendMessage(token, chatId, okv173 ? "✅ اضافه شد. حالا «کانفیگ ترکیبی» را بفرستید." : "⚠️ ذخیره‌سازی موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید."));
           return okResponse();
         }
 
