@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Combo builder hardening from Iran-filtering research (Cycle 174)
+- Worker 1.120.0: per-node XHTTP `xPaddingBytes` subranges derived deterministically from the node seed inside the server-valid [100,1000] window (no uniform padding signature, no HTTP-400 risk from out-of-window padding); explicit XMUX (maxConcurrency 8-16, connection reuse 300-600s) so no single H2 connection lives for hours under DPI; `tcpNoDelay` + 25s keepalive-idle sockopt on stream transports; SOCKS inbound sniffing (http/tls) for correct domain routing — known to matter because current Iranian DPI reassembles fragments to extract SNI and kills long/asymmetric flows after the handshake. `/setsub` is now append-based and multi-part (subscription URL + direct links such as the owner's own server are fetched/parsed together, links deduped).
+
 ### Combined multi-path config from the owner's subscription (Cycle 173)
 - Worker 1.119.0: `/setsub` stores the owner's subscription material (URL or raw config text) once, only in the fused store (sealed when SYLVIE_DATA_KEY is set) — never echoed, never committed to git. «کانفیگ ترکیبی» / `/combocfg` then fetches/parses it and delivers one Xray `config.json` with every node behind a `leastPing` balancer (observatory probing) plus local SOCKS 10808/HTTP 10809 inbounds, so whichever path survives current filtering is picked automatically. Delivered file uses generic tags (`n01`…) only — no remarks, names, chat ids or subscription URL.
 
